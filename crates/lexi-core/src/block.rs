@@ -270,6 +270,16 @@ impl Block {
     pub fn marks_at(&self, offset: usize) -> Marks {
         self.content.marks_at(offset)
     }
+
+    /// The caret offset at the end of this block: the end of the text in a text
+    /// block, and 0 in a scene break or raw block, which are atomic.
+    pub fn end_offset(&self) -> usize {
+        if self.content.kind.is_text() {
+            self.content.text.len()
+        } else {
+            0
+        }
+    }
 }
 
 #[cfg(test)]

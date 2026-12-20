@@ -27,6 +27,9 @@ pub enum ModelError {
     BadCharacter(char),
     /// An offset falls inside a multi-byte character.
     NotCharBoundary(usize),
+    /// A position inside a scene break or raw block other than offset 0: those
+    /// blocks are atomic.
+    InsideAtomicBlock(BlockId),
     /// An offset is past the end of the block's text.
     OffsetOutOfRange { offset: usize, len: usize },
     /// A run extends past the end of the block's text.
@@ -77,6 +80,12 @@ impl fmt::Display for ModelError {
             Self::BadCharacter(c) => write!(f, "character {c:?} is not allowed here"),
             Self::NotCharBoundary(offset) => {
                 write!(f, "offset {offset} is inside a character")
+            }
+            Self::InsideAtomicBlock(id) => {
+                write!(
+                    f,
+                    "block {id} is atomic: the only position in it is offset 0"
+                )
             }
             Self::OffsetOutOfRange { offset, len } => {
                 write!(f, "offset {offset} is past the end of the text ({len})")

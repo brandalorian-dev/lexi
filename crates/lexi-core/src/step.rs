@@ -446,7 +446,7 @@ impl Document {
     /// neighbouring block, whatever its kind.
     fn landing_after_removal(&self, i: usize) -> Position {
         let start_of = |b: &Block| Position::new(b.id, 0);
-        let end_of = |b: &Block| Position::new(b.id, b.content.text.len());
+        let end_of = |b: &Block| Position::new(b.id, b.end_offset());
         let is_text = |b: &&Block| b.content.kind.is_text();
         self.blocks[i + 1..]
             .iter()

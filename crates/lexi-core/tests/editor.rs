@@ -292,13 +292,43 @@ fn deleting_a_selection_over_blocks() {
 
 #[test]
 fn deleting_everything_leaves_one_empty_paragraph() {
-    let mut ed = editor(vec![
-        BlockContent::scene_break(),
-        BlockContent::raw("x").unwrap(),
-    ]);
-    select(&mut ed, (0, 0), (1, 1));
+    let mut ed = editor(vec![BlockContent::scene_break(), para("ab")]);
+    select(&mut ed, (0, 0), (1, 2));
     ed.delete_selection(0.0).unwrap();
     assert_eq!(shape(&ed), [(BlockKind::Paragraph, "".into())]);
+}
+
+#[test]
+fn the_only_position_in_an_atomic_block_is_its_start() {
+    let mut ed = editor(vec![para("a"), BlockContent::raw("abc<div>").unwrap()]);
+    let raw = pos(&ed, 1, 0).block;
+    assert_eq!(
+        ed.set_selection(Selection::caret(Position::new(raw, 5))),
+        Err(lexi_core::ModelError::InsideAtomicBlock(raw))
+    );
+    assert_eq!(ed.document().end(), Position::new(raw, 0));
+}
+
+#[test]
+fn a_selection_ending_at_an_atomic_block_leaves_it() {
+    let mut ed = editor(vec![
+        para("one"),
+        BlockContent::raw("<div>").unwrap(),
+        BlockContent::scene_break(),
+    ]);
+    select(&mut ed, (0, 1), (1, 0));
+    ed.delete_selection(0.0).unwrap();
+    assert_eq!(texts(&ed), ["o", "<div>", ""]);
+    // Starting at one covers it: the raw block goes, the scene break stays.
+    select(&mut ed, (1, 0), (2, 0));
+    ed.delete_selection(100.0).unwrap();
+    assert_eq!(
+        shape(&ed),
+        [
+            (BlockKind::Paragraph, "o".into()),
+            (BlockKind::SceneBreak, "".into())
+        ]
+    );
 }
 
 #[test]
@@ -344,6 +374,39 @@ fn a_mark_at_the_caret_applies_to_the_next_typing() {
     // Moving away forgets a mark chosen at the caret.
     ed.toggle_mark(MarkKind::Bold, 300.0).unwrap();
     caret_at(&mut ed, 0, 0);
+    assert!(!ed.typing_marks().bold);
+}
+
+#[test]
+fn a_command_that_changes_nothing_keeps_the_mark_at_the_caret() {
+    let mut ed = editor(vec![para("ab")]);
+    ed.toggle_mark(MarkKind::Bold, 0.0).unwrap();
+    // Backspace at the very start does nothing; neither does empty input.
+    ed.delete_backward(100.0).unwrap();
+    ed.insert_text("", 200.0).unwrap();
+    assert!(ed.typing_marks().bold);
+    ed.insert_text("x", 300.0).unwrap();
+    assert_eq!(
+        ed.document().blocks()[0].runs(),
+        [Run::new(0, 1, Marks::bold())]
+    );
+}
+
+#[test]
+fn typing_marks_are_read_where_typed_text_goes() {
+    // "ab" plain, then "CD" bold. A forward selection from after "a" to after "C"
+    // is replaced by text at its start, after "a", which is plain.
+    let mut ed = editor(vec![
+        para("abCD")
+            .with_runs(vec![Run::new(2, 4, Marks::bold())])
+            .unwrap(),
+    ]);
+    select(&mut ed, (0, 1), (0, 3));
+    assert!(!ed.typing_marks().bold);
+    ed.insert_text("x", 0.0).unwrap();
+    assert_eq!(ed.document().blocks()[0].marks_at(1), Marks::none());
+    // Backwards, the same selection reads the same place.
+    select(&mut ed, (0, 2), (0, 1));
     assert!(!ed.typing_marks().bold);
 }
 
@@ -447,6 +510,10 @@ fn cmd() -> impl Strategy<Value = Cmd> {
 
 fn any_position(doc: &Document, block: u16, offset: u16) -> Position {
     let b = &doc.blocks()[block as usize % doc.len()];
+    if !b.kind().is_text() {
+        // Scene breaks and raw blocks are atomic: offset 0 is their only position.
+        return Position::new(b.id(), 0);
+    }
     let offsets: Vec<usize> = b
         .text()
         .char_indices()

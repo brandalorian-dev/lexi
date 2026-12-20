@@ -186,11 +186,16 @@ impl Editor {
         !self.redo.is_empty()
     }
 
-    /// The marks that text typed now would get.
+    /// The marks that text typed now would get. Typing replaces a selection, so
+    /// they are read at its start in document order, where the typed text goes.
     pub fn typing_marks(&self) -> Marks {
-        self.stored_marks
-            .clone()
-            .unwrap_or_else(|| inherited_marks(&self.doc, self.selection.head))
+        self.stored_marks.clone().unwrap_or_else(|| {
+            let start = self
+                .doc
+                .selection_range(self.selection)
+                .map_or(self.selection.head, |(start, _)| start);
+            inherited_marks(&self.doc, start)
+        })
     }
 
     /// The blocks changed since the last call.
@@ -345,40 +350,72 @@ impl Editor {
     }
 
     /// Undoes the last undo group. Returns false when there is nothing to undo.
+    ///
+    /// The whole group is undone or none of it: if a transaction fails, those
+    /// already applied are rolled back, the group stays on the undo stack and the
+    /// error is returned.
     pub fn undo(&mut self) -> Result<bool, ModelError> {
-        let Some(mut group) = self.undo.pop() else {
+        let Some(group) = self.undo.last() else {
             return Ok(false);
         };
-        for tx in group.inverse.iter().rev() {
-            let applied = self.doc.apply(tx)?;
-            for (step, map) in tx.steps.iter().zip(&applied.mapping.0) {
-                self.changes.note(step, map);
-            }
+        let txs: Vec<Transaction> = group.inverse.iter().rev().cloned().collect();
+        let selection = group.forward[0].selection_before;
+        self.apply_group(&txs)?;
+        if let Some(mut group) = self.undo.pop() {
+            group.open = false;
+            self.redo.push(group);
         }
-        self.selection = group.forward[0].selection_before;
+        self.selection = selection;
         self.stored_marks = None;
-        group.open = false;
-        self.redo.push(group);
         Ok(true)
     }
 
     /// Redoes the last undone group. Returns false when there is nothing to redo.
+    /// Like [`Editor::undo`], all or nothing.
     pub fn redo(&mut self) -> Result<bool, ModelError> {
-        let Some(group) = self.redo.pop() else {
+        let Some(group) = self.redo.last() else {
             return Ok(false);
         };
-        for tx in &group.forward {
-            let applied = self.doc.apply(tx)?;
-            for (step, map) in tx.steps.iter().zip(&applied.mapping.0) {
+        let txs = group.forward.clone();
+        let selection = group.forward.last().map(|tx| tx.selection_after);
+        self.apply_group(&txs)?;
+        if let Some(group) = self.redo.pop() {
+            self.undo.push(group);
+        }
+        if let Some(selection) = selection {
+            self.selection = selection;
+        }
+        self.stored_marks = None;
+        Ok(true)
+    }
+
+    /// Applies the transactions of an undo group in order, all or none. Changes are
+    /// recorded only when all of them applied.
+    fn apply_group(&mut self, txs: &[Transaction]) -> Result<(), ModelError> {
+        let mut undo_these: Vec<Transaction> = Vec::with_capacity(txs.len());
+        let mut maps = Vec::with_capacity(txs.len());
+        for tx in txs {
+            match self.doc.apply(tx) {
+                Ok(applied) => {
+                    undo_these.push(applied.inverse);
+                    maps.push(applied.mapping);
+                }
+                Err(e) => {
+                    for inverse in undo_these.iter().rev() {
+                        if let Err(e) = self.doc.apply(inverse) {
+                            unreachable!("rolling back a transaction just applied failed: {e}");
+                        }
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        for (tx, mapping) in txs.iter().zip(&maps) {
+            for (step, map) in tx.steps.iter().zip(&mapping.0) {
                 self.changes.note(step, map);
             }
         }
-        if let Some(last) = group.forward.last() {
-            self.selection = last.selection_after;
-        }
-        self.stored_marks = None;
-        self.undo.push(group);
-        Ok(true)
+        Ok(())
     }
 
     /// Runs one command as one transaction: `f` applies steps through the draft and
@@ -407,8 +444,11 @@ impl Editor {
             ..
         } = draft;
 
+        // Marks chosen at the caret last until something changes or the caret moves.
+        if !steps.is_empty() || after != before {
+            self.stored_marks = None;
+        }
         self.selection = after;
-        self.stored_marks = None;
         if steps.is_empty() {
             return Ok(());
         }
@@ -624,6 +664,10 @@ fn delete_forward(d: &mut Draft<'_>, sel: Selection) -> Result<Selection, ModelE
 
 /// Deletes the selected text, removing blocks that lie wholly inside it and joining
 /// the first and last block. Returns where the caret goes.
+///
+/// Scene breaks and raw blocks are atomic, with offset 0 as their only position. A
+/// selection that starts at one covers it, so it is removed; a selection that ends
+/// at one stops before it, so it stays.
 fn delete_selection(d: &mut Draft<'_>, sel: Selection) -> Result<Position, ModelError> {
     let (from, to) = d.doc.selection_range(sel)?;
     if from == to {
@@ -635,15 +679,13 @@ fn delete_selection(d: &mut Draft<'_>, sel: Selection) -> Result<Position, Model
     let last_is_text = d.block_kind(to.block).is_text();
 
     if fi == ti {
-        if first_is_text {
-            d.apply(Step::DeleteText {
-                block: from.block,
-                start: from.offset,
-                end: to.offset,
-            })?;
-            return Ok(from);
-        }
-        return remove_whole(d, from.block);
+        // Different positions in one block: only a text block has more than one.
+        d.apply(Step::DeleteText {
+            block: from.block,
+            start: from.offset,
+            end: to.offset,
+        })?;
+        return Ok(from);
     }
 
     let middle: Vec<BlockId> = d.doc.blocks()[fi + 1..ti].iter().map(|b| b.id()).collect();
@@ -670,17 +712,11 @@ fn delete_selection(d: &mut Draft<'_>, sel: Selection) -> Result<Position, Model
             join_into(d, from.block)?;
             Ok(from)
         }
-        (true, false) => {
-            remove_whole(d, to.block)?;
-            Ok(from)
-        }
-        (false, true) => {
+        // The selection ends before the atomic last block, which stays.
+        (true, false) => Ok(from),
+        (false, _) => {
             remove_whole(d, from.block)?;
             Ok(Position::new(to.block, 0))
-        }
-        (false, false) => {
-            remove_whole(d, from.block)?;
-            remove_whole(d, to.block)
         }
     }
 }
@@ -887,4 +923,61 @@ fn normalize_newlines(text: &str) -> String {
 
 fn empty_paragraph() -> BlockContent {
     BlockContent::paragraph("").unwrap_or_else(|_| unreachable!("empty text is valid"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A group whose second transaction cannot apply. The public commands never
+    /// record one; this stands in for a fault elsewhere.
+    fn broken_group(ed: &Editor) -> Group {
+        let block = ed.doc.blocks()[0].id();
+        let caret = Selection::caret(Position::new(block, 0));
+        let good = Transaction {
+            steps: vec![Step::InsertText {
+                at: Position::new(block, 0),
+                text: "x".into(),
+                runs: vec![],
+            }],
+            selection_before: caret,
+            selection_after: caret,
+        };
+        let bad = Transaction {
+            steps: vec![Step::RemoveBlock {
+                block: BlockId(999),
+            }],
+            selection_before: caret,
+            selection_after: caret,
+        };
+        Group {
+            forward: vec![good.clone(), bad.clone()],
+            inverse: vec![bad, good],
+            kind: EditKind::Other,
+            last_time: 0.0,
+            open: false,
+        }
+    }
+
+    #[test]
+    fn a_failing_undo_or_redo_changes_nothing_and_keeps_the_group() {
+        let mut ed = Editor::new(
+            Document::from_contents(vec![BlockContent::paragraph("ab").unwrap()]).unwrap(),
+        );
+        let before = ed.doc.blocks().to_vec();
+
+        let group = broken_group(&ed);
+        ed.redo.push(group.clone());
+        assert_eq!(ed.redo(), Err(ModelError::UnknownBlock(BlockId(999))));
+        assert_eq!(ed.doc.blocks(), &before[..]);
+        assert_eq!(ed.redo.len(), 1);
+        assert!(ed.undo.is_empty());
+        assert_eq!(ed.take_changes(), Changes::default());
+
+        ed.undo.push(group);
+        assert_eq!(ed.undo(), Err(ModelError::UnknownBlock(BlockId(999))));
+        assert_eq!(ed.doc.blocks(), &before[..]);
+        assert_eq!(ed.undo.len(), 1);
+        assert_eq!(ed.take_changes(), Changes::default());
+    }
 }

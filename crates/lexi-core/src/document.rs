@@ -83,15 +83,21 @@ impl Document {
     /// The caret position after the last character of the document.
     pub fn end(&self) -> Position {
         let last = &self.blocks[self.blocks.len() - 1];
-        Position::new(last.id(), last.text().len())
+        Position::new(last.id(), last.end_offset())
     }
 
     /// Checks that a position names a block in this document and a valid offset in it.
+    ///
+    /// Scene breaks and raw blocks are atomic: the only position in one is offset 0,
+    /// and a caret there stands for the whole block.
     pub fn check_position(&self, pos: Position) -> Result<(), ModelError> {
-        self.block(pos.block)
-            .ok_or(ModelError::UnknownBlock(pos.block))?
-            .content()
-            .check_offset(pos.offset)
+        let block = self
+            .block(pos.block)
+            .ok_or(ModelError::UnknownBlock(pos.block))?;
+        if !block.kind().is_text() && pos.offset != 0 {
+            return Err(ModelError::InsideAtomicBlock(pos.block));
+        }
+        block.content().check_offset(pos.offset)
     }
 
     pub fn check_selection(&self, sel: Selection) -> Result<(), ModelError> {

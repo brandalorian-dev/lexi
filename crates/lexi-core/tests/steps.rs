@@ -163,14 +163,18 @@ fn sample() -> Document {
     .unwrap()
 }
 
-/// Every caret position in the document.
+/// Every caret position in the document. Scene breaks and raw blocks are atomic,
+/// with offset 0 as their only position.
 fn all_positions(doc: &Document) -> Vec<Position> {
     doc.blocks()
         .iter()
         .flat_map(|b| {
-            offsets(b.text())
-                .into_iter()
-                .map(move |o| Position::new(b.id(), o))
+            let offsets = if b.kind().is_text() {
+                offsets(b.text())
+            } else {
+                vec![0]
+            };
+            offsets.into_iter().map(move |o| Position::new(b.id(), o))
         })
         .collect()
 }
