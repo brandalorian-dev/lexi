@@ -11,6 +11,13 @@ use crate::marks::{Marks, Run, normalize_runs, runs_are_canonical};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BlockId(pub u64);
 
+impl BlockId {
+    /// The largest block id: 2^53 − 1, the largest integer JavaScript numbers
+    /// hold exactly, because the editor view receives ids as numbers. Documents
+    /// refuse larger ids, so counting up from a valid id never overflows.
+    pub const MAX: BlockId = BlockId((1 << 53) - 1);
+}
+
 impl fmt::Display for BlockId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "#{}", self.0)
@@ -59,10 +66,10 @@ pub enum Align {
 /// Values are always valid: every constructor and setter checks the model's rules.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BlockContent {
-    kind: BlockKind,
-    align: Align,
-    text: String,
-    runs: Vec<Run>,
+    pub(crate) kind: BlockKind,
+    pub(crate) align: Align,
+    pub(crate) text: String,
+    pub(crate) runs: Vec<Run>,
 }
 
 impl BlockContent {
@@ -227,8 +234,8 @@ impl BlockContent {
 /// A block in a document: an id plus its content.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Block {
-    id: BlockId,
-    content: BlockContent,
+    pub(crate) id: BlockId,
+    pub(crate) content: BlockContent,
 }
 
 impl Block {
