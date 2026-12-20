@@ -1,11 +1,156 @@
-//! WebAssembly binding of `lexi-core`, used by the editor view in the Tauri window.
+//! WebAssembly binding of `lexi-core`, used by the editor view in the Tauri window
+//! (M1_PLAN section 3.3).
+//!
+//! The editor view talks to one [`Editor`] per open document. Offsets are UTF-16
+//! code units, as the webview counts them; block ids are numbers; blocks, changes
+//! and marks come back as JSON strings. Times are milliseconds from the caller's
+//! clock (`performance.now()`), used to group typing into undo steps.
 
-use wasm_bindgen::prelude::wasm_bindgen;
+mod convert;
+mod json;
+mod session;
+
+use wasm_bindgen::prelude::{JsError, wasm_bindgen};
+
+use crate::session::Session;
 
 /// The version of the editor engine.
 #[wasm_bindgen(js_name = engineVersion)]
 pub fn engine_version() -> String {
     lexi_core::version().to_owned()
+}
+
+/// An open document with its selection and undo history.
+#[wasm_bindgen]
+pub struct Editor {
+    session: Session,
+}
+
+fn js(result: session::Result<()>) -> Result<(), JsError> {
+    result.map_err(|e| JsError::new(&e))
+}
+
+#[wasm_bindgen]
+impl Editor {
+    /// A document from plain text, one paragraph per non-blank line.
+    #[wasm_bindgen(js_name = fromText)]
+    pub fn from_text(text: &str) -> Result<Editor, JsError> {
+        Session::from_text(text)
+            .map(|session| Editor { session })
+            .map_err(|e| JsError::new(&e))
+    }
+
+    /// All blocks in order, as a JSON array.
+    pub fn blocks(&self) -> String {
+        self.session.blocks_json()
+    }
+
+    /// What changed since the last call, as JSON (see `Session::take_changes_json`).
+    #[wasm_bindgen(js_name = takeChanges)]
+    pub fn take_changes(&mut self) -> String {
+        self.session.take_changes_json()
+    }
+
+    /// `[anchorBlock, anchorOffset, headBlock, headOffset]`.
+    pub fn selection(&self) -> Vec<f64> {
+        self.session.selection().to_vec()
+    }
+
+    #[wasm_bindgen(js_name = setSelection)]
+    pub fn set_selection(
+        &mut self,
+        anchor_block: f64,
+        anchor_offset: f64,
+        head_block: f64,
+        head_offset: f64,
+    ) -> Result<(), JsError> {
+        js(self
+            .session
+            .set_selection(anchor_block, anchor_offset, head_block, head_offset))
+    }
+
+    #[wasm_bindgen(js_name = insertText)]
+    pub fn insert_text(&mut self, text: &str, now: f64) -> Result<(), JsError> {
+        js(self.session.insert_text(text, now))
+    }
+
+    #[wasm_bindgen(js_name = pasteText)]
+    pub fn paste_text(&mut self, text: &str, now: f64) -> Result<(), JsError> {
+        js(self.session.paste_text(text, now))
+    }
+
+    #[wasm_bindgen(js_name = splitBlock)]
+    pub fn split_block(&mut self, now: f64) -> Result<(), JsError> {
+        js(self.session.split_block(now))
+    }
+
+    #[wasm_bindgen(js_name = insertLineBreak)]
+    pub fn insert_line_break(&mut self, now: f64) -> Result<(), JsError> {
+        js(self.session.insert_line_break(now))
+    }
+
+    #[wasm_bindgen(js_name = deleteBackward)]
+    pub fn delete_backward(&mut self, now: f64) -> Result<(), JsError> {
+        js(self.session.delete_backward(now))
+    }
+
+    #[wasm_bindgen(js_name = deleteForward)]
+    pub fn delete_forward(&mut self, now: f64) -> Result<(), JsError> {
+        js(self.session.delete_forward(now))
+    }
+
+    #[wasm_bindgen(js_name = deleteSelection)]
+    pub fn delete_selection(&mut self, now: f64) -> Result<(), JsError> {
+        js(self.session.delete_selection(now))
+    }
+
+    /// `mark`: "bold", "italic", "underline" or "strikethrough".
+    #[wasm_bindgen(js_name = toggleMark)]
+    pub fn toggle_mark(&mut self, mark: &str, now: f64) -> Result<(), JsError> {
+        js(self.session.toggle_mark(mark, now))
+    }
+
+    /// `kind`: "paragraph", "quote" or "heading" (with `level` 1–6).
+    #[wasm_bindgen(js_name = setBlockKind)]
+    pub fn set_block_kind(&mut self, kind: &str, level: u8, now: f64) -> Result<(), JsError> {
+        js(self.session.set_block_kind(kind, level, now))
+    }
+
+    /// `align`: "left", "center", "right" or "justify".
+    #[wasm_bindgen(js_name = setAlign)]
+    pub fn set_align(&mut self, align: &str, now: f64) -> Result<(), JsError> {
+        js(self.session.set_align(align, now))
+    }
+
+    pub fn undo(&mut self) -> Result<bool, JsError> {
+        self.session.undo().map_err(|e| JsError::new(&e))
+    }
+
+    pub fn redo(&mut self) -> Result<bool, JsError> {
+        self.session.redo().map_err(|e| JsError::new(&e))
+    }
+
+    #[wasm_bindgen(js_name = canUndo)]
+    pub fn can_undo(&self) -> bool {
+        self.session.can_undo()
+    }
+
+    #[wasm_bindgen(js_name = canRedo)]
+    pub fn can_redo(&self) -> bool {
+        self.session.can_redo()
+    }
+
+    /// The marks typed text would get, as JSON.
+    #[wasm_bindgen(js_name = typingMarks)]
+    pub fn typing_marks(&self) -> String {
+        self.session.typing_marks_json()
+    }
+
+    /// The text of every block, separated by blank lines (debug only).
+    #[wasm_bindgen(js_name = plainText)]
+    pub fn plain_text(&self) -> String {
+        self.session.plain_text()
+    }
 }
 
 #[cfg(test)]

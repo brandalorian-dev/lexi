@@ -7,6 +7,7 @@
 # Frontend
 node_modules/
 /app/dist/
+/app/src/lib/engine/pkg/
 *.tsbuildinfo
 .vite/
 

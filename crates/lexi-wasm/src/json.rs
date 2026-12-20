@@ -1,0 +1,127 @@
+//! A small JSON writer for what the editor view reads: blocks, changes and marks.
+//! Written by hand to keep the WebAssembly package free of serialization crates.
+//! Offsets in the output are UTF-16 code units, as the webview counts them.
+
+use std::fmt::Write;
+
+use lexi_core::{Align, Block, BlockKind, Marks};
+
+use crate::convert::to_utf16;
+
+/// Appends `s` as a JSON string.
+pub fn string(out: &mut String, s: &str) {
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if u32::from(c) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", u32::from(c));
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+fn kind_name(kind: BlockKind) -> (&'static str, u8) {
+    match kind {
+        BlockKind::Paragraph => ("paragraph", 0),
+        BlockKind::Heading(level) => ("heading", level),
+        BlockKind::BlockQuote => ("quote", 0),
+        BlockKind::SceneBreak => ("sceneBreak", 0),
+        BlockKind::Raw => ("raw", 0),
+    }
+}
+
+pub fn align_name(align: Align) -> &'static str {
+    match align {
+        Align::Left => "left",
+        Align::Center => "center",
+        Align::Right => "right",
+        Align::Justify => "justify",
+    }
+}
+
+/// Appends the fields of `marks` (without braces).
+fn mark_fields(out: &mut String, marks: &Marks) {
+    let _ = write!(
+        out,
+        "\"bold\":{},\"italic\":{},\"underline\":{},\"strikethrough\":{},\"link\":",
+        marks.bold, marks.italic, marks.underline, marks.strikethrough
+    );
+    match &marks.link {
+        Some(target) => string(out, target),
+        None => out.push_str("null"),
+    }
+}
+
+/// Appends `marks` as a JSON object.
+pub fn marks(out: &mut String, marks: &Marks) {
+    out.push('{');
+    mark_fields(out, marks);
+    out.push('}');
+}
+
+/// Appends a block as a JSON object:
+/// `{"id","kind","level","align","text","runs":[{"start","end",marks...}]}`.
+pub fn block(out: &mut String, block: &Block) {
+    let (kind, level) = kind_name(block.kind());
+    let _ = write!(
+        out,
+        "{{\"id\":{},\"kind\":\"{kind}\",\"level\":{level},\"align\":\"{}\",\"text\":",
+        block.id().0,
+        align_name(block.align())
+    );
+    string(out, block.text());
+    out.push_str(",\"runs\":[");
+    for (i, run) in block.runs().iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        let _ = write!(
+            out,
+            "{{\"start\":{},\"end\":{},",
+            to_utf16(block.text(), run.start),
+            to_utf16(block.text(), run.end)
+        );
+        mark_fields(out, &run.marks);
+        out.push('}');
+    }
+    out.push_str("]}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lexi_core::{BlockContent, Document, Run};
+
+    #[test]
+    fn escapes_strings() {
+        let mut out = String::new();
+        string(&mut out, "a\"b\\c\nd\u{1}é🙂");
+        assert_eq!(out, r#""a\"b\\c\nd\u0001é🙂""#);
+    }
+
+    #[test]
+    fn writes_a_block_with_utf16_offsets() {
+        let content = BlockContent::heading(2, "é🙂x")
+            .unwrap()
+            .with_runs(vec![Run::new(2, 7, Marks::bold())])
+            .unwrap();
+        let doc = Document::from_contents(vec![content]).unwrap();
+        let mut out = String::new();
+        block(&mut out, &doc.blocks()[0]);
+        assert_eq!(
+            out,
+            concat!(
+                r#"{"id":1,"kind":"heading","level":2,"align":"left","text":"é🙂x","runs":["#,
+                r#"{"start":1,"end":4,"bold":true,"italic":false,"underline":false,"#,
+                r#""strikethrough":false,"link":null}]}"#
+            )
+        );
+    }
+}
