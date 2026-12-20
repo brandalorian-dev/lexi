@@ -1,0 +1,890 @@
+//! Editing commands and the undo history (M1_PLAN section 3.2).
+//!
+//! An [`Editor`] holds an open document, its selection and its history. Every
+//! command turns into one transaction, so it applies completely or not at all, and
+//! undo restores both the text and the selection.
+//!
+//! Undo groups: consecutive typing, or consecutive deleting, joins one undo group
+//! while the pauses between edits stay under [`GROUP_PAUSE_MS`]. Moving the caret,
+//! any other kind of edit, or a longer pause starts a new group. The engine has no
+//! clock, so every command takes the time from the caller, in milliseconds.
+
+use std::collections::BTreeSet;
+
+use crate::block::{Align, BlockContent, BlockId, BlockKind};
+use crate::document::Document;
+use crate::error::ModelError;
+use crate::marks::{Marks, Run};
+use crate::position::{Position, Selection};
+use crate::step::{Bias, Step, StepMap, runs_in};
+use crate::transaction::Transaction;
+
+/// The longest pause, in milliseconds, between two keystrokes of one undo group
+/// (Claude's choice).
+pub const GROUP_PAUSE_MS: f64 = 1000.0;
+
+/// How many undo groups are kept (Claude's choice).
+pub const HISTORY_LIMIT: usize = 1000;
+
+/// A formatting mark that can be switched on and off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MarkKind {
+    Bold,
+    Italic,
+    Underline,
+    Strikethrough,
+}
+
+impl MarkKind {
+    fn get(self, marks: &Marks) -> bool {
+        match self {
+            Self::Bold => marks.bold,
+            Self::Italic => marks.italic,
+            Self::Underline => marks.underline,
+            Self::Strikethrough => marks.strikethrough,
+        }
+    }
+
+    fn set(self, marks: &mut Marks, on: bool) {
+        match self {
+            Self::Bold => marks.bold = on,
+            Self::Italic => marks.italic = on,
+            Self::Underline => marks.underline = on,
+            Self::Strikethrough => marks.strikethrough = on,
+        }
+    }
+}
+
+/// Which blocks changed since the last call to [`Editor::take_changes`], so the
+/// editor view can redraw only those.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Changes {
+    /// Blocks whose content changed, or that were added. All are in the document.
+    pub updated: Vec<BlockId>,
+    /// Blocks that are no longer in the document.
+    pub removed: Vec<BlockId>,
+    /// True when blocks were added, removed or reordered.
+    pub structure: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum EditKind {
+    Typing,
+    Deleting,
+    Other,
+}
+
+/// One entry of the undo history: the transactions of a group, in order.
+#[derive(Clone, Debug)]
+struct Group {
+    forward: Vec<Transaction>,
+    inverse: Vec<Transaction>,
+    kind: EditKind,
+    last_time: f64,
+    /// Whether the next edit of the same kind may still join this group.
+    open: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Tracker {
+    updated: BTreeSet<BlockId>,
+    removed: BTreeSet<BlockId>,
+    structure: bool,
+}
+
+impl Tracker {
+    fn note(&mut self, step: &Step, map: &StepMap) {
+        match (step, map) {
+            (
+                _,
+                StepMap::Split {
+                    block, new_block, ..
+                },
+            ) => {
+                self.update(*block);
+                self.add(*new_block);
+            }
+            (_, StepMap::Join { first, second, .. }) => {
+                self.update(*first);
+                self.remove(*second);
+            }
+            (_, StepMap::Remove { block, .. }) => self.remove(*block),
+            (Step::InsertBlock { id, .. }, _) => self.add(*id),
+            (Step::InsertText { at, .. }, _) => self.update(at.block),
+            (
+                Step::DeleteText { block, .. }
+                | Step::SetRuns { block, .. }
+                | Step::SetKind { block, .. }
+                | Step::SetAlign { block, .. },
+                _,
+            ) => self.update(*block),
+            _ => {}
+        }
+    }
+
+    fn update(&mut self, id: BlockId) {
+        self.updated.insert(id);
+    }
+
+    fn add(&mut self, id: BlockId) {
+        self.removed.remove(&id);
+        self.updated.insert(id);
+        self.structure = true;
+    }
+
+    fn remove(&mut self, id: BlockId) {
+        self.updated.remove(&id);
+        self.removed.insert(id);
+        self.structure = true;
+    }
+}
+
+/// An open document with its selection and undo history.
+#[derive(Clone, Debug)]
+pub struct Editor {
+    doc: Document,
+    selection: Selection,
+    /// Marks chosen at a collapsed caret (for example Ctrl+B before typing), used
+    /// by the next typed text instead of the marks of the text before the caret.
+    stored_marks: Option<Marks>,
+    undo: Vec<Group>,
+    redo: Vec<Group>,
+    changes: Tracker,
+}
+
+impl Editor {
+    /// An editor for `doc`, with the caret at its start and an empty history.
+    pub fn new(doc: Document) -> Self {
+        let selection = Selection::caret(doc.start());
+        Self {
+            doc,
+            selection,
+            stored_marks: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            changes: Tracker::default(),
+        }
+    }
+
+    pub fn document(&self) -> &Document {
+        &self.doc
+    }
+
+    pub fn into_document(self) -> Document {
+        self.doc
+    }
+
+    pub fn selection(&self) -> Selection {
+        self.selection
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// The marks that text typed now would get.
+    pub fn typing_marks(&self) -> Marks {
+        self.stored_marks
+            .clone()
+            .unwrap_or_else(|| inherited_marks(&self.doc, self.selection.head))
+    }
+
+    /// The blocks changed since the last call.
+    pub fn take_changes(&mut self) -> Changes {
+        let t = std::mem::take(&mut self.changes);
+        Changes {
+            updated: t
+                .updated
+                .into_iter()
+                .filter(|id| self.doc.block(*id).is_some())
+                .collect(),
+            removed: t.removed.into_iter().collect(),
+            structure: t.structure,
+        }
+    }
+
+    /// Moves the selection. A real move ends the current undo group and forgets
+    /// marks chosen at the caret; setting the selection it already has does not.
+    pub fn set_selection(&mut self, sel: Selection) -> Result<(), ModelError> {
+        self.doc.check_selection(sel)?;
+        if sel != self.selection {
+            self.selection = sel;
+            self.stored_marks = None;
+            self.close_group();
+        }
+        Ok(())
+    }
+
+    /// Types `text` over the selection. Line breaks in `text` start new paragraphs.
+    pub fn insert_text(&mut self, text: &str, now: f64) -> Result<(), ModelError> {
+        let text = normalize_newlines(text);
+        let kind = if text.contains('\n') || !self.selection.is_collapsed() {
+            EditKind::Other
+        } else {
+            EditKind::Typing
+        };
+        let marks = self.stored_marks.clone();
+        self.edit(kind, now, |d, sel| insert(d, sel, &text, marks))
+    }
+
+    /// Pastes plain text over the selection. Each line becomes a paragraph. A paste
+    /// is always its own undo group.
+    pub fn paste_text(&mut self, text: &str, now: f64) -> Result<(), ModelError> {
+        let text = normalize_newlines(text);
+        let marks = self.stored_marks.clone();
+        self.edit(EditKind::Other, now, |d, sel| insert(d, sel, &text, marks))
+    }
+
+    /// Enter: replaces the selection and starts a new paragraph at the caret.
+    pub fn split_block(&mut self, now: f64) -> Result<(), ModelError> {
+        self.edit(EditKind::Other, now, |d, sel| {
+            let caret = delete_selection(d, sel)?;
+            let caret = ensure_text_block(d, caret)?;
+            let caret = split_at(d, caret, true)?;
+            Ok(Selection::caret(caret))
+        })
+    }
+
+    /// Shift+Enter: a line break inside the paragraph. In a heading, which cannot
+    /// hold one, it starts a new paragraph instead.
+    pub fn insert_line_break(&mut self, now: f64) -> Result<(), ModelError> {
+        let marks = self.stored_marks.clone();
+        self.edit(EditKind::Other, now, |d, sel| {
+            let caret = delete_selection(d, sel)?;
+            let caret = ensure_text_block(d, caret)?;
+            let kind = d.block_kind(caret.block);
+            if !kind.allows_line_breaks() {
+                return Ok(Selection::caret(split_at(d, caret, false)?));
+            }
+            let marks = marks.unwrap_or_else(|| inherited_marks(d.doc, caret));
+            d.apply(Step::InsertText {
+                at: caret,
+                text: "\n".into(),
+                runs: vec![Run::new(0, 1, marks)],
+            })?;
+            Ok(Selection::caret(Position::new(
+                caret.block,
+                caret.offset + 1,
+            )))
+        })
+    }
+
+    /// Backspace: deletes the selection, or the character before the caret, or
+    /// joins the block with the one before it.
+    ///
+    /// Deletes one Unicode scalar value. The editor view normally passes the exact
+    /// range to delete from the webview (which knows grapheme clusters), using
+    /// [`Editor::delete_selection`]; this is the fallback.
+    pub fn delete_backward(&mut self, now: f64) -> Result<(), ModelError> {
+        self.edit(EditKind::Deleting, now, delete_backward)
+    }
+
+    /// Delete: deletes the selection, or the character after the caret, or joins
+    /// the next block into this one.
+    pub fn delete_forward(&mut self, now: f64) -> Result<(), ModelError> {
+        self.edit(EditKind::Deleting, now, delete_forward)
+    }
+
+    /// Deletes the selection.
+    pub fn delete_selection(&mut self, now: f64) -> Result<(), ModelError> {
+        self.edit(EditKind::Deleting, now, |d, sel| {
+            Ok(Selection::caret(delete_selection(d, sel)?))
+        })
+    }
+
+    /// Switches a mark on or off. Over a selection, the mark is removed if all the
+    /// selected text has it, and added otherwise. At a caret, it applies to the
+    /// text typed next.
+    pub fn toggle_mark(&mut self, mark: MarkKind, now: f64) -> Result<(), ModelError> {
+        if self.selection.is_collapsed() {
+            let mut marks = self.typing_marks();
+            let on = mark.get(&marks);
+            mark.set(&mut marks, !on);
+            self.stored_marks = Some(marks);
+            return Ok(());
+        }
+        self.edit(EditKind::Other, now, |d, sel| {
+            toggle_mark(d, sel, mark)?;
+            Ok(sel)
+        })
+    }
+
+    /// Changes every text block the selection touches into `kind`. Line breaks
+    /// become spaces in a heading.
+    pub fn set_block_kind(&mut self, kind: BlockKind, now: f64) -> Result<(), ModelError> {
+        if !kind.is_text() {
+            return Err(ModelError::NotTextKind(kind));
+        }
+        self.edit(EditKind::Other, now, |d, sel| {
+            for id in text_blocks_in(d.doc, sel)? {
+                if !kind.allows_line_breaks() {
+                    flatten_line_breaks(d, id)?;
+                }
+                if d.block_kind(id) != kind {
+                    d.apply(Step::SetKind { block: id, kind })?;
+                }
+            }
+            Ok(sel)
+        })
+    }
+
+    /// Aligns every text block the selection touches.
+    pub fn set_align(&mut self, align: Align, now: f64) -> Result<(), ModelError> {
+        self.edit(EditKind::Other, now, |d, sel| {
+            for id in text_blocks_in(d.doc, sel)? {
+                if d.doc.block(id).map(|b| b.align()) != Some(align) {
+                    d.apply(Step::SetAlign { block: id, align })?;
+                }
+            }
+            Ok(sel)
+        })
+    }
+
+    /// Undoes the last undo group. Returns false when there is nothing to undo.
+    pub fn undo(&mut self) -> Result<bool, ModelError> {
+        let Some(mut group) = self.undo.pop() else {
+            return Ok(false);
+        };
+        for tx in group.inverse.iter().rev() {
+            let applied = self.doc.apply(tx)?;
+            for (step, map) in tx.steps.iter().zip(&applied.mapping.0) {
+                self.changes.note(step, map);
+            }
+        }
+        self.selection = group.forward[0].selection_before;
+        self.stored_marks = None;
+        group.open = false;
+        self.redo.push(group);
+        Ok(true)
+    }
+
+    /// Redoes the last undone group. Returns false when there is nothing to redo.
+    pub fn redo(&mut self) -> Result<bool, ModelError> {
+        let Some(group) = self.redo.pop() else {
+            return Ok(false);
+        };
+        for tx in &group.forward {
+            let applied = self.doc.apply(tx)?;
+            for (step, map) in tx.steps.iter().zip(&applied.mapping.0) {
+                self.changes.note(step, map);
+            }
+        }
+        if let Some(last) = group.forward.last() {
+            self.selection = last.selection_after;
+        }
+        self.stored_marks = None;
+        self.undo.push(group);
+        Ok(true)
+    }
+
+    /// Runs one command as one transaction: `f` applies steps through the draft and
+    /// returns the selection after. On error, the steps already applied are undone.
+    fn edit<F>(&mut self, kind: EditKind, now: f64, f: F) -> Result<(), ModelError>
+    where
+        F: FnOnce(&mut Draft<'_>, Selection) -> Result<Selection, ModelError>,
+    {
+        let before = self.selection;
+        let mut draft = Draft::new(&mut self.doc);
+        let after = match f(&mut draft, before) {
+            Ok(after) => after,
+            Err(e) => {
+                draft.roll_back();
+                return Err(e);
+            }
+        };
+        if let Err(e) = draft.doc.check_selection(after) {
+            draft.roll_back();
+            return Err(e);
+        }
+        let Draft {
+            steps,
+            mut inverses,
+            maps,
+            ..
+        } = draft;
+
+        self.selection = after;
+        self.stored_marks = None;
+        if steps.is_empty() {
+            return Ok(());
+        }
+        for (step, map) in steps.iter().zip(&maps) {
+            self.changes.note(step, map);
+        }
+        inverses.reverse();
+        let forward = Transaction {
+            steps,
+            selection_before: before,
+            selection_after: after,
+        };
+        let inverse = Transaction {
+            steps: inverses,
+            selection_before: after,
+            selection_after: before,
+        };
+        self.record(forward, inverse, kind, now);
+        Ok(())
+    }
+
+    fn record(&mut self, forward: Transaction, inverse: Transaction, kind: EditKind, now: f64) {
+        self.redo.clear();
+        if let Some(group) = self.undo.last_mut()
+            && group.open
+            && kind != EditKind::Other
+            && group.kind == kind
+            && now >= group.last_time
+            && now - group.last_time <= GROUP_PAUSE_MS
+        {
+            group.forward.push(forward);
+            group.inverse.push(inverse);
+            group.last_time = now;
+            return;
+        }
+        self.close_group();
+        self.undo.push(Group {
+            forward: vec![forward],
+            inverse: vec![inverse],
+            kind,
+            last_time: now,
+            open: kind != EditKind::Other,
+        });
+        if self.undo.len() > HISTORY_LIMIT {
+            self.undo.remove(0);
+        }
+    }
+
+    fn close_group(&mut self) {
+        if let Some(group) = self.undo.last_mut() {
+            group.open = false;
+        }
+    }
+}
+
+/// Steps applied to the document while a command is being built, so the command
+/// can look at the document as it changes. Rolled back if the command fails.
+struct Draft<'a> {
+    doc: &'a mut Document,
+    steps: Vec<Step>,
+    inverses: Vec<Step>,
+    maps: Vec<StepMap>,
+}
+
+impl<'a> Draft<'a> {
+    fn new(doc: &'a mut Document) -> Self {
+        Self {
+            doc,
+            steps: Vec::new(),
+            inverses: Vec::new(),
+            maps: Vec::new(),
+        }
+    }
+
+    fn apply(&mut self, step: Step) -> Result<(), ModelError> {
+        let (inverse, map) = self.doc.apply_step(&step)?;
+        self.steps.push(step);
+        self.inverses.push(inverse);
+        self.maps.push(map);
+        Ok(())
+    }
+
+    fn roll_back(self) {
+        for inverse in self.inverses.iter().rev() {
+            if let Err(e) = self.doc.apply_step(inverse) {
+                unreachable!("undoing a step that was just applied failed: {e}");
+            }
+        }
+    }
+
+    fn block_kind(&self, id: BlockId) -> BlockKind {
+        self.doc
+            .block(id)
+            .map_or(BlockKind::Paragraph, |b| b.kind())
+    }
+
+    fn block_index(&self, id: BlockId) -> Result<usize, ModelError> {
+        self.doc.index_of(id).ok_or(ModelError::UnknownBlock(id))
+    }
+
+    fn text_len(&self, id: BlockId) -> usize {
+        self.doc.block(id).map_or(0, |b| b.text().len())
+    }
+}
+
+// The commands, written against a draft.
+
+fn insert(
+    d: &mut Draft<'_>,
+    sel: Selection,
+    text: &str,
+    stored: Option<Marks>,
+) -> Result<Selection, ModelError> {
+    let caret = delete_selection(d, sel)?;
+    let mut caret = ensure_text_block(d, caret)?;
+    let marks = stored.unwrap_or_else(|| inherited_marks(d.doc, caret));
+    for (i, piece) in text.split('\n').enumerate() {
+        if i > 0 {
+            caret = split_at(d, caret, false)?;
+        }
+        if !piece.is_empty() {
+            d.apply(Step::InsertText {
+                at: caret,
+                text: piece.to_owned(),
+                runs: vec![Run::new(0, piece.len(), marks.clone())],
+            })?;
+            caret.offset += piece.len();
+        }
+    }
+    Ok(Selection::caret(caret))
+}
+
+fn delete_backward(d: &mut Draft<'_>, sel: Selection) -> Result<Selection, ModelError> {
+    if !sel.is_collapsed() {
+        return Ok(Selection::caret(delete_selection(d, sel)?));
+    }
+    let pos = sel.head;
+    let i = d.block_index(pos.block)?;
+    let kind = d.block_kind(pos.block);
+
+    if kind.is_text() && pos.offset > 0 {
+        let text = d.doc.blocks()[i].text();
+        let width = text[..pos.offset]
+            .chars()
+            .next_back()
+            .map_or(0, char::len_utf8);
+        let start = pos.offset - width;
+        d.apply(Step::DeleteText {
+            block: pos.block,
+            start,
+            end: pos.offset,
+        })?;
+        return Ok(Selection::caret(Position::new(pos.block, start)));
+    }
+    if !kind.is_text() {
+        // The caret is on a scene break or raw block: remove it and go to the end
+        // of the text before it, if there is any.
+        let prev = i
+            .checked_sub(1)
+            .map(|p| &d.doc.blocks()[p])
+            .filter(|b| b.kind().is_text())
+            .map(|b| Position::new(b.id(), b.text().len()));
+        let landing = remove_whole(d, pos.block)?;
+        return Ok(Selection::caret(prev.unwrap_or(landing)));
+    }
+    if i == 0 {
+        return Ok(sel);
+    }
+    let prev = &d.doc.blocks()[i - 1];
+    let (prev_id, prev_len) = (prev.id(), prev.text().len());
+    if prev.kind().is_text() {
+        join_into(d, prev_id)?;
+        Ok(Selection::caret(Position::new(prev_id, prev_len)))
+    } else {
+        remove_whole(d, prev_id)?;
+        Ok(sel)
+    }
+}
+
+fn delete_forward(d: &mut Draft<'_>, sel: Selection) -> Result<Selection, ModelError> {
+    if !sel.is_collapsed() {
+        return Ok(Selection::caret(delete_selection(d, sel)?));
+    }
+    let pos = sel.head;
+    let i = d.block_index(pos.block)?;
+    let kind = d.block_kind(pos.block);
+    let len = d.text_len(pos.block);
+
+    if kind.is_text() && pos.offset < len {
+        let text = d.doc.blocks()[i].text();
+        let width = text[pos.offset..].chars().next().map_or(0, char::len_utf8);
+        d.apply(Step::DeleteText {
+            block: pos.block,
+            start: pos.offset,
+            end: pos.offset + width,
+        })?;
+        return Ok(sel);
+    }
+    if !kind.is_text() {
+        return Ok(Selection::caret(remove_whole(d, pos.block)?));
+    }
+    let Some(next) = d.doc.blocks().get(i + 1) else {
+        return Ok(sel);
+    };
+    let (next_id, next_is_text) = (next.id(), next.kind().is_text());
+    if next_is_text {
+        join_into(d, pos.block)?;
+    } else {
+        remove_whole(d, next_id)?;
+    }
+    Ok(sel)
+}
+
+/// Deletes the selected text, removing blocks that lie wholly inside it and joining
+/// the first and last block. Returns where the caret goes.
+fn delete_selection(d: &mut Draft<'_>, sel: Selection) -> Result<Position, ModelError> {
+    let (from, to) = d.doc.selection_range(sel)?;
+    if from == to {
+        return Ok(from);
+    }
+    let fi = d.block_index(from.block)?;
+    let ti = d.block_index(to.block)?;
+    let first_is_text = d.block_kind(from.block).is_text();
+    let last_is_text = d.block_kind(to.block).is_text();
+
+    if fi == ti {
+        if first_is_text {
+            d.apply(Step::DeleteText {
+                block: from.block,
+                start: from.offset,
+                end: to.offset,
+            })?;
+            return Ok(from);
+        }
+        return remove_whole(d, from.block);
+    }
+
+    let middle: Vec<BlockId> = d.doc.blocks()[fi + 1..ti].iter().map(|b| b.id()).collect();
+    if last_is_text {
+        d.apply(Step::DeleteText {
+            block: to.block,
+            start: 0,
+            end: to.offset,
+        })?;
+    }
+    if first_is_text {
+        let end = d.text_len(from.block);
+        d.apply(Step::DeleteText {
+            block: from.block,
+            start: from.offset,
+            end,
+        })?;
+    }
+    for id in middle {
+        d.apply(Step::RemoveBlock { block: id })?;
+    }
+    match (first_is_text, last_is_text) {
+        (true, true) => {
+            join_into(d, from.block)?;
+            Ok(from)
+        }
+        (true, false) => {
+            remove_whole(d, to.block)?;
+            Ok(from)
+        }
+        (false, true) => {
+            remove_whole(d, from.block)?;
+            Ok(Position::new(to.block, 0))
+        }
+        (false, false) => {
+            remove_whole(d, from.block)?;
+            remove_whole(d, to.block)
+        }
+    }
+}
+
+/// Removes a block. If it is the only block, an empty paragraph takes its place.
+/// Returns where positions in the removed block went.
+fn remove_whole(d: &mut Draft<'_>, id: BlockId) -> Result<Position, ModelError> {
+    if d.doc.len() == 1 {
+        let new_id = d.doc.new_block_id();
+        d.apply(Step::InsertBlock {
+            index: 1,
+            id: new_id,
+            content: empty_paragraph(),
+        })?;
+    }
+    d.apply(Step::RemoveBlock { block: id })?;
+    let map = d.maps.last().cloned().unwrap_or(StepMap::Identity);
+    Ok(map.map(Position::new(id, 0), Bias::Before))
+}
+
+/// Joins the text block after `id` into it. A heading cannot hold line breaks, so
+/// those of the joined text become spaces first.
+fn join_into(d: &mut Draft<'_>, id: BlockId) -> Result<(), ModelError> {
+    if !d.block_kind(id).allows_line_breaks() {
+        let i = d.block_index(id)?;
+        if let Some(next) = d.doc.blocks().get(i + 1) {
+            let next_id = next.id();
+            flatten_line_breaks(d, next_id)?;
+        }
+    }
+    d.apply(Step::JoinBlocks { block: id })
+}
+
+/// Replaces every line break in a text block with a space of the same formatting.
+fn flatten_line_breaks(d: &mut Draft<'_>, id: BlockId) -> Result<(), ModelError> {
+    let Some(block) = d.doc.block(id) else {
+        return Ok(());
+    };
+    let breaks: Vec<(usize, Marks)> = block
+        .text()
+        .match_indices('\n')
+        .map(|(o, _)| (o, block.marks_at(o)))
+        .collect();
+    for (o, marks) in breaks {
+        d.apply(Step::DeleteText {
+            block: id,
+            start: o,
+            end: o + 1,
+        })?;
+        d.apply(Step::InsertText {
+            at: Position::new(id, o),
+            text: " ".into(),
+            runs: vec![Run::new(0, 1, marks)],
+        })?;
+    }
+    Ok(())
+}
+
+/// If the caret is on a scene break or raw block, adds an empty paragraph after it
+/// and returns the caret there. Otherwise returns the caret unchanged.
+fn ensure_text_block(d: &mut Draft<'_>, caret: Position) -> Result<Position, ModelError> {
+    if d.block_kind(caret.block).is_text() {
+        return Ok(caret);
+    }
+    let index = d.block_index(caret.block)? + 1;
+    let id = d.doc.new_block_id();
+    d.apply(Step::InsertBlock {
+        index,
+        id,
+        content: empty_paragraph(),
+    })?;
+    Ok(Position::new(id, 0))
+}
+
+/// Splits the text block at the caret and returns the caret at the start of the
+/// new block. Enter at the end of a heading starts a paragraph; other blocks carry
+/// on as they are. With `enter`, Enter in an empty block quote paragraph leaves the
+/// quote instead of adding another empty one.
+fn split_at(d: &mut Draft<'_>, caret: Position, enter: bool) -> Result<Position, ModelError> {
+    let block = d
+        .doc
+        .block(caret.block)
+        .ok_or(ModelError::UnknownBlock(caret.block))?;
+    let (kind, align, len) = (block.kind(), block.align(), block.text().len());
+    if enter && kind == BlockKind::BlockQuote && len == 0 {
+        d.apply(Step::SetKind {
+            block: caret.block,
+            kind: BlockKind::Paragraph,
+        })?;
+        return Ok(caret);
+    }
+    let (new_kind, new_align) = match kind {
+        BlockKind::Heading(_) if caret.offset == len => (BlockKind::Paragraph, Align::Left),
+        _ => (kind, align),
+    };
+    let new_id = d.doc.new_block_id();
+    d.apply(Step::SplitBlock {
+        at: caret,
+        new_id,
+        kind: new_kind,
+        align: new_align,
+    })?;
+    Ok(Position::new(new_id, 0))
+}
+
+fn toggle_mark(d: &mut Draft<'_>, sel: Selection, mark: MarkKind) -> Result<(), ModelError> {
+    let segments = text_segments(d.doc, sel)?;
+    let covers: Vec<Vec<Run>> = segments
+        .iter()
+        .map(|&(id, start, end)| {
+            let block = d.doc.block(id).map(|b| b.content().clone());
+            block.map_or_else(Vec::new, |b| full_cover(b.runs(), start, end))
+        })
+        .collect();
+    let all_on = covers.iter().flatten().all(|run| mark.get(&run.marks));
+    for ((id, start, end), mut cover) in segments.into_iter().zip(covers) {
+        for run in &mut cover {
+            mark.set(&mut run.marks, !all_on);
+        }
+        d.apply(Step::SetRuns {
+            block: id,
+            start,
+            end,
+            runs: cover,
+        })?;
+    }
+    Ok(())
+}
+
+/// The runs over `start..end` with the gaps filled by unformatted runs, relative to
+/// `start`, so that every character is in exactly one run.
+fn full_cover(runs: &[Run], start: usize, end: usize) -> Vec<Run> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for run in runs_in(runs, start, end) {
+        if run.start > at {
+            out.push(Run::new(at, run.start, Marks::none()));
+        }
+        at = run.end;
+        out.push(run);
+    }
+    if at < end - start {
+        out.push(Run::new(at, end - start, Marks::none()));
+    }
+    out
+}
+
+/// The non-empty pieces of text blocks inside the selection: (block, start, end).
+fn text_segments(
+    doc: &Document,
+    sel: Selection,
+) -> Result<Vec<(BlockId, usize, usize)>, ModelError> {
+    let (from, to) = doc.selection_range(sel)?;
+    let fi = doc.index_of(from.block).unwrap_or(0);
+    let ti = doc.index_of(to.block).unwrap_or(0);
+    Ok(doc.blocks()[fi..=ti]
+        .iter()
+        .filter(|b| b.kind().is_text())
+        .map(|b| {
+            let start = if b.id() == from.block { from.offset } else { 0 };
+            let end = if b.id() == to.block {
+                to.offset
+            } else {
+                b.text().len()
+            };
+            (b.id(), start, end)
+        })
+        .filter(|&(_, start, end)| start < end)
+        .collect())
+}
+
+/// The text blocks the selection touches, including the ones it only starts or
+/// ends in.
+fn text_blocks_in(doc: &Document, sel: Selection) -> Result<Vec<BlockId>, ModelError> {
+    let (from, to) = doc.selection_range(sel)?;
+    let fi = doc.index_of(from.block).unwrap_or(0);
+    let ti = doc.index_of(to.block).unwrap_or(0);
+    Ok(doc.blocks()[fi..=ti]
+        .iter()
+        .filter(|b| b.kind().is_text())
+        .map(|b| b.id())
+        .collect())
+}
+
+/// The marks typed text gets at `pos`: those of the character before it, or at the
+/// start of a block those of the first character. Links do not carry over.
+fn inherited_marks(doc: &Document, pos: Position) -> Marks {
+    let Some(block) = doc.block(pos.block) else {
+        return Marks::none();
+    };
+    let text = block.text();
+    let at = text[..pos.offset.min(text.len())]
+        .char_indices()
+        .next_back()
+        .map_or(0, |(i, _)| i);
+    let mut marks = block.marks_at(at);
+    marks.link = None;
+    marks
+}
+
+fn normalize_newlines(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+fn empty_paragraph() -> BlockContent {
+    BlockContent::paragraph("").unwrap_or_else(|_| unreachable!("empty text is valid"))
+}
