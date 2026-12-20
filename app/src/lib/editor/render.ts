@@ -1,0 +1,87 @@
+// Draws engine blocks as page elements (M1_PLAN section 3.4).
+//
+// One element per block, marked with data-block-id. Text keeps its exact
+// characters: blocks use `white-space: pre-wrap`, so spaces and line breaks
+// ("\n") are text in the DOM, and a UTF-16 offset in the engine is the same
+// offset in the block's text nodes. An empty block, or one ending in a line break,
+// gets a placeholder <br> so it has a line to put the caret on; the placeholder
+// holds no text and does not count in offsets.
+
+import type { BlockData, Run } from "../engine";
+
+export const BLOCK_ATTR = "data-block-id";
+
+function tagFor(block: BlockData): string {
+  switch (block.kind) {
+    case "heading":
+      return `h${Math.min(Math.max(block.level, 1), 6)}`;
+    case "quote":
+      return "blockquote";
+    case "raw":
+      return "pre";
+    case "sceneBreak":
+      return "div";
+    default:
+      return "p";
+  }
+}
+
+/** Scene breaks and raw blocks are atomic: the caret can only stand on them whole. */
+export function isAtomic(el: Element): boolean {
+  return el.getAttribute("data-atomic") === "true";
+}
+
+export function blockId(el: Element): number {
+  return Number(el.getAttribute(BLOCK_ATTR));
+}
+
+function span(doc: Document, text: string, run: Run): HTMLElement {
+  const el = doc.createElement("span");
+  if (run.bold) el.classList.add("b");
+  if (run.italic) el.classList.add("i");
+  if (run.underline) el.classList.add("u");
+  if (run.strikethrough) el.classList.add("s");
+  if (run.link !== null) {
+    el.classList.add("link");
+    el.title = run.link;
+  }
+  el.textContent = text;
+  return el;
+}
+
+export function renderBlock(doc: Document, block: BlockData): HTMLElement {
+  const el = doc.createElement(tagFor(block));
+  el.setAttribute(BLOCK_ATTR, String(block.id));
+  el.className = `block ${block.kind}`;
+  if (block.align !== "left") el.style.textAlign = block.align;
+
+  if (block.kind === "sceneBreak" || block.kind === "raw") {
+    el.setAttribute("data-atomic", "true");
+    el.contentEditable = "false";
+    if (block.kind === "raw") el.textContent = block.text;
+    else el.setAttribute("aria-label", "Scene break");
+    return el;
+  }
+
+  let at = 0;
+  for (const run of block.runs) {
+    if (run.start > at) el.append(doc.createTextNode(block.text.slice(at, run.start)));
+    el.append(span(doc, block.text.slice(run.start, run.end), run));
+    at = run.end;
+  }
+  if (at < block.text.length) el.append(doc.createTextNode(block.text.slice(at)));
+  if (block.text === "" || block.text.endsWith("\n")) {
+    const br = doc.createElement("br");
+    br.setAttribute("data-placeholder", "");
+    el.append(br);
+  }
+  return el;
+}
+
+/** The block's text as the DOM holds it (during composition it may differ from the engine's). */
+export function domText(el: Element): string {
+  let text = "";
+  const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) text += n.nodeValue ?? "";
+  return text;
+}
