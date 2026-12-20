@@ -3,7 +3,7 @@
 use std::fmt;
 use std::ops::Range;
 
-use crate::block::BlockId;
+use crate::block::{BlockId, BlockKind};
 
 /// A rule of the document model that a requested value would break.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +42,20 @@ pub enum ModelError {
     },
     /// Raw and scene-break blocks carry no inline formatting.
     RunsNotAllowed,
+    /// A text step was aimed at a scene break or a raw block.
+    NotTextBlock(BlockId),
+    /// A block can only be split into, or changed into, a text kind.
+    NotTextKind(BlockKind),
+    /// There is no block after this one to join.
+    NoNextBlock(BlockId),
+    /// A new block was given an id that another block already has.
+    IdInUse(BlockId),
+    /// A block index is past the end of the document.
+    BlockIndexOutOfRange { index: usize, len: usize },
+    /// The last block of a document cannot be removed.
+    LastBlock,
+    /// A range ends before it starts.
+    BackwardRange { start: usize, end: usize },
     /// The stored runs are not in canonical form (an internal fault).
     RunsNotCanonical,
 }
@@ -72,6 +86,17 @@ impl fmt::Display for ModelError {
                 write!(f, "runs {first:?} and {second:?} overlap")
             }
             Self::RunsNotAllowed => write!(f, "this block carries no inline formatting"),
+            Self::NotTextBlock(id) => write!(f, "block {id} holds no editable text"),
+            Self::NotTextKind(kind) => write!(f, "{kind:?} is not a text block kind"),
+            Self::NoNextBlock(id) => write!(f, "no block follows {id}"),
+            Self::IdInUse(id) => write!(f, "block id {id} is already in use"),
+            Self::BlockIndexOutOfRange { index, len } => {
+                write!(f, "block index {index} is past the end ({len} blocks)")
+            }
+            Self::LastBlock => write!(f, "the last block cannot be removed"),
+            Self::BackwardRange { start, end } => {
+                write!(f, "range {start}..{end} ends before it starts")
+            }
             Self::RunsNotCanonical => write!(f, "runs are not in canonical form"),
         }
     }

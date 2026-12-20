@@ -59,10 +59,10 @@ pub enum Align {
 /// Values are always valid: every constructor and setter checks the model's rules.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BlockContent {
-    kind: BlockKind,
-    align: Align,
-    text: String,
-    runs: Vec<Run>,
+    pub(crate) kind: BlockKind,
+    pub(crate) align: Align,
+    pub(crate) text: String,
+    pub(crate) runs: Vec<Run>,
 }
 
 impl BlockContent {
@@ -227,8 +227,8 @@ impl BlockContent {
 /// A block in a document: an id plus its content.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Block {
-    id: BlockId,
-    content: BlockContent,
+    pub(crate) id: BlockId,
+    pub(crate) content: BlockContent,
 }
 
 impl Block {

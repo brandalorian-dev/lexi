@@ -14,10 +14,10 @@ use crate::position::{Position, Selection};
 /// by the document and never reused within it.
 #[derive(Clone, Debug)]
 pub struct Document {
-    blocks: Vec<Block>,
+    pub(crate) blocks: Vec<Block>,
     /// Block id → index in `blocks`.
-    index: HashMap<BlockId, usize>,
-    next_id: u64,
+    pub(crate) index: HashMap<BlockId, usize>,
+    pub(crate) next_id: u64,
 }
 
 impl Default for Document {
