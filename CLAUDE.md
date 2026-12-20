@@ -10,7 +10,7 @@ Lexi is a free, open-source, single-user desktop word processor for large creati
 
 - **Never commit anything under `docs/standards/`.** It holds third-party OASIS and W3C documents, git-ignored and fetched by `node scripts/fetch-standards.mjs`.
 - Ask the owner before committing, pushing, opening pull requests or creating anything on GitHub.
-- One pull request per milestone step.
+- One pull request per milestone step. When pull requests are stacked (one based on another's branch), change the next one's base to `main` before deleting a merged branch: deleting a base branch closes the pull requests that target it.
 - Mark decisions you make yourself as Claude's, so the owner can overrule them.
 - Supported systems are Windows (WebView2) and Linux (WebKitGTK). macOS is out of scope until after 1.0, but do not add Windows-only code where a portable way exists.
 - No Chromium-only web APIs (for example `EditContext`): the interface must work in WebKitGTK.
@@ -59,6 +59,6 @@ Smoke test (opens the window, exits 0 once the interface has loaded, 1 after 30 
 ## Environment notes
 
 - **Windows: Smart App Control blocks build scripts of Tauri's dependencies** (os error 4551), so `lexi-app` cannot be built natively. The seven crates build and test natively. Build and run the app in WSL; CI covers Windows app builds.
-- WSL Ubuntu-24.04 has Rust, Node 26, the WebKitGTK packages, and pnpm 12.21.0 in `~/.local/bin` (no Corepack on Node 26). Run commands with `wsl.exe -d Ubuntu-24.04 -e bash -lc '...'` so the login PATH finds that pnpm, not the Windows one. Build from a Linux copy or clone with its own `node_modules` and `target/`, never from the Windows checkout's: its `node_modules` holds Windows binaries.
+- WSL Ubuntu-24.04 has Rust, Node 26, the WebKitGTK packages, and pnpm 12.21.0 in `~/.local/bin` (no Corepack on Node 26). Run commands with `wsl.exe -d Ubuntu-24.04 -e bash -lc '...'` so the login PATH finds that pnpm, not the Windows one. Build from the WSL clone at `~/code/lexi` (cloned from GitHub; `git pull` to update), never from the Windows checkout: its `node_modules` holds Windows binaries. To try uncommitted changes, push a branch and check it out in the clone.
 - The frontend uses TypeScript 6: svelte-check's TypeScript 7 support is still experimental.
 - The GitHub CLI is at `C:\Program Files\GitHub CLI\gh.exe` and may not be on the Bash PATH.

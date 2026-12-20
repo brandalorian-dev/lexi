@@ -1,6 +1,6 @@
 # ADR-0009: Build toolchain: stable Rust, Vite, pnpm, Node scripts
 
-Status: Proposed by Claude, 2026-12-19
+Status: Accepted, 2026-12-19 (proposed by Claude, accepted by the owner)
 
 ## Context
 
