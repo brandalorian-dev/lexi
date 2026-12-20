@@ -1,0 +1,43 @@
+/* Theme colours. App.svelte sets data-theme on <html> to "light" or "dark". */
+
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --text: #1f2328;
+  --muted: #656d76;
+  --chrome: #f3f3f1;
+  --border: #d8d8d4;
+  --desk: #e6e6e2;
+  --paper: #ffffff;
+  --ink: #1a1a1a;
+  --shadow: rgb(0 0 0 / 0.15);
+  --accent: #2f5d8a;
+  --accent-text: #ffffff;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --text: #e6e6e3;
+  --muted: #9a9ea4;
+  --chrome: #202124;
+  --border: #3a3b3f;
+  --desk: #17181a;
+  --paper: #26272b;
+  --ink: #e8e6e1;
+  --shadow: rgb(0 0 0 / 0.5);
+  --accent: #6f9fd0;
+  --accent-text: #0f1720;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  font-family: system-ui, "Segoe UI", Ubuntu, Cantarell, sans-serif;
+  font-size: 14px;
+  color: var(--text);
+  background: var(--chrome);
+}
