@@ -13,7 +13,8 @@
 //!
 //! Every change is a [`Transaction`] of [`Step`]s. Applying one returns its inverse,
 //! which undoes it exactly, and a [`Mapping`] that moves positions along with the
-//! text.
+//! text. An [`Editor`] turns the user's commands into transactions and keeps the
+//! undo history.
 //!
 //! The model holds every state the editor passes through while the user types,
 //! including some that Markdown cannot store: an empty paragraph, a trailing
@@ -23,6 +24,7 @@
 
 mod block;
 mod document;
+mod editor;
 mod error;
 mod marks;
 mod position;
@@ -31,6 +33,7 @@ mod transaction;
 
 pub use block::{Align, Block, BlockContent, BlockId, BlockKind};
 pub use document::Document;
+pub use editor::{Changes, Editor, GROUP_PAUSE_MS, HISTORY_LIMIT, MarkKind};
 pub use error::ModelError;
 pub use marks::{Marks, Run, normalize_runs};
 pub use position::{Position, Selection};

@@ -1,0 +1,617 @@
+//! Tests for the editing commands and the undo history (M1_PLAN section 3.2).
+
+use lexi_core::{
+    Align, BlockContent, BlockKind, Document, Editor, GROUP_PAUSE_MS, MarkKind, Marks, Position,
+    Run, Selection,
+};
+use proptest::prelude::*;
+
+fn editor(contents: Vec<BlockContent>) -> Editor {
+    Editor::new(Document::from_contents(contents).unwrap())
+}
+
+fn para(text: &str) -> BlockContent {
+    BlockContent::paragraph(text).unwrap()
+}
+
+/// The document as (kind, text) pairs, for short assertions.
+fn shape(ed: &Editor) -> Vec<(BlockKind, String)> {
+    ed.document()
+        .blocks()
+        .iter()
+        .map(|b| (b.kind(), b.text().to_owned()))
+        .collect()
+}
+
+fn texts(ed: &Editor) -> Vec<String> {
+    shape(ed).into_iter().map(|(_, t)| t).collect()
+}
+
+fn pos(ed: &Editor, block: usize, offset: usize) -> Position {
+    Position::new(ed.document().blocks()[block].id(), offset)
+}
+
+fn caret_at(ed: &mut Editor, block: usize, offset: usize) {
+    let p = pos(ed, block, offset);
+    ed.set_selection(Selection::caret(p)).unwrap();
+}
+
+fn select(ed: &mut Editor, from: (usize, usize), to: (usize, usize)) {
+    let sel = Selection::new(pos(ed, from.0, from.1), pos(ed, to.0, to.1));
+    ed.set_selection(sel).unwrap();
+}
+
+fn type_keys(ed: &mut Editor, text: &str, start: f64) {
+    for (i, c) in text.chars().enumerate() {
+        ed.insert_text(&c.to_string(), start + i as f64 * 100.0)
+            .unwrap();
+    }
+}
+
+fn undo_all(ed: &mut Editor) -> usize {
+    let mut groups = 0;
+    while ed.undo().unwrap() {
+        groups += 1;
+    }
+    groups
+}
+
+// Typing and undo groups
+
+#[test]
+fn a_typing_burst_is_one_undo_group() {
+    let mut ed = Editor::new(Document::new());
+    type_keys(&mut ed, "Hello", 0.0);
+    assert_eq!(texts(&ed), ["Hello"]);
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 0, 5)));
+    assert!(ed.undo().unwrap());
+    assert_eq!(texts(&ed), [""]);
+    assert!(!ed.can_undo());
+    assert!(ed.redo().unwrap());
+    assert_eq!(texts(&ed), ["Hello"]);
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 0, 5)));
+}
+
+#[test]
+fn a_pause_starts_a_new_group() {
+    let mut ed = Editor::new(Document::new());
+    type_keys(&mut ed, "ab", 0.0);
+    type_keys(&mut ed, "cd", 100.0 + GROUP_PAUSE_MS + 1.0);
+    ed.undo().unwrap();
+    assert_eq!(texts(&ed), ["ab"]);
+}
+
+#[test]
+fn moving_the_caret_starts_a_new_group() {
+    let mut ed = Editor::new(Document::new());
+    type_keys(&mut ed, "ab", 0.0);
+    caret_at(&mut ed, 0, 1);
+    type_keys(&mut ed, "X", 300.0);
+    assert_eq!(texts(&ed), ["aXb"]);
+    ed.undo().unwrap();
+    assert_eq!(texts(&ed), ["ab"]);
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 0, 1)));
+}
+
+#[test]
+fn setting_the_same_selection_keeps_the_group() {
+    // The editor view reports the selection after each keystroke; that must not
+    // split a typing burst.
+    let mut ed = Editor::new(Document::new());
+    for (i, c) in "abc".chars().enumerate() {
+        ed.insert_text(&c.to_string(), i as f64 * 100.0).unwrap();
+        let sel = ed.selection();
+        ed.set_selection(sel).unwrap();
+    }
+    assert_eq!(undo_all(&mut ed), 1);
+}
+
+#[test]
+fn typing_and_deleting_are_separate_groups() {
+    let mut ed = Editor::new(Document::new());
+    type_keys(&mut ed, "abcd", 0.0);
+    ed.delete_backward(500.0).unwrap();
+    ed.delete_backward(600.0).unwrap();
+    type_keys(&mut ed, "XY", 700.0);
+    assert_eq!(texts(&ed), ["abXY"]);
+    ed.undo().unwrap();
+    assert_eq!(texts(&ed), ["ab"]);
+    ed.undo().unwrap();
+    assert_eq!(texts(&ed), ["abcd"]);
+    ed.undo().unwrap();
+    assert_eq!(texts(&ed), [""]);
+}
+
+#[test]
+fn a_new_edit_clears_redo() {
+    let mut ed = Editor::new(Document::new());
+    type_keys(&mut ed, "ab", 0.0);
+    ed.undo().unwrap();
+    type_keys(&mut ed, "c", 5000.0);
+    assert!(!ed.can_redo());
+}
+
+// Enter, line breaks, paste
+
+#[test]
+fn enter_splits_and_carries_the_kind() {
+    let mut ed = editor(vec![BlockContent::quote("onetwo").unwrap()]);
+    caret_at(&mut ed, 0, 3);
+    ed.split_block(0.0).unwrap();
+    assert_eq!(
+        shape(&ed),
+        [
+            (BlockKind::BlockQuote, "one".into()),
+            (BlockKind::BlockQuote, "two".into())
+        ]
+    );
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 1, 0)));
+}
+
+#[test]
+fn enter_at_the_end_of_a_heading_starts_a_paragraph() {
+    let mut ed = editor(vec![
+        BlockContent::heading(2, "Title")
+            .unwrap()
+            .with_align(Align::Center)
+            .unwrap(),
+    ]);
+    caret_at(&mut ed, 0, 5);
+    ed.split_block(0.0).unwrap();
+    let blocks = ed.document().blocks();
+    assert_eq!(blocks[1].kind(), BlockKind::Paragraph);
+    assert_eq!(blocks[1].align(), Align::Left);
+}
+
+#[test]
+fn enter_in_an_empty_quote_paragraph_leaves_the_quote() {
+    let mut ed = editor(vec![BlockContent::quote("said").unwrap()]);
+    caret_at(&mut ed, 0, 4);
+    ed.split_block(0.0).unwrap();
+    ed.split_block(100.0).unwrap();
+    assert_eq!(
+        shape(&ed),
+        [
+            (BlockKind::BlockQuote, "said".into()),
+            (BlockKind::Paragraph, "".into())
+        ]
+    );
+}
+
+#[test]
+fn line_break_in_a_paragraph_and_in_a_heading() {
+    let mut ed = editor(vec![para("ab"), BlockContent::heading(1, "cd").unwrap()]);
+    caret_at(&mut ed, 0, 1);
+    ed.insert_line_break(0.0).unwrap();
+    assert_eq!(texts(&ed), ["a\nb", "cd"]);
+    caret_at(&mut ed, 1, 1);
+    ed.insert_line_break(100.0).unwrap();
+    assert_eq!(texts(&ed), ["a\nb", "c", "d"]);
+}
+
+#[test]
+fn paste_makes_paragraphs_and_is_one_group() {
+    let mut ed = editor(vec![para("[]")]);
+    caret_at(&mut ed, 0, 1);
+    ed.paste_text("one\r\ntwo\nthree", 0.0).unwrap();
+    assert_eq!(texts(&ed), ["[one", "two", "three]"]);
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 2, 5)));
+    assert_eq!(undo_all(&mut ed), 1);
+    assert_eq!(texts(&ed), ["[]"]);
+}
+
+#[test]
+fn typing_on_a_scene_break_adds_a_paragraph_after_it() {
+    let mut ed = editor(vec![para("a"), BlockContent::scene_break()]);
+    caret_at(&mut ed, 1, 0);
+    ed.insert_text("x", 0.0).unwrap();
+    assert_eq!(
+        shape(&ed),
+        [
+            (BlockKind::Paragraph, "a".into()),
+            (BlockKind::SceneBreak, "".into()),
+            (BlockKind::Paragraph, "x".into())
+        ]
+    );
+}
+
+// Deleting
+
+#[test]
+fn backspace_deletes_whole_characters() {
+    let mut ed = editor(vec![para("aé🙂")]);
+    caret_at(&mut ed, 0, "aé🙂".len());
+    ed.delete_backward(0.0).unwrap();
+    assert_eq!(texts(&ed), ["aé"]);
+    ed.delete_backward(100.0).unwrap();
+    assert_eq!(texts(&ed), ["a"]);
+}
+
+#[test]
+fn backspace_at_a_block_start_joins_with_the_one_before() {
+    let mut ed = editor(vec![para("one"), para("two")]);
+    caret_at(&mut ed, 1, 0);
+    ed.delete_backward(0.0).unwrap();
+    assert_eq!(texts(&ed), ["onetwo"]);
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 0, 3)));
+}
+
+#[test]
+fn backspace_after_a_scene_break_removes_it() {
+    let mut ed = editor(vec![para("one"), BlockContent::scene_break(), para("two")]);
+    caret_at(&mut ed, 2, 0);
+    ed.delete_backward(0.0).unwrap();
+    assert_eq!(texts(&ed), ["one", "two"]);
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 1, 0)));
+}
+
+#[test]
+fn backspace_on_a_scene_break_goes_to_the_text_before() {
+    let mut ed = editor(vec![para("one"), BlockContent::scene_break(), para("two")]);
+    caret_at(&mut ed, 1, 0);
+    ed.delete_backward(0.0).unwrap();
+    assert_eq!(texts(&ed), ["one", "two"]);
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 0, 3)));
+}
+
+#[test]
+fn delete_at_a_block_end_joins_the_next() {
+    let mut ed = editor(vec![para("one"), para("two")]);
+    caret_at(&mut ed, 0, 3);
+    ed.delete_forward(0.0).unwrap();
+    assert_eq!(texts(&ed), ["onetwo"]);
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 0, 3)));
+}
+
+#[test]
+fn joining_into_a_heading_turns_line_breaks_into_spaces() {
+    let mut ed = editor(vec![
+        BlockContent::heading(1, "Title").unwrap(),
+        para("a\nb"),
+    ]);
+    caret_at(&mut ed, 1, 0);
+    ed.delete_backward(0.0).unwrap();
+    assert_eq!(shape(&ed), [(BlockKind::Heading(1), "Titlea b".into())]);
+}
+
+#[test]
+fn deleting_a_selection_over_blocks() {
+    let mut ed = editor(vec![
+        para("keep this"),
+        BlockContent::scene_break(),
+        BlockContent::raw("- list").unwrap(),
+        para("drop that tail"),
+    ]);
+    select(&mut ed, (3, 10), (0, 5));
+    ed.delete_selection(0.0).unwrap();
+    assert_eq!(texts(&ed), ["keep tail"]);
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 0, 5)));
+    ed.undo().unwrap();
+    assert_eq!(ed.document().len(), 4);
+}
+
+#[test]
+fn deleting_everything_leaves_one_empty_paragraph() {
+    let mut ed = editor(vec![BlockContent::scene_break(), para("ab")]);
+    select(&mut ed, (0, 0), (1, 2));
+    ed.delete_selection(0.0).unwrap();
+    assert_eq!(shape(&ed), [(BlockKind::Paragraph, "".into())]);
+}
+
+#[test]
+fn the_only_position_in_an_atomic_block_is_its_start() {
+    let mut ed = editor(vec![para("a"), BlockContent::raw("abc<div>").unwrap()]);
+    let raw = pos(&ed, 1, 0).block;
+    assert_eq!(
+        ed.set_selection(Selection::caret(Position::new(raw, 5))),
+        Err(lexi_core::ModelError::InsideAtomicBlock(raw))
+    );
+    assert_eq!(ed.document().end(), Position::new(raw, 0));
+}
+
+#[test]
+fn a_selection_ending_at_an_atomic_block_leaves_it() {
+    let mut ed = editor(vec![
+        para("one"),
+        BlockContent::raw("<div>").unwrap(),
+        BlockContent::scene_break(),
+    ]);
+    select(&mut ed, (0, 1), (1, 0));
+    ed.delete_selection(0.0).unwrap();
+    assert_eq!(texts(&ed), ["o", "<div>", ""]);
+    // Starting at one covers it: the raw block goes, the scene break stays.
+    select(&mut ed, (1, 0), (2, 0));
+    ed.delete_selection(100.0).unwrap();
+    assert_eq!(
+        shape(&ed),
+        [
+            (BlockKind::Paragraph, "o".into()),
+            (BlockKind::SceneBreak, "".into())
+        ]
+    );
+}
+
+#[test]
+fn typing_replaces_the_selection() {
+    let mut ed = editor(vec![para("one two"), para("three")]);
+    select(&mut ed, (0, 4), (1, 2));
+    ed.insert_text("X", 0.0).unwrap();
+    assert_eq!(texts(&ed), ["one Xree"]);
+}
+
+// Marks
+
+#[test]
+fn toggling_a_mark_over_a_selection() {
+    let mut ed = editor(vec![para("plain bold")]);
+    select(&mut ed, (0, 6), (0, 10));
+    ed.toggle_mark(MarkKind::Bold, 0.0).unwrap();
+    let runs = ed.document().blocks()[0].runs().to_vec();
+    assert_eq!(runs, [Run::new(6, 10, Marks::bold())]);
+    // Partly bold: the next toggle makes all of it bold.
+    select(&mut ed, (0, 0), (0, 10));
+    ed.toggle_mark(MarkKind::Bold, 100.0).unwrap();
+    assert_eq!(
+        ed.document().blocks()[0].runs(),
+        [Run::new(0, 10, Marks::bold())]
+    );
+    // All bold: the next toggle removes it.
+    ed.toggle_mark(MarkKind::Bold, 200.0).unwrap();
+    assert!(ed.document().blocks()[0].runs().is_empty());
+}
+
+#[test]
+fn a_mark_at_the_caret_applies_to_the_next_typing() {
+    let mut ed = editor(vec![para("ab")]);
+    caret_at(&mut ed, 0, 1);
+    ed.toggle_mark(MarkKind::Italic, 0.0).unwrap();
+    assert!(ed.typing_marks().italic);
+    type_keys(&mut ed, "XY", 100.0);
+    assert_eq!(
+        ed.document().blocks()[0].runs(),
+        [Run::new(1, 3, Marks::italic())]
+    );
+    // Moving away forgets a mark chosen at the caret.
+    ed.toggle_mark(MarkKind::Bold, 300.0).unwrap();
+    caret_at(&mut ed, 0, 0);
+    assert!(!ed.typing_marks().bold);
+}
+
+#[test]
+fn a_command_that_changes_nothing_keeps_the_mark_at_the_caret() {
+    let mut ed = editor(vec![para("ab")]);
+    ed.toggle_mark(MarkKind::Bold, 0.0).unwrap();
+    // Backspace at the very start does nothing; neither does empty input.
+    ed.delete_backward(100.0).unwrap();
+    ed.insert_text("", 200.0).unwrap();
+    assert!(ed.typing_marks().bold);
+    ed.insert_text("x", 300.0).unwrap();
+    assert_eq!(
+        ed.document().blocks()[0].runs(),
+        [Run::new(0, 1, Marks::bold())]
+    );
+}
+
+#[test]
+fn typing_marks_are_read_where_typed_text_goes() {
+    // "ab" plain, then "CD" bold. A forward selection from after "a" to after "C"
+    // is replaced by text at its start, after "a", which is plain.
+    let mut ed = editor(vec![
+        para("abCD")
+            .with_runs(vec![Run::new(2, 4, Marks::bold())])
+            .unwrap(),
+    ]);
+    select(&mut ed, (0, 1), (0, 3));
+    assert!(!ed.typing_marks().bold);
+    ed.insert_text("x", 0.0).unwrap();
+    assert_eq!(ed.document().blocks()[0].marks_at(1), Marks::none());
+    // Backwards, the same selection reads the same place.
+    select(&mut ed, (0, 2), (0, 1));
+    assert!(!ed.typing_marks().bold);
+}
+
+#[test]
+fn typing_continues_the_formatting_before_the_caret_but_not_links() {
+    let linked = Marks {
+        link: Some("Mira".into()),
+        ..Marks::bold()
+    };
+    let mut ed = editor(vec![
+        para("Mira")
+            .with_runs(vec![Run::new(0, 4, linked)])
+            .unwrap(),
+    ]);
+    caret_at(&mut ed, 0, 4);
+    ed.insert_text("s", 0.0).unwrap();
+    assert_eq!(ed.document().blocks()[0].marks_at(4), Marks::bold());
+}
+
+// Block kind and alignment
+
+#[test]
+fn block_kind_and_alignment_over_a_selection() {
+    let mut ed = editor(vec![para("a\nb"), BlockContent::scene_break(), para("c")]);
+    select(&mut ed, (0, 0), (2, 1));
+    ed.set_block_kind(BlockKind::Heading(2), 0.0).unwrap();
+    ed.set_align(Align::Center, 100.0).unwrap();
+    let blocks = ed.document().blocks();
+    assert_eq!(blocks[0].kind(), BlockKind::Heading(2));
+    assert_eq!(blocks[0].text(), "a b");
+    assert_eq!(blocks[0].align(), Align::Center);
+    assert_eq!(blocks[1].kind(), BlockKind::SceneBreak);
+    assert_eq!(blocks[2].align(), Align::Center);
+    assert_eq!(undo_all(&mut ed), 2);
+    assert_eq!(texts(&ed), ["a\nb", "", "c"]);
+}
+
+// Changes for the view
+
+#[test]
+fn changes_name_the_blocks_to_redraw() {
+    let mut ed = editor(vec![para("one"), para("two")]);
+    let (a, b) = (pos(&ed, 0, 0).block, pos(&ed, 1, 0).block);
+    caret_at(&mut ed, 0, 3);
+    ed.insert_text("!", 0.0).unwrap();
+    let changes = ed.take_changes();
+    assert_eq!(changes.updated, [a]);
+    assert!(!changes.structure);
+
+    ed.delete_forward(100.0).unwrap();
+    let changes = ed.take_changes();
+    assert_eq!(changes.updated, [a]);
+    assert_eq!(changes.removed, [b]);
+    assert!(changes.structure);
+
+    ed.undo().unwrap();
+    let changes = ed.take_changes();
+    assert_eq!(changes.updated, [a, b]);
+    assert!(changes.removed.is_empty());
+    assert_eq!(ed.take_changes(), Default::default());
+}
+
+// Property test: random command sequences
+
+#[derive(Clone, Debug)]
+enum Cmd {
+    Select(u16, u16, u16, u16),
+    Type(String),
+    Paste(String),
+    Enter,
+    LineBreak,
+    Backspace,
+    Delete,
+    DeleteSelection,
+    Mark(u8),
+    Kind(u8),
+    Align(u8),
+    Undo,
+    Redo,
+}
+
+fn cmd() -> impl Strategy<Value = Cmd> {
+    let text = "[ab é🙂]{1,4}";
+    prop_oneof![
+        3 => (any::<u16>(), any::<u16>(), any::<u16>(), any::<u16>())
+            .prop_map(|(a, b, c, d)| Cmd::Select(a, b, c, d)),
+        6 => text.prop_map(Cmd::Type),
+        1 => "[ab\n\r]{0,6}".prop_map(Cmd::Paste),
+        2 => Just(Cmd::Enter),
+        1 => Just(Cmd::LineBreak),
+        3 => Just(Cmd::Backspace),
+        2 => Just(Cmd::Delete),
+        1 => Just(Cmd::DeleteSelection),
+        1 => any::<u8>().prop_map(Cmd::Mark),
+        1 => any::<u8>().prop_map(Cmd::Kind),
+        1 => any::<u8>().prop_map(Cmd::Align),
+        1 => Just(Cmd::Undo),
+        1 => Just(Cmd::Redo),
+    ]
+}
+
+fn any_position(doc: &Document, block: u16, offset: u16) -> Position {
+    let b = &doc.blocks()[block as usize % doc.len()];
+    if !b.kind().is_text() {
+        // Scene breaks and raw blocks are atomic: offset 0 is their only position.
+        return Position::new(b.id(), 0);
+    }
+    let offsets: Vec<usize> = b
+        .text()
+        .char_indices()
+        .map(|(i, _)| i)
+        .chain([b.text().len()])
+        .collect();
+    Position::new(b.id(), offsets[offset as usize % offsets.len()])
+}
+
+fn run(ed: &mut Editor, cmd: &Cmd, now: f64) {
+    let result = match cmd {
+        Cmd::Select(a, b, c, d) => {
+            let doc = ed.document();
+            let sel = Selection::new(any_position(doc, *a, *b), any_position(doc, *c, *d));
+            ed.set_selection(sel)
+        }
+        Cmd::Type(t) => ed.insert_text(t, now),
+        Cmd::Paste(t) => ed.paste_text(t, now),
+        Cmd::Enter => ed.split_block(now),
+        Cmd::LineBreak => ed.insert_line_break(now),
+        Cmd::Backspace => ed.delete_backward(now),
+        Cmd::Delete => ed.delete_forward(now),
+        Cmd::DeleteSelection => ed.delete_selection(now),
+        Cmd::Mark(m) => {
+            let kinds = [
+                MarkKind::Bold,
+                MarkKind::Italic,
+                MarkKind::Underline,
+                MarkKind::Strikethrough,
+            ];
+            ed.toggle_mark(kinds[*m as usize % 4], now)
+        }
+        Cmd::Kind(k) => {
+            let kinds = [
+                BlockKind::Paragraph,
+                BlockKind::BlockQuote,
+                BlockKind::Heading(1),
+                BlockKind::Heading(3),
+            ];
+            ed.set_block_kind(kinds[*k as usize % 4], now)
+        }
+        Cmd::Align(a) => {
+            let aligns = [Align::Left, Align::Center, Align::Right, Align::Justify];
+            ed.set_align(aligns[*a as usize % 4], now)
+        }
+        Cmd::Undo => ed.undo().map(|_| ()),
+        Cmd::Redo => ed.redo().map(|_| ()),
+    };
+    assert!(result.is_ok(), "{cmd:?} failed: {result:?}");
+}
+
+fn sample() -> Document {
+    Document::from_contents(vec![
+        BlockContent::heading(1, "Chapter").unwrap(),
+        BlockContent::paragraph("She said é and 🙂.")
+            .unwrap()
+            .with_runs(vec![Run::new(0, 3, Marks::bold())])
+            .unwrap(),
+        BlockContent::quote("a\nb").unwrap(),
+        BlockContent::scene_break(),
+        BlockContent::raw("| a | b |").unwrap(),
+        BlockContent::paragraph("").unwrap(),
+    ])
+    .unwrap()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(512))]
+
+    /// No command fails on a valid editor; every command keeps the model rules and
+    /// a valid selection; undoing everything restores the document, and redoing
+    /// everything brings back the final one.
+    #[test]
+    fn commands_keep_the_model_and_undo_exactly(
+        cmds in prop::collection::vec((cmd(), 0u16..2500), 1..60)
+    ) {
+        let original = sample();
+        let mut ed = Editor::new(original.clone());
+        let mut now = 0.0;
+        for (cmd, gap) in &cmds {
+            now += f64::from(*gap);
+            run(&mut ed, cmd, now);
+            prop_assert!(ed.document().check_invariants().is_ok(), "{:?} broke the model", cmd);
+            prop_assert!(ed.document().check_selection(ed.selection()).is_ok(),
+                "{:?} left an invalid selection", cmd);
+        }
+        // Redo first, so that the final state is the one with nothing left to redo.
+        while ed.redo().unwrap() {}
+        let fin = ed.document().blocks().to_vec();
+        undo_all(&mut ed);
+        prop_assert_eq!(ed.document().blocks(), original.blocks());
+        while ed.redo().unwrap() {}
+        prop_assert_eq!(ed.document().blocks(), &fin[..]);
+        // Redo restores the selection as it was right after the last edit (not
+        // where the caret was moved later), the same way every time.
+        let redone_sel = ed.selection();
+        undo_all(&mut ed);
+        while ed.redo().unwrap() {}
+        prop_assert_eq!(ed.selection(), redone_sel);
+    }
+}

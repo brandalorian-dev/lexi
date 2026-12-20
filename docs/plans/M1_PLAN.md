@@ -41,6 +41,7 @@ Choices in this section are Claude's unless marked otherwise; the owner may over
 - Block text is one string per block, with a sorted list of format runs over it. Marks: bold, italic, underline, strikethrough, and link (with its target). Adjacent runs with equal marks are always merged, so two equal documents compare equal.
 - A block quote with several paragraphs is several block-quote blocks in a row. A block quote that contains anything other than paragraphs becomes a raw block.
 - A raw block holds its source text, which is never blank, and is never changed by the engine.
+- Scene breaks and raw blocks are atomic: the only position in one is offset 0, and a caret there stands for the whole block. Backspace or Delete on one removes it whole; a selection that starts at one covers it, and one that ends at one stops before it (Claude's decision, from the step 3 review).
 - The model also allows states Markdown cannot store (an empty paragraph, leading or trailing whitespace, a line break at the end of a paragraph), because the editor passes through them. Saving reduces them to the saved form in 3.5.
 - A position is a block id plus an offset. A selection is an anchor and a head.
 - **Offsets:** `lexi-core` uses UTF-8 byte offsets on character boundaries. `lexi-wasm` converts to and from the UTF-16 offsets that the webview uses. A block is one paragraph, so the conversion is cheap.
