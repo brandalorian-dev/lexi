@@ -1,0 +1,64 @@
+# Lexi: notes for Claude Code
+
+Lexi is a free, open-source, single-user desktop word processor for large creative writing projects (Apache-2.0). One developer works on it with Claude Code.
+
+- Plan: `docs/plans/PROJECT_PLAN.md` (milestones M0–M10). Each milestone has its own `docs/plans/M<n>_PLAN.md`.
+- Decisions: `docs/adr/`. Follow the accepted ones; propose a new record instead of quietly departing from one.
+- Source summary from the owner: `docs/plans/PROJECT_SUMMARY.md`.
+
+## Rules
+
+- **Never commit anything under `docs/standards/`.** It holds third-party OASIS and W3C documents, git-ignored and fetched by `node scripts/fetch-standards.mjs`.
+- Ask the owner before committing, pushing, opening pull requests or creating anything on GitHub.
+- One pull request per milestone step.
+- Mark decisions you make yourself as Claude's, so the owner can overrule them.
+- Supported systems are Windows (WebView2) and Linux (WebKitGTK). macOS is out of scope until after 1.0, but do not add Windows-only code where a portable way exists.
+- No Chromium-only web APIs (for example `EditContext`): the interface must work in WebKitGTK.
+- Text files use LF line endings (`.gitattributes`). Files written by Windows tools must be converted back to LF before committing.
+- No network access from the app, except opening a saved web page in Research. No telemetry.
+
+## Layout
+
+```
+crates/lexi-core     document model, edits, undo, Markdown dialect; pure Rust, no file or network access
+crates/lexi-wasm     WebAssembly binding of lexi-core for the editor view
+crates/lexi-project  project folders, ordering, index, file watcher, snapshots, search
+crates/lexi-export   compile to TXT, ODT, EPUB, PDF
+crates/lexi-import   import Markdown, text, ODT, DOCX
+crates/lexi-vocab    vocabulary datapacks and the bundled dictionary
+crates/lexi-cli      `lexi` command-line tool (pack authoring, checks)
+app/src-tauri        Tauri 2 shell and commands
+app/src              Svelte 5 + TypeScript interface; app/src/lib/editor is the editor view
+scripts/             development scripts (Node)
+```
+
+`lexi-core` must stay free of I/O so it builds for both native and `wasm32-unknown-unknown`.
+
+## Commands
+
+Run from the repository root unless noted.
+
+```sh
+# The seven crates (the workspace's default members; the Tauri shell is left out)
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo build -p lexi-core -p lexi-wasm --target wasm32-unknown-unknown
+
+# Interface and app shell
+pnpm --dir app install
+pnpm --dir app check                              # svelte-check
+pnpm --dir app test                               # Vitest
+pnpm --dir app tauri dev                          # run the app
+pnpm --dir app tauri build --debug --no-bundle    # build with the interface embedded
+cargo clippy -p lexi-app --all-targets -- -D warnings
+```
+
+Smoke test (opens the window, exits 0 once the interface has loaded, 1 after 30 s): set `LEXI_SMOKE=1` and run `target/debug/lexi-app`.
+
+## Environment notes
+
+- **Windows: Smart App Control blocks build scripts of Tauri's dependencies** (os error 4551), so `lexi-app` cannot be built natively. The seven crates build and test natively. Build and run the app in WSL; CI covers Windows app builds.
+- WSL Ubuntu-24.04 has Rust, Node 26, the WebKitGTK packages, and pnpm 12.21.0 in `~/.local/bin` (no Corepack on Node 26). Run commands with `wsl.exe -d Ubuntu-24.04 -e bash -lc '...'` so the login PATH finds that pnpm, not the Windows one. Build from a Linux copy or clone with its own `node_modules` and `target/`, never from the Windows checkout's: its `node_modules` holds Windows binaries.
+- The frontend uses TypeScript 6: svelte-check's TypeScript 7 support is still experimental.
+- The GitHub CLI is at `C:\Program Files\GitHub CLI\gh.exe` and may not be on the Bash PATH.

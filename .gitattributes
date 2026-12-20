@@ -1,0 +1,11 @@
+# Store and check out text files with LF on every system
+* text=auto eol=lf
+
+# Binary files
+*.png binary
+*.ico binary
+*.icns binary
+*.pdf binary
+*.woff2 binary
+*.ttf binary
+*.otf binary

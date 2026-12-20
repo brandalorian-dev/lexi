@@ -1,0 +1,19 @@
+# Third-party standards: fetched by scripts/fetch-standards.mjs, never committed
+/docs/standards/
+
+# Rust
+/target/
+
+# Frontend
+node_modules/
+/app/dist/
+*.tsbuildinfo
+.vite/
+
+# Tauri generated files
+/app/src-tauri/gen/schemas/
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db

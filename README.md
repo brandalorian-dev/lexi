@@ -1,0 +1,42 @@
+# Lexi
+
+Lexi is a free, open-source desktop word processor for substantial creative writing projects: a series of novels, or a collection of works that share characters, settings and research.
+
+It brings together three ideas:
+
+- a familiar, Word-like editor;
+- manuscripts built from small files that you reorder to shape the narrative, as in Scrivener;
+- a Compendium of characters, settings, organizations, systems and themes, linked to your text and to each other, as in Obsidian.
+
+Projects are ordinary folders of Markdown files, so your writing stays readable without Lexi. Lexi runs on your own computer, needs no account and sends nothing anywhere.
+
+> **Status:** early development. Nothing is usable yet. See the [project plan](docs/plans/PROJECT_PLAN.md).
+
+## Platforms
+
+Windows and Linux. macOS may follow after 1.0.
+
+## Building from source
+
+You need [Rust](https://rustup.rs/) (stable), [Node.js](https://nodejs.org/) 22.12 or later with [pnpm](https://pnpm.io/), and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system.
+
+```sh
+cd app
+pnpm install
+pnpm tauri dev      # run the app
+```
+
+```sh
+cargo test --workspace   # Rust tests
+pnpm --dir app test      # interface tests
+```
+
+The ODF and EPUB standards used during development are not stored in the repository. To download them into `docs/standards/`:
+
+```sh
+node scripts/fetch-standards.mjs
+```
+
+## License
+
+[Apache-2.0](LICENSE)
