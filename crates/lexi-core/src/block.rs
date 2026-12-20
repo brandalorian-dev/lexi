@@ -99,13 +99,10 @@ impl BlockContent {
         }
     }
 
-    pub fn raw(source: impl Into<String>) -> Self {
-        Self {
-            kind: BlockKind::Raw,
-            align: Align::Left,
-            text: source.into(),
-            runs: Vec::new(),
-        }
+    /// A raw block. Raw blocks only come from reading Markdown, so their source
+    /// is never empty or blank.
+    pub fn raw(source: impl Into<String>) -> Result<Self, ModelError> {
+        Self::new(BlockKind::Raw, source)
     }
 
     /// The same block with these runs, brought into canonical form.
@@ -195,6 +192,9 @@ impl BlockContent {
         match self.kind {
             BlockKind::SceneBreak if !self.text.is_empty() => {
                 return Err(ModelError::TextNotAllowed);
+            }
+            BlockKind::Raw if self.text.trim().is_empty() => {
+                return Err(ModelError::BlankRaw);
             }
             BlockKind::Raw => {}
             kind => {
@@ -299,7 +299,9 @@ mod tests {
 
     #[test]
     fn raw_blocks_keep_any_source() {
-        let raw = BlockContent::raw("- one\r\n- two\n");
+        assert_eq!(BlockContent::raw(""), Err(ModelError::BlankRaw));
+        assert_eq!(BlockContent::raw(" \n\t"), Err(ModelError::BlankRaw));
+        let raw = BlockContent::raw("- one\r\n- two\n").unwrap();
         assert_eq!(raw.text(), "- one\r\n- two\n");
         assert!(raw.validate().is_ok());
         assert_eq!(

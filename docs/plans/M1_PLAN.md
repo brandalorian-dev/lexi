@@ -40,7 +40,8 @@ Choices in this section are Claude's unless marked otherwise; the owner may over
 - Block kinds: paragraph, heading (levels 1–6), block quote, scene break, raw block. A paragraph, heading or block quote carries an alignment attribute.
 - Block text is one string per block, with a sorted list of format runs over it. Marks: bold, italic, underline, strikethrough, and link (with its target). Adjacent runs with equal marks are always merged, so two equal documents compare equal.
 - A block quote with several paragraphs is several block-quote blocks in a row. A block quote that contains anything other than paragraphs becomes a raw block.
-- A raw block holds its source text and is never changed by the engine.
+- A raw block holds its source text, which is never blank, and is never changed by the engine.
+- The model also allows states Markdown cannot store (an empty paragraph, leading or trailing whitespace, a line break at the end of a paragraph), because the editor passes through them. Saving reduces them to the saved form in 3.5.
 - A position is a block id plus an offset. A selection is an anchor and a head.
 - **Offsets:** `lexi-core` uses UTF-8 byte offsets on character boundaries. `lexi-wasm` converts to and from the UTF-16 offsets that the webview uses. A block is one paragraph, so the conversion is cheap.
 - Links are in the model now so that `[[links]]` survive a round trip. Their interface comes in M4.
@@ -93,9 +94,18 @@ Step 6 starts with ADR-0010 as Proposed. Implementation starts when the owner ha
 | YAML header | Split off and written back exactly as read. Reading its fields belongs to M2 (style) and M3 (the rest) |
 | Unedited blocks | A block that has not been edited is written back exactly as it was read, so opening and saving a file changes nothing, and editing one paragraph changes only that paragraph |
 
+**Saved form** (Claude's decision, part of ADR-0010). The model holds states that Markdown cannot store, because the editor passes through them while the user types: an empty paragraph after Enter, a space before the next word, a line break at the end of a paragraph. Before writing, the serializer reduces the document to its saved form:
+
+- In paragraphs, headings and block quotes: whitespace at the start and end of the block is removed, spaces and tabs on either side of a line break are removed, and several line breaks in a row become one. Runs are shortened to match.
+- Empty paragraphs and empty block quotes are dropped. Empty headings are kept (`#` alone is a valid heading).
+- If nothing is left, the file is written empty, and an empty file reads as one empty paragraph.
+- Raw blocks are never empty (the model refuses blank raw source) and are written exactly as read.
+
+Spacing between paragraphs and first-line indent come from the file's style, so writers have no need for empty paragraphs or leading spaces. Whether a deliberately blank line should survive is re-examined when the owner writes in the editor (M2).
+
 Guarantees, each with a property test:
 
-1. **Stable:** for any document the model can hold, serialize then parse gives the same document.
+1. **Stable:** for any document built from paragraphs, headings, block quotes and scene breaks, serialize then parse gives the document's saved form, and saving the saved form again changes nothing. Raw blocks only come from parsing, so they are covered by guarantees 2 and 3.
 2. **Settles:** for any input text, parse then serialize gives text that parse then serialize leaves unchanged.
 3. **No damage:** an unedited block, a raw block and the YAML header are written back exactly as read.
 4. **No crash:** the parser accepts any text without panicking.

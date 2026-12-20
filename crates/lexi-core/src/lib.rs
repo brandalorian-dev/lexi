@@ -10,6 +10,12 @@
 //! block has a [`BlockKind`], an [`Align`]ment, its text as one string, and a sorted
 //! list of formatting [`Run`]s carrying [`Marks`]. Offsets are UTF-8 byte offsets on
 //! character boundaries; the WebAssembly binding converts them for the webview.
+//!
+//! The model holds every state the editor passes through while the user types,
+//! including some that Markdown cannot store: an empty paragraph, a trailing
+//! space before the next word, a line break at the end of a paragraph. Saving
+//! reduces a document to its *saved form* first (M1_PLAN section 3.5), and the
+//! Markdown round-trip guarantees are stated against that form.
 
 mod block;
 mod document;

@@ -21,6 +21,8 @@ pub enum ModelError {
     AlignNotAllowed,
     /// Scene breaks hold no text.
     TextNotAllowed,
+    /// A raw block's source is empty or only whitespace.
+    BlankRaw,
     /// A carriage return, or a line break where none is allowed (headings).
     BadCharacter(char),
     /// An offset falls inside a multi-byte character.
@@ -55,6 +57,7 @@ impl fmt::Display for ModelError {
             }
             Self::AlignNotAllowed => write!(f, "only text blocks can be aligned"),
             Self::TextNotAllowed => write!(f, "a scene break holds no text"),
+            Self::BlankRaw => write!(f, "a raw block needs source text"),
             Self::BadCharacter(c) => write!(f, "character {c:?} is not allowed here"),
             Self::NotCharBoundary(offset) => {
                 write!(f, "offset {offset} is inside a character")
