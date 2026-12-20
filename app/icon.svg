@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Placeholder app icon: a page with a folded corner and the letter L.
+       Regenerate the icon set with: pnpm tauri icon icon.svg -->
+  <rect width="1024" height="1024" rx="200" fill="#2f5d8a"/>
+  <path d="M300 180 H620 L760 320 V844 H300 Z" fill="#fdfcf8"/>
+  <path d="M620 180 V320 H760 Z" fill="#c9d6e3"/>
+  <g fill="#2f5d8a">
+    <rect x="360" y="380" width="170" height="40"/>
+    <rect x="400" y="380" width="90" height="340"/>
+    <rect x="400" y="650" width="270" height="70"/>
+    <rect x="630" y="600" width="40" height="120"/>
+  </g>
+</svg>
