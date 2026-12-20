@@ -1,6 +1,6 @@
 # M0 plan: Foundations
 
-Status: in progress, started 2026-12-19. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), section 5.
+Status: **done**, 2026-12-19 (results in section 6). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), section 5.
 
 ## 1. Goal
 
@@ -74,3 +74,12 @@ Done on 2026-12-19: the packages and pnpm are installed, and the app builds and 
   - Windows builds of the app are covered by CI, whose runners have no Smart App Control. Whether a CI-built `lexi-app.exe` may run on the owner's machine is untested; signing (open at M10) is the likely fix.
 - svelte-check's TypeScript 7 support is experimental and needs an extra plugin, so the frontend uses TypeScript 6 for now.
 - `lexi/src/` is an empty folder that is not in the planned layout. It is left alone; git does not track empty folders.
+
+## 6. Results
+
+M0 met its done criteria on 2026-12-19.
+
+- **CI green on Windows and Linux:** all four jobs passed on `main` after the last merge ([run 50568481246](https://github.com/brandalorian-dev/lexi/actions/runs/50568481246)).
+- **Window opens on each:** the smoke test logged `lexi smoke: interface loaded` on `windows-latest` and, under `xvfb-run`, on `ubuntu-24.04`. Locally, the window opened in WSL through WSLg from the clone at `~/code/lexi`. On Windows the proof comes from CI only (section 5).
+- **Pull requests:** steps 0–1 were the first commit on `main`; steps 2–6 were #1–#5 and step 7 is #6. ADR-0009 was accepted by the owner.
+- **Lesson:** deleting a merged branch closed the stacked pull request based on it (#4). It was reopened, retargeted to `main` and merged. CLAUDE.md now says to retarget before deleting.

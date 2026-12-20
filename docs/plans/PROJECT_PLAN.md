@@ -127,6 +127,8 @@ lexi/
 
 Each milestone starts with its own `docs/plans/M<n>_PLAN.md` and ends with a tagged pre-release for Windows and Linux from M3 onward.
 
+**Progress:** M0 done on 2026-12-19 ([M0_PLAN](M0_PLAN.md), pull requests #1–#6). Next: M1.
+
 | # | Milestone | Delivers | Done when |
 |---|---|---|---|
 | M0 | Foundations | Git repository, license, a `CLAUDE.md` at the repository root (replacing the empty `claude/CLAUDE.md`), decision records for section 2, Cargo workspace, Tauri + Svelte shell with light/dark theme, fetch script, CI on Windows and Linux | CI is green on Windows and Linux and an empty window opens on each |
