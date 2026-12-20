@@ -1,0 +1,15 @@
+[package]
+name = "lexi-project"
+description = "Lexi project folders: format, ordering, index, file watcher, snapshots and search."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lexi-core.workspace = true
+
+[lints]
+workspace = true
