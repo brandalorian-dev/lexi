@@ -1,0 +1,19 @@
+# Decision records
+
+Each record states one decision, why it was made and what follows from it. Records are numbered and never deleted: a reversed decision gets a new record that supersedes the old one.
+
+**Status values:** Proposed (written, waiting for the owner), Accepted, Superseded by ADR-NNNN.
+
+**Format:** title, status and date, then Context, Decision, Consequences.
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-record-decisions.md) | Record architectural decisions | Accepted |
+| [0002](0002-platforms.md) | Windows and Linux; macOS after 1.0 | Accepted |
+| [0003](0003-project-storage.md) | Projects are folders of Markdown files with YAML headers | Accepted |
+| [0004](0004-custom-editor-engine.md) | Custom editor engine: Rust model in WebAssembly, the webview draws | Accepted |
+| [0005](0005-tauri-svelte.md) | Tauri 2 with Svelte 5 and TypeScript | Accepted |
+| [0006](0006-license-and-repository.md) | Apache-2.0, public repository, standards fetched not committed | Accepted |
+| [0007](0007-page-view-and-formatting.md) | Continuous page view and manuscript-essential formatting | Accepted |
+| [0008](0008-feature-scope-1-0.md) | Feature scope of 1.0 | Accepted |
+| [0009](0009-build-toolchain.md) | Build toolchain: stable Rust, Vite, pnpm, Node scripts | Proposed |
