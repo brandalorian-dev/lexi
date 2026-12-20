@@ -11,6 +11,13 @@ use crate::marks::{Marks, Run, normalize_runs, runs_are_canonical};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct BlockId(pub u64);
 
+impl BlockId {
+    /// The largest block id: 2^53 − 1, the largest integer JavaScript numbers
+    /// hold exactly, because the editor view receives ids as numbers. Documents
+    /// refuse larger ids, so counting up from a valid id never overflows.
+    pub const MAX: BlockId = BlockId((1 << 53) - 1);
+}
+
 impl fmt::Display for BlockId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "#{}", self.0)

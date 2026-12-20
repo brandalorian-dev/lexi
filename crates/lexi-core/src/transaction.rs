@@ -32,8 +32,7 @@ impl Document {
     /// The selection before must be valid in the document as it is, and the
     /// selection after valid once the steps are applied. If any step fails, or the
     /// selection after is not valid, the steps already applied are undone and the
-    /// error is returned. The document is then unchanged, except that block ids
-    /// handed out meanwhile are not handed out again.
+    /// error is returned. The document is then unchanged.
     pub fn apply(&mut self, tx: &Transaction) -> Result<Applied, ModelError> {
         self.check_selection(tx.selection_before)?;
 

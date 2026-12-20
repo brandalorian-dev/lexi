@@ -154,13 +154,6 @@ impl Mapping {
 }
 
 impl Document {
-    /// A block id that has never been used in this document, for a new block.
-    pub fn new_block_id(&mut self) -> BlockId {
-        let id = BlockId(self.next_id);
-        self.next_id += 1;
-        id
-    }
-
     /// Applies one step. On success, returns the step that undoes it and how it
     /// moved positions. On failure, the document is unchanged.
     pub fn apply_step(&mut self, step: &Step) -> Result<(Step, StepMap), ModelError> {
@@ -433,14 +426,7 @@ impl Document {
         if self.blocks.len() == 1 {
             return Err(ModelError::LastBlock);
         }
-        let to = match self.blocks.get(i + 1) {
-            Some(next) => Position::new(next.id, 0),
-            None => {
-                let prev = &self.blocks[i - 1];
-                Position::new(prev.id, prev.content.text.len())
-            }
-        };
-
+        let to = self.landing_after_removal(i);
         let removed = self.remove_at(i);
         Ok((
             Step::InsertBlock {
@@ -453,6 +439,25 @@ impl Document {
     }
 
     // Helpers for the steps above.
+
+    /// Where positions inside block `i` go when it is removed: the start of the
+    /// next text block, else the end of the previous text block, so the caret can
+    /// still type. Only when no other text block is left do they go to the
+    /// neighbouring block, whatever its kind.
+    fn landing_after_removal(&self, i: usize) -> Position {
+        let start_of = |b: &Block| Position::new(b.id, 0);
+        let end_of = |b: &Block| Position::new(b.id, b.content.text.len());
+        let is_text = |b: &&Block| b.content.kind.is_text();
+        self.blocks[i + 1..]
+            .iter()
+            .find(is_text)
+            .map(start_of)
+            .or_else(|| self.blocks[..i].iter().rev().find(is_text).map(end_of))
+            .unwrap_or_else(|| match self.blocks.get(i + 1) {
+                Some(next) => start_of(next),
+                None => end_of(&self.blocks[i - 1]),
+            })
+    }
 
     fn block_index(&self, id: BlockId) -> Result<usize, ModelError> {
         self.index_of(id).ok_or(ModelError::UnknownBlock(id))
@@ -468,9 +473,13 @@ impl Document {
     }
 
     /// A step may bring back a block id that was handed out before (when it undoes
-    /// a removal), but never one that is in use.
+    /// a removal), but never one that is in use, nor one it did not hand out.
+    /// Ids from [`Document::new_block_id`] are the only new ids, so the id counter
+    /// cannot be pushed past [`BlockId::MAX`] by a step.
     fn check_id_free(&self, id: BlockId) -> Result<(), ModelError> {
-        if self.index.contains_key(&id) {
+        if id.0 >= self.next_id {
+            Err(ModelError::IdNotIssued(id))
+        } else if self.index.contains_key(&id) {
             Err(ModelError::IdInUse(id))
         } else {
             Ok(())
@@ -478,7 +487,6 @@ impl Document {
     }
 
     fn insert_at(&mut self, i: usize, block: Block) {
-        self.next_id = self.next_id.max(block.id.0 + 1);
         self.blocks.insert(i, block);
         self.reindex_from(i);
     }
@@ -813,6 +821,82 @@ mod tests {
             assert_eq!(d.apply_step(&step), Err(expected), "{step:?}");
             assert_eq!(d.blocks(), &before[..], "{step:?} changed the document");
         }
+    }
+
+    #[test]
+    fn only_ids_the_document_handed_out_are_accepted() {
+        let mut d = doc();
+        let before = d.blocks().to_vec();
+        let first = id(&d, 0);
+        for bad in [BlockId(u64::MAX), BlockId::MAX, BlockId(1_000)] {
+            let insert = Step::InsertBlock {
+                index: 0,
+                id: bad,
+                content: BlockContent::scene_break(),
+            };
+            assert_eq!(d.apply_step(&insert), Err(ModelError::IdNotIssued(bad)));
+            let split = Step::SplitBlock {
+                at: Position::new(first, 0),
+                new_id: bad,
+                kind: BlockKind::Paragraph,
+                align: Align::Left,
+            };
+            assert_eq!(d.apply_step(&split), Err(ModelError::IdNotIssued(bad)));
+        }
+        assert_eq!(d.blocks(), &before[..]);
+        d.check_invariants().unwrap();
+
+        // An id handed out earlier and no longer in use comes back, as undo needs.
+        let removed = id(&d, 2);
+        let (inverse, _) = d.apply_step(&Step::RemoveBlock { block: removed }).unwrap();
+        d.apply_step(&inverse).unwrap();
+        assert_eq!(d.blocks(), &before[..]);
+    }
+
+    #[test]
+    fn positions_in_a_removed_block_land_in_a_text_block() {
+        // [P, scene break, Q]: removing P sends the caret past the scene break to Q.
+        let mut d = Document::from_contents(vec![
+            BlockContent::paragraph("P").unwrap(),
+            BlockContent::scene_break(),
+            BlockContent::paragraph("Q").unwrap(),
+        ])
+        .unwrap();
+        let (p, q) = (id(&d, 0), id(&d, 2));
+        let (_, map) = d.apply_step(&Step::RemoveBlock { block: p }).unwrap();
+        assert_eq!(
+            map.map(Position::new(p, 1), Bias::After),
+            Position::new(q, 0)
+        );
+
+        // [Q, raw, scene break, R]: removing R, with no text block after it, goes
+        // back to the end of Q.
+        let mut d = Document::from_contents(vec![
+            BlockContent::paragraph("Q").unwrap(),
+            BlockContent::raw("- item").unwrap(),
+            BlockContent::scene_break(),
+            BlockContent::paragraph("R").unwrap(),
+        ])
+        .unwrap();
+        let (q, r) = (id(&d, 0), id(&d, 3));
+        let (_, map) = d.apply_step(&Step::RemoveBlock { block: r }).unwrap();
+        assert_eq!(
+            map.map(Position::new(r, 0), Bias::After),
+            Position::new(q, 1)
+        );
+
+        // With no text block left, the neighbouring block is all there is.
+        let mut d = Document::from_contents(vec![
+            BlockContent::paragraph("P").unwrap(),
+            BlockContent::scene_break(),
+        ])
+        .unwrap();
+        let (p, sb) = (id(&d, 0), id(&d, 1));
+        let (_, map) = d.apply_step(&Step::RemoveBlock { block: p }).unwrap();
+        assert_eq!(
+            map.map(Position::new(p, 0), Bias::After),
+            Position::new(sb, 0)
+        );
     }
 
     #[test]

@@ -232,9 +232,12 @@ proptest! {
             selection_after: Selection::caret(caret_after),
         };
 
-        // `doc` did not hand out the new block ids itself; a step only needs an id
-        // that is not in use.
+        // A document accepts only block ids it handed out itself, so `doc` hands out
+        // the same ids that `scratch` handed out while the steps were built.
         let mut doc = original.clone();
+        let next_free = scratch.new_block_id();
+        while doc.new_block_id() < next_free {}
+        let original = doc.clone();
         match doc.apply(&tx) {
             Err(_) => {
                 prop_assert!(fail);

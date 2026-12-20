@@ -48,6 +48,8 @@ pub enum ModelError {
     NotTextKind(BlockKind),
     /// There is no block after this one to join.
     NoNextBlock(BlockId),
+    /// A block id the document did not hand out with `new_block_id`.
+    IdNotIssued(BlockId),
     /// A new block was given an id that another block already has.
     IdInUse(BlockId),
     /// A block index is past the end of the document.
@@ -89,6 +91,7 @@ impl fmt::Display for ModelError {
             Self::NotTextBlock(id) => write!(f, "block {id} holds no editable text"),
             Self::NotTextKind(kind) => write!(f, "{kind:?} is not a text block kind"),
             Self::NoNextBlock(id) => write!(f, "no block follows {id}"),
+            Self::IdNotIssued(id) => write!(f, "block id {id} was not handed out by this document"),
             Self::IdInUse(id) => write!(f, "block id {id} is already in use"),
             Self::BlockIndexOutOfRange { index, len } => {
                 write!(f, "block index {index} is past the end ({len} blocks)")

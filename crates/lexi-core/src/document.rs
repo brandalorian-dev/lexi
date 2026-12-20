@@ -45,7 +45,7 @@ impl Document {
         };
         for content in contents {
             content.validate()?;
-            let id = doc.allocate_id();
+            let id = doc.new_block_id();
             doc.index.insert(id, doc.blocks.len());
             doc.blocks.push(Block::new(id, content));
         }
@@ -152,8 +152,14 @@ impl Document {
         Ok(())
     }
 
-    fn allocate_id(&mut self) -> BlockId {
+    /// A block id that has never been used in this document, for a new block.
+    ///
+    /// # Panics
+    ///
+    /// After [`BlockId::MAX`] ids, which no editing session comes near.
+    pub fn new_block_id(&mut self) -> BlockId {
         let id = BlockId(self.next_id);
+        assert!(id <= BlockId::MAX, "block ids are used up");
         self.next_id += 1;
         id
     }
