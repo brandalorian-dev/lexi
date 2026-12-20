@@ -127,7 +127,7 @@ lexi/
 
 Each milestone starts with its own `docs/plans/M<n>_PLAN.md` and ends with a tagged pre-release for Windows and Linux from M3 onward.
 
-**Progress:** M0 done on 2026-12-19 ([M0_PLAN](M0_PLAN.md), pull requests #1–#6). Next: M1.
+**Progress:** M0 done on 2026-12-19 ([M0_PLAN](M0_PLAN.md), pull requests #1–#6). M1 planned on 2026-12-20 ([M1_PLAN](M1_PLAN.md)).
 
 | # | Milestone | Delivers | Done when |
 |---|---|---|---|

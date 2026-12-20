@@ -1,0 +1,182 @@
+# M1 plan: Engine core and input gate
+
+Status: **reviewed by the owner** on 2026-12-20, questions answered (section 7). Not started. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 5 and 6.
+
+## 1. Goal
+
+Build the core of the editor engine in `lexi-core`, bind it to the window through WebAssembly, and prove with a working spike that text input through the engine behaves correctly on WebView2 (Windows) and WebKitGTK (Linux).
+
+**Done when:** the gate in section 5 has been run on both systems, the owner has made the call on the input approach, and it is recorded as a decision record.
+
+**Not in M1:** a toolbar, formatting beyond bold and italic in the spike, opening or saving files through Tauri, the project format, find and replace, keyword matching, word count. The spike loads built-in sample documents and shows its Markdown output in a debug panel.
+
+## 2. Steps
+
+The order puts the input spike as early as possible, because it is the largest risk. Markdown comes after the spike but before the measurements, which need it to open large files.
+
+| Step | Delivers | Checked by |
+|---|---|---|
+| 0 | This plan, and the owner's answers to section 7 | Owner review |
+| 1 | **Document model** in `lexi-core`: blocks, inline runs with marks, positions, selection, model invariants | Unit tests |
+| 2 | **Steps and transactions:** invertible steps, applying a transaction, mapping a position through a change | Property tests: every transaction inverts exactly |
+| 3 | **Editing commands and undo:** insert text, delete, split and join blocks, replace a selection, toggle a mark; undo and redo history grouped by typing bursts | Unit and property tests: undo everything returns the original document, redo everything returns the final one |
+| 4 | **WebAssembly binding and build:** the `Editor` interface in `lexi-wasm`, a build script for the WebAssembly package, Vite and CI wiring, CI keeps the Windows build as a download | Binding tests; a Vitest test that loads the package; CI green |
+| 5 | **Input spike:** the editor view in `app/src/lib/editor/`, shown in the shell's main pane with a debug panel | Vitest for position mapping; the owner can type in it in WSL |
+| 6 | **Markdown dialect:** decision record ADR-0010, parser, serializer, raw blocks, front matter kept as is | Property tests for the guarantees in 3.5; a fixture set |
+| 7 | **Automated input tests and timing:** trusted keyboard input driven through `tauri-driver` in the real webviews in CI; a timing harness for the budgets | CI green on both systems; timings logged |
+| 8 | **Gate and wrap-up:** manual checklist on both systems, results written into this plan, ADR-0011 for the input approach, plan and `CLAUDE.md` updates | Owner decision |
+
+Each step is one pull request. Claude asks before committing, pushing or opening one.
+
+If the gate fails on a system, a step 8a builds the alternative approach (section 5.4) and the gate is run again.
+
+## 3. Details
+
+Choices in this section are Claude's unless marked otherwise; the owner may overrule them.
+
+### 3.1 Document model (step 1)
+
+- A document is a flat list of blocks. Each block has a stable id, so the view can update only the blocks that changed.
+- Block kinds: paragraph, heading (levels 1–6), block quote, scene break, raw block. A paragraph, heading or block quote carries an alignment attribute.
+- Block text is one string per block, with a sorted list of format runs over it. Marks: bold, italic, underline, strikethrough, and link (with its target). Adjacent runs with equal marks are always merged, so two equal documents compare equal.
+- A block quote with several paragraphs is several block-quote blocks in a row. A block quote that contains anything other than paragraphs becomes a raw block.
+- A raw block holds its source text and is never changed by the engine.
+- A position is a block id plus an offset. A selection is an anchor and a head.
+- **Offsets:** `lexi-core` uses UTF-8 byte offsets on character boundaries. `lexi-wasm` converts to and from the UTF-16 offsets that the webview uses. A block is one paragraph, so the conversion is cheap.
+- Links are in the model now so that `[[links]]` survive a round trip. Their interface comes in M4.
+
+### 3.2 Steps, transactions, undo (steps 2 and 3)
+
+- Steps: insert text, delete text, set marks on a range, split block, join blocks, set block kind, set block attribute, insert block, remove block.
+- Applying a step returns its inverse, which carries whatever is needed to restore the earlier state (deleted text with its marks, earlier marks).
+- A transaction is a list of steps plus the selection before and after. Undo applies the inverses in reverse order and restores the selection.
+- **Grouping:** `lexi-core` has no clock, so the caller passes a timestamp with each transaction. Consecutive typing or consecutive deleting within a short pause joins one undo group; a caret move, a paste, Enter or a longer pause closes the group.
+- Property tests use `proptest` (a development-only dependency).
+
+### 3.3 WebAssembly binding and build (step 4)
+
+- `lexi-wasm` exports one `Editor` class: create from Markdown or text, run a command, undo, redo, read the selection, read the changed blocks since the last call, write Markdown.
+- After each command the view asks for the list of changed, added and removed block ids and redraws only those. Block data crosses as a JSON string per changed block to start with; this is replaced only if step 7 shows it costs noticeable time.
+- `scripts/build-wasm.mjs` runs `cargo build` for `wasm32-unknown-unknown` and then the `wasm-bindgen` command-line tool, writing to a git-ignored folder under `app/src/lib/engine/`. The tool's version must equal the crate's exactly, so the script checks it against `Cargo.lock`. `pnpm dev` and `pnpm build` run the script first.
+- `wasm-pack` and `wasm-opt` are not used. Size and speed tuning belongs to the M10 performance pass.
+- The window's content security policy gains `script-src 'self' 'wasm-unsafe-eval'`, which WebAssembly needs.
+- CI installs the `wasm-bindgen` tool (cached), builds the package before the interface checks, and uploads the Windows build of `lexi-app.exe` so the owner can try running it (section 7, question 1).
+- To check in this step: whether Smart App Control lets the `wasm-bindgen` tool be installed on Windows. If not, the package is built in WSL only, like the app.
+
+### 3.4 Input spike (step 5)
+
+The approach under test is the one in PROJECT_PLAN 4.3:
+
+- One editable host element holds the blocks as ordinary page elements. The webview does line breaking, caret movement with the arrow keys and mouse selection.
+- Every `beforeinput` event is cancelled and turned into an engine command, using the event's target ranges. The view then redraws the changed blocks and sets the selection from the engine. The engine is the only source of truth.
+- The view listens to `selectionchange` and passes the selection to the engine, so undo can restore it.
+- **Composition** (input methods, dead keys) cannot be cancelled. During a composition the webview edits the one block freely; when it ends, the view compares that block's text with the engine's, applies the difference as one transaction and redraws the block.
+- **Clipboard:** copy and cut write plain text; paste reads plain text. Formatted paste is M2.
+- **Caret:** the native caret is hidden and Lexi draws its own bar with a slow idle flash, placed from the selection's rectangle.
+- **Undo and redo:** Ctrl+Z and Ctrl+Y (and Ctrl+Shift+Z) go to the engine. The webview's own undo is never used.
+- Bold and italic (Ctrl+B, Ctrl+I) are wired up, only to show that marks draw correctly and survive editing.
+- **Debug panel:** load the sample document, a generated 50,000-word or 100,000-word document, or a dropped `.md` file; show the Markdown output; show the last keystroke timing; run the timing harness.
+- No grapheme library is added unless the spike shows the webview's target ranges cannot be trusted for deleting.
+
+The spike is written in the editor view's real location. If the gate passes, M2 builds on it.
+
+### 3.5 Markdown dialect (step 6)
+
+Step 6 starts with ADR-0010 as Proposed. Implementation starts when the owner has accepted it. The record settles the table in PROJECT_PLAN 4.4 and these points. The owner has already chosen the parser and the alignment marker (section 7); the other rows are Claude's recommendations:
+
+| Point | Choice |
+|---|---|
+| Parser | Use the `pulldown-cmark` crate to read Markdown, and write Lexi's own serializer. It follows the CommonMark rules that Obsidian also follows, it is pure Rust and it builds for WebAssembly. It is a parser, not an editor library, so ADR-0004 still holds |
+| Paragraph alignment | A hidden marker line before the paragraph, such as `<!-- center -->`, instead of `{.center}` after it. Other Markdown tools show `{.center}` as text at the end of the paragraph; they hide a comment. Neither shows the paragraph centred outside Lexi |
+| Line break inside a paragraph | Supported (Shift+Enter), written as a backslash at the end of the line |
+| Wrapped source lines | A paragraph wrapped over several source lines is read as one paragraph, and written as one line once edited |
+| YAML header | Split off and written back exactly as read. Reading its fields belongs to M2 (style) and M3 (the rest) |
+| Unedited blocks | A block that has not been edited is written back exactly as it was read, so opening and saving a file changes nothing, and editing one paragraph changes only that paragraph |
+
+Guarantees, each with a property test:
+
+1. **Stable:** for any document the model can hold, serialize then parse gives the same document.
+2. **Settles:** for any input text, parse then serialize gives text that parse then serialize leaves unchanged.
+3. **No damage:** an unedited block, a raw block and the YAML header are written back exactly as read.
+4. **No crash:** the parser accepts any text without panicking.
+
+The milestone table gives "raw-block preservation" to M2. Claude reads that as: M1 keeps raw blocks in the model and in Markdown; M2 makes the editor show them and move the caret around them.
+
+Fuzzing with `cargo-fuzz` needs a nightly compiler and Linux. It is left to M2; guarantee 4 covers arbitrary input on the stable compiler in CI.
+
+### 3.6 Automated input tests and timing (step 7)
+
+- `tauri-driver` with WebdriverIO, following Tauri's WebDriver guide, drives the built app on `windows-latest` (WebView2) and `ubuntu-24.04` (WebKitGTK under `xvfb`). It sends real key presses, so the events are the same kind the webview produces for a person typing.
+- Covered: typing, Backspace and Delete, Enter, arrow keys, Shift+arrow selection, select and replace, copy, cut and paste, undo and redo, and emoji inserted as text.
+- This pulls forward the whole-app test setup from PROJECT_PLAN section 7. The reason is that the owner cannot run the Windows app locally (M0_PLAN section 5), so CI is the only place where input can be checked in the real WebView2.
+- If `tauri-driver` cannot be made reliable within the step, the fallback is a self-test mode like the smoke mode, in which the page plays scripted input events and reports the result to the backend.
+- **Timing harness:** a debug panel action that plays 500 keystrokes at the start, middle and end of the document and reports the median and the 95th percentile. CI logs the numbers but does not fail on them, because CI machines are slow and uneven.
+
+## 4. Test setup for the gate
+
+| System | Automated | By hand |
+|---|---|---|
+| Windows, WebView2 | Step 7 in CI | The CI-built `lexi-app.exe`, if Smart App Control lets it run. If not: Microsoft Edge, which is the same engine as WebView2, opening the interface served from WSL (accepted by the owner for now) |
+| Linux, WebKitGTK | Step 7 in CI | The app in WSL through WSLg |
+
+For the checks by hand the owner needs:
+
+- **Windows:** the Japanese Microsoft IME and the "United States-International" keyboard added in Windows settings.
+- **WSL:** an input method (`fcitx5` with `mozc`), which needs `sudo`. Claude writes the exact commands in step 8.
+
+Japanese does not need to be read. The checklist gives the keys to press, for example `nihongo`, Space, Enter, and the text that should appear, 日本語.
+
+## 5. The gate
+
+### 5.1 Checklist (run by hand on each system)
+
+| # | Check |
+|---|---|
+| 1 | Type, Backspace, Delete, Enter at the start, middle and end of a paragraph |
+| 2 | Arrow keys, Home, End, Ctrl+arrow; the caret is always visible and in the right place |
+| 3 | Select with the mouse (drag, double-click, triple-click, Shift+click) and with Shift+arrow; type over a selection |
+| 4 | Copy, cut and paste inside Lexi, and to and from another program |
+| 5 | Japanese composition: the text being composed is shown in place and is committed once |
+| 6 | Dead keys: `'` then `e` gives é |
+| 7 | Emoji from the system picker, including a family emoji and a flag; the caret and Backspace treat each as one character |
+| 8 | Undo and redo after each of checks 1–7 restore both text and selection |
+| 9 | The Markdown output in the debug panel matches what is on screen after all of the above |
+
+### 5.2 Budgets (from PROJECT_PLAN section 6, confirmed by the owner on 2026-12-20)
+
+| Budget | How it is measured |
+|---|---|
+| A keystroke shows within 16 ms in a 50,000-word file | From the `beforeinput` event to the end of layout in the next frame; 95th percentile of the timing harness |
+| A 100,000-word file opens within 1 second | From the Markdown text being in memory to the document drawn and the caret usable. Reading from disk is added in M3 |
+
+Both are measured on the owner's machine with a release build of the engine.
+
+### 5.3 Passing
+
+The gate passes on a system when every checklist row passes, or has an exception the owner accepts, and both budgets are met. Step 8 records the results per system in this plan and proposes ADR-0011. The owner makes the call.
+
+### 5.4 If it fails
+
+The alternative from PROJECT_PLAN section 6 is built as step 8a: a hidden input element receives all typing and composition, and Lexi draws the selection as well as the caret. The engine, the binding and the Markdown work are unaffected; only the editor view changes.
+
+## 6. Risks in this milestone
+
+| Risk | Response |
+|---|---|
+| Composition events differ between the two webviews (order of events, what can be cancelled) | The view relies only on the text of the block when a composition ends, not on the order of events |
+| WSLg is a poor stand-in for a Linux desktop: input methods and dead keys may not work, and its drawing speed may not be typical | Try WSLg first (owner's answer). If the input method cannot be made to work, raise an Ubuntu machine with the owner |
+| The CI-built Windows app does not run under Smart App Control | Microsoft Edge for the checks by hand, step 7 for the real WebView2 |
+| Drawing a 100,000-word file at once is too slow in WebKitGTK | Measured in step 5. The file is a stress case: real scenes and chapters are far smaller. Drawing only the blocks near the screen is the fallback, at the cost of harder selection handling |
+| `tauri-driver` setup takes too long | The self-test fallback in 3.6 |
+
+## 7. Owner answers (2026-12-20)
+
+| Question | Answer |
+|---|---|
+| If Smart App Control blocks the CI-built app, is Microsoft Edge acceptable as the stand-in for WebView2 in the checks by hand, with CI covering the real one? | Yes for now. Checks in the real WebView2 can be revisited later in the project |
+| Budgets: 16 ms per keystroke at 50,000 words, 1 second to open 100,000 words, measured as in 5.2? | Confirmed |
+| If input methods cannot be tested in WSLg, a Linux virtual machine, or CI plus WSLg? | Try WSLg. An Ubuntu machine can be revisited if needed |
+| Markdown parser: `pulldown-cmark` or hand-written? | Try `pulldown-cmark` |
+| Alignment on disk: hidden comment line or `{.center}`? | Hidden comment line |
+
+ADR-0010 (step 6) records the last two as accepted choices rather than open points.
