@@ -1,6 +1,7 @@
 <script lang="ts">
   import { invoke, isTauri } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
+  import { engineVersion, loadEngine } from "./lib/engine";
   import { THEME_PREFERENCES, type ThemePreference } from "./lib/theme";
   import { themeState } from "./lib/themeState.svelte";
 
@@ -10,6 +11,9 @@
     dark: "Dark",
   };
 
+  /** The WebAssembly engine version once it has loaded, or the load error. */
+  let engine = $state("loading");
+
   $effect(() => {
     document.documentElement.dataset.theme = themeState.theme;
   });
@@ -17,8 +21,13 @@
   onMount(() => {
     let stop: (() => void) | undefined;
     themeState.start().then((s) => (stop = s));
-    // Tells the backend the interface has loaded (used by the CI smoke test).
-    if (isTauri()) invoke("frontend_ready").catch(console.error);
+    loadEngine()
+      .then(() => (engine = engineVersion()))
+      .catch((error: unknown) => (engine = `failed: ${String(error)}`))
+      // Tells the backend the interface and the engine have loaded (used by the
+      // CI smoke test, which fails if the engine did not load).
+      .then(() => isTauri() && invoke("frontend_ready", { engine }))
+      .catch(console.error);
     return () => stop?.();
   });
 </script>
@@ -65,6 +74,7 @@
   <footer class="status-bar">
     <span>No file open</span>
     <span>Words: 0</span>
+    <span class="muted">Engine {engine}</span>
   </footer>
 </div>
 

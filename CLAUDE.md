@@ -47,6 +47,7 @@ cargo build -p lexi-core -p lexi-wasm --target wasm32-unknown-unknown
 
 # Interface and app shell
 pnpm --dir app install
+pnpm --dir app wasm                               # engine package for the interface (pnpm dev and build run it too)
 pnpm --dir app check                              # svelte-check
 pnpm --dir app test                               # Vitest
 pnpm --dir app tauri dev                          # run the app
@@ -54,11 +55,13 @@ pnpm --dir app tauri build --debug --no-bundle    # build with the interface emb
 cargo clippy -p lexi-app --all-targets -- -D warnings
 ```
 
-Smoke test (opens the window, exits 0 once the interface has loaded, 1 after 30 s): set `LEXI_SMOKE=1` and run `target/debug/lexi-app`.
+Smoke test (opens the window, exits 0 once the interface and the WebAssembly engine have loaded, 1 if the engine failed or after 30 s): set `LEXI_SMOKE=1` and run `target/debug/lexi-app`.
+
+The engine package (`app/src/lib/engine/pkg/`, git-ignored) is built by `scripts/build-wasm.mjs`, which needs the `wasm-bindgen` tool at exactly the version of the `wasm-bindgen` crate in `Cargo.lock`: `cargo install wasm-bindgen-cli --version <version> --locked`. `pnpm check` and `pnpm test` need the package built first.
 
 ## Environment notes
 
-- **Windows: Smart App Control blocks build scripts of Tauri's dependencies** (os error 4551), so `lexi-app` cannot be built natively. The seven crates build natively, but Smart App Control may also block their freshly built test binaries, without warning and not every time. When it does, run the crate checks in WSL against the Windows checkout with a WSL build folder: `wsl.exe -d Ubuntu-24.04 -e bash -lc 'cd /mnt/c/Users/rossb/Home/Code/Claude/lexi && CARGO_TARGET_DIR=$HOME/.cache/lexi-wintree-target cargo test'`. Build and run the app in WSL; CI covers Windows app builds.
+- **Windows: Smart App Control blocks build scripts of Tauri's dependencies** (os error 4551), so `lexi-app` cannot be built natively. The seven crates build natively, but Smart App Control may also block their freshly built test binaries, without warning and not every time. When it does, run the crate checks in WSL against the Windows checkout with a WSL build folder: `wsl.exe -d Ubuntu-24.04 -e bash -lc 'cd /mnt/c/Users/rossb/Home/Code/Claude/lexi && CARGO_TARGET_DIR=$HOME/.cache/lexi-wintree-target cargo test'`. Build and run the app in WSL; CI covers Windows app builds. Smart App Control also blocks installing the `wasm-bindgen` tool, so the engine package, and with it `pnpm check` and `pnpm test`, are built and run in WSL too.
 - WSL Ubuntu-24.04 has Rust, Node 26, the WebKitGTK packages, and pnpm 12.21.0 in `~/.local/bin` (no Corepack on Node 26). Run commands with `wsl.exe -d Ubuntu-24.04 -e bash -lc '...'` so the login PATH finds that pnpm, not the Windows one. Build from the WSL clone at `~/code/lexi` (cloned from GitHub; `git pull` to update), never from the Windows checkout: its `node_modules` holds Windows binaries. To try uncommitted changes, push a branch and check it out in the clone.
 - The frontend uses TypeScript 6: svelte-check's TypeScript 7 support is still experimental.
 - The GitHub CLI is at `C:\Program Files\GitHub CLI\gh.exe` and may not be on the Bash PATH.

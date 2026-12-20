@@ -1,0 +1,320 @@
+//! The editor as the editor view sees it: UTF-16 offsets, block ids as numbers,
+//! names instead of enums, and JSON out. Plain Rust, so it is tested natively;
+//! `lib.rs` only wraps it for WebAssembly.
+
+use lexi_core::{
+    Align, BlockContent, BlockId, BlockKind, Document, Editor, MarkKind, Position, Selection,
+};
+
+use crate::convert::{from_utf16, to_utf16};
+use crate::json;
+
+pub type Result<T> = std::result::Result<T, String>;
+
+pub struct Session {
+    editor: Editor,
+}
+
+impl Session {
+    /// A document from plain text: each non-blank line becomes a paragraph. Until
+    /// the Markdown reader exists (M1 step 6), this is how the spike loads text.
+    pub fn from_text(text: &str) -> Result<Self> {
+        let paragraphs: Vec<BlockContent> = text
+            .lines()
+            .map(str::trim_end)
+            .filter(|line| !line.trim().is_empty())
+            .map(BlockContent::paragraph)
+            .collect::<std::result::Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        let doc = if paragraphs.is_empty() {
+            Document::new()
+        } else {
+            Document::from_contents(paragraphs).map_err(|e| e.to_string())?
+        };
+        Ok(Self {
+            editor: Editor::new(doc),
+        })
+    }
+
+    /// All blocks in order, as a JSON array.
+    pub fn blocks_json(&self) -> String {
+        let mut out = String::from("[");
+        for (i, block) in self.editor.document().blocks().iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            json::block(&mut out, block);
+        }
+        out.push(']');
+        out
+    }
+
+    /// What changed since the last call, as JSON:
+    /// `{"updated":[blocks],"removed":[ids],"order":[ids] or null}`. `order` lists
+    /// every block id in order, and is only sent when blocks were added, removed or
+    /// moved.
+    pub fn take_changes_json(&mut self) -> String {
+        let changes = self.editor.take_changes();
+        let doc = self.editor.document();
+        let mut out = String::from("{\"updated\":[");
+        for (i, id) in changes.updated.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            if let Some(block) = doc.block(*id) {
+                json::block(&mut out, block);
+            }
+        }
+        out.push_str("],\"removed\":[");
+        push_ids(&mut out, changes.removed.iter().copied());
+        out.push_str("],\"order\":");
+        if changes.structure {
+            out.push('[');
+            push_ids(&mut out, doc.blocks().iter().map(|b| b.id()));
+            out.push(']');
+        } else {
+            out.push_str("null");
+        }
+        out.push('}');
+        out
+    }
+
+    /// The selection as `[anchorBlock, anchorOffset, headBlock, headOffset]`.
+    pub fn selection(&self) -> [f64; 4] {
+        let sel = self.editor.selection();
+        let (ab, ao) = self.position_to_js(sel.anchor);
+        let (hb, ho) = self.position_to_js(sel.head);
+        [ab, ao, hb, ho]
+    }
+
+    pub fn set_selection(&mut self, ab: f64, ao: f64, hb: f64, ho: f64) -> Result<()> {
+        let sel = Selection::new(
+            self.position_from_js(ab, ao)?,
+            self.position_from_js(hb, ho)?,
+        );
+        self.editor.set_selection(sel).map_err(|e| e.to_string())
+    }
+
+    pub fn insert_text(&mut self, text: &str, now: f64) -> Result<()> {
+        self.editor
+            .insert_text(text, now)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn paste_text(&mut self, text: &str, now: f64) -> Result<()> {
+        self.editor.paste_text(text, now).map_err(|e| e.to_string())
+    }
+
+    pub fn split_block(&mut self, now: f64) -> Result<()> {
+        self.editor.split_block(now).map_err(|e| e.to_string())
+    }
+
+    pub fn insert_line_break(&mut self, now: f64) -> Result<()> {
+        self.editor
+            .insert_line_break(now)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn delete_backward(&mut self, now: f64) -> Result<()> {
+        self.editor.delete_backward(now).map_err(|e| e.to_string())
+    }
+
+    pub fn delete_forward(&mut self, now: f64) -> Result<()> {
+        self.editor.delete_forward(now).map_err(|e| e.to_string())
+    }
+
+    pub fn delete_selection(&mut self, now: f64) -> Result<()> {
+        self.editor.delete_selection(now).map_err(|e| e.to_string())
+    }
+
+    /// `mark`: "bold", "italic", "underline" or "strikethrough".
+    pub fn toggle_mark(&mut self, mark: &str, now: f64) -> Result<()> {
+        let mark = match mark {
+            "bold" => MarkKind::Bold,
+            "italic" => MarkKind::Italic,
+            "underline" => MarkKind::Underline,
+            "strikethrough" => MarkKind::Strikethrough,
+            other => return Err(format!("unknown mark {other:?}")),
+        };
+        self.editor
+            .toggle_mark(mark, now)
+            .map_err(|e| e.to_string())
+    }
+
+    /// `kind`: "paragraph", "quote" or "heading" (with `level` 1–6).
+    pub fn set_block_kind(&mut self, kind: &str, level: u8, now: f64) -> Result<()> {
+        let kind = match kind {
+            "paragraph" => BlockKind::Paragraph,
+            "quote" => BlockKind::BlockQuote,
+            "heading" if (1..=6).contains(&level) => BlockKind::Heading(level),
+            other => return Err(format!("unknown block kind {other:?} (level {level})")),
+        };
+        self.editor
+            .set_block_kind(kind, now)
+            .map_err(|e| e.to_string())
+    }
+
+    /// `align`: "left", "center", "right" or "justify".
+    pub fn set_align(&mut self, align: &str, now: f64) -> Result<()> {
+        let align = match align {
+            "left" => Align::Left,
+            "center" => Align::Center,
+            "right" => Align::Right,
+            "justify" => Align::Justify,
+            other => return Err(format!("unknown alignment {other:?}")),
+        };
+        self.editor.set_align(align, now).map_err(|e| e.to_string())
+    }
+
+    pub fn undo(&mut self) -> Result<bool> {
+        self.editor.undo().map_err(|e| e.to_string())
+    }
+
+    pub fn redo(&mut self) -> Result<bool> {
+        self.editor.redo().map_err(|e| e.to_string())
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.editor.can_undo()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.editor.can_redo()
+    }
+
+    /// The marks typed text would get, as JSON.
+    pub fn typing_marks_json(&self) -> String {
+        let mut out = String::new();
+        json::marks(&mut out, &self.editor.typing_marks());
+        out
+    }
+
+    /// The text of every block, separated by blank lines. For the debug panel
+    /// until the Markdown writer exists (M1 step 6).
+    pub fn plain_text(&self) -> String {
+        let texts: Vec<&str> = self
+            .editor
+            .document()
+            .blocks()
+            .iter()
+            .map(|b| b.text())
+            .collect();
+        texts.join("\n\n")
+    }
+
+    fn position_to_js(&self, pos: Position) -> (f64, f64) {
+        let text = self
+            .editor
+            .document()
+            .block(pos.block)
+            .map_or("", |b| b.text());
+        (id_to_js(pos.block), to_utf16(text, pos.offset) as f64)
+    }
+
+    fn position_from_js(&self, block: f64, offset16: f64) -> Result<Position> {
+        let id = id_from_js(block)?;
+        let block = self
+            .editor
+            .document()
+            .block(id)
+            .ok_or_else(|| format!("no block with id {block}"))?;
+        let offset16 = whole(offset16).ok_or_else(|| format!("bad offset {offset16}"))?;
+        Ok(Position::new(id, from_utf16(block.text(), offset16)?))
+    }
+}
+
+/// Block ids stay at or below 2^53 − 1 ([`BlockId::MAX`]), so a JavaScript number
+/// holds them exactly.
+fn id_to_js(id: BlockId) -> f64 {
+    id.0 as f64
+}
+
+fn id_from_js(id: f64) -> Result<BlockId> {
+    whole(id)
+        .map(|n| BlockId(n as u64))
+        .filter(|id| *id <= BlockId::MAX)
+        .ok_or_else(|| format!("bad block id {id}"))
+}
+
+/// `x` as a whole, non-negative number, if it is one.
+fn whole(x: f64) -> Option<usize> {
+    (x.is_finite() && x >= 0.0 && x.fract() == 0.0 && x <= BlockId::MAX.0 as f64)
+        .then_some(x as usize)
+}
+
+fn push_ids(out: &mut String, ids: impl Iterator<Item = BlockId>) {
+    for (i, id) in ids.enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&id.0.to_string());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loads_text_as_paragraphs() {
+        let s = Session::from_text("One.\r\n\r\nTwo.\n   \nThree.").unwrap();
+        assert_eq!(s.plain_text(), "One.\n\nTwo.\n\nThree.");
+        assert_eq!(Session::from_text("").unwrap().plain_text(), "");
+    }
+
+    #[test]
+    fn selection_uses_utf16_offsets() {
+        let mut s = Session::from_text("a🙂b").unwrap();
+        s.set_selection(1.0, 3.0, 1.0, 1.0).unwrap();
+        assert_eq!(s.selection(), [1.0, 3.0, 1.0, 1.0]);
+        // Inside the emoji's surrogate pair.
+        assert!(s.set_selection(1.0, 2.0, 1.0, 2.0).is_err());
+        assert!(s.set_selection(1.5, 0.0, 1.0, 0.0).is_err());
+        assert!(s.set_selection(9.0, 0.0, 9.0, 0.0).is_err());
+    }
+
+    #[test]
+    fn editing_reports_changes() {
+        let mut s = Session::from_text("ab").unwrap();
+        s.take_changes_json();
+        s.set_selection(1.0, 2.0, 1.0, 2.0).unwrap();
+        s.insert_text("🙂", 0.0).unwrap();
+        assert_eq!(s.selection(), [1.0, 4.0, 1.0, 4.0]);
+        assert_eq!(
+            s.take_changes_json(),
+            concat!(
+                r#"{"updated":[{"id":1,"kind":"paragraph","level":0,"align":"left","#,
+                r#""text":"ab🙂","runs":[]}],"removed":[],"order":null}"#
+            )
+        );
+        s.split_block(100.0).unwrap();
+        let changes = s.take_changes_json();
+        assert!(
+            changes.ends_with(r#""removed":[],"order":[1,2]}"#),
+            "{changes}"
+        );
+        assert!(s.undo().unwrap());
+        assert!(
+            s.take_changes_json()
+                .ends_with(r#""removed":[2],"order":[1]}"#)
+        );
+    }
+
+    #[test]
+    fn names_are_checked() {
+        let mut s = Session::from_text("ab").unwrap();
+        s.set_selection(1.0, 0.0, 1.0, 2.0).unwrap();
+        s.toggle_mark("bold", 0.0).unwrap();
+        assert!(s.blocks_json().contains(r#""bold":true"#));
+        assert!(s.toggle_mark("shiny", 0.0).is_err());
+        s.set_block_kind("heading", 2, 0.0).unwrap();
+        assert!(s.set_block_kind("heading", 7, 0.0).is_err());
+        assert!(s.set_block_kind("raw", 0, 0.0).is_err());
+        s.set_align("center", 0.0).unwrap();
+        assert!(
+            s.blocks_json()
+                .contains(r#""kind":"heading","level":2,"align":"center""#)
+        );
+        assert!(s.set_align("middle", 0.0).is_err());
+    }
+}
