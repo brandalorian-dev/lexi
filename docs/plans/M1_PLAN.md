@@ -124,6 +124,7 @@ Fuzzing with `cargo-fuzz` needs a nightly compiler and Linux. It is left to M2; 
 - **Timing harness:** a debug panel action that plays 500 keystrokes at the start, middle and end of the document and reports the median and the 95th percentile. CI logs the numbers but does not fail on them, because CI machines are slow and uneven.
 - **As built (2026-12-21):** `tauri-driver` worked, so the fallback was not needed. The tests are in `app/e2e/`.
   - Emoji are inserted as text (a `beforeinput` of type `insertText`, as an emoji picker commits them), because WebKitWebDriver drops characters outside the Basic Multilingual Plane and refuses sequences joined with zero-width joiners. Moving over them and deleting them use real key presses.
+  - On Windows CI the tests run de-elevated through `gsudo`: WebView2 150 and later ignore msedgedriver's remote-debugging switch in an elevated app, and GitHub's Windows runners run as administrator (tauri-apps/wry#1782).
   - The harness's keystrokes are synthetic `beforeinput` events. They time the engine edit, the redraw and the layout, not the webview's own key handling.
 
 ## 4. Test setup for the gate

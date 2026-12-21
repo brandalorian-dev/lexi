@@ -156,10 +156,20 @@ jobs:
 
       # Real key presses in the built app through tauri-driver and WebdriverIO,
       # then the timing harness, whose numbers are logged but not checked.
+      # WebView2 150 and later ignore the remote-debugging switch msedgedriver passes
+      # when the app runs elevated, as on GitHub's Windows runners, and the session
+      # never starts (tauri-apps/wry#1782). The tests run at medium integrity instead.
+      - name: Install gsudo (Windows)
+        if: runner.os == 'Windows'
+        run: choco install gsudo -y --no-progress
+
       - name: Input tests and timing (Windows)
         if: runner.os == 'Windows'
         timeout-minutes: 15
-        run: pnpm e2e
+        shell: pwsh
+        run: |
+          icacls "$env:GITHUB_WORKSPACE" /grant "Everyone:(OI)(CI)F" /T /Q | Out-Null
+          gsudo --integrity Medium pwsh -NoProfile -Command "`$env:LEXI_NATIVE_DRIVER = '$env:LEXI_NATIVE_DRIVER'; pnpm e2e; exit `$LASTEXITCODE"
 
       - name: Input tests and timing (Linux)
         if: runner.os == 'Linux'
