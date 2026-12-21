@@ -5,69 +5,268 @@ use crate::block::{Align, Block, BlockContent, BlockKind};
 use crate::document::Document;
 use crate::marks::{Marks, Run};
 
-/// What was written last, to know whether the blank lines read before a group
-/// still apply.
+/// What was written last, to know whether the blank text read before the next
+/// group still applies.
 #[derive(Clone, Copy)]
 enum Last {
-    Group(usize),
+    /// The source group `index`, or a block written in place of it. `exact`: as
+    /// read, so the text after it reads as it did.
+    Group { index: usize, exact: bool },
+    /// Anything else.
     Fresh,
 }
 
 pub(super) fn write(doc: &Document, source: &Source) -> String {
-    let mut out = String::new();
-    if let Some(header) = &source.header {
-        out.push_str(header);
-    }
-    let separator = |out: &mut String, last: Option<Last>| match last {
-        Some(_) => out.push_str("\n\n"),
-        None if !out.is_empty() && !out.ends_with('\n') => out.push('\n'),
-        None => {}
+    let mut w = Writer {
+        source,
+        out: source.header.clone().unwrap_or_default(),
+        last: None,
+        open_raw: None,
     };
-
     let blocks = doc.blocks();
-    let mut last: Option<Last> = None;
     let mut i = 0;
     while i < blocks.len() {
-        if let Some(&g) = source.starts.get(&blocks[i].id())
+        let starts = source.starts.get(&blocks[i].id()).copied();
+        if let Some(g) = starts
             && unchanged(&source.groups[g], &blocks[i..])
         {
             let group = &source.groups[g];
-            let adjacent = match last {
-                None => g == 0,
-                Some(Last::Group(p)) => p + 1 == g,
-                Some(Last::Fresh) => false,
-            };
-            if adjacent {
-                out.push_str(&group.gap);
-            } else {
-                separator(&mut out, last);
-            }
-            out.push_str(&group.text);
-            last = Some(Last::Group(g));
+            w.begin(Some(g), true);
+            w.out.push_str(&group.text);
+            let raw = group.blocks.len() == 1 && group.blocks[0].1.kind() == BlockKind::Raw;
+            w.end(
+                Last::Group {
+                    index: g,
+                    exact: true,
+                },
+                raw.then(|| group.text.clone()),
+            );
             i += group.blocks.len();
             continue;
         }
+        if blocks[i].kind() == BlockKind::BlockQuote {
+            i = w.quote_run(blocks, i);
+            continue;
+        }
         if let Some(content) = saved_form(blocks[i].content()) {
-            separator(&mut out, last);
-            out.push_str(&write_block(&content));
-            last = Some(Last::Fresh);
+            // Written in place of a group of one block, the blank text around it can stay.
+            let in_place = starts.filter(|&g| source.groups[g].blocks.len() == 1);
+            w.begin(in_place, false);
+            w.out.push_str(&write_block(&content));
+            let last = match in_place {
+                Some(index) => Last::Group {
+                    index,
+                    exact: false,
+                },
+                None => Last::Fresh,
+            };
+            let raw = content.kind() == BlockKind::Raw;
+            w.end(last, raw.then(|| content.text().to_owned()));
         }
         i += 1;
     }
-    match last {
-        Some(Last::Group(g)) if g + 1 == source.groups.len() => out.push_str(&source.trailing),
-        Some(_) => out.push('\n'),
-        None if source.groups.is_empty() => out.push_str(&source.trailing),
-        None => {}
+    w.finish()
+}
+
+/// Writes the units of a file (groups as read, or blocks in Lexi's form) and
+/// the blank text between them.
+struct Writer<'a> {
+    source: &'a Source,
+    out: String,
+    last: Option<Last>,
+    /// The text of the last unit if it was a raw block: it may need closing
+    /// before anything comes after it.
+    open_raw: Option<String>,
+}
+
+impl Writer<'_> {
+    /// Starts a unit standing for source group `group` (if any; `exact` when as
+    /// read). The blank text before it is the group's own when the unit follows
+    /// the previous group of the source and that blank text is safe: both
+    /// sides as read, or it holds a blank line. Otherwise it is one blank line.
+    fn begin(&mut self, group: Option<usize>, exact: bool) {
+        if let Some(raw) = self.open_raw.take()
+            && let Some(closing) = closing_line(&raw)
+        {
+            // Without it, what follows would become part of the raw block.
+            self.out.push('\n');
+            self.out.push_str(&closing);
+        }
+        let gap = group.and_then(|g| {
+            let (adjacent, previous_exact) = match self.last {
+                None => (g == 0, true),
+                Some(Last::Group { index, exact }) => (index + 1 == g, exact),
+                Some(Last::Fresh) => (false, false),
+            };
+            let gap = &self.source.groups[g].gap;
+            (adjacent && ((exact && previous_exact) || gap.matches('\n').count() >= 2))
+                .then_some(gap)
+        });
+        match (gap, self.last) {
+            (Some(gap), _) => self.out.push_str(gap),
+            (None, Some(_)) => self.out.push_str("\n\n"),
+            // The first unit after a header that does not end its line.
+            (None, None) if !self.out.is_empty() && !self.out.ends_with('\n') => {
+                self.out.push('\n')
+            }
+            (None, None) => {}
+        }
     }
 
-    if source.crlf {
-        out = out.replace('\n', "\r\n");
+    fn end(&mut self, last: Last, raw: Option<String>) {
+        self.last = Some(last);
+        self.open_raw = raw;
     }
-    if source.bom {
-        out.insert(0, '\u{feff}');
+
+    /// Writes the block quote paragraphs starting at `blocks[i]` as one quote:
+    /// a paragraph that was not edited keeps its source, the others are written
+    /// in Lexi's form. Returns the index after the last one.
+    fn quote_run(&mut self, blocks: &[Block], i: usize) -> usize {
+        let source = self.source;
+        let mut j = i + 1;
+        // Blocks that are dropped on saving (empty paragraphs) do not end the quote.
+        while j < blocks.len()
+            && (blocks[j].kind() == BlockKind::BlockQuote
+                || saved_form(blocks[j].content()).is_none())
+            && !source
+                .starts
+                .get(&blocks[j].id())
+                .is_some_and(|&g| unchanged(&source.groups[g], &blocks[j..]))
+        {
+            j += 1;
+        }
+
+        let mut previous: Option<(usize, usize)> = None;
+        let mut written = false;
+        for block in &blocks[i..j] {
+            let part = source.parts.get(&block.id()).copied().filter(|&(g, k)| {
+                let (id, content) = &source.groups[g].blocks[k];
+                *id == block.id() && content == block.content()
+            });
+            if let Some((g, k)) = part {
+                let (before, text) = &source.groups[g].parts[k];
+                if !written {
+                    self.begin((k == 0).then_some(g), true);
+                    if k == 0 {
+                        self.out.push_str(before);
+                    }
+                } else if k > 0 && previous == Some((g, k - 1)) {
+                    self.out.push_str(before);
+                } else {
+                    self.out.push_str("\n>\n");
+                }
+                self.out.push_str(text);
+                previous = Some((g, k));
+            } else {
+                let Some(content) = saved_form(block.content()) else {
+                    continue;
+                };
+                if written {
+                    self.out.push_str("\n>\n");
+                } else {
+                    let starts = source.starts.get(&block.id()).copied();
+                    self.begin(starts, false);
+                }
+                self.out.push_str(&write_block(&content));
+                previous = None;
+            }
+            written = true;
+        }
+        if written {
+            let last = match previous {
+                Some((g, k)) if k + 1 == source.groups[g].parts.len() => Last::Group {
+                    index: g,
+                    exact: true,
+                },
+                _ => Last::Fresh,
+            };
+            self.end(last, None);
+        }
+        j
     }
-    out
+
+    fn finish(mut self) -> String {
+        let source = self.source;
+        match self.last {
+            Some(Last::Group { index, .. }) if index + 1 == source.groups.len() => {
+                self.out.push_str(&source.trailing);
+            }
+            Some(_) => self.out.push('\n'),
+            None if source.groups.is_empty() => self.out.push_str(&source.trailing),
+            None => {}
+        }
+        let mut out = self.out;
+        if source.header.is_none() && read::split_header(&out).0.is_some() {
+            // The file now starts with a `---` scene break (the blocks before it
+            // were deleted), and a later `---` or `...` line would make it read
+            // as a header. `***` is the same scene break.
+            let end = out.find('\n').unwrap_or(out.len());
+            out.replace_range(..end, "***");
+        }
+        if source.crlf {
+            out = out.replace('\n', "\r\n");
+        }
+        if source.bom {
+            out.insert(0, '\u{feff}');
+        }
+        out
+    }
+}
+
+/// The line that closes a raw block that would otherwise run on to the end of
+/// the file (an unclosed code fence, or an HTML block such as an unclosed
+/// comment), or `None` if it closes itself.
+fn closing_line(raw: &str) -> Option<String> {
+    let candidates: Vec<String> = raw.lines().rev().filter_map(closing_for).collect();
+    if candidates.is_empty() || !runs_on(raw) {
+        return None;
+    }
+    candidates
+        .into_iter()
+        .find(|closing| !runs_on(&format!("{raw}\n{closing}")))
+}
+
+/// True when a paragraph written after `raw` would be read as part of it.
+fn runs_on(raw: &str) -> bool {
+    let doc = read::read(&format!("{raw}\n\nx")).document;
+    !doc.blocks()
+        .last()
+        .is_some_and(|b| b.kind() == BlockKind::Paragraph && b.text() == "x")
+}
+
+/// The closing line for a block that `line` may open.
+fn closing_for(line: &str) -> Option<String> {
+    let text = line.trim_start_matches(' ');
+    if line.len() - text.len() > 3 {
+        return None;
+    }
+    for fence in ['`', '~'] {
+        let n = text.chars().take_while(|&c| c == fence).count();
+        if n >= 3 {
+            return Some(fence.to_string().repeat(n));
+        }
+    }
+    let lower = text.to_ascii_lowercase();
+    let closing = if lower.starts_with("<!--") {
+        "-->".to_owned()
+    } else if lower.starts_with("<?") {
+        "?>".to_owned()
+    } else if lower.starts_with("<![cdata[") {
+        "]]>".to_owned()
+    } else if lower.starts_with("<!") && lower[2..].starts_with(|c: char| c.is_ascii_alphabetic()) {
+        ">".to_owned()
+    } else {
+        let name = ["script", "pre", "style", "textarea"]
+            .into_iter()
+            .find(|name| {
+                lower
+                    .strip_prefix('<')
+                    .and_then(|rest| rest.strip_prefix(name))
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t', '>']))
+            })?;
+        format!("</{name}>")
+    };
+    Some(closing)
 }
 
 /// True when the blocks starting at `blocks[0]` are still the group's blocks, in

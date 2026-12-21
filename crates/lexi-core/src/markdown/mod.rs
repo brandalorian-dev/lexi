@@ -38,6 +38,8 @@ pub struct Source {
     trailing: String,
     /// The group that starts with each block.
     starts: HashMap<BlockId, usize>,
+    /// For each paragraph of a block quote: its group and its part in it.
+    parts: HashMap<BlockId, (usize, usize)>,
 }
 
 /// Blocks read from one piece of source: usually one block, a whole block quote,
@@ -50,6 +52,11 @@ struct Group {
     /// The exact source of the group, without the line breaks that end it.
     text: String,
     blocks: Vec<(BlockId, BlockContent)>,
+    /// For a block quote, one entry per block: the text between the previous
+    /// part (or the start of the group) and this one, such as `\n>\n`, and the
+    /// part's own source, `>` markers and alignment comment included. Empty for
+    /// other groups.
+    parts: Vec<(String, String)>,
 }
 
 impl Source {

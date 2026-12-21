@@ -46,7 +46,7 @@ pub(super) fn read(text: &str) -> MarkdownFile {
         }
         builder.add_between(item.range.start);
         match item.blocks {
-            Some(blocks) if !blocks.is_empty() => builder.add(item.range, blocks),
+            Some(blocks) if !blocks.is_empty() => builder.add(item.range, blocks, &item.parts),
             _ => builder.add_raw(item.range),
         }
     }
@@ -65,7 +65,7 @@ fn normalize_line_endings(text: &str) -> Cow<'_, str> {
 
 /// Splits off a YAML header: a first line `---` and everything up to and
 /// including a later line `---` or `...`.
-fn split_header(text: &str) -> (Option<&str>, &str) {
+pub(super) fn split_header(text: &str) -> (Option<&str>, &str) {
     let mut lines = text.split_inclusive('\n');
     let Some(first) = lines.next() else {
         return (None, text);
@@ -92,6 +92,21 @@ struct Item {
     align_comment: Option<Align>,
     /// A paragraph or heading, which an alignment comment can apply to.
     alignable: bool,
+    /// For a block quote: the source of each of its paragraphs, from the start
+    /// of its first line (its alignment comment, if any) to its end.
+    parts: Vec<Range<usize>>,
+}
+
+impl Item {
+    fn new(range: Range<usize>, blocks: Option<Vec<BlockContent>>) -> Self {
+        Item {
+            range,
+            blocks,
+            align_comment: None,
+            alignable: false,
+            parts: Vec::new(),
+        }
+    }
 }
 
 fn top_level_items(body: &str) -> Vec<Item> {
@@ -106,18 +121,10 @@ fn top_level_items(body: &str) -> Vec<Item> {
                     events.clear();
                     events.push((event, range));
                 }
-                Event::Rule => items.push(Item {
-                    range,
-                    blocks: Some(vec![BlockContent::scene_break()]),
-                    align_comment: None,
-                    alignable: false,
-                }),
-                _ => items.push(Item {
-                    range,
-                    blocks: None,
-                    align_comment: None,
-                    alignable: false,
-                }),
+                Event::Rule => {
+                    items.push(Item::new(range, Some(vec![BlockContent::scene_break()])))
+                }
+                _ => items.push(Item::new(range, None)),
             }
             continue;
         }
@@ -146,12 +153,7 @@ fn convert(body: &str, events: &[(Event<'_>, Range<usize>)]) -> Item {
             range.end = range.end.min(end.max(range.start));
         }
     }
-    let mut item = Item {
-        range,
-        blocks: None,
-        align_comment: None,
-        alignable: false,
-    };
+    let mut item = Item::new(range, None);
     match &events[0].0 {
         Event::Start(Tag::Paragraph) => {
             item.alignable = true;
@@ -161,7 +163,12 @@ fn convert(body: &str, events: &[(Event<'_>, Range<usize>)]) -> Item {
             item.alignable = true;
             item.blocks = inline(inner, BlockKind::Heading(heading_level(*level))).map(|b| vec![b]);
         }
-        Event::Start(Tag::BlockQuote(None)) => item.blocks = quote(body, &item.range, inner),
+        Event::Start(Tag::BlockQuote(None)) => {
+            if let Some((blocks, parts)) = quote(body, &item.range, inner) {
+                item.blocks = Some(blocks);
+                item.parts = parts;
+            }
+        }
         Event::Start(Tag::HtmlBlock) => {
             let html: String = inner
                 .iter()
@@ -204,12 +211,14 @@ fn alignment_comment(html: &str) -> Option<Align> {
     }
 }
 
-/// The paragraphs of a block quote, or `None` if it holds anything else.
+/// The paragraphs of a block quote with the source of each (see `Item::parts`),
+/// or `None` if it holds anything else.
 fn quote(
     body: &str,
     range: &Range<usize>,
     events: &[(Event<'_>, Range<usize>)],
-) -> Option<Vec<BlockContent>> {
+) -> Option<(Vec<BlockContent>, Vec<Range<usize>>)> {
+    let line_start = |at: usize| body[..at].rfind('\n').map_or(0, |i| i + 1).max(range.start);
     // Split the quote's events into its direct children.
     let mut children: Vec<&[(Event<'_>, Range<usize>)]> = Vec::new();
     let mut depth = 0usize;
@@ -254,7 +263,9 @@ fn quote(
     }
 
     let mut blocks = Vec::new();
-    let mut align: Option<(Align, usize)> = None;
+    let mut parts = Vec::new();
+    // A pending alignment comment: its alignment, where it ends, where its line starts.
+    let mut align: Option<(Align, usize, usize)> = None;
     for child in children {
         let range = &child[0].1;
         match &child[0].0 {
@@ -263,14 +274,18 @@ fn quote(
                     return None; // an Obsidian callout
                 }
                 let mut block = inline(&child[1..child.len() - 1], BlockKind::BlockQuote)?;
-                if let Some((a, end)) = align.take() {
+                let mut start = line_start(range.start);
+                if let Some((a, end, comment_start)) = align.take() {
                     // The comment must be on the line just before the paragraph.
                     if body[end..range.start].contains('\n') {
                         return None;
                     }
                     block = block.with_align(a).ok()?;
+                    start = comment_start;
                 }
+                let end = range.start + body[range.clone()].trim_end_matches('\n').len();
                 blocks.push(block);
+                parts.push(start..end);
             }
             Event::Start(Tag::HtmlBlock) if align.is_none() => {
                 let html: String = child
@@ -283,7 +298,11 @@ fn quote(
                 if !html.ends_with('\n') {
                     return None;
                 }
-                align = Some((alignment_comment(&html)?, range.end));
+                align = Some((
+                    alignment_comment(&html)?,
+                    range.end,
+                    line_start(range.start),
+                ));
             }
             _ => return None,
         }
@@ -291,7 +310,7 @@ fn quote(
     if align.is_some() || blocks.is_empty() {
         return None;
     }
-    Some(blocks)
+    Some((blocks, parts))
 }
 
 /// The inline content of a paragraph, heading or quote paragraph, or `None` if
@@ -374,6 +393,11 @@ fn inline(events: &[(Event<'_>, Range<usize>)], kind: BlockKind) -> Option<Block
     if bold + italic + underline + strike > 0 || link.is_some() {
         return None;
     }
+    // A paragraph with no text (`<b></b>`, say) would be dropped on saving: keep it
+    // as written instead. An empty heading is a heading (`#`).
+    if text.is_empty() && !matches!(kind, BlockKind::Heading(_)) {
+        return None;
+    }
     BlockContent::new(kind, text)
         .and_then(|c| c.with_runs(runs))
         .ok()
@@ -395,17 +419,15 @@ fn merge_alignment(body: &str, items: Vec<Item>) -> Vec<Item> {
         }
         let align = item.align_comment.unwrap_or_default();
         let next = iter.next().expect("peeked");
-        out.push(Item {
-            range: item.range.start..next.range.end,
-            blocks: next.blocks.and_then(|blocks| {
+        out.push(Item::new(
+            item.range.start..next.range.end,
+            next.blocks.and_then(|blocks| {
                 blocks
                     .into_iter()
                     .map(|b| b.with_align(align).ok())
                     .collect()
             }),
-            align_comment: None,
-            alignable: false,
-        });
+        ));
     }
     out
 }
@@ -416,8 +438,16 @@ struct Builder<'a> {
     body: &'a str,
     /// Where the last group ended.
     pos: usize,
-    groups: Vec<(String, String, Range<usize>)>,
+    groups: Vec<BuiltGroup>,
     contents: Vec<BlockContent>,
+}
+
+/// A group before the document exists: its blocks are indexes into `contents`.
+struct BuiltGroup {
+    gap: String,
+    text: String,
+    blocks: Range<usize>,
+    parts: Vec<(String, String)>,
 }
 
 impl Builder<'_> {
@@ -455,7 +485,7 @@ impl Builder<'_> {
             return;
         };
         if let Ok(raw) = BlockContent::raw(&self.body[span]) {
-            self.add(range, vec![raw]);
+            self.add(range, vec![raw], &[]);
         }
     }
 
@@ -492,16 +522,33 @@ impl Builder<'_> {
         (end > start).then_some(start..end)
     }
 
-    fn add(&mut self, range: Range<usize>, blocks: Vec<BlockContent>) {
+    /// Adds a group. `parts` is the source of each block of a block quote (see
+    /// `Item::parts`); it is kept with the text before each part, so a quote
+    /// paragraph that was not edited keeps its source when another one was.
+    fn add(&mut self, range: Range<usize>, blocks: Vec<BlockContent>, parts: &[Range<usize>]) {
         let Some(span) = self.span(&range) else {
             return;
         };
+        let mut kept_parts = Vec::new();
+        if parts.len() == blocks.len() {
+            let mut at = span.start;
+            for part in parts {
+                let start = part.start.clamp(at, span.end);
+                let end = part.end.clamp(start, span.end);
+                kept_parts.push((
+                    self.body[at..start].to_owned(),
+                    self.body[start..end].to_owned(),
+                ));
+                at = end;
+            }
+        }
         let first = self.contents.len();
-        self.groups.push((
-            self.body[self.pos..span.start].to_owned(),
-            self.body[span.clone()].to_owned(),
-            first..first + blocks.len(),
-        ));
+        self.groups.push(BuiltGroup {
+            gap: self.body[self.pos..span.start].to_owned(),
+            text: self.body[span.clone()].to_owned(),
+            blocks: first..first + blocks.len(),
+            parts: kept_parts,
+        });
         self.contents.extend(blocks);
         self.pos = span.end;
     }
@@ -521,15 +568,27 @@ impl Builder<'_> {
             ..Source::default()
         };
         if !self.contents.is_empty() {
-            for (gap, text, blocks) in self.groups {
-                let blocks = blocks
+            for built in self.groups {
+                let blocks = built
+                    .blocks
                     .map(|i| {
                         let block = &document.blocks()[i];
                         (block.id(), block.content().clone())
                     })
                     .collect::<Vec<_>>();
-                source.starts.insert(blocks[0].0, source.groups.len());
-                source.groups.push(Group { gap, text, blocks });
+                let index = source.groups.len();
+                source.starts.insert(blocks[0].0, index);
+                if built.parts.len() == blocks.len() {
+                    for (k, (id, _)) in blocks.iter().enumerate() {
+                        source.parts.insert(*id, (index, k));
+                    }
+                }
+                source.groups.push(Group {
+                    gap: built.gap,
+                    text: built.text,
+                    blocks,
+                    parts: built.parts,
+                });
             }
         }
         MarkdownFile { document, source }

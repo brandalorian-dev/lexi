@@ -9,3 +9,7 @@ cc d13019f416cc071f7f7758508c41821e7f31d0da4b0a512f0851c7ce61fb4e84 # shrinks to
 cc ba5141af00220473f1d642ba63a1bb27cf118c5a6701dd9c70bff8e3f8048733 # shrinks to text = "*<u>\n| a | b |\n|---|---|\t"
 cc e0654f9d4b289a06e1786cd39110be9e6df0b5704186c0d84f422214a379fe42 # shrinks to text = "[r]: /u\n    <u>| a | b |\n|---|---|"
 cc 5ce15ae59c85ec0127a5491a72a43010ef1bb85e1fb7e6678dca67e10edb8c89 # shrinks to text = ">[r]: /u\n**\n\na[r]: /ua"
+cc d5b9a7b8c2210ac6c83f52b771f697dc64d1ff70ff99b60abefe97458030ec28 # shrinks to blocks = [BlockContent { kind: BlockQuote, align: Left, text: "é", runs: [] }, BlockContent { kind: Paragraph, align: Left, text: "", runs: [] }, BlockContent { kind: BlockQuote, align: Left, text: "a", runs: [] }]
+cc 1ca104137739948e2f7134c524402eb6bd76f7ef4213735b02e57a793ba6b820 # shrinks to text = "", edits = [NewAfter(0, "x")]
+cc 11786b004c79c45c46ac422b8d39cd7e9e7d14e80a8c4f59b25209cf3def3086 # shrinks to text = "#\n#\n2)  \naa\n\n2)\naa", edits = [Clear(2288041909103076903)]
+cc ff89190c0fae6041d0f69e74e57826e03adac10da66d037c5a3636c405a16d75 # shrinks to text = "<b></b>\n\naaa", edits = [Clear(3373215451290160788)]

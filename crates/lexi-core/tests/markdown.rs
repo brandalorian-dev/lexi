@@ -328,13 +328,102 @@ fn editing_a_paragraph_changes_only_that_paragraph() {
 
 #[test]
 fn an_undone_edit_writes_the_original_again() {
+    // The edited quote paragraph is rewritten; the quote stays one quote and its
+    // other paragraph keeps its source.
     let (mut ed, source) = type_at_end("The keeper", " Always.");
-    assert!(write(ed.document(), &source).contains(
-        "> The keeper keeps the light; the light keeps the ships. Always.\n\n\
-         > <!-- right -->\n> — Old saying"
-    ));
+    assert_eq!(
+        write(ed.document(), &source),
+        CHAPTER.replace(
+            "> The keeper keeps the light;\n> the light keeps the ships.",
+            "> The keeper keeps the light; the light keeps the ships. Always."
+        )
+    );
     ed.undo().unwrap();
     assert_eq!(write(ed.document(), &source), CHAPTER);
+}
+
+/// Reads `text`, lets `edit` change the editor, and writes the result.
+fn edited(text: &str, edit: impl FnOnce(&mut Editor)) -> String {
+    let file = read(text);
+    let mut ed = Editor::new(file.document);
+    edit(&mut ed);
+    write(ed.document(), &file.source)
+}
+
+fn caret_at(ed: &mut Editor, block: usize, offset: usize) {
+    let id = ed.document().blocks()[block].id();
+    ed.set_selection(Selection::caret(Position::new(id, offset)))
+        .unwrap();
+}
+
+#[test]
+fn editing_one_quote_paragraph_keeps_the_others() {
+    // From the review of step 6.
+    let out = edited("> a\n>\n> b_x_\nwrapped\n", |ed| {
+        caret_at(ed, 0, 1);
+        ed.insert_text("!", 0.0).unwrap();
+    });
+    assert_eq!(out, "> a!\n>\n> b_x_\nwrapped\n");
+    let out = edited("> a\n>\n> b\n>\n> c\n", |ed| {
+        caret_at(ed, 1, 1);
+        ed.insert_text("!", 0.0).unwrap();
+    });
+    assert_eq!(out, "> a\n>\n> b!\n>\n> c\n");
+}
+
+#[test]
+fn a_scene_break_at_the_top_does_not_become_a_header() {
+    // From the review of step 6: deleting "Intro" leaves `---` on the first line.
+    let text = "Intro\n\n---\n\nText\n\n---\n";
+    let out = edited(text, |ed| {
+        let id = ed.document().blocks()[0].id();
+        ed.set_selection(Selection::new(Position::new(id, 0), Position::new(id, 5)))
+            .unwrap();
+        ed.delete_selection(0.0).unwrap();
+    });
+    assert_eq!(out, "***\n\nText\n\n---\n");
+    let back = read(&out);
+    assert_eq!(back.source.header(), None);
+    assert_eq!(back.document.blocks()[1].text(), "Text");
+}
+
+#[test]
+fn blocks_after_a_raw_block_that_runs_on_stay_out_of_it() {
+    // From the review of step 6: an unclosed fence or comment runs to the end
+    // of the file, so it is closed before anything written after it.
+    for (text, closed) in [
+        ("Para\n\n```\ncode", "Para\n\n```\ncode\n```"),
+        ("Para\n\n~~~~ rust\ncode", "Para\n\n~~~~ rust\ncode\n~~~~"),
+        ("Para\n\n<!-- note", "Para\n\n<!-- note\n-->"),
+        ("Para\n\n<pre>\nkept", "Para\n\n<pre>\nkept\n</pre>"),
+    ] {
+        let out = edited(text, |ed| {
+            caret_at(ed, 1, 0);
+            ed.insert_text("New", 0.0).unwrap();
+        });
+        assert_eq!(out, format!("{closed}\n\nNew\n"), "{text:?}");
+        let back = read(&out).document;
+        let last = back.blocks().last().unwrap();
+        assert_eq!((last.kind(), last.text()), (BlockKind::Paragraph, "New"));
+    }
+    // Left alone when nothing comes after it.
+    assert_eq!(edited("Para\n\n```\ncode", |_| {}), "Para\n\n```\ncode");
+}
+
+#[test]
+fn edited_blocks_keep_the_blank_lines_around_them() {
+    let out = edited("One\n\n\n\nTwo\n\n\nThree\n", |ed| {
+        caret_at(ed, 1, 3);
+        ed.insert_text("!", 0.0).unwrap();
+    });
+    assert_eq!(out, "One\n\n\n\nTwo!\n\n\nThree\n");
+    // A single line break is kept only between blocks as read: a paragraph
+    // turned into a quote right above a paragraph would take it in.
+    let out = edited("# Head\nText\n", |ed| {
+        caret_at(ed, 0, 0);
+        ed.set_block_kind(BlockKind::BlockQuote, 0.0).unwrap();
+    });
+    assert_eq!(out, "> Head\n\nText\n");
 }
 
 // Writing in Lexi's form
@@ -563,6 +652,111 @@ const TOKENS: &[&str] = &[
     "| a | b |\n|---|---|",
 ];
 
+/// A block, or a run of raw blocks in a row as their text without spaces.
+#[derive(Debug, PartialEq)]
+enum Unit {
+    Block(BlockContent),
+    Raw(String),
+}
+
+/// Joins raw blocks in a row: two raw blocks that come together when the text
+/// between them is deleted may read back as one (two lists become one list, as
+/// in any Markdown editor), and one that ran to the end of the file may gain a
+/// closing line. Text must not be lost, which `is_subsequence` checks.
+fn raw_runs(blocks: &[BlockContent]) -> Vec<Unit> {
+    let mut units: Vec<Unit> = Vec::new();
+    for b in blocks {
+        if b.kind() != BlockKind::Raw {
+            units.push(Unit::Block(b.clone()));
+            continue;
+        }
+        let text: String = b.text().chars().filter(|c| !c.is_whitespace()).collect();
+        match units.last_mut() {
+            Some(Unit::Raw(run)) => run.push_str(&text),
+            _ => units.push(Unit::Raw(text)),
+        }
+    }
+    units
+}
+
+fn is_subsequence(part: &str, whole: &str) -> bool {
+    let mut rest = whole.chars();
+    part.chars().all(|c| rest.any(|w| w == c))
+}
+
+/// An edit at a block (index taken modulo the number of blocks).
+#[derive(Clone, Debug)]
+enum Edit {
+    /// Replace the block's text (a scene break or raw block: add a paragraph after it).
+    Retype(usize, &'static str),
+    /// Delete the block's text.
+    Clear(usize),
+    /// Press Enter at the end of the block and type.
+    NewAfter(usize, &'static str),
+    /// Change a text block's kind.
+    Kind(usize, BlockKind),
+}
+
+fn arb_edit() -> impl Strategy<Value = Edit> {
+    let text =
+        prop::sample::select(&["x", "New *text*", "---", "> q", "", "a\nb", "[[L]]", "```"][..]);
+    prop_oneof![
+        (any::<usize>(), text.clone()).prop_map(|(i, t)| Edit::Retype(i, t)),
+        any::<usize>().prop_map(Edit::Clear),
+        (any::<usize>(), text).prop_map(|(i, t)| Edit::NewAfter(i, t)),
+        (
+            any::<usize>(),
+            prop::sample::select(
+                &[
+                    BlockKind::Paragraph,
+                    BlockKind::BlockQuote,
+                    BlockKind::Heading(2)
+                ][..]
+            )
+        )
+            .prop_map(|(i, k)| Edit::Kind(i, k)),
+    ]
+}
+
+fn apply_edit(ed: &mut Editor, edit: Edit) {
+    let pick = |ed: &Editor, i: usize| {
+        let blocks = ed.document().blocks();
+        let b = &blocks[i % blocks.len()];
+        (b.id(), b.end_offset())
+    };
+    let select = |ed: &mut Editor, id, from, to| {
+        ed.set_selection(Selection::new(
+            Position::new(id, from),
+            Position::new(id, to),
+        ))
+        .unwrap();
+    };
+    match edit {
+        Edit::Retype(i, t) => {
+            let (id, end) = pick(ed, i);
+            select(ed, id, 0, end);
+            ed.insert_text(t, 0.0).unwrap();
+        }
+        Edit::Clear(i) => {
+            let (id, end) = pick(ed, i);
+            select(ed, id, 0, end);
+            ed.delete_selection(0.0).unwrap();
+        }
+        Edit::NewAfter(i, t) => {
+            let (id, end) = pick(ed, i);
+            select(ed, id, end, end);
+            ed.split_block(0.0).unwrap();
+            ed.insert_text(t, 0.0).unwrap();
+        }
+        Edit::Kind(i, kind) => {
+            let (id, end) = pick(ed, i);
+            select(ed, id, end, end);
+            // Refused on scene breaks and raw blocks; that is fine here.
+            let _ = ed.set_block_kind(kind, 0.0);
+        }
+    }
+}
+
 fn arb_markdown() -> impl Strategy<Value = String> {
     prop::collection::vec(prop::sample::select(TOKENS), 0..40).prop_map(|t| t.concat())
 }
@@ -597,6 +791,50 @@ proptest! {
         let again = read(&once);
         let twice = write(&again.document, &again.source.without_blocks());
         prop_assert_eq!(twice, once.clone(), "from: {:?}", text);
+    }
+
+    /// Edited files: after random edits, reading the saved text gives every
+    /// unedited block as it was and every edited block in its saved form, in
+    /// order. A raw block may gain a closing line (when blocks follow one that
+    /// ran to the end of the file).
+    #[test]
+    fn edits_read_back(text in arb_markdown(), edits in prop::collection::vec(arb_edit(), 1..6)) {
+        let file = read(&text);
+        let original = file.document.clone();
+        let mut ed = Editor::new(file.document);
+        for edit in edits {
+            apply_edit(&mut ed, edit);
+        }
+        let saved = write(ed.document(), &file.source);
+        let back = read(&saved).document;
+
+        let mut expected: Vec<BlockContent> = ed
+            .document()
+            .blocks()
+            .iter()
+            .filter_map(|b| match original.block(b.id()) {
+                // Unedited, and not the empty paragraph an empty file reads as.
+                Some(o) if o.content() == b.content() && saved_form(o.content()).is_some() => {
+                    Some(b.content().clone())
+                }
+                _ => saved_form(b.content()),
+            })
+            .collect();
+        if expected.is_empty() {
+            expected.push(para(""));
+        }
+        let got = raw_runs(&back.contents());
+        let expected = raw_runs(&expected);
+        prop_assert_eq!(got.len(), expected.len(), "saved: {:?}\nfrom: {:?}", saved, text);
+        for (g, e) in got.iter().zip(&expected) {
+            match (g, e) {
+                (Unit::Raw(g), Unit::Raw(e)) => prop_assert!(
+                    is_subsequence(e, g),
+                    "raw {:?} lost text of {:?}; saved: {:?}", g, e, saved
+                ),
+                _ => prop_assert_eq!(g, e, "saved: {:?}\nfrom: {:?}", saved, text),
+            }
+        }
     }
 
     /// Guarantee 4: any text is read and written without a panic.

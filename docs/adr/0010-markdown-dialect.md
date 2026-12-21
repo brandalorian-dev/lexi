@@ -49,6 +49,12 @@ Markdown is read with the `pulldown-cmark` crate, which follows CommonMark as Ob
 - Blocks written in Lexi's form are separated by one blank line, and the file ends with one line break.
 - **Escaping:** a character that Markdown would read as markup is written with a backslash before it (`\*`, `\_`, `\[`, `\<`, `\~`, `` \` ``, `\\`), and so is a character that would start a heading, quote, list, code block or thematic break at the start of a line.
 - **Checked writing:** after writing an edited block, the writer reads it back. If the result differs from the block, for example because bold starts with punctuation in the middle of a word (`a**(x)**b`), which CommonMark does not read as bold, the block is written again with HTML tags for its marks (`<b>`, `<i>`, `<u>`, `<s>`), which need no such rules and which Obsidian also shows.
+- **Added after the step 6 review** (Claude's, 2026-12-21):
+  - Block-quote paragraphs in a row are written as one quote, with `>` lines between them. When one paragraph of a quote is edited, the others keep their source.
+  - The blank text around an edited block is kept when it holds a blank line. Otherwise one blank line is written, because a single line break could join the block to its neighbour (a paragraph turned into a quote takes in the line below it).
+  - A raw block that runs to the end of the file, such as an unclosed code fence or HTML comment, gets its closing line (for example `` ``` `` or `-->`) when blocks are written after it, so that they do not become part of it.
+  - A file without a YAML header never starts with a `---` line that a later `---` or `...` line would turn into a header: a scene break there is written `***`.
+  - On reading, a paragraph with no text (such as `<b></b>`) is a raw block, so that it is kept as written rather than dropped.
 - **Saved form** (from M1_PLAN 3.5). The model holds states that Markdown cannot store, because the editor passes through them while the user types. Before an edited block is written:
   - spaces and tabs at the start and end of a text block, and on either side of a line break, are removed, and several line breaks in a row become one. Other spaces, such as the ideographic space that starts a Japanese paragraph, are kept.
   - Empty paragraphs and empty block quotes are dropped; an empty heading is kept (`#` alone is a valid heading). A document with nothing left is written as an empty file, after its YAML header if it has one.
@@ -64,6 +70,8 @@ Each guarantee has a property test in `lexi-core`.
 3. **No damage:** an unedited block, a raw block, the source between blocks and the YAML header are written back exactly as read.
 4. **No crash:** any text is read without a panic.
 
+A fifth property test covers files that were read, edited and saved: reading the saved text gives every unedited block as it was and every edited block in its saved form.
+
 ## Consequences
 
 - Files written by Lexi read correctly in Obsidian. Underline and the fallback tags are HTML, which Obsidian shows. The alignment comments are hidden, so outside Lexi every paragraph shows left-aligned.
@@ -71,4 +79,5 @@ Each guarantee has a property test in `lexi-core`.
 - A paragraph with one code span or ordinary link cannot be edited in Lexi until M4. This is rare in fiction, and it is the price of never damaging such content.
 - A soft-wrapped paragraph is rewritten as one line once edited. In Chinese or Japanese text, a soft break read as a space adds a space where none was meant; this is re-examined if the owner writes in those languages.
 - Whether a deliberately blank paragraph should survive saving is re-examined when the owner writes in the editor (M2).
+- Two raw blocks that meet when the text between them is deleted can read back as one (two lists become one list), as in any Markdown editor. No text is lost.
 - Fuzzing with `cargo-fuzz` (nightly, Linux) is left to M2; guarantee 4 covers arbitrary input on the stable compiler in CI.
