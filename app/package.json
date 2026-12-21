@@ -15,7 +15,8 @@
     "build": "pnpm wasm:release && vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "vitest run",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "e2e": "wdio run e2e/wdio.conf.js"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0"
@@ -25,11 +26,17 @@
     "@tauri-apps/cli": "^2.13.1",
     "@tsconfig/svelte": "^5.0.9",
     "@types/node": "^22.20.8",
+    "@wdio/cli": "^10.2.0",
+    "@wdio/globals": "^10.2.0",
+    "@wdio/local-runner": "^10.2.0",
+    "@wdio/mocha-framework": "^10.2.0",
+    "@wdio/spec-reporter": "^10.2.0",
     "happy-dom": "^21.0.4",
     "svelte": "^5.62.0",
     "svelte-check": "^4.8.1",
     "typescript": "^6.0.3",
     "vite": "^8.4.4",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "webdriverio": "^10.2.0"
   }
 }

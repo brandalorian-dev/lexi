@@ -53,7 +53,10 @@ pnpm --dir app test                               # Vitest
 pnpm --dir app tauri dev                          # run the app
 pnpm --dir app tauri build --debug --no-bundle    # build with the interface embedded
 cargo clippy -p lexi-app --all-targets -- -D warnings
+pnpm --dir app e2e                                # input tests and timing in the built app (below)
 ```
+
+Input tests (`app/e2e/`, WebdriverIO through `tauri-driver`) drive the debug build in `target/debug/` with real key presses, then run the timing harness and log its numbers. They need `cargo install tauri-driver --version 2.2.0 --locked` and the webview's driver: `WebKitWebDriver` on PATH on Linux (package `webkit2gtk-driver`), or `msedgedriver.exe` matching the WebView2 runtime on Windows, named by `LEXI_NATIVE_DRIVER`. `LEXI_APP` overrides the app's path. In WSL without sudo, `apt-get download webkit2gtk-driver` and `dpkg -x` it into a folder put on PATH; run on the WSLg display (xvfb is not installed).
 
 Smoke test (opens the window, exits 0 once the interface and the WebAssembly engine have loaded, 1 if the engine failed or after 30 s): set `LEXI_SMOKE=1` and run `target/debug/lexi-app`.
 

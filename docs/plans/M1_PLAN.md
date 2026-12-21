@@ -122,6 +122,9 @@ Fuzzing with `cargo-fuzz` needs a nightly compiler and Linux. It is left to M2; 
 - This pulls forward the whole-app test setup from PROJECT_PLAN section 7. The reason is that the owner cannot run the Windows app locally (M0_PLAN section 5), so CI is the only place where input can be checked in the real WebView2.
 - If `tauri-driver` cannot be made reliable within the step, the fallback is a self-test mode like the smoke mode, in which the page plays scripted input events and reports the result to the backend.
 - **Timing harness:** a debug panel action that plays 500 keystrokes at the start, middle and end of the document and reports the median and the 95th percentile. CI logs the numbers but does not fail on them, because CI machines are slow and uneven.
+- **As built (2026-12-21):** `tauri-driver` worked, so the fallback was not needed. The tests are in `app/e2e/`.
+  - Emoji are inserted as text (a `beforeinput` of type `insertText`, as an emoji picker commits them), because WebKitWebDriver drops characters outside the Basic Multilingual Plane and refuses sequences joined with zero-width joiners. Moving over them and deleting them use real key presses.
+  - The harness's keystrokes are synthetic `beforeinput` events. They time the engine edit, the redraw and the layout, not the webview's own key handling.
 
 ## 4. Test setup for the gate
 
