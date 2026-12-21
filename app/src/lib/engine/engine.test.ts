@@ -70,6 +70,21 @@ describe("engine", () => {
     expect(blocks(ed).map((b) => b.text)).toEqual(["one", "two"]);
   });
 
+  it("reads and writes Markdown", () => {
+    const text = "# Title\n\n<!-- center -->\n*Centred* text\n\n- a list\n";
+    const ed = Editor.fromMarkdown(text);
+    expect(blocks(ed).map((b) => [b.kind, b.align, b.text])).toEqual([
+      ["heading", "left", "Title"],
+      ["paragraph", "center", "Centred text"],
+      ["raw", "left", "- a list"],
+    ]);
+    expect(ed.markdown()).toBe(text);
+    const title = blocks(ed)[0]!.id;
+    setSelection(ed, { anchor: { block: title, offset: 5 }, head: { block: title, offset: 5 } });
+    ed.insertText("!", 0);
+    expect(ed.markdown()).toBe(text.replace("# Title", "# Title!"));
+  });
+
   it("copies the selection as one line per block", () => {
     const ed = Editor.fromText("one\rtwo🙂\r\nthree");
     const [a, b] = blocks(ed);

@@ -1,0 +1,11 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f29840cfefab492e8ecb60e31c3867579100aaf49a377515f883b908fe6bf0df # shrinks to blocks = [BlockContent { kind: Paragraph, align: Left, text: "*", runs: [Run { start: 0, end: 1, marks: Marks { bold: false, italic: false, underline: false, strikethrough: false, link: Some("Mira") } }] }]
+cc d13019f416cc071f7f7758508c41821e7f31d0da4b0a512f0851c7ce61fb4e84 # shrinks to text = "1. \n[r]: /u\n-"
+cc ba5141af00220473f1d642ba63a1bb27cf118c5a6701dd9c70bff8e3f8048733 # shrinks to text = "*<u>\n| a | b |\n|---|---|\t"
+cc e0654f9d4b289a06e1786cd39110be9e6df0b5704186c0d84f422214a379fe42 # shrinks to text = "[r]: /u\n    <u>| a | b |\n|---|---|"
+cc 5ce15ae59c85ec0127a5491a72a43010ef1bb85e1fb7e6678dca67e10edb8c89 # shrinks to text = ">[r]: /u\n**\n\na[r]: /ua"

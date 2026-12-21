@@ -3,7 +3,7 @@
   // (M1_PLAN section 3.4).
   import { onMount } from "svelte";
   import { loadEngine } from "../engine";
-  import { generateText, SAMPLE_TEXT } from "./samples";
+  import { generateText, SAMPLE_MARKDOWN } from "./samples";
   import { EditorView, type ViewStats } from "./view";
 
   let host: HTMLDivElement;
@@ -28,7 +28,7 @@
     loadEngine()
       .then(() => {
         created = new EditorView(host, caret, (s) => (stats = s));
-        created.load(SAMPLE_TEXT);
+        created.load(SAMPLE_MARKDOWN);
         view = created;
       })
       .catch((e: unknown) => (error = String(e)));
@@ -45,7 +45,7 @@
     if (!showText || !view) return;
     clearTimeout(outputTimer);
     const v = view;
-    outputTimer = setTimeout(() => (output = v.text()), 250);
+    outputTimer = setTimeout(() => (output = v.markdown()), 250);
   });
 
   function open(text: string): void {
@@ -78,14 +78,14 @@
 <div class="spike">
   <section class="debug" aria-label="Debug panel">
     <span class="label">Input spike</span>
-    <button type="button" onclick={() => open(SAMPLE_TEXT)}>Sample</button>
+    <button type="button" onclick={() => open(SAMPLE_MARKDOWN)}>Sample</button>
     <button type="button" onclick={() => open(generateText(50_000))}>50,000 words</button>
     <button type="button" onclick={() => open(generateText(100_000))}>100,000 words</button>
     <label class="file">
       Open file…
       <input type="file" accept=".md,.txt,text/plain,text/markdown" onchange={openFile} />
     </label>
-    <label><input type="checkbox" bind:checked={showText} /> Show text</label>
+    <label><input type="checkbox" bind:checked={showText} /> Show Markdown</label>
     <span class="stat">Blocks {stats.blocks}</span>
     <span class="stat">Keystroke {ms(stats.lastInputMs)}</span>
     <span class="stat">Open {ms(stats.openMs)}</span>
@@ -114,7 +114,7 @@
   </div>
 
   {#if showText}
-    <pre class="output" aria-label="Document text">{output}</pre>
+    <pre class="output" aria-label="Document Markdown">{output}</pre>
   {/if}
 </div>
 

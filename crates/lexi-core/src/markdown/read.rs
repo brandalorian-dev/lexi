@@ -1,0 +1,537 @@
+//! Reading Markdown (ADR-0010, "Reading").
+
+use std::borrow::Cow;
+use std::ops::Range;
+
+use pulldown_cmark::{Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
+
+use super::{Group, MarkdownFile, Source};
+use crate::block::{Align, BlockContent, BlockKind};
+use crate::document::Document;
+use crate::marks::{Marks, Run};
+
+/// The parser's extensions: those whose constructs must be recognised (and kept
+/// as raw blocks) rather than read as text, plus strikethrough and wikilinks.
+fn options() -> Options {
+    Options::ENABLE_STRIKETHROUGH
+        | Options::ENABLE_WIKILINKS
+        | Options::ENABLE_TABLES
+        | Options::ENABLE_FOOTNOTES
+        | Options::ENABLE_TASKLISTS
+}
+
+pub(super) fn read(text: &str) -> MarkdownFile {
+    let (bom, text) = match text.strip_prefix('\u{feff}') {
+        Some(rest) => (true, rest),
+        None => (false, text),
+    };
+    let crlf = text.find('\n').is_some_and(|i| text[..i].ends_with('\r'));
+    let text = normalize_line_endings(text);
+    let (header, body) = split_header(&text);
+
+    let items = merge_alignment(body, top_level_items(body));
+    let mut builder = Builder {
+        body,
+        pos: 0,
+        groups: Vec::new(),
+        contents: Vec::new(),
+    };
+    for item in items {
+        if let Some(start) = builder.attached_before(item.range.start) {
+            // Text the parser gives no block for (a link reference definition)
+            // right before this item can change how the item reads, so both are
+            // kept together as one raw block.
+            builder.add_raw(start..item.range.end);
+            continue;
+        }
+        builder.add_between(item.range.start);
+        match item.blocks {
+            Some(blocks) if !blocks.is_empty() => builder.add(item.range, blocks),
+            _ => builder.add_raw(item.range),
+        }
+    }
+    builder.add_between(body.len());
+    builder.finish(bom, crlf, header.map(str::to_owned))
+}
+
+/// `\r\n` and lone `\r` become `\n`.
+fn normalize_line_endings(text: &str) -> Cow<'_, str> {
+    if text.contains('\r') {
+        Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+/// Splits off a YAML header: a first line `---` and everything up to and
+/// including a later line `---` or `...`.
+fn split_header(text: &str) -> (Option<&str>, &str) {
+    let mut lines = text.split_inclusive('\n');
+    let Some(first) = lines.next() else {
+        return (None, text);
+    };
+    if first.trim_end_matches([' ', '\t', '\n']) != "---" {
+        return (None, text);
+    }
+    let mut end = first.len();
+    for line in lines {
+        end += line.len();
+        if matches!(line.trim_end_matches([' ', '\t', '\n']), "---" | "...") {
+            return (Some(&text[..end]), &text[end..]);
+        }
+    }
+    (None, text)
+}
+
+/// One top-level construct of the body.
+struct Item {
+    range: Range<usize>,
+    /// The blocks it reads as, or `None` for a raw block.
+    blocks: Option<Vec<BlockContent>>,
+    /// For an HTML block that is an alignment comment: its alignment.
+    align_comment: Option<Align>,
+    /// A paragraph or heading, which an alignment comment can apply to.
+    alignable: bool,
+}
+
+fn top_level_items(body: &str) -> Vec<Item> {
+    let mut items = Vec::new();
+    let mut depth = 0usize;
+    let mut events: Vec<(Event<'_>, Range<usize>)> = Vec::new();
+    for (event, range) in Parser::new_ext(body, options()).into_offset_iter() {
+        if depth == 0 {
+            match event {
+                Event::Start(_) => {
+                    depth = 1;
+                    events.clear();
+                    events.push((event, range));
+                }
+                Event::Rule => items.push(Item {
+                    range,
+                    blocks: Some(vec![BlockContent::scene_break()]),
+                    align_comment: None,
+                    alignable: false,
+                }),
+                _ => items.push(Item {
+                    range,
+                    blocks: None,
+                    align_comment: None,
+                    alignable: false,
+                }),
+            }
+            continue;
+        }
+        match event {
+            Event::Start(_) => depth += 1,
+            Event::End(_) => depth -= 1,
+            _ => {}
+        }
+        events.push((event, range));
+        if depth == 0 {
+            items.push(convert(body, &events));
+        }
+    }
+    items
+}
+
+/// Reads one top-level construct, from its start event to its end event.
+fn convert(body: &str, events: &[(Event<'_>, Range<usize>)]) -> Item {
+    let mut range = events[0].1.clone();
+    let inner = &events[1..events.len() - 1];
+    if let Event::Start(Tag::List(_)) = events[0].0 {
+        // A list's range can run on over link reference definitions after its last
+        // item, depending on what follows them. End it with its last item, so the
+        // definitions are kept as raw blocks of their own whatever follows.
+        if let Some(end) = inner.iter().map(|(_, r)| r.end).max() {
+            range.end = range.end.min(end.max(range.start));
+        }
+    }
+    let mut item = Item {
+        range,
+        blocks: None,
+        align_comment: None,
+        alignable: false,
+    };
+    match &events[0].0 {
+        Event::Start(Tag::Paragraph) => {
+            item.alignable = true;
+            item.blocks = inline(inner, BlockKind::Paragraph).map(|b| vec![b]);
+        }
+        Event::Start(Tag::Heading { level, .. }) => {
+            item.alignable = true;
+            item.blocks = inline(inner, BlockKind::Heading(heading_level(*level))).map(|b| vec![b]);
+        }
+        Event::Start(Tag::BlockQuote(None)) => item.blocks = quote(body, &item.range, inner),
+        Event::Start(Tag::HtmlBlock) => {
+            let html: String = inner
+                .iter()
+                .filter_map(|(e, _)| match e {
+                    Event::Html(h) => Some(h.as_ref()),
+                    _ => None,
+                })
+                .collect();
+            item.align_comment = alignment_comment(&html);
+        }
+        _ => {}
+    }
+    item
+}
+
+fn heading_level(level: HeadingLevel) -> u8 {
+    match level {
+        HeadingLevel::H1 => 1,
+        HeadingLevel::H2 => 2,
+        HeadingLevel::H3 => 3,
+        HeadingLevel::H4 => 4,
+        HeadingLevel::H5 => 5,
+        HeadingLevel::H6 => 6,
+    }
+}
+
+/// The alignment named by a comment such as `<!-- center -->`, if `html` is one.
+fn alignment_comment(html: &str) -> Option<Align> {
+    let inside = html
+        .trim()
+        .strip_prefix("<!--")?
+        .strip_suffix("-->")?
+        .trim();
+    match inside.to_ascii_lowercase().as_str() {
+        "left" => Some(Align::Left),
+        "center" => Some(Align::Center),
+        "right" => Some(Align::Right),
+        "justify" => Some(Align::Justify),
+        _ => None,
+    }
+}
+
+/// The paragraphs of a block quote, or `None` if it holds anything else.
+fn quote(
+    body: &str,
+    range: &Range<usize>,
+    events: &[(Event<'_>, Range<usize>)],
+) -> Option<Vec<BlockContent>> {
+    // Split the quote's events into its direct children.
+    let mut children: Vec<&[(Event<'_>, Range<usize>)]> = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0;
+    for (i, (event, _)) in events.iter().enumerate() {
+        match event {
+            Event::Start(_) => {
+                if depth == 0 {
+                    start = i;
+                }
+                depth += 1;
+            }
+            Event::End(_) => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    children.push(&events[start..=i]);
+                }
+            }
+            // Anything outside a child (a rule inside the quote, say).
+            _ if depth == 0 => return None,
+            _ => {}
+        }
+    }
+
+    // Text the parser gives no event for, such as a link reference definition,
+    // would be lost if the quote were rewritten: only `>` and spaces may lie
+    // outside its children.
+    let markup_only = |from: usize, to: usize| {
+        body.get(from..to)
+            .is_some_and(|s| s.chars().all(|c| c == '>' || c.is_ascii_whitespace()))
+    };
+    let mut covered = range.start;
+    for child in &children {
+        let r = &child[0].1;
+        if r.start < covered || !markup_only(covered, r.start) {
+            return None;
+        }
+        covered = r.end;
+    }
+    if !markup_only(covered.min(range.end), range.end) {
+        return None;
+    }
+
+    let mut blocks = Vec::new();
+    let mut align: Option<(Align, usize)> = None;
+    for child in children {
+        let range = &child[0].1;
+        match &child[0].0 {
+            Event::Start(Tag::Paragraph) => {
+                if blocks.is_empty() && body[range.clone()].starts_with("[!") {
+                    return None; // an Obsidian callout
+                }
+                let mut block = inline(&child[1..child.len() - 1], BlockKind::BlockQuote)?;
+                if let Some((a, end)) = align.take() {
+                    // The comment must be on the line just before the paragraph.
+                    if body[end..range.start].contains('\n') {
+                        return None;
+                    }
+                    block = block.with_align(a).ok()?;
+                }
+                blocks.push(block);
+            }
+            Event::Start(Tag::HtmlBlock) if align.is_none() => {
+                let html: String = child
+                    .iter()
+                    .filter_map(|(e, _)| match e {
+                        Event::Html(h) => Some(h.as_ref()),
+                        _ => None,
+                    })
+                    .collect();
+                if !html.ends_with('\n') {
+                    return None;
+                }
+                align = Some((alignment_comment(&html)?, range.end));
+            }
+            _ => return None,
+        }
+    }
+    if align.is_some() || blocks.is_empty() {
+        return None;
+    }
+    Some(blocks)
+}
+
+/// The inline content of a paragraph, heading or quote paragraph, or `None` if
+/// it holds anything the model cannot (it is then a raw block).
+fn inline(events: &[(Event<'_>, Range<usize>)], kind: BlockKind) -> Option<BlockContent> {
+    let mut text = String::new();
+    let mut runs: Vec<Run> = Vec::new();
+    let (mut bold, mut italic, mut underline, mut strike) = (0u32, 0u32, 0u32, 0u32);
+    let mut link: Option<String> = None;
+
+    for (event, _) in events {
+        let piece: Cow<'_, str> = match event {
+            Event::Text(t) => Cow::Borrowed(t.as_ref()),
+            Event::SoftBreak => Cow::Borrowed(" "),
+            Event::HardBreak if kind.allows_line_breaks() => Cow::Borrowed("\n"),
+            Event::Start(Tag::Strong) => {
+                bold += 1;
+                continue;
+            }
+            Event::End(TagEnd::Strong) => {
+                bold = bold.checked_sub(1)?;
+                continue;
+            }
+            Event::Start(Tag::Emphasis) => {
+                italic += 1;
+                continue;
+            }
+            Event::End(TagEnd::Emphasis) => {
+                italic = italic.checked_sub(1)?;
+                continue;
+            }
+            Event::Start(Tag::Strikethrough) => {
+                strike += 1;
+                continue;
+            }
+            Event::End(TagEnd::Strikethrough) => {
+                strike = strike.checked_sub(1)?;
+                continue;
+            }
+            Event::Start(Tag::Link {
+                link_type: LinkType::WikiLink { .. },
+                dest_url,
+                ..
+            }) if link.is_none() => {
+                link = Some(dest_url.to_string());
+                continue;
+            }
+            Event::End(TagEnd::Link) if link.is_some() => {
+                link = None;
+                continue;
+            }
+            Event::InlineHtml(html) => {
+                let counter = match html.trim().to_ascii_lowercase().as_str() {
+                    "<b>" | "<strong>" | "</b>" | "</strong>" => &mut bold,
+                    "<i>" | "<em>" | "</i>" | "</em>" => &mut italic,
+                    "<u>" | "</u>" => &mut underline,
+                    "<s>" | "<del>" | "</s>" | "</del>" => &mut strike,
+                    _ => return None,
+                };
+                if html.trim().starts_with("</") {
+                    *counter = counter.checked_sub(1)?;
+                } else {
+                    *counter += 1;
+                }
+                continue;
+            }
+            _ => return None,
+        };
+        let start = text.len();
+        text.push_str(&piece);
+        let marks = Marks {
+            bold: bold > 0,
+            italic: italic > 0,
+            underline: underline > 0,
+            strikethrough: strike > 0,
+            link: link.clone(),
+        };
+        runs.push(Run::new(start, text.len(), marks));
+    }
+    if bold + italic + underline + strike > 0 || link.is_some() {
+        return None;
+    }
+    BlockContent::new(kind, text)
+        .and_then(|c| c.with_runs(runs))
+        .ok()
+}
+
+/// Applies each alignment comment to the paragraph or heading on the next line.
+fn merge_alignment(body: &str, items: Vec<Item>) -> Vec<Item> {
+    let mut out: Vec<Item> = Vec::with_capacity(items.len());
+    let mut iter = items.into_iter().peekable();
+    while let Some(item) = iter.next() {
+        let applies = item.align_comment.is_some()
+            && body[item.range.clone()].ends_with('\n')
+            && iter.peek().is_some_and(|next| {
+                next.alignable && !body[item.range.end..next.range.start].contains('\n')
+            });
+        if !applies {
+            out.push(item);
+            continue;
+        }
+        let align = item.align_comment.unwrap_or_default();
+        let next = iter.next().expect("peeked");
+        out.push(Item {
+            range: item.range.start..next.range.end,
+            blocks: next.blocks.and_then(|blocks| {
+                blocks
+                    .into_iter()
+                    .map(|b| b.with_align(align).ok())
+                    .collect()
+            }),
+            align_comment: None,
+            alignable: false,
+        });
+    }
+    out
+}
+
+/// Builds the groups and the document from the items, keeping every byte of the
+/// body either in a group's text or in the blank text around groups.
+struct Builder<'a> {
+    body: &'a str,
+    /// Where the last group ended.
+    pos: usize,
+    groups: Vec<(String, String, Range<usize>)>,
+    contents: Vec<BlockContent>,
+}
+
+impl Builder<'_> {
+    /// Keeps text that is not blank between the last group and `end` (a link
+    /// reference definition, say) as a raw block.
+    fn add_between(&mut self, end: usize) {
+        if end <= self.pos {
+            return;
+        }
+        let between = &self.body[self.pos..end];
+        let Some(first) = between.find(|c: char| !c.is_ascii_whitespace()) else {
+            return;
+        };
+        let start = self.pos + between[..first].rfind('\n').map_or(0, |i| i + 1);
+        self.add_raw(start..end);
+    }
+
+    /// Where text that is not blank starts between the last group and `end`, if
+    /// there is some and no blank line separates it from `end`.
+    fn attached_before(&self, end: usize) -> Option<usize> {
+        if end <= self.pos {
+            return None;
+        }
+        let between = &self.body[self.pos..end];
+        let first = between.find(|c: char| !c.is_ascii_whitespace())?;
+        let last = between
+            .trim_end_matches(|c: char| c.is_ascii_whitespace())
+            .len();
+        let blank_line = between[last..].matches('\n').count() >= 2;
+        (!blank_line).then_some(self.pos + first)
+    }
+
+    fn add_raw(&mut self, range: Range<usize>) {
+        let Some(span) = self.span(&range) else {
+            return;
+        };
+        if let Ok(raw) = BlockContent::raw(&self.body[span]) {
+            self.add(range, vec![raw]);
+        }
+    }
+
+    /// The group's source for a range: from the start of its line (if only
+    /// spaces come before it there) to its end, without the blank lines after it.
+    /// Spaces at the end of its last line stay: in a raw block they can matter
+    /// (a tab after a table's delimiter row decides whether it is a table).
+    fn span(&self, range: &Range<usize>) -> Option<Range<usize>> {
+        let start = range.start.clamp(self.pos, self.body.len());
+        let line_start = self.body[self.pos..start]
+            .rfind('\n')
+            .map_or(self.pos, |i| self.pos + i + 1);
+        let start = if self.body[line_start..start]
+            .bytes()
+            .all(|b| b == b' ' || b == b'\t')
+        {
+            line_start
+        } else {
+            start
+        };
+        let end = range.end.clamp(start, self.body.len());
+        let mut text = &self.body[start..end];
+        loop {
+            text = text.trim_end_matches('\n');
+            let last_line = text.rfind('\n').map_or(0, |i| i + 1);
+            if text[last_line..].bytes().all(|b| b == b' ' || b == b'\t') && !text.is_empty() {
+                // A last line of only spaces is blank: drop it too.
+                text = &text[..last_line];
+            } else {
+                break;
+            }
+        }
+        let end = start + text.len();
+        (end > start).then_some(start..end)
+    }
+
+    fn add(&mut self, range: Range<usize>, blocks: Vec<BlockContent>) {
+        let Some(span) = self.span(&range) else {
+            return;
+        };
+        let first = self.contents.len();
+        self.groups.push((
+            self.body[self.pos..span.start].to_owned(),
+            self.body[span.clone()].to_owned(),
+            first..first + blocks.len(),
+        ));
+        self.contents.extend(blocks);
+        self.pos = span.end;
+    }
+
+    fn finish(self, bom: bool, crlf: bool, header: Option<String>) -> MarkdownFile {
+        let trailing = self.body[self.pos..].to_owned();
+        let document = if self.contents.is_empty() {
+            Document::new()
+        } else {
+            Document::from_contents(self.contents.clone()).unwrap_or_else(|_| Document::new())
+        };
+        let mut source = Source {
+            bom,
+            crlf,
+            header,
+            trailing,
+            ..Source::default()
+        };
+        if !self.contents.is_empty() {
+            for (gap, text, blocks) in self.groups {
+                let blocks = blocks
+                    .map(|i| {
+                        let block = &document.blocks()[i];
+                        (block.id(), block.content().clone())
+                    })
+                    .collect::<Vec<_>>();
+                source.starts.insert(blocks[0].0, source.groups.len());
+                source.groups.push(Group { gap, text, blocks });
+            }
+        }
+        MarkdownFile { document, source }
+    }
+}

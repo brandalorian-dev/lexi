@@ -1,0 +1,84 @@
+//! The Lexi Markdown dialect (ADR-0010): reading a file into a [`Document`] and
+//! writing a document back.
+//!
+//! Reading also returns a [`Source`]: the exact text of every block as read, the
+//! blank lines between blocks, the YAML header, the byte order mark and the line
+//! ending. Writing uses it to give back exactly what was read wherever nothing was
+//! edited, so opening and saving a file changes nothing.
+//!
+//! Blocks that were edited, or are new, are written in Lexi's form after being
+//! reduced to their [saved form](saved_form).
+
+mod read;
+mod saved;
+mod write;
+
+use std::collections::HashMap;
+
+use crate::block::{BlockContent, BlockId};
+use crate::document::Document;
+
+pub use saved::{link_target_is_writable, saved_form};
+
+/// A Markdown file read into a document.
+#[derive(Clone, Debug)]
+pub struct MarkdownFile {
+    pub document: Document,
+    pub source: Source,
+}
+
+/// What reading kept besides the document (see the module documentation).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Source {
+    bom: bool,
+    crlf: bool,
+    header: Option<String>,
+    groups: Vec<Group>,
+    /// The blank text after the last group.
+    trailing: String,
+    /// The group that starts with each block.
+    starts: HashMap<BlockId, usize>,
+}
+
+/// Blocks read from one piece of source: usually one block, a whole block quote,
+/// or a block with its alignment comment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Group {
+    /// The blank text between the previous group (or the header, or the start of
+    /// the file) and this one.
+    gap: String,
+    /// The exact source of the group, without the line breaks that end it.
+    text: String,
+    blocks: Vec<(BlockId, BlockContent)>,
+}
+
+impl Source {
+    /// The YAML header, including its `---` lines, exactly as read. Line breaks
+    /// are `\n`.
+    pub fn header(&self) -> Option<&str> {
+        self.header.as_deref()
+    }
+
+    /// The same file details (header, byte order mark, line ending) without the
+    /// source of any block, so that writing puts every block in Lexi's form.
+    pub fn without_blocks(&self) -> Source {
+        Source {
+            bom: self.bom,
+            crlf: self.crlf,
+            header: self.header.clone(),
+            ..Source::default()
+        }
+    }
+}
+
+/// Reads Markdown. Any text can be read; reading never fails.
+pub fn read(text: &str) -> MarkdownFile {
+    read::read(text)
+}
+
+/// Writes a document as Markdown. Blocks unchanged since `source` was read are
+/// written exactly as read; the others are written in Lexi's form. Pass
+/// `&Source::default()` for a document that was not read from a file.
+pub fn write(doc: &Document, source: &Source) -> String {
+    write::write(doc, source)
+}

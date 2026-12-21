@@ -32,6 +32,20 @@ fn js(result: session::Result<()>) -> Result<(), JsError> {
 
 #[wasm_bindgen]
 impl Editor {
+    /// A document from Markdown (ADR-0010). Any text can be read.
+    #[wasm_bindgen(js_name = fromMarkdown)]
+    pub fn from_markdown(text: &str) -> Editor {
+        Editor {
+            session: Session::from_markdown(text),
+        }
+    }
+
+    /// The document as Markdown: unedited blocks exactly as read, the others in
+    /// Lexi's form.
+    pub fn markdown(&self) -> String {
+        self.session.markdown()
+    }
+
     /// A document from plain text, one paragraph per non-blank line.
     #[wasm_bindgen(js_name = fromText)]
     pub fn from_text(text: &str) -> Result<Editor, JsError> {

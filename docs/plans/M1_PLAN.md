@@ -84,7 +84,7 @@ The spike is written in the editor view's real location. If the gate passes, M2 
 
 ### 3.5 Markdown dialect (step 6)
 
-Step 6 starts with ADR-0010 as Proposed. Implementation starts when the owner has accepted it. The record settles the table in PROJECT_PLAN 4.4 and these points. The owner has already chosen the parser and the alignment marker (section 7); the other rows are Claude's recommendations:
+Step 6 starts with ADR-0010 as Proposed. Implementation starts when the owner has accepted it (accepted on 2026-12-21; [ADR-0010](../adr/0010-markdown-dialect.md) is the reference from here on). The record settles the table in PROJECT_PLAN 4.4 and these points. The owner has already chosen the parser and the alignment marker (section 7); the other rows are Claude's recommendations:
 
 | Point | Choice |
 |---|---|
