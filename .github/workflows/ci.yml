@@ -51,7 +51,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04]
+        # windows-2022, not windows-latest: WebView2 150 and later ignore
+        # msedgedriver's remote-debugging switch in an elevated app, and GitHub's
+        # Windows runners run as administrator, so the input tests cannot start a
+        # session on windows-latest (tauri-apps/wry#1782, actions/runner-images#14738).
+        os: [windows-2022, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -156,30 +160,10 @@ jobs:
 
       # Real key presses in the built app through tauri-driver and WebdriverIO,
       # then the timing harness, whose numbers are logged but not checked.
-      # WebView2 150 and later ignore the remote-debugging switch msedgedriver passes
-      # when the app runs elevated, as on GitHub's Windows runners, and the session
-      # never starts (tauri-apps/wry#1782). The tests run at medium integrity instead.
-      - name: Install gsudo (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          choco install gsudo -y --no-progress
-          "C:\tools\gsudo\Current" >> $env:GITHUB_PATH
-
       - name: Input tests and timing (Windows)
         if: runner.os == 'Windows'
         timeout-minutes: 15
-        shell: pwsh
-        run: |
-          icacls "$env:GITHUB_WORKSPACE" /grant "Everyone:(OI)(CI)F" /T /Q | Out-Null
-          # wdio directly, not through pnpm, with its output in a file: through
-          # gsudo the console output is lost.
-          gsudo --integrity Medium pwsh -NoProfile -Command "`$env:LEXI_NATIVE_DRIVER = '$env:LEXI_NATIVE_DRIVER'; & node_modules\.bin\wdio.cmd run e2e/wdio.conf.js *> e2e-windows.log; exit `$LASTEXITCODE"
-
-      - name: Input test log (Windows)
-        if: always() && runner.os == 'Windows'
-        shell: pwsh
-        run: Get-Content e2e-windows.log -ErrorAction SilentlyContinue
+        run: pnpm e2e
 
       - name: Input tests and timing (Linux)
         if: runner.os == 'Linux'
