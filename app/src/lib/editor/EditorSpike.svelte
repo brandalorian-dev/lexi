@@ -22,6 +22,8 @@
   });
   let showText = $state(false);
   let output = $state("");
+  /** The revision the output was made from, so a reader can tell it is current. */
+  let outputRevision = $state(-1);
   let outputTimer: ReturnType<typeof setTimeout> | undefined;
   let timing = $state("");
   let timingRunning = $state(false);
@@ -48,7 +50,11 @@
     if (!showText || !view) return;
     clearTimeout(outputTimer);
     const v = view;
-    outputTimer = setTimeout(() => (output = v.markdown()), 250);
+    const revision = stats.revision;
+    outputTimer = setTimeout(() => {
+      output = v.markdown();
+      outputRevision = revision;
+    }, 250);
   });
 
   function open(text: string): void {
@@ -95,15 +101,21 @@
 </script>
 
 <div class="spike">
-  <section class="debug" aria-label="Debug panel">
+  <section class="debug" aria-label="Debug panel" data-revision={stats.revision}>
     <span class="label">Input spike</span>
-    <button type="button" onclick={() => open("")}>Empty</button>
-    <button type="button" onclick={() => open(SAMPLE_MARKDOWN)}>Sample</button>
-    <button type="button" onclick={() => open(generateText(50_000))}>50,000 words</button>
-    <button type="button" onclick={() => open(generateText(100_000))}>100,000 words</button>
-    <label class="file">
+    <button type="button" disabled={timingRunning} onclick={() => open("")}>Empty</button>
+    <button type="button" disabled={timingRunning} onclick={() => open(SAMPLE_MARKDOWN)}>Sample</button>
+    <button type="button" disabled={timingRunning} onclick={() => open(generateText(50_000))}>50,000 words</button>
+    <button type="button" disabled={timingRunning} onclick={() => open(generateText(100_000))}>100,000 words</button>
+    <!-- Opening is off while timing: the run reopens its own document at the end. -->
+    <label class={["file", { disabled: timingRunning }]}>
       Open file…
-      <input type="file" accept=".md,.txt,text/plain,text/markdown" onchange={openFile} />
+      <input
+        type="file"
+        accept=".md,.txt,text/plain,text/markdown"
+        disabled={timingRunning}
+        onchange={openFile}
+      />
     </label>
     <label><input type="checkbox" bind:checked={showText} /> Show Markdown</label>
     <button type="button" onclick={timeTypingNow} disabled={!view || timingRunning}>Time typing</button>
@@ -139,7 +151,7 @@
   </div>
 
   {#if showText}
-    <pre class="output" aria-label="Document Markdown">{output}</pre>
+    <pre class="output" aria-label="Document Markdown" data-revision={outputRevision}>{output}</pre>
   {/if}
 </div>
 
@@ -177,6 +189,12 @@
     background: var(--paper);
     color: var(--text);
     cursor: pointer;
+  }
+
+  .debug button:disabled,
+  .debug .file.disabled {
+    opacity: 0.5;
+    cursor: default;
   }
 
   .debug .file input {

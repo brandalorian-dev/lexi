@@ -110,6 +110,7 @@ export class EditorView {
     this.editor = next;
     takeChanges(next);
     this.renderAll();
+    this.revision++;
     this.host.focus();
     this.syncDomSelection();
     this.updateCaret();

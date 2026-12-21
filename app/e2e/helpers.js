@@ -66,13 +66,21 @@ export async function selectedText() {
   return browser.execute(() => document.getSelection()?.toString() ?? "");
 }
 
-/** The engine's Markdown from the debug panel (refreshed 250 ms after a change). */
+/**
+ * The engine's Markdown from the debug panel, or null while it is not yet made
+ * from the document's latest revision (it is refreshed 250 ms after a change).
+ * Without the revision check, an expectation that matches the text from before
+ * the last key presses would pass before they took effect.
+ */
 async function shownMarkdown() {
   return browser.execute(() => {
     const box = document.querySelector('input[type="checkbox"]');
     if (box instanceof HTMLInputElement && !box.checked) box.click();
+    const panel = document.querySelector('[aria-label="Debug panel"]');
     const output = document.querySelector('[aria-label="Document Markdown"]');
-    return output ? output.textContent : null;
+    if (!(panel instanceof HTMLElement) || !(output instanceof HTMLElement)) return null;
+    if (output.dataset.revision !== panel.dataset.revision) return null;
+    return output.textContent;
   });
 }
 
