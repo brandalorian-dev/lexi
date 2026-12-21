@@ -16,11 +16,12 @@ pub struct Session {
 }
 
 impl Session {
-    /// A document from plain text: each non-blank line becomes a paragraph. Until
-    /// the Markdown reader exists (M1 step 6), this is how the spike loads text.
+    /// A document from plain text: each non-blank line becomes a paragraph. Lines
+    /// may end in "\n", "\r\n" or a lone "\r". Until the Markdown reader exists
+    /// (M1 step 6), this is how the spike loads text.
     pub fn from_text(text: &str) -> Result<Self> {
         let paragraphs: Vec<BlockContent> = text
-            .lines()
+            .split(['\n', '\r'])
             .map(str::trim_end)
             .filter(|line| !line.trim().is_empty())
             .map(BlockContent::paragraph)
@@ -189,6 +190,11 @@ impl Session {
         out
     }
 
+    /// The selected text for the clipboard (see `Editor::selected_text`).
+    pub fn selected_text(&self) -> String {
+        self.editor.selected_text()
+    }
+
     /// The text of every block, separated by blank lines. For the debug panel
     /// until the Markdown writer exists (M1 step 6).
     pub fn plain_text(&self) -> String {
@@ -257,8 +263,8 @@ mod tests {
 
     #[test]
     fn loads_text_as_paragraphs() {
-        let s = Session::from_text("One.\r\n\r\nTwo.\n   \nThree.").unwrap();
-        assert_eq!(s.plain_text(), "One.\n\nTwo.\n\nThree.");
+        let s = Session::from_text("One.\r\n\r\nTwo.\n   \nThree.\rFour.").unwrap();
+        assert_eq!(s.plain_text(), "One.\n\nTwo.\n\nThree.\n\nFour.");
         assert_eq!(Session::from_text("").unwrap().plain_text(), "");
     }
 

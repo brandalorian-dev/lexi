@@ -2,6 +2,7 @@
   import { invoke, isTauri } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
   import { engineVersion, loadEngine } from "./lib/engine";
+  import EditorSpike from "./lib/editor/EditorSpike.svelte";
   import { THEME_PREFERENCES, type ThemePreference } from "./lib/theme";
   import { themeState } from "./lib/themeState.svelte";
 
@@ -60,10 +61,7 @@
   </nav>
 
   <main class="pane main">
-    <article class="page">
-      <h1>Lexi</h1>
-      <p>No project is open. The editor arrives in milestones M1 and M2.</p>
-    </article>
+    <EditorSpike />
   </main>
 
   <aside class="pane information" aria-label="Information">
@@ -161,24 +159,6 @@
     padding: 2rem 1rem;
   }
 
-  .page {
-    max-width: 8.5in;
-    min-height: 60vh;
-    margin: 0 auto;
-    padding: 1in;
-    background: var(--paper);
-    color: var(--ink);
-    box-shadow: 0 1px 4px var(--shadow);
-    font-family: Georgia, Gelasio, serif;
-    font-size: 12pt;
-    line-height: 1.5;
-  }
-
-  .page h1 {
-    font-size: 18pt;
-    font-weight: normal;
-    margin-top: 0;
-  }
 
   .information {
     grid-area: information;

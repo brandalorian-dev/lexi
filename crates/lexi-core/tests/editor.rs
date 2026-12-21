@@ -201,6 +201,35 @@ fn paste_makes_paragraphs_and_is_one_group() {
 }
 
 #[test]
+fn selected_text_is_one_line_per_block() {
+    let mut ed = editor(vec![
+        para("one"),
+        para("two"),
+        BlockContent::scene_break(),
+        para("three"),
+        BlockContent::scene_break(),
+    ]);
+    assert_eq!(ed.selected_text(), "");
+    select(&mut ed, (0, 1), (1, 2));
+    assert_eq!(ed.selected_text(), "ne\ntw");
+    // Backward selections read the same.
+    select(&mut ed, (3, 2), (0, 0));
+    assert_eq!(ed.selected_text(), "one\ntwo\n***\nth");
+    // Starting on an atomic block includes it; ending on one stops before it.
+    select(&mut ed, (2, 0), (4, 0));
+    assert_eq!(ed.selected_text(), "***\nthree");
+}
+
+#[test]
+fn copied_text_pastes_back_as_the_same_paragraphs() {
+    let mut ed = editor(vec![para("one"), para("two"), para("three")]);
+    select(&mut ed, (0, 0), (2, 5));
+    let copied = ed.selected_text();
+    ed.paste_text(&copied, 0.0).unwrap();
+    assert_eq!(texts(&ed), ["one", "two", "three"]);
+}
+
+#[test]
 fn typing_on_a_scene_break_adds_a_paragraph_after_it() {
     let mut ed = editor(vec![para("a"), BlockContent::scene_break()]);
     caret_at(&mut ed, 1, 0);

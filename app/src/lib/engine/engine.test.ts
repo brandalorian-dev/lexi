@@ -70,6 +70,13 @@ describe("engine", () => {
     expect(blocks(ed).map((b) => b.text)).toEqual(["one", "two"]);
   });
 
+  it("copies the selection as one line per block", () => {
+    const ed = Editor.fromText("one\rtwo🙂\r\nthree");
+    const [a, b] = blocks(ed);
+    setSelection(ed, { anchor: { block: a!.id, offset: 1 }, head: { block: b!.id, offset: 5 } });
+    expect(ed.selectedText()).toBe("ne\ntwo🙂");
+  });
+
   it("throws on bad input", () => {
     const ed = Editor.fromText("a🙂");
     const id = blocks(ed)[0]!.id;

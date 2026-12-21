@@ -146,6 +146,12 @@ impl Editor {
         self.session.typing_marks_json()
     }
 
+    /// The selected text for the clipboard: one line per block.
+    #[wasm_bindgen(js_name = selectedText)]
+    pub fn selected_text(&self) -> String {
+        self.session.selected_text()
+    }
+
     /// The text of every block, separated by blank lines (debug only).
     #[wasm_bindgen(js_name = plainText)]
     pub fn plain_text(&self) -> String {
