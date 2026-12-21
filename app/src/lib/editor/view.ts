@@ -94,12 +94,12 @@ export class EditorView {
   }
 
   /**
-   * Opens plain text as a new document and measures how long until it is usable.
-   * Throws if the engine refuses the text; the open document then stays as it was.
+   * Opens Markdown as a new document and measures how long until it is usable.
+   * If the engine throws, the open document stays as it was.
    */
-  load(text: string): void {
+  load(markdown: string): void {
     const t0 = performance.now();
-    const next = Editor.fromText(text);
+    const next = Editor.fromMarkdown(markdown);
     clearTimeout(this.finishTimer);
     this.finishTimer = undefined;
     this.composing = false;
@@ -131,9 +131,9 @@ export class EditorView {
     this.rebuildPending = false;
   }
 
-  /** The document's text (debug output until the Markdown writer exists). */
-  text(): string {
-    return this.editor?.plainText() ?? "";
+  /** The document as Markdown, as saving would write it. */
+  markdown(): string {
+    return this.editor?.markdown() ?? "";
   }
 
   destroy(): void {

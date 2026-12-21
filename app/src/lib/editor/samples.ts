@@ -1,11 +1,30 @@
 // Documents for the input spike's debug panel: a short sample to type in, and
 // generated long documents for the budgets in M1_PLAN section 5.2.
 
-export const SAMPLE_TEXT = `The lighthouse keeper's daughter
-Mira climbed the last of the hundred and twelve steps before dawn, as she had every morning since the storm.
+export const SAMPLE_MARKDOWN = `---
+title: The lighthouse keeper's daughter
+---
+
+# The lighthouse keeper's daughter
+
+<!-- center -->
+*Part one: the storm*
+
+Mira climbed the last of the hundred and twelve steps before dawn, as she had
+every morning since the **storm**.
+
 Below her the sea lay flat and grey. Somewhere past the headland a bell was ringing — once, twice, then nothing.
-"Café au lait," her father had written in the log, and under it: "Ship sighted 🙂. No flag."
-She read it twice, and then a third time, and went down to wake him.`;
+
+> "Café au lait," her father had written in the log,\\
+> and under it: <u>Ship sighted 🙂. No flag.</u>
+
+***
+
+She read it twice, and then a ~~second~~ third time, and went down to wake [[Tomas]].
+
+- A list the editor keeps but cannot edit yet
+- (a raw block)
+`;
 
 const WORDS = (
   "the a of and to in was she he it that her his with on at for as had but not they from " +
@@ -17,8 +36,9 @@ const WORDS = (
 ).split(" ");
 
 /**
- * About `words` words of deterministic prose, in paragraphs of 60 to 180 words.
- * The same call always gives the same text, so timings can be compared.
+ * About `words` words of deterministic prose, in paragraphs of 60 to 180 words
+ * separated by blank lines (plain Markdown). The same call always gives the same
+ * text, so timings can be compared.
  */
 export function generateText(words: number): string {
   let seed = 12345;

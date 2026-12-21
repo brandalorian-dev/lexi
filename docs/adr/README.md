@@ -17,3 +17,4 @@ Each record states one decision, why it was made and what follows from it. Recor
 | [0007](0007-page-view-and-formatting.md) | Continuous page view and manuscript-essential formatting | Accepted |
 | [0008](0008-feature-scope-1-0.md) | Feature scope of 1.0 | Accepted |
 | [0009](0009-build-toolchain.md) | Build toolchain: stable Rust, Vite, pnpm, Node scripts | Accepted |
+| [0010](0010-markdown-dialect.md) | The Lexi Markdown dialect | Accepted |

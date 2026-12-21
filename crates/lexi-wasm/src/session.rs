@@ -2,6 +2,7 @@
 //! names instead of enums, and JSON out. Plain Rust, so it is tested natively;
 //! `lib.rs` only wraps it for WebAssembly.
 
+use lexi_core::markdown::{self, Source};
 use lexi_core::{
     Align, BlockContent, BlockId, BlockKind, Document, Editor, MarkKind, Position, Selection,
 };
@@ -13,12 +14,28 @@ pub type Result<T> = std::result::Result<T, String>;
 
 pub struct Session {
     editor: Editor,
+    /// What reading the Markdown kept, so unedited blocks are written back as read.
+    source: Source,
 }
 
 impl Session {
+    /// A document from Markdown (ADR-0010). Any text can be read.
+    pub fn from_markdown(text: &str) -> Self {
+        let file = markdown::read(text);
+        Self {
+            editor: Editor::new(file.document),
+            source: file.source,
+        }
+    }
+
+    /// The document as Markdown: unedited blocks exactly as read, the others in
+    /// Lexi's form.
+    pub fn markdown(&self) -> String {
+        markdown::write(self.editor.document(), &self.source)
+    }
+
     /// A document from plain text: each non-blank line becomes a paragraph. Lines
-    /// may end in "\n", "\r\n" or a lone "\r". Until the Markdown reader exists
-    /// (M1 step 6), this is how the spike loads text.
+    /// may end in "\n", "\r\n" or a lone "\r".
     pub fn from_text(text: &str) -> Result<Self> {
         let paragraphs: Vec<BlockContent> = text
             .split(['\n', '\r'])
@@ -34,6 +51,7 @@ impl Session {
         };
         Ok(Self {
             editor: Editor::new(doc),
+            source: Source::default(),
         })
     }
 
@@ -195,8 +213,7 @@ impl Session {
         self.editor.selected_text()
     }
 
-    /// The text of every block, separated by blank lines. For the debug panel
-    /// until the Markdown writer exists (M1 step 6).
+    /// The text of every block, separated by blank lines.
     pub fn plain_text(&self) -> String {
         let texts: Vec<&str> = self
             .editor
@@ -266,6 +283,20 @@ mod tests {
         let s = Session::from_text("One.\r\n\r\nTwo.\n   \nThree.\rFour.").unwrap();
         assert_eq!(s.plain_text(), "One.\n\nTwo.\n\nThree.\n\nFour.");
         assert_eq!(Session::from_text("").unwrap().plain_text(), "");
+    }
+
+    #[test]
+    fn markdown_round_trip_keeps_unedited_blocks() {
+        let text = "# Title\n\nOne\nwrapped.\n\nTwo.\n";
+        let mut s = Session::from_markdown(text);
+        assert_eq!(s.markdown(), text);
+        // Type at the end of "Two." (block 3, 4 UTF-16 units).
+        s.set_selection(3.0, 4.0, 3.0, 4.0).unwrap();
+        s.insert_text(" **Three**", 0.0).unwrap();
+        assert_eq!(
+            s.markdown(),
+            "# Title\n\nOne\nwrapped.\n\nTwo. \\*\\*Three\\*\\*\n"
+        );
     }
 
     #[test]

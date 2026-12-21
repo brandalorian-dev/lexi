@@ -21,11 +21,16 @@
 //! space before the next word, a line break at the end of a paragraph. Saving
 //! reduces a document to its *saved form* first (M1_PLAN section 3.5), and the
 //! Markdown round-trip guarantees are stated against that form.
+//!
+//! # Markdown
+//!
+//! The [`markdown`] module reads and writes the Lexi Markdown dialect (ADR-0010).
 
 mod block;
 mod document;
 mod editor;
 mod error;
+pub mod markdown;
 mod marks;
 mod position;
 mod step;
