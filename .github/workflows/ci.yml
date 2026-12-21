@@ -161,7 +161,10 @@ jobs:
       # never starts (tauri-apps/wry#1782). The tests run at medium integrity instead.
       - name: Install gsudo (Windows)
         if: runner.os == 'Windows'
-        run: choco install gsudo -y --no-progress
+        shell: pwsh
+        run: |
+          choco install gsudo -y --no-progress
+          "C:\tools\gsudo\Current" >> $env:GITHUB_PATH
 
       - name: Input tests and timing (Windows)
         if: runner.os == 'Windows'
