@@ -145,6 +145,8 @@ Japanese does not need to be read. The checklist gives the keys to press, for ex
 
 ### 5.1 Checklist (run by hand on each system)
 
+The setup, the exact keys for each row and how to read the budgets are in [M1_GATE.md](M1_GATE.md).
+
 | # | Check |
 |---|---|
 | 1 | Type, Backspace, Delete, Enter at the start, middle and end of a paragraph |
@@ -161,10 +163,12 @@ Japanese does not need to be read. The checklist gives the keys to press, for ex
 
 | Budget | How it is measured |
 |---|---|
-| A keystroke shows within 16 ms in a 50,000-word file | From the `beforeinput` event to the end of layout in the next frame; 95th percentile of the timing harness |
+| A keystroke shows within 16 ms in a 50,000-word file | From the `beforeinput` event to the end of layout, without waiting for the next frame; 95th percentile of the timing harness (its `without the frame wait` line). Changed by the owner on 2026-12-21, see below |
 | A 100,000-word file opens within 1 second | From the Markdown text being in memory to the document drawn and the caret usable. Reading from disk is added in M3 |
 
 Both are measured on the owner's machine with a release build of the engine.
+
+**Change of 2026-12-21 (owner's decision):** the keystroke budget first counted up to the end of layout in the next frame. In step 7 the work took about 1 ms in CI, but each sample also waited for the next frame, which at 60 Hz is 16.7 ms, longer than the budget; the 95th percentile came out at 16.6 ms on Windows. So the budget now measures the work alone: work under 16 ms lands in the next frame. The time including the frame wait is still reported, for information.
 
 ### 5.3 Passing
 
