@@ -4,6 +4,7 @@
   import { onMount } from "svelte";
   import { loadEngine } from "../engine";
   import { generateText, SAMPLE_MARKDOWN } from "./samples";
+  import { formatReport, timeTyping } from "./timing";
   import { EditorView, type ViewStats } from "./view";
 
   let host: HTMLDivElement;
@@ -21,7 +22,11 @@
   });
   let showText = $state(false);
   let output = $state("");
+  /** The revision the output was made from, so a reader can tell it is current. */
+  let outputRevision = $state(-1);
   let outputTimer: ReturnType<typeof setTimeout> | undefined;
+  let timing = $state("");
+  let timingRunning = $state(false);
 
   onMount(() => {
     let created: EditorView | undefined;
@@ -45,7 +50,11 @@
     if (!showText || !view) return;
     clearTimeout(outputTimer);
     const v = view;
-    outputTimer = setTimeout(() => (output = v.markdown()), 250);
+    const revision = stats.revision;
+    outputTimer = setTimeout(() => {
+      output = v.markdown();
+      outputRevision = revision;
+    }, 250);
   });
 
   function open(text: string): void {
@@ -70,27 +79,55 @@
     }
   }
 
+  /** The timing harness (M1_PLAN section 3.6). */
+  async function timeTypingNow(): Promise<void> {
+    if (!view || timingRunning) return;
+    timingRunning = true;
+    timing = "Timing 500 keystrokes at the start, middle and end…";
+    try {
+      const report = await timeTyping(view);
+      timing = formatReport(report);
+      console.info("lexi timing", JSON.stringify(report));
+    } catch (e) {
+      timing = `Timing failed: ${String(e)}`;
+    } finally {
+      timingRunning = false;
+    }
+  }
+
   function ms(value: number | null): string {
     return value === null ? "–" : `${value.toFixed(1)} ms`;
   }
 </script>
 
 <div class="spike">
-  <section class="debug" aria-label="Debug panel">
+  <section class="debug" aria-label="Debug panel" data-revision={stats.revision}>
     <span class="label">Input spike</span>
-    <button type="button" onclick={() => open(SAMPLE_MARKDOWN)}>Sample</button>
-    <button type="button" onclick={() => open(generateText(50_000))}>50,000 words</button>
-    <button type="button" onclick={() => open(generateText(100_000))}>100,000 words</button>
-    <label class="file">
+    <button type="button" disabled={timingRunning} onclick={() => open("")}>Empty</button>
+    <button type="button" disabled={timingRunning} onclick={() => open(SAMPLE_MARKDOWN)}>Sample</button>
+    <button type="button" disabled={timingRunning} onclick={() => open(generateText(50_000))}>50,000 words</button>
+    <button type="button" disabled={timingRunning} onclick={() => open(generateText(100_000))}>100,000 words</button>
+    <!-- Opening is off while timing: the run reopens its own document at the end. -->
+    <label class={["file", { disabled: timingRunning }]}>
       Open file…
-      <input type="file" accept=".md,.txt,text/plain,text/markdown" onchange={openFile} />
+      <input
+        type="file"
+        accept=".md,.txt,text/plain,text/markdown"
+        disabled={timingRunning}
+        onchange={openFile}
+      />
     </label>
     <label><input type="checkbox" bind:checked={showText} /> Show Markdown</label>
+    <button type="button" onclick={timeTypingNow} disabled={!view || timingRunning}>Time typing</button>
     <span class="stat">Blocks {stats.blocks}</span>
     <span class="stat">Keystroke {ms(stats.lastInputMs)}</span>
     <span class="stat">Open {ms(stats.openMs)}</span>
     <span class="stat">Undo {stats.canUndo ? "yes" : "no"} · Redo {stats.canRedo ? "yes" : "no"}</span>
   </section>
+
+  {#if timing}
+    <pre class="timing" aria-label="Typing times">{timing}</pre>
+  {/if}
 
   {#if error}
     <p class="error">The engine did not load: {error}</p>
@@ -114,7 +151,7 @@
   </div>
 
   {#if showText}
-    <pre class="output" aria-label="Document Markdown">{output}</pre>
+    <pre class="output" aria-label="Document Markdown" data-revision={outputRevision}>{output}</pre>
   {/if}
 </div>
 
@@ -152,6 +189,12 @@
     background: var(--paper);
     color: var(--text);
     cursor: pointer;
+  }
+
+  .debug button:disabled,
+  .debug .file.disabled {
+    opacity: 0.5;
+    cursor: default;
   }
 
   .debug .file input {
@@ -297,6 +340,14 @@
     100% {
       opacity: 1;
     }
+  }
+
+  .timing {
+    max-width: 8.5in;
+    margin: 0 auto;
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
+    white-space: pre-wrap;
   }
 
   .output {

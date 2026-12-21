@@ -1,0 +1,87 @@
+// WebdriverIO configuration for the automated input tests (M1_PLAN section 3.6),
+// following Tauri's WebDriver guide. tauri-driver starts the built app and
+// forwards the session to the webview's own driver: WebKitWebDriver on Linux,
+// msedgedriver (matching the WebView2 version) on Windows.
+//
+// Build the app first (`pnpm tauri build --debug --no-bundle`), then run
+// `pnpm e2e` from `app/`. On Linux without a display, wrap it in `xvfb-run -a`.
+//
+// Environment:
+//   TAURI_DRIVER         path to tauri-driver (default ~/.cargo/bin/tauri-driver)
+//   LEXI_NATIVE_DRIVER   path to the webview's driver, if it is not on PATH
+//   LEXI_APP             path to the app (default target/debug/lexi-app)
+
+import { spawn } from "node:child_process";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const exe = process.platform === "win32" ? ".exe" : "";
+const application =
+  process.env.LEXI_APP ?? path.resolve(here, "..", "..", "target", "debug", `lexi-app${exe}`);
+const tauriDriverPath =
+  process.env.TAURI_DRIVER ?? path.resolve(os.homedir(), ".cargo", "bin", `tauri-driver${exe}`);
+
+/** @type {import("node:child_process").ChildProcess | undefined} */
+let tauriDriver;
+let exiting = false;
+
+function closeTauriDriver() {
+  exiting = true;
+  tauriDriver?.kill();
+  tauriDriver = undefined;
+}
+
+for (const signal of ["exit", "SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) {
+  process.on(signal, () => {
+    closeTauriDriver();
+    if (signal !== "exit") process.exit(1);
+  });
+}
+
+export const config = {
+  hostname: "127.0.0.1",
+  port: 4444,
+  specs: [path.join(here, "specs", "**", "*.e2e.js")],
+  maxInstances: 1,
+  capabilities: [
+    {
+      maxInstances: 1,
+      "tauri:options": { application },
+    },
+  ],
+  logLevel: "warn",
+  reporters: ["spec"],
+  framework: "mocha",
+  mochaOpts: {
+    ui: "bdd",
+    // The timing spec plays 1,500 keystrokes in a 50,000-word document.
+    timeout: 300_000,
+  },
+  waitforTimeout: 5_000,
+  connectionRetryTimeout: 60_000,
+  connectionRetryCount: 3,
+
+  beforeSession() {
+    const args = process.env.LEXI_NATIVE_DRIVER
+      ? ["--native-driver", process.env.LEXI_NATIVE_DRIVER]
+      : [];
+    exiting = false;
+    tauriDriver = spawn(tauriDriverPath, args, { stdio: [null, process.stdout, process.stderr] });
+    tauriDriver.on("error", (error) => {
+      console.error("tauri-driver did not start:", error);
+      process.exit(1);
+    });
+    tauriDriver.on("exit", (code) => {
+      if (!exiting) {
+        console.error("tauri-driver exited unexpectedly with code", code);
+        process.exit(1);
+      }
+    });
+  },
+
+  afterSession() {
+    closeTauriDriver();
+  },
+};

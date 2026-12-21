@@ -51,7 +51,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04]
+        # windows-2022, not windows-latest: WebView2 150 and later ignore
+        # msedgedriver's remote-debugging switch in an elevated app, and GitHub's
+        # Windows runners run as administrator, so the input tests cannot start a
+        # session on windows-latest (tauri-apps/wry#1782, actions/runner-images#14738).
+        os: [windows-2022, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -63,7 +67,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev xvfb
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev xvfb webkit2gtk-driver
 
       - name: Install the toolchain from rust-toolchain.toml
         run: rustup toolchain install
@@ -92,6 +96,11 @@ jobs:
         run: |
           version=$(grep -A1 '^name = "wasm-bindgen"$' ../Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
           cargo install wasm-bindgen-cli --version "$version" --locked
+
+      # WebDriver server for the input tests (M1_PLAN section 3.6). Pinned (Claude's
+      # choice); rust-cache keeps it too.
+      - name: Install tauri-driver
+        run: cargo install tauri-driver --version 2.2.0 --locked
 
       - name: Build the engine for the interface
         run: pnpm wasm
@@ -133,3 +142,30 @@ jobs:
         env:
           LEXI_SMOKE: "1"
         run: xvfb-run -a ../target/debug/lexi-app
+
+      # The driver must match the WebView2 runtime's version, or the session hangs.
+      - name: Get msedgedriver for the WebView2 runtime (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          $version = (Get-ItemProperty -Path $key -ErrorAction SilentlyContinue).pv
+          if (-not $version) { throw "WebView2 runtime not found" }
+          Write-Host "WebView2 runtime $version"
+          $dir = Join-Path $env:RUNNER_TEMP 'msedgedriver'
+          $zip = "$dir.zip"
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile $zip
+          Expand-Archive $zip -DestinationPath $dir -Force
+          "LEXI_NATIVE_DRIVER=$(Join-Path $dir 'msedgedriver.exe')" >> $env:GITHUB_ENV
+
+      # Real key presses in the built app through tauri-driver and WebdriverIO,
+      # then the timing harness, whose numbers are logged but not checked.
+      - name: Input tests and timing (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 15
+        run: pnpm e2e
+
+      - name: Input tests and timing (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 15
+        run: xvfb-run -a pnpm e2e

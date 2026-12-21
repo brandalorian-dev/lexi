@@ -26,6 +26,7 @@ import { diffText } from "./diff";
 import { chooseCaretBox, paragraphTarget, type CaretBox } from "./navigation";
 import { blockElementOf, toDomPoint, toEnginePosition } from "./positions";
 import { BLOCK_ATTR, blockId, domText, isAtomic, renderBlock } from "./render";
+import type { CaretPlace } from "./timing";
 
 export interface ViewStats {
   blocks: number;
@@ -109,6 +110,7 @@ export class EditorView {
     this.editor = next;
     takeChanges(next);
     this.renderAll();
+    this.revision++;
     this.host.focus();
     this.syncDomSelection();
     this.updateCaret();
@@ -134,6 +136,36 @@ export class EditorView {
   /** The document as Markdown, as saving would write it. */
   markdown(): string {
     return this.editor?.markdown() ?? "";
+  }
+
+  /** The editable element. */
+  get element(): HTMLElement {
+    return this.host;
+  }
+
+  /**
+   * Puts the caret at the start of the first text block, in the middle of the
+   * middle one, or at the end of the last one (for the timing harness).
+   */
+  placeCaret(where: CaretPlace): void {
+    const ed = this.editor;
+    if (!ed) return;
+    const order = Array.from(this.host.children)
+      .filter((c) => c.hasAttribute(BLOCK_ATTR) && !isAtomic(c as HTMLElement))
+      .map((c) => blockId(c));
+    if (order.length === 0) return;
+    const index = where === "start" ? 0 : where === "end" ? order.length - 1 : Math.floor(order.length / 2);
+    const block = order[index] as number;
+    const text = this.data.get(block)?.text ?? "";
+    let offset = where === "start" ? 0 : where === "end" ? text.length : Math.floor(text.length / 2);
+    if (isLowSurrogate(text, offset)) offset--;
+    const pos = { block, offset };
+    setSelection(ed, { anchor: pos, head: pos });
+    this.caretHint = null;
+    this.host.focus();
+    this.syncDomSelection();
+    this.updateCaret();
+    this.elements.get(block)?.scrollIntoView({ block: "center" });
   }
 
   destroy(): void {

@@ -1,2 +1,11 @@
 minimumReleaseAgeExclude:
   - svelte@5.62.0
+
+# Install scripts of WebdriverIO's dependencies, not run (Claude's choice): the
+# edgedriver and geckodriver scripts download browser drivers the input tests do
+# not use (tauri-driver uses msedgedriver or WebKitWebDriver, set up by CI), and
+# esbuild's only checks its platform binary.
+allowBuilds:
+  edgedriver: false
+  esbuild: false
+  geckodriver: false
