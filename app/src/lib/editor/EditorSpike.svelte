@@ -10,6 +10,7 @@
   let caret: HTMLDivElement;
   let view: EditorView | undefined = $state();
   let error = $state("");
+  let openError = $state("");
   let stats: ViewStats = $state({
     blocks: 0,
     lastInputMs: null,
@@ -48,14 +49,25 @@
   });
 
   function open(text: string): void {
-    view?.load(text);
+    try {
+      view?.load(text);
+      openError = "";
+    } catch (e) {
+      // The document that was open stays open.
+      openError = String(e);
+    }
   }
 
   async function openFile(event: Event): Promise<void> {
     const input = event.currentTarget as HTMLInputElement;
     const file = input.files?.[0];
-    if (file) open(await file.text());
     input.value = "";
+    if (!file) return;
+    try {
+      open(await file.text());
+    } catch (e) {
+      openError = String(e);
+    }
   }
 
   function ms(value: number | null): string {
@@ -82,6 +94,9 @@
 
   {#if error}
     <p class="error">The engine did not load: {error}</p>
+  {/if}
+  {#if openError}
+    <p class="error">The text could not be opened: {openError}</p>
   {/if}
 
   <div class="frame">

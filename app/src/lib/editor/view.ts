@@ -24,7 +24,7 @@ import {
 } from "../engine";
 import { diffText } from "./diff";
 import { chooseCaretBox, paragraphTarget, type CaretBox } from "./navigation";
-import { toDomPoint, toEnginePosition } from "./positions";
+import { blockElementOf, toDomPoint, toEnginePosition } from "./positions";
 import { BLOCK_ATTR, blockId, domText, isAtomic, renderBlock } from "./render";
 
 export interface ViewStats {
@@ -53,8 +53,17 @@ export class EditorView {
   private editor: Editor | undefined;
   private readonly elements = new Map<number, HTMLElement>();
   private readonly data = new Map<number, BlockData>();
+  /** True from compositionstart until the composition is applied to the engine. */
   private composing = false;
+  /** The block the composition writes in. */
   private compositionBlock: number | undefined;
+  /** The composition started on a scene break or raw block, which holds no text. */
+  private compositionAtomic = false;
+  /** The text of the last compositionend. */
+  private compositionData = "";
+  private finishTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The DOM lost a block element; redraw everything at the next change. */
+  private rebuildPending = false;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private revision = 0;
   private lastInputMs: number | null = null;
@@ -72,7 +81,7 @@ export class EditorView {
     this.listen(host, "keydown", (e) => this.onKeyDown(e as KeyboardEvent));
     this.listen(host, "mousedown", (e) => (this.caretHint = { pointerY: (e as MouseEvent).clientY }));
     this.listen(host, "compositionstart", () => this.onCompositionStart());
-    this.listen(host, "compositionend", () => this.onCompositionEnd());
+    this.listen(host, "compositionend", (e) => this.onCompositionEnd(e as CompositionEvent));
     this.listen(host, "paste", (e) => this.onPaste(e as ClipboardEvent));
     this.listen(host, "copy", (e) => this.onCopy(e as ClipboardEvent, false));
     this.listen(host, "cut", (e) => this.onCopy(e as ClipboardEvent, true));
@@ -84,25 +93,42 @@ export class EditorView {
     this.listen(window, "resize", () => this.updateCaret());
   }
 
-  /** Opens plain text as a new document and measures how long until it is usable. */
+  /**
+   * Opens plain text as a new document and measures how long until it is usable.
+   * Throws if the engine refuses the text; the open document then stays as it was.
+   */
   load(text: string): void {
     const t0 = performance.now();
+    const next = Editor.fromText(text);
+    clearTimeout(this.finishTimer);
+    this.finishTimer = undefined;
+    this.composing = false;
+    this.compositionBlock = undefined;
+    this.host.classList.remove("composing");
     this.editor?.free();
-    this.editor = Editor.fromText(text);
-    takeChanges(this.editor);
+    this.editor = next;
+    takeChanges(next);
+    this.renderAll();
+    this.host.focus();
+    this.syncDomSelection();
+    this.updateCaret();
+    this.afterFrame(t0, (ms) => (this.openMs = ms));
+  }
+
+  /** Draws every block from the engine, replacing whatever the host holds. */
+  private renderAll(): void {
+    const ed = this.editor;
+    if (!ed) return;
     this.host.replaceChildren();
     this.elements.clear();
     this.data.clear();
-    for (const block of blocks(this.editor)) {
+    for (const block of blocks(ed)) {
       const el = renderBlock(document, block);
       this.elements.set(block.id, el);
       this.data.set(block.id, block);
       this.host.append(el);
     }
-    this.host.focus();
-    this.syncDomSelection();
-    this.updateCaret();
-    this.afterFrame(t0, (ms) => (this.openMs = ms));
+    this.rebuildPending = false;
   }
 
   /** The document's text (debug output until the Markdown writer exists). */
@@ -113,6 +139,7 @@ export class EditorView {
   destroy(): void {
     for (const stop of this.cleanup) stop();
     clearTimeout(this.idleTimer);
+    clearTimeout(this.finishTimer);
     this.editor?.free();
     this.editor = undefined;
   }
@@ -240,7 +267,9 @@ export class EditorView {
     const sel = document.getSelection();
     if (!ed || !sel || sel.isCollapsed) return;
     e.preventDefault();
-    e.clipboardData?.setData("text/plain", sel.toString());
+    // The engine's text, one line per block, so that pasting it back gives the
+    // same paragraphs (the webview's own text puts blank lines between them).
+    e.clipboardData?.setData("text/plain", ed.selectedText());
     if (cut) {
       const t0 = performance.now();
       this.run(t0, () => ed.deleteSelection(t0));
@@ -250,42 +279,109 @@ export class EditorView {
   private onCompositionStart(): void {
     const ed = this.editor;
     if (!ed) return;
+
+    if (this.finishTimer !== undefined) {
+      // The last composition ended but is not applied yet: some input methods
+      // (Korean) end one syllable and start the next in the same keystroke. In the
+      // same block, one reconcile at the end covers both; elsewhere, apply it now.
+      clearTimeout(this.finishTimer);
+      this.finishTimer = undefined;
+      const here = blockElementOf(this.host, document.getSelection()?.focusNode ?? null);
+      if (!this.compositionAtomic && here && blockId(here) === this.compositionBlock) return;
+      this.finishComposition();
+    }
+
+    // Delete a selection through the engine first, so that the composition only
+    // writes inside one block instead of deleting across blocks in the DOM.
+    const s = selection(ed);
+    if (s.anchor.block !== s.head.block || s.anchor.offset !== s.head.offset) {
+      const t0 = performance.now();
+      this.run(t0, () => ed.deleteSelection(t0));
+    }
+
+    const head = selection(ed).head;
+    const el = this.elements.get(head.block);
     this.composing = true;
+    this.compositionBlock = head.block;
+    // On a scene break or raw block the text lands outside every block; it is
+    // taken from the compositionend event instead.
+    this.compositionAtomic = !el || isAtomic(el);
+    this.compositionData = "";
     this.host.classList.add("composing");
-    this.compositionBlock = selection(ed).head.block;
     this.updateCaret();
   }
 
-  private onCompositionEnd(): void {
+  private onCompositionEnd(e: CompositionEvent): void {
+    this.compositionData = e.data ?? "";
     // Some webviews send the last input after compositionend: let it land first.
-    setTimeout(() => this.finishComposition(), 0);
+    this.finishTimer = setTimeout(() => this.finishComposition(), 0);
   }
 
+  /** Applies a composition to the engine and redraws what the webview changed. */
   private finishComposition(): void {
+    clearTimeout(this.finishTimer);
+    this.finishTimer = undefined;
     const ed = this.editor;
     const id = this.compositionBlock;
+    const atomic = this.compositionAtomic;
+    const data = this.compositionData;
     this.composing = false;
     this.compositionBlock = undefined;
+    this.compositionAtomic = false;
+    this.compositionData = "";
     this.host.classList.remove("composing");
     if (!ed || id === undefined) return;
 
     const t0 = performance.now();
-    const el = this.elements.get(id);
-    const before = this.data.get(id);
     this.run(t0, () => {
-      if (!el || !before) return;
-      const change = diffText(before.text, domText(el));
-      if (change) {
-        setSelection(ed, {
-          anchor: { block: id, offset: change.start },
-          head: { block: id, offset: change.endOld },
-        });
-        if (change.text) ed.insertText(change.text, t0);
-        else ed.deleteSelection(t0);
+      const el = this.elements.get(id);
+      const before = this.data.get(id);
+      const neighbours = el ? [el.previousElementSibling, el.nextElementSibling] : [];
+      this.removeStrayNodes();
+      if (atomic || !el || !before || !el.isConnected) {
+        // Typing on a scene break adds a paragraph after it, as for any key.
+        if (data) ed.insertText(data, t0);
+      } else {
+        const change = diffText(before.text, domText(el));
+        if (change) {
+          setSelection(ed, {
+            anchor: { block: id, offset: change.start },
+            head: { block: id, offset: change.endOld },
+          });
+          if (change.text) ed.insertText(change.text, t0);
+          else ed.deleteSelection(t0);
+        }
+        // Redraw the block either way: the webview's DOM edits are discarded.
+        this.redraw(id);
       }
-      // Redraw the block either way: the webview's DOM edits are discarded.
-      this.redraw(id);
+      // A webview may have written next door, for example at the end of the block
+      // before a scene break.
+      for (const n of neighbours) {
+        if (n instanceof HTMLElement && n.hasAttribute(BLOCK_ATTR)) this.redrawIfChanged(blockId(n));
+      }
+      for (const other of this.elements.values()) {
+        if (!other.isConnected) {
+          this.rebuildPending = true;
+          break;
+        }
+      }
     });
+  }
+
+  /** Removes nodes the webview put in the host outside the blocks drawn by the view. */
+  private removeStrayNodes(): void {
+    for (const child of Array.from(this.host.childNodes)) {
+      const own =
+        child instanceof HTMLElement && child.hasAttribute(BLOCK_ATTR) && this.elements.get(blockId(child)) === child;
+      if (!own) child.remove();
+    }
+  }
+
+  /** Redraws a text block whose DOM text no longer matches the engine's. */
+  private redrawIfChanged(id: number): void {
+    const el = this.elements.get(id);
+    const block = this.data.get(id);
+    if (el && block && !isAtomic(el) && domText(el) !== block.text) this.redraw(id);
   }
 
   private onSelectionChange(): void {
@@ -325,6 +421,11 @@ export class EditorView {
     const ed = this.editor;
     if (!ed) return;
     const changes = takeChanges(ed);
+    if (this.rebuildPending) {
+      this.renderAll();
+      this.revision++;
+      return;
+    }
     for (const id of changes.removed) {
       this.elements.get(id)?.remove();
       this.elements.delete(id);
@@ -440,24 +541,34 @@ export class EditorView {
     const chosen = chooseCaretBox(before, after, this.caretHint);
     if (chosen) return chosen;
 
-    // No character on this line: a collapsed range there.
-    const point = toDomPoint(this.host, el, pos.offset);
-    const range = document.createRange();
-    range.setStart(point.node, point.offset);
-    range.collapse(true);
-    const rects = range.getClientRects();
-    // At the end of a text node the caret belongs on the last rectangle.
-    const r = rects[rects.length - 1] ?? range.getBoundingClientRect();
-    if (r && r.height > 0) return { left: r.left, top: r.top, height: r.height };
-
-    // An empty line: use the placeholder, or the block's first line.
-    const placeholder = el.querySelector("br[data-placeholder]");
-    const box = (placeholder ?? el).getBoundingClientRect();
+    // No character on this line: an empty block, or an empty line after a break.
     const style = getComputedStyle(el);
     const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5;
-    if (placeholder) return { left: box.left, top: box.top, height: line };
+    const placeholder = el.querySelector("br[data-placeholder]");
+    if (placeholder && o === text.length) {
+      // The placeholder holds the last line of a block that ends in a break.
+      const box = placeholder.getBoundingClientRect();
+      return { left: box.left, top: box.top, height: line };
+    }
+    if (o > 0 && text[o - 1] === "\n") {
+      // Between two breaks: the line below the break before the caret. (A collapsed
+      // range here reports the line above in WebKit and Blink.)
+      const br = this.charRect(el, o - 1, o, "last");
+      if (br) return { left: lineStart(el, style), top: br.top + line, height: br.height };
+    } else {
+      const point = toDomPoint(this.host, el, pos.offset);
+      const range = document.createRange();
+      range.setStart(point.node, point.offset);
+      range.collapse(true);
+      const rects = range.getClientRects();
+      const r = rects[rects.length - 1] ?? range.getBoundingClientRect();
+      if (r && r.height > 0) return { left: r.left, top: r.top, height: r.height };
+    }
+
+    // Nothing measurable: the block's first line.
+    const box = el.getBoundingClientRect();
     return {
-      left: box.left + parseFloat(style.paddingLeft || "0"),
+      left: lineStart(el, style),
       top: box.top + parseFloat(style.paddingTop || "0"),
       height: line,
     };
@@ -506,6 +617,22 @@ export class EditorView {
 }
 
 const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"]);
+
+/** Where an empty line of the block starts, from its alignment. */
+function lineStart(el: HTMLElement, style: CSSStyleDeclaration): number {
+  const box = el.getBoundingClientRect();
+  const left = box.left + (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.paddingLeft) || 0);
+  const right = box.right - (parseFloat(style.borderRightWidth) || 0) - (parseFloat(style.paddingRight) || 0);
+  switch (style.textAlign) {
+    case "center":
+      return (left + right) / 2;
+    case "right":
+    case "end":
+      return right;
+    default:
+      return left;
+  }
+}
 
 function isLowSurrogate(text: string, i: number): boolean {
   const c = text.charCodeAt(i);

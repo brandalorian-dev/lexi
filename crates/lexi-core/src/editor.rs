@@ -198,6 +198,47 @@ impl Editor {
         })
     }
 
+    /// The selected text as plain text, for the clipboard: one line per block, so
+    /// that [`Editor::paste_text`] gives the same paragraphs back. A scene break is
+    /// written `***` and a raw block as its text. A selection that starts on an
+    /// atomic block includes it; one that ends on one stops before it, as
+    /// [`Editor::delete_selection`] does.
+    ///
+    /// Line breaks inside a paragraph come back as separate paragraphs: plain text
+    /// cannot tell them apart. A richer clipboard format is for M2 (Claude's choice).
+    pub fn selected_text(&self) -> String {
+        let Ok((from, to)) = self.doc.selection_range(self.selection) else {
+            return String::new();
+        };
+        let (Some(fi), Some(ti)) = (self.doc.index_of(from.block), self.doc.index_of(to.block))
+        else {
+            return String::new();
+        };
+        if from == to {
+            return String::new();
+        }
+        let mut lines: Vec<&str> = Vec::new();
+        for (i, block) in (fi..=ti).zip(&self.doc.blocks()[fi..=ti]) {
+            if block.kind().is_text() {
+                let start = if i == fi { from.offset } else { 0 };
+                let end = if i == ti {
+                    to.offset
+                } else {
+                    block.text().len()
+                };
+                lines.push(&block.text()[start..end]);
+            } else if i != ti {
+                // An atomic block is selected whole, unless the selection ends at it.
+                lines.push(if block.kind() == BlockKind::SceneBreak {
+                    "***"
+                } else {
+                    block.text()
+                });
+            }
+        }
+        lines.join("\n")
+    }
+
     /// The blocks changed since the last call.
     pub fn take_changes(&mut self) -> Changes {
         let t = std::mem::take(&mut self.changes);
