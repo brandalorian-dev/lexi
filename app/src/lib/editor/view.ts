@@ -23,8 +23,9 @@ import {
   type Position,
 } from "../engine";
 import { diffText } from "./diff";
+import { chooseCaretBox, paragraphTarget, type CaretBox } from "./navigation";
 import { toDomPoint, toEnginePosition } from "./positions";
-import { domText, isAtomic, renderBlock } from "./render";
+import { BLOCK_ATTR, blockId, domText, isAtomic, renderBlock } from "./render";
 
 export interface ViewStats {
   blocks: number;
@@ -58,6 +59,8 @@ export class EditorView {
   private revision = 0;
   private lastInputMs: number | null = null;
   private openMs: number | null = null;
+  /** Which line the caret belongs on at a soft wrap (see `chooseCaretBox`). */
+  private caretHint: { upstream: true } | { pointerY: number } | null = null;
   private readonly cleanup: Array<() => void> = [];
 
   constructor(
@@ -67,6 +70,7 @@ export class EditorView {
   ) {
     this.listen(host, "beforeinput", (e) => this.onBeforeInput(e as InputEvent));
     this.listen(host, "keydown", (e) => this.onKeyDown(e as KeyboardEvent));
+    this.listen(host, "mousedown", (e) => (this.caretHint = { pointerY: (e as MouseEvent).clientY }));
     this.listen(host, "compositionstart", () => this.onCompositionStart());
     this.listen(host, "compositionend", () => this.onCompositionEnd());
     this.listen(host, "paste", (e) => this.onPaste(e as ClipboardEvent));
@@ -141,6 +145,8 @@ export class EditorView {
       if (type === "insertText" || type === "insertReplacementText") {
         useTarget();
         ed.insertText(e.data ?? e.dataTransfer?.getData("text/plain") ?? "", t0);
+        // The caret follows the text just typed, even where the line wraps after it.
+        this.caretHint = { upstream: true };
       } else if (type === "insertParagraph") {
         useTarget();
         ed.splitBlock(t0);
@@ -171,8 +177,16 @@ export class EditorView {
   private onKeyDown(e: KeyboardEvent): void {
     const ed = this.editor;
     if (!ed || this.composing || e.isComposing) return;
-    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (e.key === "End" && !ctrl) this.caretHint = { upstream: true };
+    else if (!MODIFIER_KEYS.has(e.key) && !(ctrl && e.key.length === 1)) this.caretHint = null;
+    if (!ctrl || e.altKey) return;
     const key = e.key.toLowerCase();
+    if (key === "arrowup" || key === "arrowdown") {
+      e.preventDefault();
+      this.moveByParagraph(key === "arrowup" ? "up" : "down", e.shiftKey);
+      return;
+    }
     const t0 = performance.now();
     const command: Record<string, () => unknown> = {
       z: () => (e.shiftKey ? ed.redo() : ed.undo()),
@@ -185,6 +199,31 @@ export class EditorView {
     if (!run) return;
     e.preventDefault();
     this.run(t0, run);
+  }
+
+  /** Ctrl+Up / Ctrl+Down: WebKitGTK has no paragraph movement, so the view does it. */
+  private moveByParagraph(direction: "up" | "down", extend: boolean): void {
+    const ed = this.editor;
+    if (!ed) return;
+    const s = selection(ed);
+    const order = Array.from(this.host.children)
+      .filter((c) => c.hasAttribute(BLOCK_ATTR))
+      .map((c) => blockId(c));
+    const target = paragraphTarget(order, s.head, direction, (id) => {
+      const el = this.elements.get(id);
+      return !el || isAtomic(el) ? 0 : (this.data.get(id)?.text.length ?? 0);
+    });
+    try {
+      setSelection(ed, { anchor: extend ? s.anchor : target, head: target });
+    } catch (error) {
+      console.warn("lexi: selection not taken", error);
+      return;
+    }
+    this.caretHint = null;
+    this.syncDomSelection();
+    this.updateCaret();
+    const shown = this.caret.hidden ? this.elements.get(target.block) : this.caret;
+    shown?.scrollIntoView({ block: "nearest" });
   }
 
   private onPaste(e: ClipboardEvent): void {
@@ -384,7 +423,24 @@ export class EditorView {
   }
 
   /** Where to draw the caret for a position in a text block. */
-  private caretRect(el: HTMLElement, pos: Position): { left: number; top: number; height: number } {
+  private caretRect(el: HTMLElement, pos: Position): CaretBox {
+    // From the characters on either side; a line break counts as no character.
+    const text = this.data.get(pos.block)?.text ?? domText(el);
+    const o = pos.offset;
+    let before: DOMRect | null = null;
+    let after: DOMRect | null = null;
+    if (o > 0 && text[o - 1] !== "\n") {
+      const start = o >= 2 && isLowSurrogate(text, o - 1) ? o - 2 : o - 1;
+      before = this.charRect(el, start, o, "last");
+    }
+    if (o < text.length && text[o] !== "\n") {
+      const end = isLowSurrogate(text, o + 1) ? o + 2 : o + 1;
+      after = this.charRect(el, o, end, "first");
+    }
+    const chosen = chooseCaretBox(before, after, this.caretHint);
+    if (chosen) return chosen;
+
+    // No character on this line: a collapsed range there.
     const point = toDomPoint(this.host, el, pos.offset);
     const range = document.createRange();
     range.setStart(point.node, point.offset);
@@ -405,6 +461,19 @@ export class EditorView {
       top: box.top + parseFloat(style.paddingTop || "0"),
       height: line,
     };
+  }
+
+  /** The rectangle of the characters `start..end` of a block (one text node). */
+  private charRect(el: HTMLElement, start: number, end: number, which: "first" | "last"): DOMRect | null {
+    const point = toDomPoint(this.host, el, start);
+    if (point.node.nodeType !== Node.TEXT_NODE) return null;
+    const node = point.node as Text;
+    const range = document.createRange();
+    range.setStart(node, point.offset);
+    range.setEnd(node, Math.min(point.offset + (end - start), node.length));
+    const rects = range.getClientRects();
+    const r = which === "first" ? rects[0] : rects[rects.length - 1];
+    return r && r.height > 0 ? r : null;
   }
 
   // Statistics
@@ -434,6 +503,13 @@ export class EditorView {
     target.addEventListener(type, handler);
     this.cleanup.push(() => target.removeEventListener(type, handler));
   }
+}
+
+const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"]);
+
+function isLowSurrogate(text: string, i: number): boolean {
+  const c = text.charCodeAt(i);
+  return c >= 0xdc00 && c <= 0xdfff;
 }
 
 const FORMAT_MARKS: Record<string, MarkName> = {
