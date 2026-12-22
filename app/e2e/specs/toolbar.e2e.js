@@ -138,7 +138,7 @@ describe("Toolbar", () => {
     await clickAt("Redo", 0);
     expect(await focused()).toBe("Document");
     // The empty part of the toolbar, right of the last button.
-    await clickAt("Scene break", 60);
+    await clickAt("Find", 60);
     expect(await focused()).toBe("Document");
     await type("b");
     await expectMarkdown("ab\n");
@@ -196,7 +196,7 @@ describe("Toolbar", () => {
     await press(Key.F10);
     expect(await focused()).toBe("Italic");
     await press(Key.End);
-    expect(await focused()).toBe("Scene break");
+    expect(await focused()).toBe("Find");
     await press(Key.Escape);
     await expect(editor()).toBeFocused();
     await press(Key.ArrowRight);

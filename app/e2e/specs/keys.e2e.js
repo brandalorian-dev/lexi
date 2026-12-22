@@ -62,23 +62,27 @@ describe("Shortcuts", () => {
       });
     });
     const keys = [
-      [Key.F3],
       [Key.F5],
       [Key.F7],
       ["r", { ctrl: true }],
       ["r", { ctrl: true, shift: true }],
-      ["f", { ctrl: true }],
       ["g", { ctrl: true }],
       ["p", { ctrl: true }],
       ["-", { ctrl: true }],
       ["=", { ctrl: true }],
       ["0", { ctrl: true }],
+      // These open Lexi's own find bar, not the webview's.
+      [Key.F3],
+      ["f", { ctrl: true }],
+      ["h", { ctrl: true }],
     ];
     for (const [key, modifiers] of keys) await press(key, modifiers);
     // Undefined if the page was reloaded.
     const seen = await browser.execute(() => window.leaked);
     expect(seen).toHaveLength(keys.length);
     expect(seen.filter(([, prevented]) => !prevented)).toEqual([]);
+    await expect($('[role="search"]')).toBeExisting();
+    await press(Key.Escape);
     await type("!");
     // Ctrl+R is Lexi's own key for aligning right.
     await expectMarkdown("<!-- right -->\nsafe!\n");

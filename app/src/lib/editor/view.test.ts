@@ -6,8 +6,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { Editor, loadEngineFromBytes } from "../engine";
-import { EditorView } from "./view";
+import { Editor, loadEngineFromBytes, type FindQuery } from "../engine";
+import { EditorView, NO_STATS, type ViewStats } from "./view";
 
 let host: HTMLElement;
 let view: EditorView;
@@ -112,5 +112,91 @@ describe("the view", () => {
     expect(enter(true)).toBe(false);
     host.dispatchEvent(new FocusEvent("blur"));
     expect(enter(true)).toBe(true);
+  });
+});
+
+describe("find", () => {
+  const query = (text: string, more = {}): FindQuery => ({ text, matchCase: false, wholeWords: false, ...more });
+  const selected = (): string => view.findable;
+  let stats: ViewStats = NO_STATS;
+
+  beforeEach(() => {
+    view.destroy();
+    view = new EditorView(host, document.getElementById("caret") as HTMLElement, (s) => (stats = s));
+    view.load("one two one\n\n- one\n\nOne\n");
+  });
+
+  it("counts the matches and goes round through them", () => {
+    view.find(query("one"));
+    expect(stats.find).toEqual({ count: 3, current: 1 });
+    view.findNext("next");
+    view.findNext("next");
+    expect(stats.find).toEqual({ count: 3, current: 3 });
+    expect(selected()).toBe("One");
+    view.findNext("next");
+    expect(stats.find?.current).toBe(1);
+    view.findNext("previous");
+    expect(stats.find?.current).toBe(3);
+    view.findNext("previous");
+    expect(stats.find?.current).toBe(2);
+    view.find(query("one", { matchCase: true }), false);
+    expect(stats.find).toEqual({ count: 2, current: 2 });
+    view.find(query("none"));
+    expect(stats.find).toEqual({ count: 0, current: null });
+    view.findNext("next");
+    view.find(null);
+    expect(stats.find).toBeNull();
+  });
+
+  it("stays on the match while more of it is typed", () => {
+    view.load("on one only\n");
+    for (const text of ["o", "on", "onl"]) view.find(query(text));
+    expect(selected()).toBe("onl");
+    view.find(query("on"));
+    expect(stats.find).toEqual({ count: 3, current: 3 });
+  });
+
+  it("keeps the matches up to date with the text", () => {
+    view.find(query("one"), false);
+    view.paste({ html: "", text: "one " });
+    expect(stats.find?.count).toBe(4);
+    view.undo();
+    expect(stats.find?.count).toBe(3);
+    view.selectAll();
+    view.paste({ html: "", text: "x" });
+    expect(stats.find?.count).toBe(0);
+    view.load("one\n");
+    expect(stats.find?.count).toBe(1);
+  });
+
+  it("replaces the selected match and goes on to the next", () => {
+    view.find(query("one"), false);
+    // Nothing is selected yet, so nothing is replaced.
+    view.replace("six one");
+    expect(stats.find?.current).toBe(1);
+    view.replace("six one");
+    expect(view.markdown()).toBe("six one two one\n\n- one\n\nOne\n");
+    expect(stats.find).toEqual({ count: 3, current: 2 });
+  });
+
+  it("replaces all in one undo step", () => {
+    view.find(query("one"));
+    expect(view.replaceAll(query("one"), "1")).toBe(3);
+    expect(view.markdown()).toBe("1 two 1\n\n- one\n\n1\n");
+    view.undo();
+    expect(view.markdown()).toBe("one two one\n\n- one\n\nOne\n");
+    expect(stats.find?.count).toBe(3);
+  });
+
+  it("leaves the focus in the find bar", () => {
+    const bar = document.createElement("div");
+    bar.dataset.keepsFocus = "";
+    const field = bar.appendChild(document.createElement("input"));
+    document.body.append(bar);
+    field.focus();
+    view.find(query("one"));
+    view.replace("two");
+    view.replaceAll(query("one"), "three");
+    expect(document.activeElement).toBe(field);
   });
 });

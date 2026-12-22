@@ -7,6 +7,8 @@
 // redraw), but not through the webview's own key handling, which the automated
 // input tests cover instead.
 
+import type { FindQuery } from "../engine";
+
 export type CaretPlace = "start" | "middle" | "end";
 
 export const CARET_PLACES: readonly CaretPlace[] = ["start", "middle", "end"];
@@ -18,6 +20,8 @@ export interface TimingTarget {
   placeCaret(where: CaretPlace): void;
   markdown(): string;
   load(markdown: string): void;
+  /** Marks the matches on the screen now, which otherwise waits for the next frame. */
+  paintMarks(): void;
 }
 
 export interface Summary {
@@ -35,7 +39,7 @@ export interface TimingReport {
   all: Summary;
   /**
    * The same keystrokes without waiting for the frame: from `beforeinput` to the
-   * end of a layout forced at once. The difference from `all` is mostly the wait
+   * end of a layout forced at once, with the marks of the find bar. The difference from `all` is mostly the wait
    * for the display's next frame, which a slow display (WSLg) makes long.
    */
   work: Summary;
@@ -80,6 +84,39 @@ export function formatReport(report: TimingReport): string {
   ].join("\n");
 }
 
+/** What the find timing needs from the editor view. */
+export interface FindTimingTarget extends TimingTarget {
+  find(query: FindQuery | null): void;
+  replaceAll(query: FindQuery, text: string): number;
+}
+
+/**
+ * Times finding every match of a common word and replacing them all, in the open document
+ * (the budgets of M2_PLAN section 5.3), each up to the page laid out with its marks. The
+ * document is opened again afterwards as it was.
+ */
+export function timeFind(target: FindTimingTarget, text = "the"): string {
+  const original = target.markdown();
+  const query: FindQuery = { text, matchCase: false, wholeWords: false };
+  const timed = (work: () => void): string => {
+    const t0 = performance.now();
+    work();
+    target.paintMarks();
+    void target.element.offsetHeight;
+    return `${(performance.now() - t0).toFixed(1)} ms`;
+  };
+  try {
+    const find = timed(() => target.find(query));
+    let count = 0;
+    const replace = timed(() => (count = target.replaceAll(query, "THE")));
+    const n = count.toLocaleString("en");
+    return `Find “${text}”: ${find}\nReplace all ${n}: ${replace}`;
+  } finally {
+    target.find(null);
+    target.load(original);
+  }
+}
+
 const nextFrame = (): Promise<number> => new Promise((resolve) => requestAnimationFrame(resolve));
 
 /**
@@ -107,6 +144,7 @@ export async function timeTyping(target: TimingTarget, keystrokes = 500): Promis
             cancelable: true,
           }),
         );
+        target.paintMarks();
         void target.element.offsetHeight;
         work.push(performance.now() - t0);
         await nextFrame();

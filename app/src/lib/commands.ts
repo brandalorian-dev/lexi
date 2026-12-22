@@ -46,6 +46,10 @@ export interface CommandContext {
   /** Pastes what is on the clipboard, without its formatting if `plain`. */
   paste(plain: boolean): void;
   zoom(change: ZoomChange): void;
+  /** Opens the find bar, with the row for replacing if `replace`. */
+  find(replace: boolean): void;
+  /** Goes to a match. Without anything to look for it opens the find bar. */
+  findNext(direction: "next" | "previous"): void;
   /** Whether quotes, dashes and ellipses are improved as they are typed. */
   readonly typingAids: boolean;
   toggleTypingAids(): void;
@@ -63,6 +67,8 @@ export interface Command {
    * something typed in it (which has its own undo), or anywhere in the window.
    */
   readonly scope: "page" | "document" | "window";
+  /** The command puts the focus where it belongs itself, not back in the page. */
+  readonly movesFocus?: true;
   /** The webview acts on the keys and sends an event that the view handles. */
   readonly webviewKeys?: true;
   run(context: CommandContext): void;
@@ -195,6 +201,46 @@ export const INSERT_COMMANDS: readonly Command[] = [
   },
 ];
 
+export const FIND: Command = {
+  name: "find",
+  label: "Find",
+  keys: ["Ctrl+F"],
+  scope: "window",
+  movesFocus: true,
+  run: (context) => context.find(false),
+  isAvailable: ({ view }) => view !== undefined,
+};
+
+export const REPLACE: Command = {
+  name: "replace",
+  label: "Find and replace",
+  keys: ["Ctrl+H"],
+  scope: "window",
+  movesFocus: true,
+  run: (context) => context.find(true),
+  isAvailable: ({ view }) => view !== undefined,
+};
+
+export const FIND_NEXT: Command = {
+  name: "findNext",
+  label: "Next match",
+  keys: ["F3"],
+  scope: "window",
+  movesFocus: true,
+  run: (context) => context.findNext("next"),
+  isAvailable: ({ view }) => view !== undefined,
+};
+
+export const FIND_PREVIOUS: Command = {
+  name: "findPrevious",
+  label: "Previous match",
+  keys: ["Shift+F3"],
+  scope: "window",
+  movesFocus: true,
+  run: (context) => context.findNext("previous"),
+  isAvailable: ({ view }) => view !== undefined,
+};
+
 export const ZOOM_OUT = zoom("out", "zoomOut", "Zoom out", "Ctrl+Minus");
 export const ZOOM_RESET = zoom("reset", "zoomReset", "Actual size", "Ctrl+0");
 export const ZOOM_IN = zoom("in", "zoomIn", "Zoom in", "Ctrl+Plus");
@@ -266,6 +312,10 @@ export const COMMANDS: readonly Command[] = [
   ...INSERT_COMMANDS,
   ...CLIPBOARD_COMMANDS,
   SELECT_ALL,
+  FIND,
+  REPLACE,
+  FIND_NEXT,
+  FIND_PREVIOUS,
   ZOOM_OUT,
   ZOOM_RESET,
   ZOOM_IN,

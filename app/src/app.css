@@ -29,6 +29,8 @@
   --shadow: rgb(0 0 0 / 0.15);
   --accent: #2f5d8a;
   --accent-text: #ffffff;
+  --found: #ffe58a;
+  --found-current: #ff9f43;
 }
 
 :root[data-theme="dark"] {
@@ -43,6 +45,8 @@
   --shadow: rgb(0 0 0 / 0.5);
   --accent: #6f9fd0;
   --accent-text: #0f1720;
+  --found: #6b5a1e;
+  --found-current: #b8621b;
 }
 
 html,
@@ -56,4 +60,13 @@ body {
   font-size: 14px;
   color: var(--text);
   background: var(--chrome);
+}
+
+/* The marks over the text (marking.ts). */
+::highlight(find) {
+  background-color: var(--found);
+}
+
+::highlight(find-current) {
+  background-color: var(--found-current);
 }

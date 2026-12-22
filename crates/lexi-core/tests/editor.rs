@@ -1,5 +1,6 @@
 //! Tests for the editing commands and the undo history (M1_PLAN section 3.2).
 
+use lexi_core::find::{Finder, Query};
 use lexi_core::style::Setting;
 use lexi_core::{
     Align, BlockContent, BlockKind, Coverage, Document, Editor, GROUP_PAUSE_MS, MarkKind, Marks,
@@ -55,6 +56,95 @@ fn undo_all(ed: &mut Editor) -> usize {
         groups += 1;
     }
     groups
+}
+
+// Replacing
+
+fn find(ed: &Editor, text: &str) -> Vec<lexi_core::find::Match> {
+    let query = Query {
+        text: text.into(),
+        ..Query::default()
+    };
+    Finder::new(&query).find(ed.document())
+}
+
+#[test]
+fn replace_all_is_one_undo_step_and_keeps_the_selection() {
+    let mut ed = editor(vec![
+        para("one two one"),
+        BlockContent::raw("- one").unwrap(),
+        heading("One"),
+    ]);
+    select(&mut ed, (0, 4), (0, 7));
+    let matches = find(&ed, "one");
+    assert_eq!(ed.replace_matches(&matches, "three", true, 0.0), Ok(3));
+    assert_eq!(texts(&ed), ["three two three", "- one", "three"]);
+    let sel = Selection::new(pos(&ed, 0, 6), pos(&ed, 0, 9));
+    assert_eq!(ed.selection(), sel);
+    assert_eq!(undo_all(&mut ed), 1);
+    assert_eq!(texts(&ed), ["one two one", "- one", "One"]);
+
+    // Nothing to do is no undo step.
+    let matches = find(&ed, "two");
+    assert_eq!(ed.replace_matches(&matches, "two", true, 0.0), Ok(0));
+    assert_eq!(ed.replace_matches(&[], "two", true, 0.0), Ok(0));
+    assert!(!ed.can_undo());
+}
+
+#[test]
+fn replacing_one_match_leaves_the_caret_after_it() {
+    let mut ed = editor(vec![para("one one")]);
+    let matches = find(&ed, "one");
+    ed.replace_matches(&matches[..1], "a\nb", true, 0.0)
+        .unwrap();
+    assert_eq!(texts(&ed), ["a b one"]);
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 0, 3)));
+    let matches = find(&ed, "one");
+    ed.replace_matches(&matches, "", true, 0.0).unwrap();
+    assert_eq!(texts(&ed), ["a b "]);
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 0, 4)));
+}
+
+#[test]
+fn replaced_text_keeps_its_formatting_and_link() {
+    let link = Marks {
+        link: Some("Tomas".into()),
+        ..Marks::none()
+    };
+    let mut ed = editor(vec![
+        para("ab ab Tomas Tomas")
+            .with_runs(vec![
+                Run::new(0, 1, Marks::bold()),
+                Run::new(4, 5, Marks::italic()),
+                Run::new(6, 11, link.clone()),
+            ])
+            .unwrap(),
+    ]);
+    let matches = find(&ed, "ab");
+    ed.replace_matches(&matches, "xyz", true, 0.0).unwrap();
+    let matches = find(&ed, "tomas");
+    ed.replace_matches(&matches, "Tom", true, 0.0).unwrap();
+    assert_eq!(texts(&ed), ["xyz xyz Tom Tom"]);
+    assert_eq!(
+        ed.document().blocks()[0].runs(),
+        [Run::new(0, 3, Marks::bold()), Run::new(8, 11, link)]
+    );
+}
+
+#[test]
+fn replacing_uses_the_typing_aids() {
+    let mut ed = editor(vec![para("x a x")]);
+    let matches = find(&ed, "x");
+    ed.replace_matches(&matches, "\"y\"--", true, 0.0).unwrap();
+    assert_eq!(texts(&ed), ["“y”— a “y”—"]);
+    ed.undo().unwrap();
+    ed.replace_matches(&matches, "\"y\"--", false, 0.0).unwrap();
+    assert_eq!(texts(&ed), ["\"y\"-- a \"y\"--"]);
+    // The text before the match stays.
+    let mut ed = editor(vec![para("a-x")]);
+    let matches = find(&ed, "x");
+    ed.replace_matches(&matches, "-", true, 0.0).unwrap();
+    assert_eq!(texts(&ed), ["a--"]);
 }
 
 // Typing aids
@@ -1187,6 +1277,7 @@ enum Cmd {
     Type(String),
     TypeAided(String),
     ParagraphBefore,
+    ReplaceAll(String, String),
     Paste(String),
     PasteBlocks(Vec<BlockContent>),
     Enter,
@@ -1211,6 +1302,7 @@ fn cmd() -> impl Strategy<Value = Cmd> {
         6 => text.prop_map(Cmd::Type),
         3 => "[a \"'.-]{1,3}".prop_map(Cmd::TypeAided),
         1 => Just(Cmd::ParagraphBefore),
+        2 => ("[ab \"é]{1,2}", "[ab '\n🙂]{0,2}").prop_map(|(a, b)| Cmd::ReplaceAll(a, b)),
         1 => "[ab\n\r]{0,6}".prop_map(Cmd::Paste),
         2 => prop::collection::vec(any_content(), 0..4).prop_map(Cmd::PasteBlocks),
         2 => Just(Cmd::Enter),
@@ -1272,6 +1364,10 @@ fn run(ed: &mut Editor, cmd: &Cmd, now: f64) {
         }
         Cmd::Type(t) => ed.insert_text(t, now),
         Cmd::TypeAided(t) => ed.type_text(t, now),
+        Cmd::ReplaceAll(text, with) => {
+            let matches = find(ed, text);
+            ed.replace_matches(&matches, with, true, now).map(|_| ())
+        }
         Cmd::ParagraphBefore => ed.insert_paragraph_before(now),
         Cmd::Paste(t) => ed.paste_text(t, now),
         Cmd::PasteBlocks(blocks) => ed.paste_blocks(blocks.clone(), now),

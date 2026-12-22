@@ -16,9 +16,10 @@ use std::collections::BTreeSet;
 use crate::block::{Align, Block, BlockContent, BlockId, BlockKind};
 use crate::document::Document;
 use crate::error::ModelError;
+use crate::find::Match;
 use crate::marks::{Marks, Run};
 use crate::position::{Position, Selection};
-use crate::step::{Step, StepMap, runs_in};
+use crate::step::{Bias, Step, StepMap, runs_in};
 use crate::style::Style;
 use crate::transaction::Transaction;
 use crate::typing;
@@ -501,6 +502,73 @@ impl Editor {
             return Ok(());
         }
         self.edit(EditKind::Other, now, |d, sel| paste_blocks(d, sel, blocks))
+    }
+
+    /// Replaces matches, which must be in document order and up to date, with `with`, as
+    /// one undo group. With `aids`, straight quotes and the like in it are improved for the
+    /// place they come to, as in typing. Returns how many were not the same already.
+    ///
+    /// The new text gets the formatting of the first character it replaces. One match
+    /// leaves the caret after it; after several the selection stays where it was.
+    pub fn replace_matches(
+        &mut self,
+        matches: &[Match],
+        with: &str,
+        aids: bool,
+        now: f64,
+    ) -> Result<usize, ModelError> {
+        // A match is in one paragraph, and so is what replaces it.
+        let with = normalize_newlines(with).replace('\n', " ");
+        let mut replaced = 0;
+        self.edit(EditKind::Other, now, |d, sel| {
+            let mut last_end = None;
+            // From the end, so that the matches before stay where they are.
+            for m in matches.iter().rev() {
+                let block = d
+                    .doc
+                    .block(m.block)
+                    .ok_or(ModelError::UnknownBlock(m.block))?;
+                let better = aids
+                    .then(|| typing::improve(block.text().get(..m.start)?, &with))
+                    .flatten()
+                    // Only the match itself is replaced.
+                    .filter(|(gone, _)| *gone == 0)
+                    .map(|(_, text)| text);
+                let text = better.unwrap_or_else(|| with.clone());
+                last_end = Some(Position::new(m.block, m.start + text.len()));
+                if block.text().get(m.start..m.end) == Some(&text) {
+                    continue;
+                }
+                let mut marks = block.marks_at(m.start);
+                if marks.link != block.marks_at(m.end.saturating_sub(1)).link {
+                    marks.link = None;
+                }
+                replaced += 1;
+                d.apply(Step::DeleteText {
+                    block: m.block,
+                    start: m.start,
+                    end: m.end,
+                })?;
+                if !text.is_empty() {
+                    let runs = vec![Run::new(0, text.len(), marks)];
+                    d.apply(Step::InsertText {
+                        at: Position::new(m.block, m.start),
+                        text,
+                        runs,
+                    })?;
+                }
+            }
+            if let ([_], Some(end)) = (matches, last_end) {
+                return Ok(Selection::caret(end));
+            }
+            let stay = |pos| {
+                d.maps
+                    .iter()
+                    .fold(pos, |pos, map| map.map(pos, Bias::Before))
+            };
+            Ok(Selection::new(stay(sel.anchor), stay(sel.head)))
+        })?;
+        Ok(replaced)
     }
 
     /// Enter: replaces the selection and starts a new paragraph at the caret.

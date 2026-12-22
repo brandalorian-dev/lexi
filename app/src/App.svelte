@@ -19,6 +19,7 @@
   import DebugPanel from "./lib/editor/DebugPanel.svelte";
   import Editor from "./lib/editor/Editor.svelte";
   import { NO_STATS, type EditorView, type ViewStats } from "./lib/editor/view";
+  import FindBar from "./lib/FindBar.svelte";
   import { tauriFiles } from "./lib/fileBackend";
   import { DocumentFile, NO_FILE, windowTitle, type FileState } from "./lib/files";
   import { handleKey, keepsContextMenu, placeOf } from "./lib/shortcuts";
@@ -47,6 +48,7 @@
   let askDialog: AskDialog;
   let toolbar: Toolbar;
   let contextMenu: ContextMenu;
+  let findBar: FindBar;
   let debugShown = $state(false);
 
   const commandContext: CommandContext = {
@@ -61,6 +63,8 @@
     },
     paste: (plain) => void pasteFromClipboard(plain),
     zoom: (change) => settings.changeZoom(change),
+    find: (replace) => void findBar.open(replace),
+    findNext: (direction) => void findBar.next(direction),
     get typingAids() {
       return settings.typingAids;
     },
@@ -193,7 +197,10 @@
     </div>
   </header>
 
-  <div class="formatting"><Toolbar bind:this={toolbar} context={commandContext} /></div>
+  <div class="formatting">
+    <Toolbar bind:this={toolbar} context={commandContext} />
+    <FindBar bind:this={findBar} {view} found={stats.find} revision={stats.revision} />
+  </div>
 
   <nav class="pane explorer" aria-label="Project Explorer">
     <h2>Project</h2>

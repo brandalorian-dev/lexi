@@ -2,6 +2,7 @@
 //! names instead of enums, and JSON out. Plain Rust, so it is tested natively;
 //! `lib.rs` only wraps it for WebAssembly.
 
+use lexi_core::find::{Finder, Match, Query};
 use lexi_core::markdown::{self, HeaderProblem, Source};
 use lexi_core::style::Setting;
 use lexi_core::{
@@ -170,6 +171,76 @@ impl Session {
 
     pub fn type_text(&mut self, text: &str, now: f64) -> Result<()> {
         self.editor.type_text(text, now).map_err(|e| e.to_string())
+    }
+
+    /// The matches in the document or in one block, as `[block, start, end, …]`.
+    pub fn find(
+        &self,
+        text: &str,
+        match_case: bool,
+        whole_words: bool,
+        block: Option<f64>,
+    ) -> Vec<f64> {
+        let doc = self.editor.document();
+        let finder = finder(text, match_case, whole_words);
+        let blocks = match block {
+            Some(id) => id_from_js(id)
+                .ok()
+                .and_then(|id| doc.block(id))
+                .map_or(&[][..], std::slice::from_ref),
+            None => doc.blocks(),
+        };
+        let mut out = Vec::new();
+        for block in blocks {
+            // Counted on from one match to the next, as a long paragraph can have many.
+            let (mut at, mut at16) = (0, 0);
+            let mut utf16 = |offset: usize| {
+                at16 += to_utf16(&block.text()[at..], offset - at);
+                at = offset;
+                at16 as f64
+            };
+            for m in finder.find_in(block) {
+                out.extend([id_to_js(m.block), utf16(m.start), utf16(m.end)]);
+            }
+        }
+        out
+    }
+
+    pub fn replace_match(
+        &mut self,
+        block: f64,
+        start: f64,
+        end: f64,
+        with: &str,
+        aids: bool,
+        now: f64,
+    ) -> Result<()> {
+        let start = self.position_from_js(block, start)?;
+        let end = self.position_from_js(block, end)?;
+        let place = Match {
+            block: start.block,
+            start: start.offset,
+            end: end.offset,
+        };
+        self.editor
+            .replace_matches(&[place], with, aids, now)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn replace_all(
+        &mut self,
+        text: &str,
+        match_case: bool,
+        whole_words: bool,
+        with: &str,
+        aids: bool,
+        now: f64,
+    ) -> Result<usize> {
+        let matches = finder(text, match_case, whole_words).find(self.editor.document());
+        self.editor
+            .replace_matches(&matches, with, aids, now)
+            .map_err(|e| e.to_string())
     }
 
     pub fn paste_text(&mut self, text: &str, now: f64) -> Result<()> {
@@ -353,6 +424,14 @@ fn id_to_js(id: BlockId) -> f64 {
     id.0 as f64
 }
 
+fn finder(text: &str, match_case: bool, whole_words: bool) -> Finder {
+    Finder::new(&Query {
+        text: text.to_owned(),
+        match_case,
+        whole_words,
+    })
+}
+
 fn id_from_js(id: f64) -> Result<BlockId> {
     whole(id)
         .map(|n| BlockId(n as u64))
@@ -398,6 +477,21 @@ mod tests {
             s.markdown(),
             "# Title\n\nOne\nwrapped.\n\nTwo. \\*\\*Three\\*\\*\n"
         );
+    }
+
+    #[test]
+    fn finds_and_replaces_with_utf16_offsets() {
+        let mut s = Session::from_markdown("é🙂 One 🙂 one\n\n- one\n\none\n");
+        let all = [1.0, 4.0, 7.0, 1.0, 11.0, 14.0, 3.0, 0.0, 3.0];
+        assert_eq!(s.find("one", false, false, None), all);
+        assert_eq!(s.find("one", false, false, Some(1.0)), all[..6]);
+        assert_eq!(s.find("one", true, true, Some(1.0)), all[3..6]);
+        assert!(s.find("one", false, false, Some(99.0)).is_empty());
+        s.replace_match(1.0, 4.0, 7.0, "Two", true, 0.0).unwrap();
+        assert_eq!(s.selection(), [1.0, 7.0, 1.0, 7.0]);
+        assert_eq!(s.replace_all("one", false, false, "x", true, 0.0), Ok(2));
+        assert_eq!(s.markdown(), "é🙂 Two 🙂 x\n\n- one\n\nx\n");
+        assert!(s.replace_match(2.0, 0.0, 1.0, "x", true, 0.0).is_err());
     }
 
     #[test]

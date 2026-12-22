@@ -1,6 +1,7 @@
 // Draws the document: one page element per block, kept in step with the engine.
 
 import { blocks, takeChanges, type BlockData, type Changes, type Editor, type Position } from "../engine";
+import type { Span } from "./marking";
 import { toDomPoint, type DomPoint } from "./positions";
 import { BLOCK_ATTR, blockId, domText, isAtomic, renderBlock } from "./render";
 
@@ -31,6 +32,32 @@ export class Page {
   /** Block elements in document order. */
   blockElements(): HTMLElement[] {
     return Array.from(this.host.children).filter((c): c is HTMLElement => c.hasAttribute(BLOCK_ATTR));
+  }
+
+  /** The blocks in document order, by id. */
+  ids(): number[] {
+    return this.blockElements().map(blockId);
+  }
+
+  /** The blocks that show between two heights on the screen, by id. */
+  blocksBetween(top: number, bottom: number): number[] {
+    const found: number[] = [];
+    let el: Element | null | undefined = this.blockAt(top);
+    for (; el && el.getBoundingClientRect().top < bottom; el = el.nextElementSibling) {
+      if (el.hasAttribute(BLOCK_ATTR)) found.push(blockId(el));
+    }
+    return found;
+  }
+
+  /** A part of a block's text as a DOM range, or null if the block does not have it. */
+  range(id: number, [start, end]: Span): Range | null {
+    const el = this.elements.get(id);
+    if (!el || isAtomic(el)) return null;
+    const [from, to] = [toDomPoint(this.host, el, start), toDomPoint(this.host, el, end)];
+    const range = document.createRange();
+    range.setStart(from.node, from.offset);
+    range.setEnd(to.node, to.offset);
+    return range;
   }
 
   /** The first block that reaches below `y` on the screen. */
