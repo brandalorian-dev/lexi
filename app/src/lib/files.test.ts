@@ -18,11 +18,27 @@ import {
 class FakeView {
   revision = 0;
   text = "";
+  /** Text an input method has not committed. */
+  preedit = "";
+  /** The engine crashed: every call throws. */
+  crashed = false;
+  get composing(): boolean {
+    return this.preedit !== "";
+  }
+  async finishComposition(): Promise<void> {
+    if (!this.composing) return;
+    this.text += this.preedit;
+    this.preedit = "";
+    this.revision++;
+  }
   focus(): void {}
   markdown(): string {
+    if (this.crashed) throw new Error("recursive use of an object");
     return this.text;
   }
   load(text: string): void {
+    this.crashed = false;
+    this.preedit = "";
     this.text = text;
     this.revision++;
   }
@@ -204,6 +220,42 @@ describe("autosave", () => {
     expect(t.state().message).toBeNull();
   });
 
+  it("tries again after a failure without another change", async () => {
+    const t = setup();
+    await t.openFile();
+    t.disk.fail = new FileError("other", "held by a scanner");
+    t.type("1");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    t.disk.fail = null;
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_LATEST_MS);
+    expect(t.disk.files.get("/a.md")).toBe("old1");
+    expect(t.state()).toMatchObject({ dirty: false, message: null });
+  });
+
+  it("goes on while a file dialog is open", async () => {
+    const t = setup();
+    await t.openFile();
+    t.type("1");
+    let cancel = (): void => {};
+    t.disk.pickOpen = () => new Promise((resolve) => (cancel = () => resolve(null)));
+    const opening = t.file.open();
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(t.state()).toMatchObject({ picking: true, dirty: false });
+    expect(t.disk.files.get("/a.md")).toBe("old1");
+    cancel();
+    await opening;
+    expect(t.state().picking).toBe(false);
+  });
+
+  it("says so when the engine has crashed", async () => {
+    const t = setup();
+    await t.openFile();
+    t.type("1");
+    t.view.crashed = true;
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(t.state().message).toContain("could not be saved");
+  });
+
   it("is off while the timing harness types", async () => {
     const t = setup();
     await t.openFile();
@@ -273,6 +325,43 @@ describe("a conflict", () => {
     t.answers.push("mine");
     await t.file.save();
     expect(t.disk.files.get("/a.md")).toBe("old");
+  });
+});
+
+describe("a file that is gone", () => {
+  async function gone() {
+    const t = setup();
+    await t.openFile();
+    t.disk.files.delete("/a.md");
+    t.answers.push(null);
+    await t.file.save();
+    expect(t.state().conflict).toBe("missing");
+    return t;
+  }
+
+  it("is not replaced unseen when it has come back", async () => {
+    const t = await gone();
+    t.disk.files.set("/a.md", "theirs");
+    t.answers.push("mine", null);
+    await t.file.resolve();
+    expect(t.asked.at(-1)?.title).toContain("was changed");
+    expect(t.disk.files.get("/a.md")).toBe("theirs");
+    expect(t.state().conflict).toBe("changed");
+  });
+
+  it("is asked about before the window closes, even without new changes", async () => {
+    const t = await gone();
+    t.answers.push(null);
+    expect(await t.file.mayClose()).toBe(false);
+    t.answers.push("save", "mine");
+    expect(await t.file.mayClose()).toBe(true);
+    expect(t.disk.files.get("/a.md")).toBe("old");
+  });
+
+  it("can be given up", async () => {
+    const t = await gone();
+    t.answers.push("discard");
+    expect(await t.file.mayClose()).toBe(true);
   });
 });
 
@@ -385,6 +474,37 @@ describe("replacing the document", () => {
     await t.file.openNamed("/b.md");
     expect(t.disk.files.get("/a.md")).toBe("old1");
     expect(t.view.text).toBe("other");
+  });
+
+  it("counts text an input method has not committed", async () => {
+    const t = setup();
+    t.view.preedit = "日本";
+    t.answers.push(null);
+    expect(await t.file.mayClose()).toBe(false);
+    expect(t.view.text).toBe("日本");
+
+    const named = setup();
+    await named.openFile();
+    named.disk.files.set("/b.md", "other");
+    named.disk.during = () => (named.view.preedit = "語");
+    await named.file.openNamed("/b.md");
+    expect(named.disk.files.get("/a.md")).toBe("old語");
+    expect(named.view.text).toBe("other");
+  });
+
+  it("lets the user leave after the engine crashed", async () => {
+    const t = setup();
+    await t.openFile();
+    t.type("1");
+    t.view.crashed = true;
+    t.answers.push(null);
+    expect(await t.file.mayClose()).toBe(false);
+    t.answers.push("discard");
+    expect(await t.file.mayClose()).toBe(true);
+    t.answers.push("discard");
+    await t.file.newFile();
+    expect(t.view.text).toBe("");
+    expect(t.state().path).toBeNull();
   });
 
   it("never puts a debug sample into the open file", async () => {

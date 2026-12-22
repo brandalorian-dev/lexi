@@ -36,6 +36,10 @@ export interface FileBackend {
 export interface DocumentView {
   /** Increases with every change. */
   readonly revision: number;
+  /** An input method is writing text that is not in `markdown()` yet. */
+  readonly composing: boolean;
+  /** Ends that, so that the text counts. */
+  finishComposition(): Promise<void>;
   markdown(): string;
   load(markdown: string): void;
   focus(): void;
@@ -63,6 +67,8 @@ export interface FileState {
   /** There are changes that are not on disk. */
   dirty: boolean;
   conflict: Conflict | null;
+  /** One of the system's file dialogs is open. */
+  picking: boolean;
   /** The last failure, until something succeeds or the user closes it. */
   message: string | null;
   /** From choosing the file to the document drawn, in ms. */
@@ -76,6 +82,7 @@ export const NO_FILE: FileState = {
   name: "Untitled",
   dirty: false,
   conflict: null,
+  picking: false,
   message: null,
   openMs: null,
   saveMs: null,
@@ -83,7 +90,8 @@ export const NO_FILE: FileState = {
 
 /** Autosave runs this long after the last change… */
 export const AUTOSAVE_IDLE_MS = 3_000;
-/** …and at the latest this long after the first, when typing does not stop. */
+/** …and at the latest this long after the first, when typing does not stop. Also the
+ *  wait before trying again after a failure. */
 export const AUTOSAVE_LATEST_MS = 30_000;
 
 export function fileName(path: string): string {
@@ -158,7 +166,7 @@ export class DocumentFile {
 
   open(): Promise<void> {
     return this.command(async () => {
-      const path = await this.backend.pickOpen();
+      const path = await this.pick(() => this.backend.pickOpen());
       if (path !== null) await this.openPath(path);
     });
   }
@@ -239,16 +247,27 @@ export class DocumentFile {
 
   private autosave(): void {
     this.dirtySince = null;
-    if (this.busy || this.autosaving) {
+    // A file dialog can stay open for long, so autosave goes on behind it.
+    if ((this.busy && !this.state.picking) || this.autosaving) {
       this.schedule();
       return;
     }
-    // Undone back to what is on disk: nothing to write.
-    if (!this.hasUnsaved()) return;
-    if (this.state.path === null || this.state.conflict) return;
-    this.autosaving = this.write(this.state.path, this.expectSame())
-      .catch((error: unknown) => this.saveFailed(error))
-      .finally(() => (this.autosaving = null));
+    this.autosaving = this.autosaveNow().finally(() => (this.autosaving = null));
+  }
+
+  private async autosaveNow(): Promise<void> {
+    try {
+      // Undone back to what is on disk: nothing to write.
+      if (!this.hasUnsaved()) return;
+      if (this.state.path === null || this.state.conflict) return;
+      await this.write(this.state.path, this.expectSame());
+    } catch (error) {
+      this.saveFailed(error);
+      // The cause may pass (a full disk, a lost network drive), also without typing.
+      if (this.state.conflict) return;
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => this.autosave(), AUTOSAVE_LATEST_MS);
+    }
   }
 
   // Saving
@@ -309,7 +328,8 @@ export class DocumentFile {
   }
 
   private async saveToNewPath(): Promise<boolean> {
-    const picked = await this.backend.pickSave(this.state.path ?? `${this.state.name}.md`);
+    const suggested = this.state.path ?? `${this.state.name}.md`;
+    const picked = await this.pick(() => this.backend.pickSave(suggested));
     if (picked === null) return false;
     const path = picked === this.state.path ? picked : withExtension(picked);
     try {
@@ -368,13 +388,28 @@ export class DocumentFile {
           });
     switch (answer) {
       case "mine":
-        return this.tryWrite(path);
+        return conflict === "missing" ? this.writeAgain(path) : this.tryWrite(path);
       case "disk":
         return this.readInto(path);
       case "other":
         return this.saveToNewPath();
       default:
         return false;
+    }
+  }
+
+  /** Writes a file that was gone. If it is back by now, asks which version to keep. */
+  private async writeAgain(path: string): Promise<boolean> {
+    try {
+      await this.write(path, { kind: "new" });
+      return true;
+    } catch (error) {
+      if (error instanceof FileError && error.kind === "exists") {
+        this.set({ conflict: "changed" });
+        return this.resolveConflict("changed");
+      }
+      this.set({ message: `${fileName(path)} could not be saved: ${reason(error)}` });
+      return false;
     }
   }
 
@@ -386,8 +421,13 @@ export class DocumentFile {
    */
   private async settle(): Promise<boolean> {
     for (;;) {
-      if (!this.hasUnsaved()) return true;
-      const { path, conflict } = this.state;
+      try {
+        // In a conflict the text is not on disk, even if nothing was typed since.
+        if (!this.hasUnsaved() && !this.state.conflict) return true;
+      } catch (error) {
+        return this.giveUp(error);
+      }
+      const { path, name, conflict } = this.state;
       if (path !== null && !conflict) {
         try {
           await this.write(path, this.expectSame());
@@ -398,10 +438,13 @@ export class DocumentFile {
         }
       }
       const answer = await this.ask({
-        title: `Save the changes to ${this.state.name}?`,
-        text: this.state.conflict
-          ? "Another program changed or removed the file, so your changes are not saved."
-          : (this.state.message ?? "Your changes will be lost if you don't save them."),
+        title: this.state.conflict ? `Save your version of ${name}?` : `Save the changes to ${name}?`,
+        text:
+          this.state.conflict === "changed"
+            ? "Another program changed the file. Your version will be lost if you don't save it."
+            : this.state.conflict === "missing"
+              ? "The file is no longer there. Its text will be lost if you don't save it."
+              : (this.state.message ?? "Your changes will be lost if you don't save them."),
         choices: [
           { id: "save", label: "Save" },
           { id: "discard", label: "Don't save" },
@@ -413,13 +456,30 @@ export class DocumentFile {
     }
   }
 
+  /** The engine failed and cannot give the text: the user must still be able to leave. */
+  private async giveUp(error: unknown): Promise<boolean> {
+    console.error("lexi: the text cannot be read", error);
+    const answer = await this.ask({
+      title: `The text of ${this.state.name} cannot be saved`,
+      text: "Something went wrong inside Lexi, and changes since the last save cannot be read. Copy what you still see before you go on.",
+      choices: [{ id: "discard", label: "Go on without saving" }],
+      careful: true,
+    });
+    return answer !== null;
+  }
+
   private async openPath(path: string): Promise<void> {
-    for (;;) {
+    let typed = true;
+    while (typed) {
+      await this.view.finishComposition();
       if (!(await this.settle())) return;
       const revision = this.view.revision;
-      if (await this.readInto(path, () => this.view.revision === revision)) return;
-      // Failed, or something was typed while the file was read: then settle again.
-      if (this.view.revision === revision) return;
+      typed = false;
+      // Something typed while the file is read must be settled first.
+      await this.readInto(path, () => {
+        typed = this.view.revision !== revision || this.view.composing;
+        return !typed;
+      });
     }
   }
 
@@ -452,10 +512,22 @@ export class DocumentFile {
     this.markSaved(this.view.markdown(), this.view.revision);
   }
 
+  /** Waits for one of the system's file dialogs. */
+  private async pick(dialog: () => Promise<string | null>): Promise<string | null> {
+    this.set({ picking: true });
+    try {
+      return await dialog();
+    } finally {
+      this.set({ picking: false });
+      if (this.autosaving) await this.autosaving;
+    }
+  }
+
   private async command(run: () => Promise<void>): Promise<void> {
     if (this.busy) return;
     this.busy = true;
     try {
+      await this.view.finishComposition();
       if (this.autosaving) await this.autosaving;
       await run();
     } catch (error) {

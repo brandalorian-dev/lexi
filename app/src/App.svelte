@@ -1,7 +1,7 @@
 <script lang="ts">
   import { invoke, isTauri } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { onMount, untrack } from "svelte";
+  import { flushSync, onMount, untrack } from "svelte";
   import AskDialog from "./lib/AskDialog.svelte";
   import { COMMANDS, FILE_COMMANDS, type CommandContext } from "./lib/commands";
   import { engineVersion, loadEngine } from "./lib/engine";
@@ -11,6 +11,7 @@
   import { tauriFiles } from "./lib/fileBackend";
   import { DocumentFile, NO_FILE, windowTitle, type FileState } from "./lib/files";
   import { handleKey, keepsContextMenu } from "./lib/shortcuts";
+  import PickingNotice from "./lib/PickingNotice.svelte";
   import { THEME_PREFERENCES, type ThemePreference } from "./lib/theme";
   import { themeState } from "./lib/themeState.svelte";
 
@@ -45,7 +46,12 @@
       ready,
       tauriFiles,
       (question) => askDialog.ask(question),
-      (state) => (fileState = state),
+      (state) => {
+        const uncover = fileState.picking && !state.picking;
+        fileState = state;
+        // At once, so that the page can take the focus back.
+        if (uncover) flushSync();
+      },
     );
     view = ready;
     file = opened;
@@ -187,6 +193,9 @@
 </div>
 
 <AskDialog bind:this={askDialog} />
+{#if fileState.picking}
+  <PickingNotice />
+{/if}
 
 <style>
   .shell {

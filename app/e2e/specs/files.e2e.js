@@ -11,9 +11,9 @@ const file = () => process.env.LEXI_OPEN ?? "";
 const onDisk = () => fs.readFileSync(file(), "utf8");
 const title = () => browser.execute(() => document.title);
 
-async function waitForTitle(expected) {
+async function waitForTitle(expected, timeout = 10_000) {
   await browser.waitUntil(async () => (await title()) === expected, {
-    timeout: 10_000,
+    timeout,
     timeoutMsg: `title did not become ${expected}`,
   });
 }
@@ -33,9 +33,21 @@ async function reopen() {
   await waitForTitle("chapter.md – Lexi");
 }
 
+/** What the shell sends when the close button is pressed. */
+async function requestClose() {
+  await browser.execute(() => {
+    window.__TAURI_INTERNALS__.invoke("plugin:event|emit_to", {
+      target: { kind: "Window", label: "main" },
+      event: "tauri://close-requested",
+      payload: null,
+    });
+  });
+}
+
 describe("Files", () => {
   it("opens the file named at start", async () => {
-    await waitForTitle("chapter.md – Lexi");
+    // The first start on a CI machine is slow.
+    await waitForTitle("chapter.md – Lexi", 30_000);
     await expectMarkdown("\ufeffFirst\r\n\r\nSecond\r\n");
   });
 
@@ -100,19 +112,31 @@ describe("Files", () => {
 
   it("asks before the window closes with unsaved text", async () => {
     await type("draft");
-    // What the shell sends when the close button is pressed.
-    await browser.execute(() => {
-      window.__TAURI_INTERNALS__.invoke("plugin:event|emit_to", {
-        target: { kind: "Window", label: "main" },
-        event: "tauri://close-requested",
-        payload: null,
-      });
-    });
+    await requestClose();
     const discard = await $("button=Don't save");
     await discard.waitForDisplayed();
     await press(Key.Escape);
     await discard.waitForDisplayed({ reverse: true });
     await expectMarkdown("draft\n");
+  });
+
+  it("counts an unfinished composition when the window closes", async () => {
+    await press("n", { ctrl: true });
+    const discard = await $("button=Don't save");
+    await discard.waitForDisplayed();
+    await discard.click();
+    await expectMarkdown("");
+    // As an input method does it, without the end (see commitComposition).
+    await browser.execute(() => {
+      const host = document.querySelector('[aria-label="Document"]');
+      host.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
+      host.querySelector("[data-block-id]").prepend(document.createTextNode("日本"));
+    });
+    await requestClose();
+    await discard.waitForDisplayed();
+    await press(Key.Escape);
+    await discard.waitForDisplayed({ reverse: true });
+    await expectMarkdown("日本\n");
   });
 
   it("logs the times to read and save 100,000 words", async () => {

@@ -79,7 +79,11 @@ PROJECT_PLAN puts files and projects in M3. The owner cannot write a chapter wit
 - **A named file is saved without asking** when New, Open or closing the window replaces it, because autosave would have saved it anyway. Lexi asks only about text that has no file, or that could not be saved.
 - **Autosave** runs 3 seconds after the last change, and at the latest 30 seconds after the first while typing goes on. It writes nothing if the text is back to what is on disk.
 - **When another program changed or removed the file,** autosave stops and a bar above the page says so. It opens no window by itself, so a key pressed while writing cannot answer a question. The bar's button, or Ctrl+S, asks: keep mine, use the one on disk, or save mine as another file.
-- **Links and read-only files:** saving through a link writes the file it points to; a read-only file is not replaced.
+- **Until that question is answered** the text counts as unsaved, so closing the window asks, even if nothing was typed since.
+- **Links, permissions and read-only files:** saving through a link writes the file it points to. The new file keeps the old one's permissions (on Windows its access list). A file the user may not write is not replaced.
+- **While a file dialog is open** Lexi's window is covered, because on Linux the dialog does not block it. Autosave goes on.
+- **If the engine crashes,** closing, New and Open say that the text cannot be saved and let the user go on.
+- **Known limits:** a change another program makes in the instant between the last look and the replacement can be missed. On Linux a file that belongs to someone else, but which the user may write, becomes the user's.
 - **Buttons** for New, Open, Save and Save As are in the window's header until the toolbar comes in step 4. The status bar shows the path.
 - **At start** Lexi opens the file named on the command line, or an empty document. The input tests name it with `LEXI_OPEN`, because msedgedriver turns arguments into switches.
 - **Debug panel samples** open as untitled documents, so they can never be saved over the open file. Opening one replaces untitled text without asking.

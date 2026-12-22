@@ -84,7 +84,7 @@ export class Composition {
   }
 
   /** Applies a composition to the engine and redraws what the webview changed. */
-  private finish(): void {
+  finish(): void {
     clearTimeout(this.finishTimer);
     this.finishTimer = undefined;
     const ed = this.core.editor;

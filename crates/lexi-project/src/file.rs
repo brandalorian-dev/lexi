@@ -3,7 +3,9 @@
 //! A write goes to a temporary file in the same folder, is flushed to the disk and
 //! then replaces the old file, so a crash cannot leave half a file. Before that the
 //! file on disk is compared with the [`Version`] last read or written, so changes
-//! made by another program are not overwritten unnoticed.
+//! made by another program are not overwritten unnoticed. The comparison is made
+//! again just before the replacement; no system offers the two as one step, so a
+//! change in the instant between them can still be missed.
 
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
@@ -59,7 +61,7 @@ pub enum FileError {
     Missing,
     /// There is a file, and [`Expect::New`] wanted none.
     Exists,
-    /// The file is marked read-only.
+    /// The file is marked read-only, or the user may not write to it.
     ReadOnly,
     Io(io::Error),
 }
@@ -95,7 +97,7 @@ impl From<io::Error> for FileError {
 /// [`FileError::NotText`] if it is not UTF-8, [`FileError::Missing`] if it is not
 /// there, or the system's error.
 pub fn read(path: &Path) -> Result<(String, Version), FileError> {
-    let bytes = fs::read(path)?;
+    let bytes = retry(|| fs::read(path))?;
     let version = Version::of(&bytes);
     let text = String::from_utf8(bytes).map_err(|_| FileError::NotText)?;
     Ok((text, version))
@@ -106,7 +108,7 @@ pub fn read(path: &Path) -> Result<(String, Version), FileError> {
 /// # Errors
 /// [`FileError::Changed`], [`FileError::Missing`], or the system's error.
 pub fn check(path: &Path, version: &Version) -> Result<(), FileError> {
-    if Version::of(&fs::read(path)?) == *version {
+    if Version::of(&retry(|| fs::read(path))?) == *version {
         Ok(())
     } else {
         Err(FileError::Changed)
@@ -121,64 +123,116 @@ pub fn check(path: &Path, version: &Version) -> Result<(), FileError> {
 /// disk does not hold what `expect` names, [`FileError::ReadOnly`], or the system's
 /// error.
 pub fn write(path: &Path, text: &str, expect: &Expect) -> Result<Version, FileError> {
-    // Through a link, write the file it points to instead of replacing the link.
-    let target = match fs::canonicalize(path) {
-        Ok(target) => target,
-        Err(e) if e.kind() == ErrorKind::NotFound => path.to_path_buf(),
-        Err(e) => return Err(e.into()),
-    };
-    let old = match fs::metadata(&target) {
+    let target = resolve_link(path);
+    match expect {
+        Expect::Any => replace_contents(&target, text, None),
+        Expect::Same(version) => {
+            check(&target, version)?;
+            replace_contents(&target, text, Some(version))
+        }
+        Expect::New => {
+            // Creating the file, empty, claims the name: this fails if there is one.
+            let claimed = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&target);
+            match claimed {
+                Ok(_) => {}
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => return Err(FileError::Exists),
+                Err(e) => return Err(e.into()),
+            }
+            let empty = Version::of(b"");
+            let result = replace_contents(&target, text, Some(&empty));
+            if result.is_err() && check(&target, &empty).is_ok() {
+                let _ = fs::remove_file(&target);
+            }
+            result
+        }
+    }
+}
+
+/// The file a link points to, so that saving writes that file instead of replacing
+/// the link. Other paths are kept: some drives cannot resolve them.
+fn resolve_link(path: &Path) -> PathBuf {
+    let is_link = fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink());
+    if is_link && let Ok(target) = fs::canonicalize(path) {
+        return target;
+    }
+    path.to_path_buf()
+}
+
+/// Replaces `target` as a whole, or creates it. With `expected`, only if the file
+/// still has that version once the new text is on the disk.
+fn replace_contents(
+    target: &Path,
+    text: &str,
+    expected: Option<&Version>,
+) -> Result<Version, FileError> {
+    let old = match fs::metadata(target) {
         Ok(meta) => Some(meta),
         Err(e) if e.kind() == ErrorKind::NotFound => None,
         Err(e) => return Err(e.into()),
     };
-    match expect {
-        Expect::Any => {}
-        Expect::Same(version) => check(&target, version)?,
-        Expect::New if old.is_some() => return Err(FileError::Exists),
-        Expect::New => {}
-    }
     if let Some(meta) = &old {
         if meta.is_dir() {
             return Err(FileError::Io(ErrorKind::IsADirectory.into()));
         }
-        // Replacing a file needs no permission to write it on Linux, so look.
+        if !meta.is_file() {
+            return Err(FileError::Io(ErrorKind::InvalidInput.into()));
+        }
+        // Replacing a file needs permission only for its folder on Linux, so ask for
+        // the file itself.
         if meta.permissions().readonly() {
             return Err(FileError::ReadOnly);
         }
+        match retry(|| OpenOptions::new().write(true).open(target)) {
+            Ok(_) => {}
+            Err(e) if e.kind() == ErrorKind::PermissionDenied => return Err(FileError::ReadOnly),
+            Err(e) => return Err(e.into()),
+        }
     }
 
-    let (temp, mut file) = create_temp(&target)?;
+    let (temp, mut file) = create_temp(target, old.is_some())?;
     let result = (|| {
-        file.write_all(text.as_bytes())?;
         if let Some(meta) = &old {
-            file.set_permissions(meta.permissions())?;
+            // Before the text is written, so that it is never open to more people.
+            access::copy(target, meta, &temp, &file);
         }
+        file.write_all(text.as_bytes())?;
         file.sync_all()?;
         drop(file);
-        replace(&temp, &target)
+        if let Some(version) = expected {
+            check(target, version)?;
+        }
+        retry(|| fs::rename(&temp, target))?;
+        Ok(Version::of(text.as_bytes()))
     })();
-    if let Err(e) = result {
-        let _ = fs::remove_file(&temp);
-        return Err(FileError::Io(e));
+    match &result {
+        Ok(_) => sync_folder(target),
+        Err(_) => {
+            let _ = fs::remove_file(&temp);
+        }
     }
-    sync_folder(&target);
-    Ok(Version::of(text.as_bytes()))
+    result
 }
 
-/// Creates an empty file next to `target`.
-fn create_temp(target: &Path) -> io::Result<(PathBuf, File)> {
+/// Creates an empty file in the folder of `target`; with `private`, one that only
+/// the user can read. Its name does not include the target's, which may already be
+/// as long as names can be.
+fn create_temp(target: &Path, private: bool) -> io::Result<(PathBuf, File)> {
     static COUNTER: AtomicU32 = AtomicU32::new(0);
-    let name = target
-        .file_name()
-        .ok_or_else(|| io::Error::from(ErrorKind::InvalidInput))?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    if private {
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    }
+    #[cfg(not(unix))]
+    let _ = private;
     loop {
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let mut temp = std::ffi::OsString::from(".");
-        temp.push(name);
-        temp.push(format!(".{}-{n}.tmp", std::process::id()));
-        let temp = target.with_file_name(temp);
-        match OpenOptions::new().write(true).create_new(true).open(&temp) {
+        let temp = target.with_file_name(format!(".lexi-{}-{n}.tmp", std::process::id()));
+        match options.open(&temp) {
             Ok(file) => return Ok((temp, file)),
             // Left by an earlier run that had the same process id.
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
@@ -187,19 +241,31 @@ fn create_temp(target: &Path) -> io::Result<(PathBuf, File)> {
     }
 }
 
-/// Renames `temp` over `target`. On Windows a virus scanner or sync program may
-/// hold the file for a moment, so a refusal is tried again a few times.
-fn replace(temp: &Path, target: &Path) -> io::Result<()> {
+/// Runs a file operation. On Windows a virus scanner or sync program may hold the
+/// file for a moment, so a refusal is tried again a few times.
+fn retry<T>(mut operation: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let mut tries = if cfg!(windows) { 5 } else { 0 };
     loop {
-        match fs::rename(temp, target) {
-            Err(e) if tries > 0 && e.kind() == ErrorKind::PermissionDenied => {
+        match operation() {
+            Err(e) if tries > 0 && is_held(&e) => {
                 tries -= 1;
                 std::thread::sleep(Duration::from_millis(30));
             }
             result => return result,
         }
     }
+}
+
+/// Whether Windows refused because another program holds the file. The standard
+/// library has no `ErrorKind` for the sharing and lock violations.
+fn is_held(e: &io::Error) -> bool {
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    const ERROR_LOCK_VIOLATION: i32 = 33;
+    e.kind() == ErrorKind::PermissionDenied
+        || matches!(
+            e.raw_os_error(),
+            Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
+        )
 }
 
 /// Makes the rename itself survive a power cut. Best effort: the text is already
@@ -210,6 +276,98 @@ fn sync_folder(target: &Path) {
         && let Ok(folder) = File::open(folder)
     {
         let _ = folder.sync_all();
+    }
+}
+
+/// Who may read and write the new file: the same people as the old one. As far as
+/// the system allows; a drive that keeps no such rules has none to lose.
+#[cfg(unix)]
+mod access {
+    use std::fs::{File, Metadata, Permissions};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, fchown};
+    use std::path::Path;
+
+    pub fn copy(_target: &Path, old: &Metadata, _temp: &Path, file: &File) {
+        let mut mode = old.mode() & 0o777;
+        let Ok(new) = file.metadata() else { return };
+        if new.uid() != old.uid() {
+            // Only root may give a file away; otherwise it becomes the user's.
+            let _ = fchown(file, Some(old.uid()), None);
+        }
+        if new.gid() != old.gid() && fchown(file, None, Some(old.gid())).is_err() {
+            // Another group now: it gets no more than everyone else.
+            mode = (mode & !0o070) | ((mode & 0o007) << 3);
+        }
+        // If this fails, the file stays readable by the user only.
+        let _ = file.set_permissions(Permissions::from_mode(mode));
+    }
+}
+
+#[cfg(windows)]
+mod access {
+    use std::fs::{File, Metadata};
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+    use std::ptr::null_mut;
+
+    use windows_sys::Win32::Foundation::{ERROR_SUCCESS, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{
+        GetNamedSecurityInfoW, SE_FILE_OBJECT, SetNamedSecurityInfoW,
+    };
+    use windows_sys::Win32::Security::{
+        ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorControl,
+        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SE_DACL_PROTECTED,
+        UNPROTECTED_DACL_SECURITY_INFORMATION,
+    };
+
+    fn wide(path: &Path) -> Vec<u16> {
+        path.as_os_str().encode_wide().chain([0]).collect()
+    }
+
+    /// Copies the access list, and whether it takes on the folder's rules.
+    #[allow(unsafe_code)] // The standard library has no access lists.
+    pub fn copy(target: &Path, _old: &Metadata, temp: &Path, _file: &File) {
+        let (target, temp) = (wide(target), wide(temp));
+        let mut list: *mut ACL = null_mut();
+        let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
+        // SAFETY: both names end in 0 and outlive the calls. `list` points into
+        // `descriptor`, which the system allocates and which is freed once, last.
+        unsafe {
+            let found = GetNamedSecurityInfoW(
+                target.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                &raw mut list,
+                null_mut(),
+                &raw mut descriptor,
+            );
+            if found != ERROR_SUCCESS {
+                return;
+            }
+            let (mut control, mut revision) = (0, 0);
+            let known =
+                GetSecurityDescriptorControl(descriptor, &raw mut control, &raw mut revision) != 0;
+            let inheritance = if known && control & SE_DACL_PROTECTED != 0 {
+                PROTECTED_DACL_SECURITY_INFORMATION
+            } else {
+                UNPROTECTED_DACL_SECURITY_INFORMATION
+            };
+            // A missing list would mean access for everyone; keep the folder's rules.
+            if !list.is_null() {
+                SetNamedSecurityInfoW(
+                    temp.as_ptr(),
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION | inheritance,
+                    null_mut(),
+                    null_mut(),
+                    list,
+                    null_mut(),
+                );
+            }
+            LocalFree(descriptor);
+        }
     }
 }
 
@@ -326,6 +484,105 @@ mod tests {
         assert!(matches!(result, Err(FileError::ReadOnly)));
         assert_eq!(fs::read(&path).unwrap(), b"old");
         fs::set_permissions(&path, writable).unwrap();
+    }
+
+    #[test]
+    fn looks_again_just_before_replacing() {
+        let folder = Folder::new("again");
+        let path = folder.0.join("a.md");
+        fs::write(&path, "theirs").unwrap();
+        // As if the file changed after the first look.
+        let result = replace_contents(&path, "mine", Some(&Version::of(b"old")));
+        assert!(matches!(result, Err(FileError::Changed)));
+        assert_eq!(fs::read(&path).unwrap(), b"theirs");
+        assert_eq!(folder.names(), ["a.md"]);
+    }
+
+    #[test]
+    fn saves_files_with_the_longest_names() {
+        let folder = Folder::new("long");
+        // 249 bytes, of at most 255.
+        let path = folder.0.join(format!("{}.md", "語".repeat(82)));
+        let version = write(&path, "one", &Expect::New).unwrap();
+        write(&path, "two", &Expect::Same(version)).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"two");
+    }
+
+    /// Another program that holds the file for a moment only delays a save.
+    #[cfg(windows)]
+    #[test]
+    fn waits_for_a_program_that_holds_the_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let folder = Folder::new("held");
+        let path = folder.0.join("a.md");
+        let version = write(&path, "old", &Expect::New).unwrap();
+        // Opened without letting anyone else read, write or replace it.
+        let held = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            drop(held);
+        });
+        write(&path, "new", &Expect::Same(version)).unwrap();
+        holder.join().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn keeps_the_access_list() {
+        let icacls = |path: &Path, args: &[&str]| {
+            let output = std::process::Command::new("icacls")
+                .arg(path)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        };
+        let folder = Folder::new("access");
+        let path = folder.0.join("a.md");
+        write(&path, "old", &Expect::New).unwrap();
+        let inherited = icacls(&path, &[]);
+        write(&path, "newer", &Expect::Any).unwrap();
+        assert_eq!(icacls(&path, &[]), inherited);
+
+        // Only the user, and nothing from the folder.
+        let user = std::env::var("USERNAME").unwrap();
+        let grant = format!("{user}:F");
+        icacls(&path, &["/inheritance:r", "/grant:r", &grant]);
+        let restricted = icacls(&path, &[]);
+        assert_ne!(restricted, inherited);
+        write(&path, "newest", &Expect::Any).unwrap();
+        assert_eq!(icacls(&path, &[]), restricted);
+        assert_eq!(fs::read(&path).unwrap(), b"newest");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn leaves_files_alone_that_the_user_may_not_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = Folder::new("denied");
+        let path = folder.0.join("a.md");
+        fs::write(&path, "old").unwrap();
+        // Writable for the group, so not "read-only", but not for the user.
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o460)).unwrap();
+        let result = write(&path, "new", &Expect::Any);
+        assert!(matches!(result, Err(FileError::ReadOnly)));
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_a_private_file_private_while_writing() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = Folder::new("private");
+        let (temp, file) = create_temp(&folder.0.join("a.md"), true).unwrap();
+        let mode = file.metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{temp:?}");
     }
 
     #[cfg(unix)]
