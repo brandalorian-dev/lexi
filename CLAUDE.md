@@ -4,7 +4,7 @@ Lexi is a free, open-source, single-user desktop word processor for large creati
 
 - Plan: `docs/plans/PROJECT_PLAN.md` (milestones M0–M10). Each milestone has its own `docs/plans/M<n>_PLAN.md`.
 - Decisions: `docs/adr/`. Follow the accepted ones; propose a new record instead of quietly departing from one.
-- Status: M0 and M1 are done. M2 (the editor) is next; it needs its plan, `docs/plans/M2_PLAN.md`, before work starts.
+- Status: M0 and M1 are done. M2 (the editor) is in progress: follow `docs/plans/M2_PLAN.md`, one pull request per step.
 - Source summary from the owner: `docs/plans/PROJECT_SUMMARY.md`.
 
 ## Rules
