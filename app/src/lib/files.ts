@@ -40,6 +40,8 @@ export interface DocumentView {
   readonly composing: boolean;
   /** Ends that, so that the text counts. */
   finishComposition(): Promise<void>;
+  /** Applies a value still being typed in a field outside the page, so that it counts. */
+  commitField(): void;
   markdown(): string;
   load(markdown: string): void;
   focus(): void;
@@ -421,6 +423,7 @@ export class DocumentFile {
    */
   private async settle(): Promise<boolean> {
     for (;;) {
+      this.view.commitField();
       try {
         // In a conflict the text is not on disk, even if nothing was typed since.
         if (!this.hasUnsaved() && !this.state.conflict) return true;
@@ -477,6 +480,7 @@ export class DocumentFile {
       typed = false;
       // Something typed while the file is read must be settled first.
       await this.readInto(path, () => {
+        this.view.commitField();
         typed = this.view.revision !== revision || this.view.composing;
         return !typed;
       });
@@ -527,6 +531,7 @@ export class DocumentFile {
     if (this.busy) return;
     this.busy = true;
     try {
+      this.view.commitField();
       await this.view.finishComposition();
       if (this.autosaving) await this.autosaving;
       await run();

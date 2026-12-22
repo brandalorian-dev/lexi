@@ -62,6 +62,13 @@ export const NO_STATS: ViewStats = {
   revision: 0,
 };
 
+/** The element that scrolls `el`. */
+function scrollPane(el: HTMLElement): HTMLElement | null {
+  let pane = el.parentElement;
+  while (pane && !/auto|scroll/.test(getComputedStyle(pane).overflowY)) pane = pane.parentElement;
+  return pane;
+}
+
 export class EditorView {
   private editor: Editor | undefined;
   private readonly page: Page;
@@ -192,6 +199,16 @@ export class EditorView {
     if (this.composing) this.composition.finish();
   }
 
+  /**
+   * Applies a value still being typed in a field outside the page (the style panel),
+   * before the document is saved or replaced. A field gives its value when it loses
+   * the focus, which would otherwise be after the next document has opened.
+   */
+  commitField(): void {
+    const field = document.activeElement;
+    if (field instanceof HTMLInputElement) field.blur();
+  }
+
   undo(): void {
     this.command((ed) => ed.undo());
   }
@@ -243,8 +260,41 @@ export class EditorView {
 
   /** Enlarges the page on screen; 1 is its real size. The file does not change. */
   setZoom(zoom: number): void {
-    this.host.style.setProperty("--zoom", String(zoom));
+    this.keepPlace(() => this.host.style.setProperty("--zoom", String(zoom)));
+  }
+
+  /**
+   * Makes a change that moves all the text, and scrolls so that the reader stays where
+   * they were: at the caret if it is in view, or else at the text at the top.
+   */
+  private keepPlace(change: () => void): void {
+    const pane = scrollPane(this.host);
+    if (!pane) {
+      change();
+      this.updateCaret();
+      return;
+    }
+    const { top, bottom } = pane.getBoundingClientRect();
+    const caretBox = (): DOMRect | null => (this.caret.hidden ? null : this.caret.element.getBoundingClientRect());
+    const inView = (box: DOMRect | null): box is DOMRect => box !== null && box.top >= top && box.bottom <= bottom;
+
+    const atStart = pane.scrollTop === 0;
+    const caret = caretBox();
+    const block = this.page.blockAt(top);
+    const before = block?.getBoundingClientRect();
+    /** How much of that block is above the view. */
+    const part = before && before.height > 0 ? Math.max(0, (top - before.top) / before.height) : 0;
+    change();
     this.updateCaret();
+    const caretNow = caretBox();
+    if (inView(caret) && caretNow !== null) {
+      // From the very start, the top of the page stays in view as long as the caret does.
+      if (!atStart || !inView(caretNow)) pane.scrollTop += caretNow.top - caret.top;
+    } else if (!atStart && block && before) {
+      const now = block.getBoundingClientRect();
+      const wanted = part > 0 ? top - part * now.height : before.top;
+      pane.scrollTop += now.top - wanted;
+    }
   }
 
   private command(run: (ed: Editor, t0: number) => unknown): void {
@@ -323,9 +373,13 @@ export class EditorView {
     }
     const ed = this.editor;
     if (ed) {
-      if (this.page.applyChanges(ed).style) this.showStyle(ed);
+      const changes = this.page.applyChanges(ed);
+      if (changes.style) this.keepPlace(() => this.showStyle(ed));
       this.changes++;
-      syncDomSelection(ed, this.page);
+      // Setting the selection moves the focus to the page. A change of style alone
+      // must not take it from the style panel.
+      const redrawn = changes.updated.length > 0 || changes.removed.length > 0 || changes.order !== null;
+      if (redrawn || document.activeElement === this.host) syncDomSelection(ed, this.page);
     }
     this.updateCaret();
     this.afterFrame(t0, (ms) => (this.lastInputMs = ms));

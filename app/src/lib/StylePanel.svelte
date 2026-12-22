@@ -60,8 +60,10 @@
   });
 
   async function change(field: HTMLInputElement | HTMLSelectElement, setting: StyleSetting, unit = ""): Promise<void> {
+    delete field.dataset.typing;
     if (!view) return;
-    await view.finishComposition();
+    // Waits only if it must: DocumentFile counts on the value being set at once.
+    if (view.composing) await view.finishComposition();
     message = "";
     const value = field.value.trim();
     const error = value === "" ? "" : view.setStyle(setting, value + unit);
@@ -88,8 +90,26 @@
 
   async function reset(): Promise<void> {
     if (!view) return;
-    await view.finishComposition();
-    message = view.resetStyle() ?? "";
+    if (view.composing) await view.finishComposition();
+    const error = view.resetStyle();
+    message = error ?? "";
+    // The button is off now, and would keep the keys.
+    view.focus();
+  }
+
+  /** A key is being handled in the closed font list, which changes it at once. */
+  let listKey = false;
+
+  function onListKey(): void {
+    listKey = true;
+    setTimeout(() => (listKey = false), 0);
+  }
+
+  async function chooseFont(list: HTMLSelectElement): Promise<void> {
+    const byKey = listKey;
+    await change(list, "font");
+    // Chosen from the open list: the next key is for the text, not another font.
+    if (!byKey) view?.focus();
   }
 </script>
 
@@ -104,6 +124,8 @@
       {step}
       value={shown(setting)}
       disabled={locked}
+      oninput={(e) => (e.currentTarget.dataset.typing = "")}
+      onblur={(e) => delete e.currentTarget.dataset.typing}
       onchange={(e) => change(e.currentTarget, setting, unit)}
     />
     {#if setting === "indent"}
@@ -125,7 +147,14 @@
   <h3>Style of this file</h3>
   <div class="settings">
     <label for="style-font">Font</label>
-    <select id="style-font" value={font} disabled={locked} onchange={(e) => change(e.currentTarget, "font")}>
+    <select
+      id="style-font"
+      value={font}
+      disabled={locked}
+      onkeydown={onListKey}
+      onkeypress={onListKey}
+      onchange={(e) => chooseFont(e.currentTarget)}
+    >
       {#each fonts as name (name)}
         <option value={name}>{name}</option>
       {/each}

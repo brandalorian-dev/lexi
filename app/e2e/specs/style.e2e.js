@@ -33,8 +33,14 @@ const caret = () =>
   browser.execute(() => {
     const box = document.querySelector(".caret").getBoundingClientRect();
     const page = document.querySelector('[aria-label="Document"]').getBoundingClientRect();
-    return { left: Math.round(box.left - page.left), height: Math.round(box.height) };
+    const padding = parseFloat(getComputedStyle(document.querySelector('[aria-label="Document"]')).paddingLeft);
+    // From where the lines start.
+    return { left: Math.round(box.left - page.left - padding), top: Math.round(box.top), height: Math.round(box.height) };
   });
+
+/** What has the focus: the field's id, or the label. */
+const focused = () =>
+  browser.execute(() => document.activeElement?.id || document.activeElement?.getAttribute("aria-label"));
 
 describe("Style", () => {
   beforeEach(async () => {
@@ -46,8 +52,8 @@ describe("Style", () => {
   it("indents paragraphs, except a new start and centred text", async () => {
     await type("a");
     await press(Key.Enter);
-    // An empty paragraph has its caret at the indent: 0.2in is 19.2px, after 1in of margin.
-    expect((await caret()).left).toBe(96 + 19);
+    // An empty paragraph has its caret at the indent: 0.2in is 19.2px.
+    expect((await caret()).left).toBe(19);
     await type("b");
     await press(Key.Enter, { ctrl: true });
     await type("c");
@@ -129,11 +135,107 @@ describe("Style", () => {
     expect((await layout())[0][1]).toBe(size * 1.75);
     const after = await caret();
     expect(after.height / before.height).toBeGreaterThan(1.6);
-    expect(after.left).toBeGreaterThan(before.left * 1.6);
+    expect(after.left).toBeGreaterThan(before.left * 1.5);
     await press("-", { ctrl: true });
     expect((await layout())[0][1]).toBe(size * 1.5);
     await press("0", { ctrl: true });
     expect((await layout())[0][1]).toBe(size);
     await expectMarkdown("a\n");
+  });
+
+  it("keeps the focus in the panel, with real keys", async () => {
+    await type("a");
+    await field("size").click();
+    await press(Key.ArrowUp, { times: 2 });
+    expect(await focused()).toBe("style-size");
+    await expect(field("size")).toHaveValue("14");
+    // Undo reaches the document from a field whose value is taken, and leaves the focus.
+    await press("z", { ctrl: true });
+    await expect(field("size")).toHaveValue("13");
+    expect(await focused()).toBe("style-size");
+    await press("a", { ctrl: true });
+    await type("20");
+    await press(Key.Tab);
+    expect(await focused()).toBe("style-indent");
+    await expectMarkdown("---\nstyle:\n  size: 20pt\n---\n\na\n");
+  });
+
+  it("undoes the defaults and a font from anywhere", async () => {
+    await type("a");
+    await fill("#style-size", "20");
+    await $("button=Use the defaults").click();
+    await expectMarkdown("a\n");
+    expect(await focused()).toBe("Document");
+    await press("z", { ctrl: true });
+    await expectMarkdown("---\nstyle:\n  size: 20pt\n---\n\na\n");
+    await fill("#style-font", "Gelasio");
+    await type("b");
+    await expectMarkdown("---\nstyle:\n  font: Gelasio\n  size: 20pt\n---\n\nab\n");
+  });
+
+  it("does not give a value still being typed to the next document", async () => {
+    await field("size").click();
+    await press("a", { ctrl: true });
+    await type("20");
+    await press("n", { ctrl: true });
+    // The value is a change to the open, untitled text: Lexi asks before replacing it.
+    await $("button=Don't save").click();
+    await expectMarkdown("");
+    await expect(field("size")).toHaveValue("12");
+    await editor().click();
+    await type("b");
+    await expectMarkdown("b\n");
+  });
+
+  it("gives the lines the room of the margins when the page fills the pane", async () => {
+    const width = () =>
+      browser.execute(() => {
+        const page = document.querySelector('[aria-label="Document"]');
+        const style = getComputedStyle(page);
+        return page.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      });
+    const before = await width();
+    await press("=", { ctrl: true, times: 5 });
+    expect(await width()).toBeGreaterThanOrEqual(before);
+    await press("0", { ctrl: true });
+  });
+
+  it("keeps the whole caret in view when zooming at the start of a text", async () => {
+    await $("button=Sample").click();
+    await editor().click();
+    await press("=", { ctrl: true, times: 5 });
+    const { top, height } = await caret();
+    const bottom = await browser.execute(() => document.querySelector("main").getBoundingClientRect().bottom);
+    expect(top + height).toBeLessThanOrEqual(bottom + 1);
+    await press("0", { ctrl: true });
+  });
+
+  it("keeps the reader's place when the size or the zoom changes", async () => {
+    await $("button=50,000 words").click();
+    await browser.execute(() => {
+      const pane = document.querySelector("main");
+      pane.scrollTop = pane.scrollHeight / 2;
+    });
+    await editor().click();
+    const before = await caret();
+    await press("=", { ctrl: true, times: 3 });
+    expect(Math.abs((await caret()).top - before.top)).toBeLessThan(4);
+    await press("0", { ctrl: true });
+    expect(Math.abs((await caret()).top - before.top)).toBeLessThan(4);
+
+    /** The block at the top of the view, and how much of it is above. */
+    const top = () =>
+      browser.execute(() => {
+        const y = document.querySelector("main").getBoundingClientRect().top;
+        const blocks = [...document.querySelectorAll('[aria-label="Document"] > *')];
+        const at = blocks.findIndex((b) => b.getBoundingClientRect().bottom > y);
+        const box = blocks[at].getBoundingClientRect();
+        return at + (y - box.top) / box.height;
+      });
+    // With the focus in the panel there is no caret to go by.
+    const place = await top();
+    expect(place).toBeGreaterThan(10);
+    await fill("#style-size", "18");
+    expect(Math.abs((await top()) - place)).toBeLessThan(0.1);
   });
 });

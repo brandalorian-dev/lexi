@@ -46,8 +46,11 @@ export interface Command {
   readonly label: string;
   /** Keys as shown to the user, for example "Ctrl+Shift+Z". The first is the main one. */
   readonly keys: readonly string[];
-  /** Where the keys work: only with the focus in the page, or anywhere in the window. */
-  readonly scope: "page" | "window";
+  /**
+   * Where the keys work: only with the focus in the page, anywhere but in a field with
+   * something typed in it (which has its own undo), or anywhere in the window.
+   */
+  readonly scope: "page" | "document" | "window";
   run(context: CommandContext): void;
   /** Whether the command can run now. Left out when it always can. */
   isAvailable?(context: CommandContext): boolean;
@@ -132,7 +135,7 @@ export const HISTORY_COMMANDS: readonly Command[] = [
     name: "undo",
     label: "Undo",
     keys: ["Ctrl+Z"],
-    scope: "page",
+    scope: "document",
     run: ({ view }) => view?.undo(),
     isAvailable: ({ selection }) => selection?.canUndo ?? false,
   },
@@ -140,7 +143,7 @@ export const HISTORY_COMMANDS: readonly Command[] = [
     name: "redo",
     label: "Redo",
     keys: ["Ctrl+Y", "Ctrl+Shift+Z"],
-    scope: "page",
+    scope: "document",
     run: ({ view }) => view?.redo(),
     isAvailable: ({ selection }) => selection?.canRedo ?? false,
   },

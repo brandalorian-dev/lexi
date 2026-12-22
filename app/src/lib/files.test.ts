@@ -31,6 +31,14 @@ class FakeView {
     this.preedit = "";
     this.revision++;
   }
+  /** A value typed in the style panel that its field has not given yet. */
+  field = "";
+  commitField(): void {
+    if (this.field === "") return;
+    this.text += this.field;
+    this.field = "";
+    this.revision++;
+  }
   focus(): void {}
   markdown(): string {
     if (this.crashed) throw new Error("recursive use of an object");
@@ -490,6 +498,24 @@ describe("replacing the document", () => {
     await named.file.openNamed("/b.md");
     expect(named.disk.files.get("/a.md")).toBe("old語");
     expect(named.view.text).toBe("other");
+  });
+
+  it("counts a value still being typed in a field", async () => {
+    const t = setup();
+    await t.openFile();
+    const old = t.view.text;
+    t.view.field = "1";
+    await t.file.save();
+    expect(t.disk.files.get("/a.md")).toBe(`${old}1`);
+    t.view.field = "2";
+    expect(await t.file.mayClose()).toBe(true);
+    expect(t.disk.files.get("/a.md")).toBe(`${old}12`);
+    // Also one typed while the next file is read.
+    t.disk.files.set("/b.md", "other");
+    t.disk.during = () => (t.view.field = "3");
+    await t.file.openNamed("/b.md");
+    expect(t.disk.files.get("/a.md")).toBe(`${old}123`);
+    expect(t.view.text).toBe("other");
   });
 
   it("lets the user leave after the engine crashed", async () => {

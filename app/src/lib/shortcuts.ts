@@ -2,6 +2,31 @@
 
 import { isAvailable, type Command, type CommandContext } from "./commands";
 
+/** Where a key was pressed: in the page, in a field being typed in, or anywhere else. */
+export type KeyPlace = "page" | "field" | "elsewhere";
+
+/**
+ * A number field counts only between typing and taking the value, which its owner marks
+ * with `data-typing`: after that, undo is for the document.
+ */
+export function placeOf(target: EventTarget | null, page: Element | undefined): KeyPlace {
+  if (!(target instanceof Element)) return "elsewhere";
+  if (page?.contains(target)) return "page";
+  const field = "textarea, input:not([type=checkbox]):not([type=number]), [data-typing]";
+  return target.closest(field) ? "field" : "elsewhere";
+}
+
+function worksIn(command: Command, place: KeyPlace): boolean {
+  switch (command.scope) {
+    case "window":
+      return true;
+    case "document":
+      return place !== "field";
+    case "page":
+      return place === "page";
+  }
+}
+
 /** The parts of a keydown event the shortcuts read. */
 export type KeyPress = Pick<
   KeyboardEvent,
@@ -80,16 +105,14 @@ export function handleKey(
   e: KeyPress,
   commands: readonly Command[],
   context: CommandContext,
-  inPage: boolean,
+  place: KeyPlace,
 ): boolean {
   if (e.getModifierState("AltGraph")) return false;
   // A key that an input method has taken is not Lexi's. One of them: Ctrl+Shift+U
   // starts typing a character by its code in Linux input methods.
   if (e.isComposing || e.keyCode === INPUT_METHOD_KEY) return false;
   if (!context.view?.composing) {
-    const command = commands.find(
-      (c) => (c.scope === "window" || inPage) && c.keys.some((key) => matchesShortcut(e, key)),
-    );
+    const command = commands.find((c) => worksIn(c, place) && c.keys.some((key) => matchesShortcut(e, key)));
     if (command) {
       if (isAvailable(command, context)) command.run(context);
       return true;

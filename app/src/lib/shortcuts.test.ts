@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { COMMANDS, isAvailable, type CommandContext, type CommandView } from "./commands";
 import type { SelectionState } from "./engine";
-import { handleKey, isWebviewKey, keepsContextMenu, matchesShortcut, type KeyPress } from "./shortcuts";
+import { handleKey, isWebviewKey, keepsContextMenu, matchesShortcut, placeOf, type KeyPlace, type KeyPress } from "./shortcuts";
 
 /** A key press written like a shortcut, with "AltGr" as a modifier too. */
 function press(keys: string, more: Partial<KeyPress> = {}): KeyPress {
@@ -54,7 +54,8 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
     zoom,
     toggleDebugPanel,
   };
-  const send = (e: KeyPress, inPage = true): boolean => handleKey(e, COMMANDS, context, inPage);
+  const send = (e: KeyPress, place: KeyPlace | boolean = "page"): boolean =>
+    handleKey(e, COMMANDS, context, place === true ? "page" : place === false ? "elsewhere" : place);
   return { ...calls, file, toggleDebugPanel, focusToolbar, zoom, context, send };
 }
 
@@ -92,7 +93,7 @@ describe("the command table", () => {
 
   it("has no style or alignment to set on a scene break", () => {
     const { context } = setup({}, { kinds: [], aligns: [], canUndo: false, canRedo: false });
-    const off = COMMANDS.filter((c) => c.scope === "page" && !isAvailable(c, context)).map((c) => c.name);
+    const off = COMMANDS.filter((c) => c.scope !== "window" && !isAvailable(c, context)).map((c) => c.name);
     const headings = [1, 2, 3, 4, 5, 6].map((n) => `heading${n}`);
     const aligns = ["alignLeft", "alignCenter", "alignRight", "justify"];
     expect(off).toEqual(["undo", "redo", "paragraph", ...headings, "quote", ...aligns]);
@@ -140,6 +141,28 @@ describe("shortcuts", () => {
     expect(t.insertSceneBreak).toHaveBeenCalledOnce();
   });
 
+  it("undo from everywhere but a field being typed in", () => {
+    const t = setup();
+    expect(t.send(press("Ctrl+Z"), "elsewhere")).toBe(true);
+    expect(t.undo).toHaveBeenCalledTimes(1);
+    expect(t.send(press("Ctrl+Z"), "field")).toBe(false);
+    expect(t.undo).toHaveBeenCalledTimes(1);
+  });
+
+  it("tell a field being typed in from the rest", () => {
+    document.body.innerHTML =
+      '<div id="page"><p></p></div><input id="text"><input id="done" type="number"><input id="typing" type="number" data-typing><select></select>';
+    const at = (selector: string): KeyPlace =>
+      placeOf(document.querySelector(selector), document.querySelector("#page") ?? undefined);
+    expect(["p", "#text", "#done", "#typing", "select"].map(at)).toEqual([
+      "page",
+      "field",
+      "elsewhere",
+      "field",
+      "elsewhere",
+    ]);
+  });
+
   it("zoom with the plus and minus keys, with or without Shift", () => {
     const t = setup();
     for (const key of ["Ctrl++", "Ctrl+=", "Ctrl+-", "Ctrl+0"]) expect(t.send(press(key), false)).toBe(true);
@@ -164,8 +187,8 @@ describe("shortcuts", () => {
 
   it("for the page work only with the focus in it", () => {
     const t = setup();
-    expect(t.send(press("Ctrl+z"), false)).toBe(false);
-    expect(t.undo).not.toHaveBeenCalled();
+    expect(t.send(press("Ctrl+b"), false)).toBe(false);
+    expect(t.toggleMark).not.toHaveBeenCalled();
     expect(t.send(press("Ctrl+Shift+D"), false)).toBe(true);
     expect(t.toggleDebugPanel).toHaveBeenCalledOnce();
     expect(t.send(press("F10"), false)).toBe(true);

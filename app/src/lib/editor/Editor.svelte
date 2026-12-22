@@ -66,7 +66,11 @@
     max-width: calc(8.5in * var(--zoom));
     min-height: 60vh;
     margin: 0 auto;
-    padding: calc(1in * var(--zoom));
+    /* In a narrow pane the margins shrink before the lines do. The last value is the
+       real margin of a page of 8.5in with lines of 6.5in. */
+    padding: calc(1in * var(--zoom)) clamp(1.5rem, calc((100% - 6.5in * var(--zoom)) / 2), calc(1in * var(--zoom)));
+    /* The view keeps the reader's place itself (keepPlace), as WebKitGTK does not. */
+    overflow-anchor: none;
     background: var(--paper);
     color: var(--ink);
     box-shadow: 0 1px 4px var(--shadow);

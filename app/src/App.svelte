@@ -18,7 +18,7 @@
   import { NO_STATS, type EditorView, type ViewStats } from "./lib/editor/view";
   import { tauriFiles } from "./lib/fileBackend";
   import { DocumentFile, NO_FILE, windowTitle, type FileState } from "./lib/files";
-  import { handleKey, keepsContextMenu } from "./lib/shortcuts";
+  import { handleKey, keepsContextMenu, placeOf } from "./lib/shortcuts";
   import PickingNotice from "./lib/PickingNotice.svelte";
   import { settings } from "./lib/settingsState.svelte";
   import StylePanel from "./lib/StylePanel.svelte";
@@ -94,8 +94,7 @@
   });
 
   function onKeyDown(e: KeyboardEvent): void {
-    const inPage = e.target instanceof Node && (view?.element.contains(e.target) ?? false);
-    if (handleKey(e, COMMANDS, commandContext, inPage)) e.preventDefault();
+    if (handleKey(e, COMMANDS, commandContext, placeOf(e.target, view?.element))) e.preventDefault();
   }
 
   function onContextMenu(e: MouseEvent): void {

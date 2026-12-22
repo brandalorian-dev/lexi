@@ -31,6 +31,19 @@ export class Page {
     return Array.from(this.host.children).filter((c): c is HTMLElement => c.hasAttribute(BLOCK_ATTR));
   }
 
+  /** The first block that reaches below `y` on the screen. */
+  blockAt(y: number): HTMLElement | undefined {
+    const all = this.blockElements();
+    let low = 0;
+    let high = all.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if ((all[mid] as HTMLElement).getBoundingClientRect().bottom > y) high = mid;
+      else low = mid + 1;
+    }
+    return all[low];
+  }
+
   /** The DOM point of an engine position, or null if its block is not drawn. */
   domPoint(pos: Position): DomPoint | null {
     const el = this.elements.get(pos.block);
