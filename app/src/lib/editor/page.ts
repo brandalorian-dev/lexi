@@ -10,7 +10,7 @@ export class Page {
   /** The DOM lost a block element; redraw everything at the next change. */
   private rebuildPending = false;
 
-  constructor(private readonly host: HTMLElement) {}
+  constructor(readonly host: HTMLElement) {}
 
   /** The number of blocks drawn. */
   get size(): number {
@@ -44,10 +44,33 @@ export class Page {
     return all[low];
   }
 
-  /** The DOM point of an engine position, or null if its block is not drawn. */
-  domPoint(pos: Position): DomPoint | null {
+  /** Whether a position is on a scene break or raw block, and so stands for all of it. */
+  isAtomicAt(pos: Position): boolean {
     const el = this.elements.get(pos.block);
-    return el ? toDomPoint(this.host, el, pos.offset) : null;
+    return el !== undefined && isAtomic(el);
+  }
+
+  /** The position after the last character of a block; on an atomic block its only one. */
+  endOf(id: number): Position {
+    const at = { block: id, offset: 0 };
+    return this.isAtomicAt(at) ? at : { block: id, offset: this.data.get(id)?.text.length ?? 0 };
+  }
+
+  /**
+   * The DOM point of an engine position, or null if its block is not drawn. `after`
+   * is for the end of a selection: it goes after an atomic block, not before it.
+   */
+  domPoint(pos: Position, after = false): DomPoint | null {
+    const el = this.elements.get(pos.block);
+    return el ? toDomPoint(this.host, el, pos.offset, after) : null;
+  }
+
+  /** The two ends of a selection in document order. */
+  inOrder(a: Position, b: Position): [Position, Position] {
+    if (a.block === b.block) return a.offset <= b.offset ? [a, b] : [b, a];
+    const [first, second] = [this.elements.get(a.block), this.elements.get(b.block)];
+    const follows = first && second && first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING;
+    return follows ? [a, b] : [b, a];
   }
 
   /** Draws every block from the engine, replacing whatever the host holds. */

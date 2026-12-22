@@ -1,6 +1,6 @@
 # M2 plan: Editor
 
-Status: **reviewed by the owner** on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 done (#18), checked by hand on Linux; its file dialogs are not yet checked on Windows (section 4). Step 3 done (#19). Step 4 done (#20). Step 5 built, in review; ADR-0012 accepted. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
+Status: **reviewed by the owner** on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 done (#18), checked by hand on Linux; its file dialogs are not yet checked on Windows (section 4). Step 3 done (#19). Step 4 done (#20). Step 5 done (#21). Step 6 built, in review. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
 
 ## 1. Goal
 
@@ -179,6 +179,16 @@ M1 keeps what Lexi cannot edit (lists, tables, code, images, HTML) as raw blocks
 - Ctrl+A selects the whole file. In WebKitGTK it selects nothing in the sample document, which ends in a raw block (found in step 4).
 - Copy and cut include its source text.
 - It stays read-only. Images show their source line, not the picture: pictures need project paths (M3 and M7).
+
+**As built** (choices are Claude's):
+
+- **Labels** read "List · kept as it is", and the same for Table, Code, Image and Other. The first construct in the source decides. A paragraph is an Image only if it holds nothing but pictures; a paragraph kept because of a link, code or a footnote is Other, as are callouts and HTML.
+- **A selection that starts or ends on a raw block or scene break includes it whole.** Until this step one that ended there left it out, so nothing could select a raw block at the end of a file. The view tells a selection that stops just before such a block (a triple click on the paragraph above) from one that reaches it.
+- **A caret on such a block** stands for all of it: Copy and Cut take it, Delete and Backspace remove it, and typing, Enter or pasting starts a paragraph after it. Clicking puts the caret on it, scene breaks included. Up and Down keep the caret's column when they pass it.
+- **Keys at these blocks** are handled by the view (`atomic.ts`), not left to the webview. Where two of them meet, WebKitGTK has no place for a caret and passes on no typing at all. An input method gets an empty paragraph to write in there; if it then writes nothing, saving drops the paragraph.
+- **Select all** is now a command of Lexi's own.
+- **Not possible yet:** putting text before a raw block or scene break that starts the file. Proposed for step 8.
+- **To check by hand in step 11:** an input method with the caret between two raw blocks, and dragging a selection onto a raw block, on both systems.
 
 ### 3.7 Clipboard with formatting (step 7)
 

@@ -2,11 +2,12 @@
 // the event's target range (ADR-0011).
 
 import { selection, setSelection, type Editor, type MarkName } from "../engine";
+import { atomicKey, makeRoomToCompose, touchesAtomic } from "./atomic";
 import type { Composition } from "./composition";
 import type { ViewCore } from "./core";
-import { toEnginePosition } from "./positions";
-import { BLOCK_ATTR, blockId } from "./render";
-import { moveByParagraph, readDomSelection } from "./selection";
+import { toEngineRange } from "./positions";
+import { BLOCK_ATTR, blockId, isAtomic } from "./render";
+import { moveByParagraph, readDomSelection, samePosition } from "./selection";
 
 const BACKWARD_DELETES = new Set([
   "deleteContentBackward",
@@ -15,10 +16,20 @@ const BACKWARD_DELETES = new Set([
   "deleteHardLineBackward",
 ]);
 
+const FORWARD_DELETES = new Set([
+  "deleteContentForward",
+  "deleteWordForward",
+  "deleteSoftLineForward",
+  "deleteHardLineForward",
+]);
+
 const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"]);
 
 /** The keyCode of a key press that an input method has taken. */
 const INPUT_METHOD_KEY = 229;
+
+/** What webviews call a key that an input method has taken, if not by its character. */
+const COMPOSING_KEYS = new Set(["Process", "Unidentified"]);
 
 const FORMAT_MARKS: Record<string, MarkName> = {
   formatBold: "bold",
@@ -45,12 +56,19 @@ export function beforeInput(core: ViewCore, composition: Composition, e: InputEv
   const t0 = performance.now();
   const target = e.getTargetRanges()[0];
   const useTarget = (): boolean => {
-    if (!target) return false;
-    const anchor = toEnginePosition(core.host, target.startContainer, target.startOffset);
-    const head = toEnginePosition(core.host, target.endContainer, target.endOffset);
-    if (!anchor || !head) return false;
-    setSelection(ed, { anchor, head });
-    return !target.collapsed;
+    readDomSelection(ed, core.page);
+    // The webview's range may leave out a scene break or raw block at its ends.
+    if (touchesAtomic(core, ed)) return !samePosition(selection(ed).anchor, selection(ed).head);
+    const ends =
+      target &&
+      toEngineRange(
+        core.host,
+        { node: target.startContainer, offset: target.startOffset },
+        { node: target.endContainer, offset: target.endOffset },
+      );
+    if (!ends) return false;
+    setSelection(ed, { anchor: ends[0], head: ends[1] });
+    return !samePosition(ends[0], ends[1]);
   };
 
   core.run(t0, () => {
@@ -73,6 +91,9 @@ export function beforeInput(core: ViewCore, composition: Composition, e: InputEv
       // The webview would join the block with the one before it. The engine first
       // makes a heading or quote a paragraph.
       ed.deleteBackward(t0);
+    } else if (FORWARD_DELETES.has(type) && atAtomic(core, ed)) {
+      // The webview's range may run on into the text after the scene break or raw block.
+      ed.deleteForward(t0);
     } else if (type.startsWith("delete")) {
       // The target range is what the webview would delete: a whole grapheme, a
       // word, or the selection. Without one, fall back to the engine.
@@ -94,9 +115,17 @@ export function beforeInput(core: ViewCore, composition: Composition, e: InputEv
 /** Whether the caret, with nothing selected, is at the start of a block. */
 function atBlockStart(core: ViewCore, ed: Editor): boolean {
   // The page is asked: its last move may not have reached the engine yet.
-  readDomSelection(ed, core.host);
+  readDomSelection(ed, core.page);
   const { anchor, head } = selection(ed);
   return head.offset === 0 && anchor.offset === 0 && anchor.block === head.block;
+}
+
+/** Whether the caret, with nothing selected, is at the end of the text before a scene break or raw block. */
+function atAtomic(core: ViewCore, ed: Editor): boolean {
+  readDomSelection(ed, core.page);
+  const { anchor, head } = selection(ed);
+  const next = core.page.element(head.block)?.nextElementSibling;
+  return samePosition(anchor, head) && samePosition(head, core.page.endOf(head.block)) && !!next && isAtomic(next);
 }
 
 /** Whether the caret is at the very start of the document. */
@@ -131,6 +160,13 @@ export function keyDown(core: ViewCore, composition: Composition, e: KeyboardEve
   }
   if (e.key === "End" && !ctrl) core.caret.hint = { upstream: true };
   else if (!MODIFIER_KEYS.has(e.key) && !(ctrl && e.key.length === 1)) core.caret.hint = null;
+  const taken = e.keyCode === INPUT_METHOD_KEY;
+  if (e.key === "Dead" || (taken && (e.key.length === 1 || COMPOSING_KEYS.has(e.key)))) {
+    makeRoomToCompose(core, ed);
+  } else if (!taken && atomicKey(core, ed, e)) {
+    e.preventDefault();
+    return;
+  }
   if (!ctrl || e.altKey) return;
   if (e.key === "ArrowUp" || e.key === "ArrowDown") {
     e.preventDefault();

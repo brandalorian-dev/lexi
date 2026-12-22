@@ -172,6 +172,20 @@
     color: var(--muted);
     background: var(--chrome);
     padding: 0.3em 0.5em;
+    border-left: 3px solid var(--border);
+    border-radius: 3px;
+    cursor: default;
+  }
+
+  .editor :global(pre.raw)::before {
+    content: attr(data-label);
+    display: block;
+    font: 0.85em system-ui, sans-serif;
+    margin-bottom: 0.3em;
+  }
+
+  .editor :global(.block.selected) {
+    background: color-mix(in srgb, var(--accent) 30%, transparent);
   }
 
   .editor :global(.caret-on) {

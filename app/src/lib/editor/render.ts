@@ -7,9 +7,17 @@
 // gets a placeholder <br> so it has a line to put the caret on; the placeholder
 // holds no text and does not count in offsets.
 
-import type { BlockData, Run } from "../engine";
+import type { BlockData, RawKind, Run } from "../engine";
 
 export const BLOCK_ATTR = "data-block-id";
+
+const RAW_LABELS: Record<RawKind, string> = {
+  list: "List",
+  table: "Table",
+  code: "Code",
+  image: "Image",
+  other: "Other",
+};
 
 function tagFor(block: BlockData): string {
   switch (block.kind) {
@@ -60,8 +68,15 @@ export function renderBlock(doc: Document, block: BlockData): HTMLElement {
   if (block.kind === "sceneBreak" || block.kind === "raw") {
     el.setAttribute("data-atomic", "true");
     el.contentEditable = "false";
-    if (block.kind === "raw") el.textContent = block.text;
-    else el.setAttribute("aria-label", "Scene break");
+    if (block.kind === "raw") {
+      el.textContent = block.text;
+      // Drawn by the style sheet, so that the label is not part of the text.
+      const label = `${RAW_LABELS[block.raw ?? "other"]} · kept as it is`;
+      el.setAttribute("data-label", label);
+      el.setAttribute("role", "group");
+      el.setAttribute("aria-label", label);
+      el.title = "Lexi cannot edit this part. It is saved exactly as it is.";
+    } else el.setAttribute("aria-label", "Scene break");
     return el;
   }
 

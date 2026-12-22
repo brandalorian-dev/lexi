@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from "vitest";
 import type { BlockData, Run } from "../engine";
-import { toDomPoint, toEnginePosition } from "./positions";
+import { toDomPoint, toEnginePosition, toEngineRange } from "./positions";
 import { domText, renderBlock } from "./render";
 
 const plain = { bold: false, italic: false, underline: false, strikethrough: false, link: null };
@@ -85,5 +85,21 @@ describe("positions", () => {
     expect(toEnginePosition(host, host, 2)).toEqual({ block: 3, offset: 0 });
     expect(toEnginePosition(host, host, 3)).toEqual({ block: 3, offset: 2 });
     expect(toEnginePosition(host, document.body, 0)).toBeNull();
+  });
+
+  it("include an atomic block that a range ends after or in, not one it stops before", () => {
+    const [p, raw, q] = draw(block(1, "ab"), block(2, "- list", [], "raw"), block(3, "cd"));
+    const text = { p: p!.firstChild!, raw: raw!.firstChild!, q: q!.firstChild! };
+    const start = { node: text.p, offset: 1 };
+    const end = (node: Node, offset: number) => toEngineRange(host, start, { node, offset })?.[1];
+    // Before it, however the webview says so: a triple click on the paragraph above.
+    for (const point of [end(host, 1), end(raw!, 0), end(text.raw, 0)]) expect(point).toEqual({ block: 1, offset: 2 });
+    for (const point of [end(host, 2), end(text.raw, 3)]) expect(point).toEqual({ block: 2, offset: 0 });
+    expect(end(text.q, 0)).toEqual({ block: 3, offset: 0 });
+    // What the view sets for a selection that ends on it.
+    expect(toDomPoint(host, raw!, 0, true)).toEqual({ node: host, offset: 2 });
+    // The whole block alone.
+    const around = toEngineRange(host, { node: host, offset: 1 }, { node: host, offset: 2 });
+    expect(around).toEqual([{ block: 2, offset: 0 }, { block: 2, offset: 0 }]);
   });
 });

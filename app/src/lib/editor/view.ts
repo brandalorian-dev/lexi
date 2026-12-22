@@ -28,6 +28,7 @@ import {
   type StyleData,
   type StyleSetting,
 } from "../engine";
+import { atomicMouseDown, selectAll, touchesAtomic } from "./atomic";
 import { Caret } from "./caret";
 import { copy, paste } from "./clipboard";
 import { Composition } from "./composition";
@@ -74,6 +75,7 @@ export class EditorView {
   private readonly page: Page;
   private readonly caret: Caret;
   private readonly composition: Composition;
+  private readonly core: ViewCore;
   private changes = 0;
   private lastInputMs: number | null = null;
   private openMs: number | null = null;
@@ -90,7 +92,8 @@ export class EditorView {
   ) {
     this.page = new Page(host);
     this.caret = new Caret(host, caret, this.page);
-    const core = this.core();
+    const core = this.makeCore();
+    this.core = core;
     this.composition = new Composition(core);
 
     this.listen(host, "beforeinput", (e) => beforeInput(core, this.composition, e as InputEvent));
@@ -98,7 +101,18 @@ export class EditorView {
       if (this.isStrayEnter(e as KeyboardEvent)) e.preventDefault();
       else keyDown(core, this.composition, e as KeyboardEvent);
     });
-    this.listen(host, "mousedown", (e) => (this.caret.hint = { pointerY: (e as MouseEvent).clientY }));
+    this.listen(host, "mousedown", (e) => {
+      this.caret.hint = { pointerY: (e as MouseEvent).clientY };
+      this.caret.column = null;
+      if (!this.composing) atomicMouseDown(core, e as MouseEvent);
+    });
+    this.listen(document, "mouseup", () => this.onMouseUp());
+    // Without this the webview may not copy, cut or paste at a caret on a block,
+    for (const type of ["beforecopy", "beforecut", "beforepaste"]) {
+      this.listen(host, type, (e) => {
+        if (this.editor && touchesAtomic(core, this.editor)) e.preventDefault();
+      });
+    }
     this.listen(host, "compositionstart", () => this.composition.start());
     this.listen(host, "compositionend", (e) => this.composition.end(e as CompositionEvent));
     this.listen(host, "paste", (e) => paste(core, e as ClipboardEvent));
@@ -118,12 +132,13 @@ export class EditorView {
   }
 
   /** The view as its parts see it. */
-  private core(): ViewCore {
+  private makeCore(): ViewCore {
     const view = this;
     return {
       host: this.host,
       page: this.page,
       caret: this.caret,
+      heldEnd: null,
       get editor() {
         return view.editor;
       },
@@ -227,6 +242,10 @@ export class EditorView {
 
   setAlign(align: Align): void {
     this.command((ed, t0) => ed.setAlign(align, t0));
+  }
+
+  selectAll(): void {
+    selectAll(this.core);
   }
 
   insertSceneBreak(): void {
@@ -410,7 +429,18 @@ export class EditorView {
   private onSelectionChange(): void {
     const ed = this.editor;
     if (!ed || this.composing) return;
-    if (readDomSelection(ed, this.host)) this.updateCaret();
+    if (this.core.heldEnd) {
+      syncDomSelection(ed, this.page);
+      return;
+    }
+    if (readDomSelection(ed, this.page)) this.updateCaret();
+  }
+
+  /** A drag that ended inside a raw block has selected all of it: show that. */
+  private onMouseUp(): void {
+    const ed = this.editor;
+    if (!ed || this.composing || document.activeElement !== this.host) return;
+    if (touchesAtomic(this.core, ed)) syncDomSelection(ed, this.page);
   }
 
   private updateCaret(): void {

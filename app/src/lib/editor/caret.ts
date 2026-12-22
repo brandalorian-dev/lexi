@@ -14,6 +14,8 @@ export type CaretHint = { upstream: true } | { pointerY: number } | null;
 
 export class Caret {
   hint: CaretHint = null;
+  /** Where Up and Down aim after a block without lines, as an x on the screen. */
+  column: number | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
@@ -32,10 +34,11 @@ export class Caret {
 
   /** Draws the caret at the engine's selection, or hides it. */
   update(ed: Editor | undefined, composing: boolean): void {
-    for (const el of this.host.querySelectorAll(".caret-on")) el.classList.remove("caret-on");
+    for (const el of this.host.querySelectorAll(".caret-on, .selected")) el.classList.remove("caret-on", "selected");
     const focused = document.activeElement === this.host;
     const s = ed ? selection(ed) : undefined;
     const collapsed = s && s.anchor.block === s.head.block && s.anchor.offset === s.head.offset;
+    if (s && !collapsed) this.markSelected(s.anchor, s.head);
     if (!ed || !s || !focused || !collapsed || composing) {
       this.element.hidden = true;
       return;
@@ -49,7 +52,7 @@ export class Caret {
       return;
     }
 
-    const rect = this.caretRect(el, s.head);
+    const rect = this.boxAt(el, s.head);
     // The caret is positioned in its parent (the frame around the page).
     const frame = (this.element.parentElement ?? this.host).getBoundingClientRect();
     this.element.hidden = false;
@@ -63,8 +66,19 @@ export class Caret {
     this.idleTimer = setTimeout(() => this.element.classList.add("idle"), IDLE_MS);
   }
 
-  /** Where to draw the caret for a position in a text block. */
-  private caretRect(el: HTMLElement, pos: Position): CaretBox {
+  /** Marks the scene breaks and raw blocks in the selection: the webview may not. */
+  private markSelected(anchor: Position, head: Position): void {
+    const [from, to] = this.page.inOrder(anchor, head).map((p) => this.page.element(p.block));
+    if (!from || !to) return;
+    const isBefore = (a: Element, b: Element): boolean =>
+      a === b || Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    for (const el of this.host.querySelectorAll("[data-atomic]")) {
+      if (isBefore(from, el) && isBefore(el, to)) el.classList.add("selected");
+    }
+  }
+
+  /** Where the caret is drawn for a position in a text block. */
+  boxAt(el: HTMLElement, pos: Position): CaretBox {
     // From the characters on either side; a line break counts as no character.
     const text = this.page.block(pos.block)?.text ?? domText(el);
     const o = pos.offset;

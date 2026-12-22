@@ -270,9 +270,11 @@ fn selected_text_is_one_line_per_block() {
     // Backward selections read the same.
     select(&mut ed, (3, 2), (0, 0));
     assert_eq!(ed.selected_text(), "one\ntwo\n***\nth");
-    // Starting on an atomic block includes it; ending on one stops before it.
+    // Starting or ending on an atomic block includes it, and so does a caret on it.
     select(&mut ed, (2, 0), (4, 0));
-    assert_eq!(ed.selected_text(), "***\nthree");
+    assert_eq!(ed.selected_text(), "***\nthree\n***");
+    caret_at(&mut ed, 2, 0);
+    assert_eq!(ed.selected_text(), "***");
 }
 
 #[test]
@@ -416,25 +418,45 @@ fn the_only_position_in_an_atomic_block_is_its_start() {
 }
 
 #[test]
-fn a_selection_ending_at_an_atomic_block_leaves_it() {
-    let mut ed = editor(vec![
-        para("one"),
-        BlockContent::raw("<div>").unwrap(),
-        BlockContent::scene_break(),
-    ]);
+fn a_selection_ending_at_an_atomic_block_includes_it() {
+    let blocks = || {
+        let raw = BlockContent::raw("<div>").unwrap();
+        vec![para("one"), raw, BlockContent::scene_break(), para("two")]
+    };
+    let mut ed = editor(blocks());
     select(&mut ed, (0, 1), (1, 0));
     ed.delete_selection(0.0).unwrap();
-    assert_eq!(texts(&ed), ["o", "<div>", ""]);
-    // Starting at one covers it: the raw block goes, the scene break stays.
-    select(&mut ed, (1, 0), (2, 0));
-    ed.delete_selection(100.0).unwrap();
-    assert_eq!(
-        shape(&ed),
-        [
-            (BlockKind::Paragraph, "o".into()),
-            (BlockKind::SceneBreak, "".into())
-        ]
-    );
+    assert_eq!(texts(&ed), ["o", "", "two"]);
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 0, 1)));
+    ed.undo().unwrap();
+    assert_eq!(texts(&ed), ["one", "<div>", "", "two"]);
+
+    // From one to another, in either direction.
+    for (from, to) in [((1, 0), (2, 0)), ((2, 0), (1, 0))] {
+        let mut ed = editor(blocks());
+        select(&mut ed, from, to);
+        ed.delete_selection(0.0).unwrap();
+        assert_eq!(texts(&ed), ["one", "two"]);
+        // Text takes their place.
+        ed.undo().unwrap();
+        ed.insert_text("X", 0.0).unwrap();
+        assert_eq!(texts(&ed), ["one", "X", "two"]);
+        assert_eq!(undo_all(&mut ed), 1);
+        assert_eq!(texts(&ed), ["one", "<div>", "", "two"]);
+    }
+}
+
+#[test]
+fn everything_can_be_selected_when_the_text_ends_in_a_raw_block() {
+    let raw = || BlockContent::raw("- list").unwrap();
+    for blocks in [vec![para("a"), raw()], vec![raw(), raw()]] {
+        let mut ed = editor(blocks);
+        let all = Selection::new(ed.document().start(), ed.document().end());
+        ed.set_selection(all).unwrap();
+        assert!(ed.selected_text().ends_with("\n- list"));
+        ed.delete_selection(0.0).unwrap();
+        assert_eq!(shape(&ed), [(BlockKind::Paragraph, "".into())]);
+    }
 }
 
 #[test]

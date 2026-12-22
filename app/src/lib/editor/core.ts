@@ -2,7 +2,7 @@
 // composition, clipboard and selection work through it, so that every change to the
 // document takes the same way: a command on the engine, then a redraw.
 
-import type { Editor } from "../engine";
+import type { Editor, Position } from "../engine";
 import type { Caret } from "./caret";
 import type { Page } from "./page";
 
@@ -13,6 +13,11 @@ export interface ViewCore {
   readonly editor: Editor | undefined;
   readonly page: Page;
   readonly caret: Caret;
+  /**
+   * While the mouse drags over a scene break or raw block: the selection's end, which
+   * the webview must not move.
+   */
+  heldEnd: Position | null;
   /** Runs an engine command, then redraws and measures from `t0`. */
   run(t0: number, command: () => unknown): void;
   updateCaret(): void;
