@@ -4,6 +4,7 @@ Lexi is a free, open-source, single-user desktop word processor for large creati
 
 - Plan: `docs/plans/PROJECT_PLAN.md` (milestones M0–M10). Each milestone has its own `docs/plans/M<n>_PLAN.md`.
 - Decisions: `docs/adr/`. Follow the accepted ones; propose a new record instead of quietly departing from one.
+- Status: M0 and M1 are done. M2 (the editor) is next; it needs its plan, `docs/plans/M2_PLAN.md`, before work starts.
 - Source summary from the owner: `docs/plans/PROJECT_SUMMARY.md`.
 
 ## Rules
@@ -14,6 +15,7 @@ Lexi is a free, open-source, single-user desktop word processor for large creati
 - Mark decisions you make yourself as Claude's, so the owner can overrule them.
 - Supported systems are Windows (WebView2) and Linux (WebKitGTK). macOS is out of scope until after 1.0, but do not add Windows-only code where a portable way exists.
 - No Chromium-only web APIs (for example `EditContext`): the interface must work in WebKitGTK.
+- Text input follows ADR-0011: the engine is the only source of truth, and the editor view must not rely on any one order of composition events (WebKitGTK with Fcitx sends no `compositionstart`). Add an input test for each new event sequence found; the debug panel's "Log input events" shows what a webview sends. `docs/plans/M1_GATE.md` is the checklist by hand for input changes.
 - Text files use LF line endings (`.gitattributes`). Files written by Windows tools must be converted back to LF before committing.
 - No network access from the app, except opening a saved web page in Research. No telemetry.
 

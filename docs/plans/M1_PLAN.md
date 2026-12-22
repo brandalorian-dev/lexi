@@ -1,6 +1,6 @@
 # M1 plan: Engine core and input gate
 
-Status: **reviewed by the owner** on 2026-12-20, questions answered (section 7). Not started. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 5 and 6.
+Status: **done** on 2026-12-21. The gate passed on both systems (section 5.5) and the owner accepted the input approach in [ADR-0011](../adr/0011-input-approach.md). Steps 0–8 are pull requests #7–#15. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 5 and 6.
 
 ## 1. Goal
 
@@ -181,24 +181,28 @@ The alternative from PROJECT_PLAN section 6 is built as step 8a: a hidden input 
 
 ### 5.5 Results
 
+The owner made the call on 2026-12-21: [ADR-0011](../adr/0011-input-approach.md) keeps the tested approach, and the alternative in 5.4 is not built.
+
 Filled in as the owner runs the gate ([M1_GATE.md](M1_GATE.md)).
 
-| # | Linux (WSL, WSLg) | Windows |
+| # | Linux (WSL, WSLg) | Windows (CI-built app, WebView2; budgets in Edge, release engine) |
 |---|---|---|
-| 1 | Pass (2026-12-21) | |
-| 2 | Pass (2026-12-21) | |
-| 3 | Pass (2026-12-21) | |
-| 4 | Pass (2026-12-21) | |
-| 5 | Pass after a fix (2026-12-21). Composing and committing work, and the caret follows the committed text. While composing, the text shows in Fcitx's own box near the caret, not in the page: under WSLg Fcitx keeps the text being composed and sends WebKit only the result (no `compositionupdate`). Accepted by the owner. Before the fix, the committed text was on screen but not in the engine, so the caret was stuck (see 5.6) | |
-| 5b | Pass (2026-12-21), with the row 5 fix | |
-| 6 | Pass (2026-12-21) | |
-| 7 | Pass (2026-12-21) | |
-| 8 | Pass (2026-12-21) | |
-| 9 | Pass (2026-12-21) | |
-| Keystroke budget | Pass (2026-12-21): 95th percentile 2.0 ms without the frame wait (median 1.0, max 3.0), 500 keystrokes at each of start, middle and end of 50,000 words, release engine. With the frame wait: median 40 ms, 95th percentile 48 ms, because WSLg draws frames slowly. WebKitGTK reports times in whole milliseconds | |
-| Open budget | Pass (2026-12-21): 100,000 words open in 52 ms | |
+| 1 | Pass (2026-12-21) | Pass (2026-12-21) |
+| 2 | Pass (2026-12-21) | Pass (2026-12-21) |
+| 3 | Pass (2026-12-21) | Pass (2026-12-21). Double-clicking a word also selects the space after it, unlike Linux. That is WebView2's normal behaviour, as in Word and Edge on Windows; the owner chose to keep each system's own convention |
+| 4 | Pass (2026-12-21) | Pass (2026-12-21) |
+| 5 | Pass after a fix (2026-12-21). Composing and committing work, and the caret follows the committed text. While composing, the text shows in Fcitx's own box near the caret, not in the page: under WSLg Fcitx keeps the text being composed and sends WebKit only the result (no `compositionupdate`). Accepted by the owner. Before the fix, the committed text was on screen but not in the engine, so the caret was stuck (see 5.6) | Pass (2026-12-21) |
+| 5b | Pass (2026-12-21), with the row 5 fix | Pass (2026-12-21) |
+| 6 | Pass (2026-12-21) | Pass (2026-12-21) |
+| 7 | Pass (2026-12-21) | Pass (2026-12-21) |
+| 8 | Pass (2026-12-21) | Pass (2026-12-21) |
+| 9 | Pass (2026-12-21) | Pass (2026-12-21) |
+| Keystroke budget | Pass (2026-12-21): 95th percentile 2.0 ms without the frame wait (median 1.0, max 3.0), 500 keystrokes at each of start, middle and end of 50,000 words, release engine. With the frame wait: median 40 ms, 95th percentile 48 ms, because WSLg draws frames slowly. WebKitGTK reports times in whole milliseconds | Pass (2026-12-21): 95th percentile 1.4 ms without the frame wait (median 0.9, max 2.4), 50,000 words. With the frame wait: median 31.2 ms, 95th percentile 32.3 ms |
+| Open budget | Pass (2026-12-21): 100,000 words open in 52 ms | Pass (2026-12-21): 100,000 words open in 42 ms |
 
 **Linux meets the passing rule in 5.3** (2026-12-21); the owner makes the call in ADR-0011. Every row passes, row 5 with the owner's acceptance of the composing text being shown in Fcitx's box under WSLg, and both budgets are met.
+
+**Windows meets the passing rule in 5.3** (2026-12-21); the owner makes the call in ADR-0011. Every row passes in the CI-built app, which Smart App Control let run, so the checks were made in the real WebView2. Row 3 follows the Windows convention of selecting the space after a double-clicked word (owner's choice). Both budgets are met, measured in Edge with the release engine.
 
 ### 5.6 Found and fixed during the gate
 

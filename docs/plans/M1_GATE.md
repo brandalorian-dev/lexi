@@ -142,6 +142,7 @@ Unless a row says otherwise, start from **Empty** in the debug panel above the p
 Known, not failures:
 - Typing over a selection undoes in two steps: the typed text, then the replacement. That is the engine's grouping from step 3.
 - Empty paragraphs are not written to the Markdown.
+- Double-clicking a word selects the space after it on Windows but not on Linux: each system keeps its own convention (row 3, owner's choice).
 - In WSL, the Japanese being composed shows in Fcitx's own small box near the caret, not in the page (row 5, accepted).
 - Lists and other blocks Lexi cannot edit yet are shown as grey raw blocks.
 

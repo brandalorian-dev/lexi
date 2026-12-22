@@ -64,7 +64,7 @@ The engine runs as WebAssembly inside the window so that a keystroke never waits
 
 ### 4.3 Editor view (TypeScript, thin)
 
-Draws each block as a page element and lets the webview do font shaping, line breaking, input methods and screen-reader support. Proposed input approach: an editable host element whose `beforeinput` events are intercepted and applied through the engine, with the engine as the only source of truth. The native caret is hidden and Lexi draws its own vertical bar with the slow idle flash. The `EditContext` API is not used because WebKitGTK does not have it. This approach is confirmed or replaced at the M1 gate (section 6).
+Draws each block as a page element and lets the webview do font shaping, line breaking, input methods and screen-reader support. Proposed input approach: an editable host element whose `beforeinput` events are intercepted and applied through the engine, with the engine as the only source of truth. The native caret is hidden and Lexi draws its own vertical bar with the slow idle flash. The `EditContext` API is not used because WebKitGTK does not have it. The M1 gate confirmed this approach on both systems ([ADR-0011](../adr/0011-input-approach.md)).
 
 ### 4.4 Project format on disk
 
@@ -127,7 +127,7 @@ lexi/
 
 Each milestone starts with its own `docs/plans/M<n>_PLAN.md` and ends with a tagged pre-release for Windows and Linux from M3 onward.
 
-**Progress:** M0 done on 2026-12-19 ([M0_PLAN](M0_PLAN.md), pull requests #1–#6). M1 planned on 2026-12-20 ([M1_PLAN](M1_PLAN.md)).
+**Progress:** M0 done on 2026-12-19 ([M0_PLAN](M0_PLAN.md), pull requests #1–#6). M1 done on 2026-12-21 ([M1_PLAN](M1_PLAN.md), pull requests #7–#15): the input gate passed on both systems and [ADR-0011](../adr/0011-input-approach.md) fixes the input approach. Next: M2.
 
 | # | Milestone | Delivers | Done when |
 |---|---|---|---|
