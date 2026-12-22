@@ -51,7 +51,7 @@ export class EditorView {
   private readonly page: Page;
   private readonly caret: Caret;
   private readonly composition: Composition;
-  private revision = 0;
+  private changes = 0;
   private lastInputMs: number | null = null;
   private openMs: number | null = null;
   private readonly cleanup: Array<() => void> = [];
@@ -109,7 +109,7 @@ export class EditorView {
     this.editor = next;
     takeChanges(next);
     this.page.renderAll(next);
-    this.revision++;
+    this.changes++;
     this.host.focus();
     syncDomSelection(next, this.page);
     this.updateCaret();
@@ -119,6 +119,15 @@ export class EditorView {
   /** The document as Markdown, as saving would write it. */
   markdown(): string {
     return this.editor?.markdown() ?? "";
+  }
+
+  /** Increases with every change to the document. */
+  get revision(): number {
+    return this.changes;
+  }
+
+  focus(): void {
+    this.host.focus();
   }
 
   /** The editable element. */
@@ -219,7 +228,7 @@ export class EditorView {
     const ed = this.editor;
     if (ed) {
       this.page.applyChanges(ed);
-      this.revision++;
+      this.changes++;
       syncDomSelection(ed, this.page);
     }
     this.updateCaret();

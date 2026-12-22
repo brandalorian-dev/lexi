@@ -3,6 +3,8 @@
 
 //! Lexi desktop application: the Tauri 2 shell around the Svelte interface.
 
+mod files;
+
 use std::time::Duration;
 
 /// How long smoke mode waits for the interface before failing.
@@ -48,6 +50,7 @@ fn frontend_ready(app: tauri::AppHandle, engine: String) {
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|_app| {
             if smoke_mode() {
                 std::thread::spawn(|| {
@@ -61,7 +64,14 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![frontend_ready, debug_panel_wanted])
+        .invoke_handler(tauri::generate_handler![
+            frontend_ready,
+            debug_panel_wanted,
+            files::startup_file,
+            files::read_file,
+            files::write_file,
+            files::check_file,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Lexi");
 }

@@ -3,6 +3,7 @@
   // the timing harness. The input tests and docs/plans/M1_GATE.md use it. It is
   // hidden until Ctrl+Shift+D, or shown from the start with LEXI_DEBUG=1.
   import { onDestroy, untrack } from "svelte";
+  import type { DocumentFile, FileState } from "../files";
   import { startEventLog } from "./eventLog";
   import { generateText, SAMPLE_MARKDOWN } from "./samples";
   import { formatReport, timeTyping } from "./timing";
@@ -11,13 +12,14 @@
   interface Props {
     view: EditorView | undefined;
     stats: ViewStats;
+    file: DocumentFile | undefined;
+    fileState: FileState;
     /** The panel keeps its state while hidden, so a running measurement stays safe. */
     shown: boolean;
   }
 
-  let { view, stats, shown }: Props = $props();
+  let { view, stats, file, fileState, shown }: Props = $props();
 
-  let openError = $state("");
   let showText = $state(false);
   let output = $state("");
   /** The revision the output was made from, so a reader can tell it is current. */
@@ -56,37 +58,24 @@
     );
   });
 
+  /** Opens the text as an untitled document, so that it never lands in the open file. */
   function open(text: string): void {
-    try {
-      view?.load(text);
-      openError = "";
-    } catch (e) {
-      // The document that was open stays open.
-      openError = String(e);
-    }
-  }
-
-  async function openFile(event: Event): Promise<void> {
-    const input = event.currentTarget as HTMLInputElement;
-    const file = input.files?.[0];
-    input.value = "";
-    if (!file) return;
-    try {
-      open(await file.text());
-    } catch (e) {
-      openError = String(e);
-    }
+    void file?.openText(text);
   }
 
   /** The timing harness (M1_PLAN section 3.6). */
   async function timeTypingNow(): Promise<void> {
-    if (!view || timingRunning) return;
+    if (!view || !file || timingRunning) return;
+    const v = view;
     timingRunning = true;
     timing = "Timing 500 keystrokes at the start, middle and end…";
     try {
-      const report = await timeTyping(view);
-      timing = formatReport(report);
-      console.info("lexi timing", JSON.stringify(report));
+      // Autosave must not write the harness's typing into the open file.
+      await file.undisturbed(async () => {
+        const report = await timeTyping(v);
+        timing = formatReport(report);
+        console.info("lexi timing", JSON.stringify(report));
+      });
     } catch (e) {
       timing = `Timing failed: ${String(e)}`;
     } finally {
@@ -106,31 +95,18 @@
     <button type="button" disabled={timingRunning} onclick={() => open(SAMPLE_MARKDOWN)}>Sample</button>
     <button type="button" disabled={timingRunning} onclick={() => open(generateText(50_000))}>50,000 words</button>
     <button type="button" disabled={timingRunning} onclick={() => open(generateText(100_000))}>100,000 words</button>
-    <!-- Opening is off while timing: the run reopens its own document at the end. -->
-    <label class={["file", { disabled: timingRunning }]}>
-      Open file…
-      <input
-        type="file"
-        accept=".md,.txt,text/plain,text/markdown"
-        disabled={timingRunning}
-        onchange={openFile}
-      />
-    </label>
     <label><input type="checkbox" bind:checked={showText} /> Show Markdown</label>
     <label><input type="checkbox" bind:checked={logging} /> Log input events</label>
     <button type="button" onclick={timeTypingNow} disabled={!view || timingRunning}>Time typing</button>
     <span class="stat">Blocks {stats.blocks}</span>
     <span class="stat">Keystroke {ms(stats.lastInputMs)}</span>
     <span class="stat">Open {ms(stats.openMs)}</span>
+    <span class="stat">File read {ms(fileState.openMs)} · saved {ms(fileState.saveMs)}</span>
     <span class="stat">Undo {stats.canUndo ? "yes" : "no"} · Redo {stats.canRedo ? "yes" : "no"}</span>
   </section>
 
   {#if timing}
     <pre class="timing" aria-label="Typing times">{timing}</pre>
-  {/if}
-
-  {#if openError}
-    <p class="error">The text could not be opened: {openError}</p>
   {/if}
 
   <!-- Shown under the page (see .output). -->
@@ -166,8 +142,7 @@
     font-weight: 600;
   }
 
-  .debug button,
-  .debug .file {
+  .debug button {
     font: inherit;
     padding: 0.1rem 0.5rem;
     border: 1px solid var(--border);
@@ -177,24 +152,14 @@
     cursor: pointer;
   }
 
-  .debug button:disabled,
-  .debug .file.disabled {
+  .debug button:disabled {
     opacity: 0.5;
     cursor: default;
-  }
-
-  .debug .file input {
-    display: none;
   }
 
   .debug .stat {
     color: var(--muted);
     font-variant-numeric: tabular-nums;
-  }
-
-  .error {
-    color: #b3261e;
-    text-align: center;
   }
 
   .timing {

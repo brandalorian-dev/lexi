@@ -1,11 +1,15 @@
 <script lang="ts">
   import { invoke, isTauri } from "@tauri-apps/api/core";
-  import { onMount } from "svelte";
-  import { COMMANDS, type CommandContext } from "./lib/commands";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { onMount, untrack } from "svelte";
+  import AskDialog from "./lib/AskDialog.svelte";
+  import { COMMANDS, FILE_COMMANDS, type CommandContext } from "./lib/commands";
   import { engineVersion, loadEngine } from "./lib/engine";
   import DebugPanel from "./lib/editor/DebugPanel.svelte";
   import Editor from "./lib/editor/Editor.svelte";
   import { NO_STATS, type EditorView, type ViewStats } from "./lib/editor/view";
+  import { tauriFiles } from "./lib/fileBackend";
+  import { DocumentFile, NO_FILE, windowTitle, type FileState } from "./lib/files";
   import { handleKey, keepsContextMenu } from "./lib/shortcuts";
   import { THEME_PREFERENCES, type ThemePreference } from "./lib/theme";
   import { themeState } from "./lib/themeState.svelte";
@@ -20,14 +24,46 @@
   let engine = $state("loading");
   let view: EditorView | undefined = $state();
   let stats: ViewStats = $state(NO_STATS);
+  let file: DocumentFile | undefined = $state();
+  let fileState: FileState = $state(NO_FILE);
+  let askDialog: AskDialog;
   let debugShown = $state(false);
 
   const commandContext: CommandContext = {
     get view() {
       return view;
     },
+    get file() {
+      return file;
+    },
     toggleDebugPanel: () => (debugShown = !debugShown),
   };
+
+  /** The engine has loaded: open the file named at start, if there is one. */
+  async function onReady(ready: EditorView): Promise<void> {
+    const opened = new DocumentFile(
+      ready,
+      tauriFiles,
+      (question) => askDialog.ask(question),
+      (state) => (fileState = state),
+    );
+    view = ready;
+    file = opened;
+    if (!isTauri()) return;
+    const path = await invoke<string | null>("startup_file");
+    if (path) await opened.openNamed(path);
+  }
+
+  $effect(() => {
+    void stats.revision;
+    untrack(() => file?.documentChanged());
+  });
+
+  const title = $derived(windowTitle(fileState));
+  $effect(() => {
+    document.title = title;
+    if (isTauri()) getCurrentWindow().setTitle(title).catch(console.error);
+  });
 
   function onKeyDown(e: KeyboardEvent): void {
     const inPage = e.target instanceof Node && (view?.element.contains(e.target) ?? false);
@@ -44,11 +80,18 @@
 
   onMount(() => {
     let stop: (() => void) | undefined;
+    let stopClose: (() => void) | undefined;
     themeState.start().then((s) => (stop = s));
     if (isTauri()) {
       invoke<boolean>("debug_panel_wanted")
         .then((wanted) => (debugShown ||= wanted))
         .catch(console.error);
+      const win = getCurrentWindow();
+      win
+        .onCloseRequested(async (e) => {
+          if (file && !(await file.mayClose())) e.preventDefault();
+        })
+        .then((s) => (stopClose = s), console.error);
     }
     loadEngine()
       .then(() => (engine = engineVersion()))
@@ -57,7 +100,11 @@
       // CI smoke test, which fails if the engine did not load).
       .then(() => isTauri() && invoke("frontend_ready", { engine }))
       .catch(console.error);
-    return () => stop?.();
+    return () => {
+      stop?.();
+      stopClose?.();
+      file?.destroy();
+    };
   });
 </script>
 
@@ -65,7 +112,19 @@
 
 <div class="shell">
   <header class="toolbar">
-    <span class="app-name">Lexi</span>
+    <div class="file-commands">
+      <span class="app-name">Lexi</span>
+      {#each FILE_COMMANDS as command (command.name)}
+        <button
+          type="button"
+          title={command.keys[0]}
+          disabled={!(command.isAvailable?.(commandContext) ?? true)}
+          onclick={() => command.run(commandContext)}
+        >
+          {command.label}
+        </button>
+      {/each}
+    </div>
     <div class="theme-choice" role="radiogroup" aria-label="Theme">
       {#each THEME_PREFERENCES as preference (preference)}
         <button
@@ -92,8 +151,24 @@
 
   <main class="pane main">
     <div class="document">
-      <DebugPanel {view} {stats} shown={debugShown} />
-      <Editor bind:view bind:stats />
+      {#if fileState.conflict}
+        <div class="notice" role="alert">
+          <span>
+            {fileState.name}
+            {fileState.conflict === "changed" ? "was changed by another program." : "was moved or deleted."}
+            Your changes are not being saved.
+          </span>
+          <button type="button" onclick={() => file?.resolve()}>Choose what to do…</button>
+        </div>
+      {/if}
+      {#if fileState.message}
+        <div class="notice" role="alert">
+          <span>{fileState.message}</span>
+          <button type="button" onclick={() => file?.dismissMessage()}>Close</button>
+        </div>
+      {/if}
+      <DebugPanel {view} {stats} {file} {fileState} shown={debugShown} />
+      <Editor onready={onReady} bind:stats />
     </div>
   </main>
 
@@ -103,11 +178,15 @@
   </aside>
 
   <footer class="status-bar">
-    <span>No file open</span>
+    <span class="path" title={fileState.path}>
+      {fileState.path ?? "Not saved to a file yet"}{fileState.dirty ? " · Unsaved changes" : ""}
+    </span>
     <span>Words: 0</span>
     <span class="muted">Engine {engine}</span>
   </footer>
 </div>
+
+<AskDialog bind:this={askDialog} />
 
 <style>
   .shell {
@@ -133,6 +212,50 @@
 
   .app-name {
     font-weight: 600;
+    margin-right: 0.5rem;
+  }
+
+  .file-commands {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+  }
+
+  .file-commands button,
+  .notice button {
+    font: inherit;
+    font-size: 0.85rem;
+    padding: 0.2rem 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--paper);
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  .notice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 8.5in;
+    margin: 0 auto;
+    padding: 0.4rem 0.75rem;
+    background: var(--paper);
+    border: 1px solid #b3261e;
+    border-radius: 6px;
+  }
+
+  .notice button {
+    flex-shrink: 0;
+  }
+
+  .path {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .theme-choice {
@@ -212,6 +335,7 @@
     grid-area: status;
     display: flex;
     justify-content: space-between;
+    gap: 1rem;
     padding: 0.2rem 0.75rem;
     font-size: 0.8rem;
     color: var(--muted);

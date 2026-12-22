@@ -117,6 +117,12 @@ jobs:
       - name: Clippy (app shell)
         run: cargo clippy -p lexi-app --all-targets -- -D warnings
 
+      # Linux only: on Windows a test binary lacks the app's manifest, which the
+      # file dialogs need to load.
+      - name: Unit tests (app shell)
+        if: runner.os == 'Linux'
+        run: cargo test -p lexi-app
+
       - name: Smoke test (Windows)
         if: runner.os == 'Windows'
         timeout-minutes: 2

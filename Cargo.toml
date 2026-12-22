@@ -13,6 +13,7 @@ publish = false
 
 [workspace.dependencies]
 lexi-core = { path = "crates/lexi-core" }
+lexi-project = { path = "crates/lexi-project" }
 wasm-bindgen = "0.2.130"
 
 [workspace.lints.rust]

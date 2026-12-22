@@ -8,8 +8,5 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-[dependencies]
-lexi-core.workspace = true
-
 [lints]
 workspace = true
