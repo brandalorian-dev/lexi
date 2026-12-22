@@ -875,8 +875,12 @@ proptest! {
             .blocks()
             .iter()
             .filter_map(|b| match original.block(b.id()) {
-                // Unedited, and not the empty paragraph an empty file reads as.
-                Some(o) if o.content() == b.content() && saved_form(o.content()).is_some() => {
+                // Unedited, and not the empty paragraph an empty file reads as. One with
+                // only spaces (`<u>  </u>`) stays, though Lexi would not write it itself.
+                Some(o)
+                    if o.content() == b.content()
+                        && (!o.text().is_empty() || saved_form(o.content()).is_some()) =>
+                {
                     Some(b.content().clone())
                 }
                 _ => saved_form(b.content()),

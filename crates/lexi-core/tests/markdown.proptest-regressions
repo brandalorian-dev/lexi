@@ -13,3 +13,4 @@ cc d5b9a7b8c2210ac6c83f52b771f697dc64d1ff70ff99b60abefe97458030ec28 # shrinks to
 cc 1ca104137739948e2f7134c524402eb6bd76f7ef4213735b02e57a793ba6b820 # shrinks to text = "", edits = [NewAfter(0, "x")]
 cc 11786b004c79c45c46ac422b8d39cd7e9e7d14e80a8c4f59b25209cf3def3086 # shrinks to text = "#\n#\n2)  \naa\n\n2)\naa", edits = [Clear(2288041909103076903)]
 cc ff89190c0fae6041d0f69e74e57826e03adac10da66d037c5a3636c405a16d75 # shrinks to text = "<b></b>\n\naaa", edits = [Clear(3373215451290160788)]
+cc c678b466fd23e227f92a780d0e8b8591f05d801db7eeb382587085de590dc498 # shrinks to text = "<u>    </u>\n# a\na", edits = [Clear(1674381826339875499)]
