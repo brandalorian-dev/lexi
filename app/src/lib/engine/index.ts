@@ -96,6 +96,13 @@ export interface StyleData {
   problem: "invalid" | "notEntries" | null;
 }
 
+/** What to find. */
+export interface FindQuery {
+  text: string;
+  matchCase: boolean;
+  wholeWords: boolean;
+}
+
 let loading: Promise<void> | undefined;
 
 /** Loads the engine in the window. Safe to call more than once. */
@@ -116,6 +123,14 @@ export function blocks(editor: Editor): BlockData[] {
 /** The selection with its formatting; empty if nothing is selected. */
 export function selectedBlocks(editor: Editor): BlockContent[] {
   return JSON.parse(editor.selectedBlocks()) as BlockContent[];
+}
+
+/** The matches in the document or in one block, as `[block, start, end, block, …]`. */
+export function findMatches(editor: Editor, query: FindQuery, block?: number): Float64Array {
+  const { text, matchCase, wholeWords } = query;
+  return block === undefined
+    ? editor.find(text, matchCase, wholeWords)
+    : editor.findIn(block, text, matchCase, wholeWords);
 }
 
 export function takeChanges(editor: Editor): Changes {

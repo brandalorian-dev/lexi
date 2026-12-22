@@ -4,6 +4,7 @@
   // goes to it and Escape back to the page.
   import {
     ALIGN_COMMANDS,
+    FIND,
     HISTORY_COMMANDS,
     INSERT_COMMANDS,
     isAvailable,
@@ -17,7 +18,7 @@
 
   /** The style list's place among the controls. */
   const STYLE_LIST = "style";
-  const GROUPS = [MARK_COMMANDS, ALIGN_COMMANDS, INSERT_COMMANDS];
+  const GROUPS = [MARK_COMMANDS, ALIGN_COMMANDS, INSERT_COMMANDS, [FIND]];
   const BUTTONS = [...HISTORY_COMMANDS, ...GROUPS.flat()];
 
   /** Pictures for the buttons that have no letter, as lines on a 16 by 16 grid. */
@@ -28,6 +29,7 @@
     alignCenter: "M2 3.5h12M4.5 6.5h7M2 9.5h12M4.5 12.5h7",
     alignRight: "M2 3.5h12M7 6.5h7M2 9.5h12M7 12.5h7",
     justify: "M2 3.5h12M2 6.5h12M2 9.5h12M2 12.5h12",
+    find: "M7 2.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 1 0 0-9M10.3 10.3 14 14",
     sceneBreak: "M2 3h12M2 13h12M4 8h.01M8 8h.01M12 8h.01",
   };
   const LETTERS: Record<string, string> = { bold: "B", italic: "I", underline: "U", strikethrough: "S" };
@@ -56,7 +58,7 @@
     if (!view) return;
     if (view.composing) await view.finishComposition();
     if (isAvailable(command, context)) command.run(context);
-    view.focus();
+    if (!command.movesFocus) view.focus();
   }
 
   async function chooseStyle(list: HTMLSelectElement): Promise<void> {

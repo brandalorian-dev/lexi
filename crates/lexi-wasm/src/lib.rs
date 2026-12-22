@@ -168,6 +168,51 @@ impl Editor {
         js(self.session.type_text(text, now))
     }
 
+    /// All matches of a text, as `[block, start, end, block, start, end, …]`.
+    pub fn find(&self, text: &str, match_case: bool, whole_words: bool) -> Vec<f64> {
+        self.session.find(text, match_case, whole_words, None)
+    }
+
+    /// The matches in one block, in the same form.
+    #[wasm_bindgen(js_name = findIn)]
+    pub fn find_in(&self, block: f64, text: &str, match_case: bool, whole_words: bool) -> Vec<f64> {
+        self.session
+            .find(text, match_case, whole_words, Some(block))
+    }
+
+    /// Replaces the text between two offsets of a block, which must be a match. `aids`
+    /// improves the new text as typing does.
+    #[wasm_bindgen(js_name = replaceMatch)]
+    pub fn replace_match(
+        &mut self,
+        block: f64,
+        start: f64,
+        end: f64,
+        with: &str,
+        aids: bool,
+        now: f64,
+    ) -> Result<(), JsError> {
+        js(self
+            .session
+            .replace_match(block, start, end, with, aids, now))
+    }
+
+    /// Replaces every match and returns how many changed.
+    #[wasm_bindgen(js_name = replaceAll)]
+    pub fn replace_all(
+        &mut self,
+        text: &str,
+        match_case: bool,
+        whole_words: bool,
+        with: &str,
+        aids: bool,
+        now: f64,
+    ) -> Result<usize, JsError> {
+        self.session
+            .replace_all(text, match_case, whole_words, with, aids, now)
+            .map_err(|e| JsError::new(&e))
+    }
+
     #[wasm_bindgen(js_name = pasteText)]
     pub fn paste_text(&mut self, text: &str, now: f64) -> Result<(), JsError> {
         js(self.session.paste_text(text, now))

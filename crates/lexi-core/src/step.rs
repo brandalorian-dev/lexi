@@ -513,7 +513,11 @@ impl Document {
 }
 
 /// Checks that `start..end` is a valid range of the block's text.
-fn check_range(content: &BlockContent, start: usize, end: usize) -> Result<(), ModelError> {
+pub(crate) fn check_range(
+    content: &BlockContent,
+    start: usize,
+    end: usize,
+) -> Result<(), ModelError> {
     content.check_offset(start)?;
     content.check_offset(end)?;
     if start > end {

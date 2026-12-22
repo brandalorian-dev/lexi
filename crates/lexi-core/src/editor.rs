@@ -12,13 +12,15 @@
 //! clock, so every command takes the time from the caller, in milliseconds.
 
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 use crate::block::{Align, Block, BlockContent, BlockId, BlockKind};
 use crate::document::Document;
 use crate::error::ModelError;
+use crate::find::Match;
 use crate::marks::{Marks, Run};
 use crate::position::{Position, Selection};
-use crate::step::{Step, StepMap, runs_in};
+use crate::step::{Step, StepMap, check_range, runs_in};
 use crate::style::Style;
 use crate::transaction::Transaction;
 use crate::typing;
@@ -503,6 +505,69 @@ impl Editor {
         self.edit(EditKind::Other, now, |d, sel| paste_blocks(d, sel, blocks))
     }
 
+    /// Replaces matches, which must be in document order and up to date, with `with`, as
+    /// one undo group. With `aids`, straight quotes and the like in it are improved for the
+    /// place they come to, as in typing. Returns how many were not the same already.
+    ///
+    /// The new text gets the formatting of the first character it replaces. One match
+    /// leaves the caret after it; after several the selection stays where it was.
+    pub fn replace_matches(
+        &mut self,
+        matches: &[Match],
+        with: &str,
+        aids: bool,
+        now: f64,
+    ) -> Result<usize, ModelError> {
+        // A match is in one paragraph, and so is what replaces it.
+        let with = normalize_newlines(with).replace('\n', " ");
+        let one = matches.len() == 1;
+        let mut replaced = 0;
+        self.edit(EditKind::Other, now, |d, mut sel| {
+            for matches in matches.chunk_by(|a, b| a.block == b.block) {
+                let id = matches[0].block;
+                let block = d.doc.block(id).ok_or(ModelError::UnknownBlock(id))?;
+                let change = Replacement::new(block.content(), matches, &with, aids)?;
+                if one {
+                    sel = Selection::caret(Position::new(id, change.after));
+                } else {
+                    for pos in [&mut sel.anchor, &mut sel.head] {
+                        if pos.block == id {
+                            pos.offset = change.map(pos.offset);
+                        }
+                    }
+                }
+                let Replacement {
+                    start,
+                    end,
+                    text,
+                    runs,
+                    edits,
+                    ..
+                } = change;
+                if edits.is_empty() {
+                    continue;
+                }
+                replaced += edits.len();
+                // In one go: a step for each match would build a long paragraph anew each
+                // time.
+                d.apply(Step::DeleteText {
+                    block: id,
+                    start,
+                    end,
+                })?;
+                if !text.is_empty() {
+                    d.apply(Step::InsertText {
+                        at: Position::new(id, start),
+                        text,
+                        runs,
+                    })?;
+                }
+            }
+            Ok(sel)
+        })?;
+        Ok(replaced)
+    }
+
     /// Enter: replaces the selection and starts a new paragraph at the caret.
     pub fn split_block(&mut self, now: f64) -> Result<(), ModelError> {
         self.edit(EditKind::Other, now, |d, sel| {
@@ -868,6 +933,109 @@ impl Editor {
     fn close_group(&mut self) {
         if let Some(group) = self.undo.last_mut() {
             group.open = false;
+        }
+    }
+}
+
+/// What replacing some matches in one paragraph makes of the text from the first match to
+/// the last.
+struct Replacement {
+    start: usize,
+    end: usize,
+    text: String,
+    runs: Vec<Run>,
+    /// The matches that change, and where their new text is in the paragraph.
+    edits: Vec<(Range<usize>, Range<usize>)>,
+    /// The end of the last match in the new paragraph.
+    after: usize,
+}
+
+impl Replacement {
+    /// `matches` are in order and not empty. See [`Editor::replace_matches`].
+    fn new(
+        old: &BlockContent,
+        matches: &[Match],
+        with: &str,
+        aids: bool,
+    ) -> Result<Self, ModelError> {
+        let (start, end) = (matches[0].start, matches[matches.len() - 1].end);
+        // The new paragraph up to the match at hand, and how far the old one is used.
+        let mut text = String::new();
+        let mut runs = Vec::new();
+        let mut used = 0;
+        let mut edits = Vec::new();
+        let mut old_runs = old.runs();
+        let mut after = 0;
+        for m in matches {
+            check_range(old, m.start, m.end)?;
+            check_range(old, used, m.start)?;
+            // The formatting between the matches moves with its text.
+            let base = text.len();
+            text.push_str(&old.text()[used..m.start]);
+            while let [run, rest @ ..] = old_runs {
+                let (from, to) = (run.start.max(used), run.end.min(m.start));
+                if from < to {
+                    let place = base + from - used..base + to - used;
+                    runs.push(Run::new(place.start, place.end, run.marks.clone()));
+                }
+                if run.end > m.start {
+                    break;
+                }
+                old_runs = rest;
+            }
+            used = m.start;
+
+            let better = aids
+                .then(|| typing::improve(&text, with))
+                .flatten()
+                // Only the match itself is replaced.
+                .filter(|(gone, _)| *gone == 0)
+                .map(|(_, text)| text);
+            let new = better.as_deref().unwrap_or(with);
+            let place = text.len()..text.len() + new.len();
+            after = place.end;
+            if old.text()[m.start..m.end] == *new {
+                continue;
+            }
+            let marks_at = |offset| {
+                let run = old_runs.iter().take_while(|r| r.start <= offset);
+                run.last()
+                    .filter(|r| offset < r.end)
+                    .map(|r| r.marks.clone())
+                    .unwrap_or_default()
+            };
+            let mut marks = marks_at(m.start);
+            if marks.link != marks_at(m.end.saturating_sub(1)).link {
+                marks.link = None;
+            }
+            text.push_str(new);
+            runs.push(Run::new(place.start, place.end, marks));
+            used = m.end;
+            edits.push((m.start..m.end, place));
+        }
+        // A last match that stays as it is.
+        text.push_str(&old.text()[used..end]);
+        let base = text.len() - (end - used);
+        for run in runs_in(old_runs, used, end) {
+            runs.push(Run::new(base + run.start, base + run.end, run.marks));
+        }
+        Ok(Self {
+            start,
+            end,
+            text: text.split_off(start),
+            runs: runs_in(&runs, start, usize::MAX),
+            edits,
+            after,
+        })
+    }
+
+    /// Where an offset in the old paragraph is in the new one. One inside a match comes to
+    /// the start of its new text.
+    fn map(&self, offset: usize) -> usize {
+        match self.edits.iter().rev().find(|(old, _)| old.start < offset) {
+            Some((old, new)) if offset >= old.end => new.end + (offset - old.end),
+            Some((_, new)) => new.start,
+            None => offset,
         }
     }
 }

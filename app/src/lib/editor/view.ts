@@ -22,8 +22,10 @@ import {
   takeChanges,
   type Align,
   type BlockKind,
+  type FindQuery,
   type MarkName,
   type Position,
+  type SelectionData,
   type SelectionState,
   type StyleData,
   type StyleSetting,
@@ -33,7 +35,9 @@ import { Caret } from "./caret";
 import { canCopy, copy, paste, type Pasted } from "./clipboard";
 import { Composition } from "./composition";
 import type { ViewCore } from "./core";
+import { Finder, type Direction, type FindState } from "./find";
 import { beforeInput, keyDown } from "./input";
+import { MarkingLayer, type Span } from "./marking";
 import { Page } from "./page";
 import { blockId, isAtomic, isLowSurrogate } from "./render";
 import { readDomSelection, syncDomSelection } from "./selection";
@@ -49,6 +53,8 @@ export interface ViewStats {
   selection: SelectionState | null;
   /** The style of the file (ADR-0012). */
   style: StyleData | null;
+  /** The matches of what is being looked for, or null if nothing is. */
+  find: FindState | null;
   /** Increases with every change, so listeners know to refresh. */
   revision: number;
 }
@@ -60,6 +66,7 @@ export const NO_STATS: ViewStats = {
   openMs: null,
   selection: null,
   style: null,
+  find: null,
   revision: 0,
 };
 
@@ -70,18 +77,30 @@ function scrollPane(el: HTMLElement): HTMLElement | null {
   return pane;
 }
 
+/** The find bar, whose fields keep the focus while the page changes and selects. */
+const KEEPS_FOCUS = "[data-keeps-focus]";
+
+function focusIsKept(): boolean {
+  return document.activeElement?.closest(KEEPS_FOCUS) != null;
+}
+
 export class EditorView {
   private editor: Editor | undefined;
   private readonly page: Page;
   private readonly caret: Caret;
   private readonly composition: Composition;
   private readonly core: ViewCore;
+  private readonly finder: Finder;
+  private readonly marking: MarkingLayer;
+  /** The engine's selection moved while the find bar had the focus. */
+  private selectionBehind = false;
   private changes = 0;
   private loads = 0;
   private lastInputMs: number | null = null;
   private openMs: number | null = null;
   private selected: SelectionState | null = null;
   private style: StyleData | null = null;
+  private found: FindState | null = null;
   /** The right button was pressed in the page, and the menu for it has not opened yet. */
   private rightPressed = false;
   /** What was pasted last, for the debug panel. */
@@ -102,6 +121,8 @@ export class EditorView {
     const core = this.makeCore();
     this.core = core;
     this.composition = new Composition(core);
+    this.finder = new Finder(core);
+    this.marking = new MarkingLayer(this.page, () => this.shownPart());
 
     this.listen(host, "beforeinput", (e) => beforeInput(core, this.composition, e as InputEvent));
     this.listen(host, "keydown", (e) => {
@@ -143,13 +164,26 @@ export class EditorView {
     onClipboard("cut", (e) => copy(core, e, true));
     this.listen(host, "drop", (e) => e.preventDefault());
     this.listen(host, "dragstart", (e) => e.preventDefault());
-    this.listen(host, "focus", () => this.updateCaret());
+    this.listen(host, "focus", () => {
+      // Not with the mouse, which sets its own.
+      if (this.selectionBehind && this.editor && !this.page.pressed) syncDomSelection(this.editor, this.page);
+      this.selectionBehind = false;
+      this.updateCaret();
+    });
     this.listen(host, "blur", () => {
       this.enterStartedHere = false;
+      // The press is over; the next focus may come from the keyboard.
+      this.page.pressed = false;
       this.updateCaret();
     });
     this.listen(document, "selectionchange", () => this.onSelectionChange());
-    this.listen(window, "resize", () => this.updateCaret());
+    this.listen(window, "resize", () => {
+      this.updateCaret();
+      this.marking.refresh();
+    });
+    const onScroll = (): void => this.marking.refresh();
+    document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    this.cleanup.push(() => document.removeEventListener("scroll", onScroll, { capture: true }));
     // A font that was still loading moves the text.
     if (document.fonts) this.listen(document.fonts, "loadingdone", () => this.updateCaret());
   }
@@ -186,6 +220,7 @@ export class EditorView {
     this.editor = next;
     takeChanges(next);
     this.page.renderAll(next);
+    this.finder.searchAll();
     this.showStyle(next);
     this.changes++;
     this.loads++;
@@ -215,7 +250,8 @@ export class EditorView {
    * closed and replaced through here, which must work after the engine has crashed.
    */
   focus(): void {
-    this.host.focus();
+    // Chromium would scroll to where it puts its own caret first.
+    this.host.focus({ preventScroll: true });
     if (!this.editor || this.composing) return;
     try {
       syncDomSelection(this.editor, this.page);
@@ -223,6 +259,11 @@ export class EditorView {
     } catch (error) {
       console.error("lexi: the selection could not be shown", error);
     }
+  }
+
+  /** Gives the focus back to the page after a command, unless the find bar has it. */
+  returnFocus(): void {
+    if (!focusIsKept()) this.focus();
   }
 
   /** The editable element. */
@@ -254,7 +295,85 @@ export class EditorView {
    */
   commitField(): void {
     const field = document.activeElement;
-    if (field instanceof HTMLInputElement) field.blur();
+    if (field instanceof HTMLInputElement && !focusIsKept()) field.blur();
+  }
+
+  // Find and replace
+
+  /** The selected text, if it is a part of one paragraph that could be looked for. */
+  get findable(): string {
+    const text = this.editor?.selectedText() ?? "";
+    const s = this.editor && selection(this.editor);
+    return s && s.anchor.block === s.head.block && !this.page.isAtomicAt(s.head) && !text.includes("\n") ? text : "";
+  }
+
+  /**
+   * Marks all matches of a text and selects the first one from the start of the selection
+   * on; null ends it. With `select` false nothing is selected.
+   */
+  find(query: FindQuery | null, select = true): void {
+    this.finder.search(query);
+    this.marking.set("find", this.finder.active ? this.finder.inBlock : null);
+    this.marking.set("find-current", this.finder.active ? this.currentMatch : null);
+    const found = select ? this.finder.find("next", true) : null;
+    if (found) this.showSelection(found);
+    else this.updateCaret();
+  }
+
+  private readonly currentMatch = (block: number): readonly Span[] => {
+    const current = this.finder.current();
+    return current?.block === block ? [current.span] : [];
+  };
+
+  /** Selects the next or previous match. */
+  findNext(direction: Direction): void {
+    const found = this.finder.find(direction);
+    if (found) this.showSelection(found);
+  }
+
+  /** Replaces the selected match and goes to the next; without one it only goes there. */
+  replace(text: string): void {
+    const current = this.finder.current();
+    if (current) {
+      const [start, end] = current.span;
+      this.command((ed, t0) => ed.replaceMatch(current.block, start, end, text, this.typingAids, t0));
+    }
+    this.findNext("next");
+  }
+
+  /** Replaces every match, as one undo step. Returns how many changed. */
+  replaceAll(query: FindQuery, text: string): number {
+    let count = 0;
+    this.command((ed, t0) => {
+      count = ed.replaceAll(query.text, query.matchCase, query.wholeWords, text, this.typingAids, t0);
+    });
+    return count;
+  }
+
+  /** Selects something and shows it, without taking the focus from the find bar. */
+  private showSelection(sel: SelectionData): void {
+    const ed = this.editor;
+    if (!ed) return;
+    setSelection(ed, sel);
+    this.caret.hint = null;
+    if (document.activeElement === this.host) syncDomSelection(ed, this.page);
+    else this.selectionBehind = true;
+    this.updateCaret();
+    const pane = scrollPane(this.host);
+    const box = this.page.range(sel.head.block, [sel.anchor.offset, sel.head.offset])?.getBoundingClientRect();
+    if (!pane || !box) return;
+    const { top, bottom } = this.shownPart();
+    // Not at the very edge, so that what is around it can be read.
+    const edge = Math.min(48, (bottom - top) / 4);
+    if (box.top < top + edge || box.bottom > bottom - edge) pane.scrollTop += box.top - (top + (bottom - top) / 3);
+  }
+
+  /** The part of the window the page shows in. */
+  private shownPart(): { top: number; bottom: number } {
+    const pane = scrollPane(this.host);
+    if (!pane) return { top: 0, bottom: window.innerHeight };
+    const { top, bottom } = pane.getBoundingClientRect();
+    return { top, bottom };
   }
 
   undo(): void {
@@ -406,6 +525,11 @@ export class EditorView {
     return `engine ${sel} block ${text}${this.composing ? " composing" : ""}${this.caret.hidden ? " caret hidden" : ""}`;
   }
 
+  /** Marks the matches at once instead of in the next frame (for the timing harness). */
+  paintMarks(): void {
+    this.marking.paint();
+  }
+
   /**
    * Puts the caret at the start of the first text block, in the middle of the
    * middle one, or at the end of the last one (for the timing harness).
@@ -435,6 +559,7 @@ export class EditorView {
   destroy(): void {
     for (const stop of this.cleanup) stop();
     this.caret.destroy();
+    this.marking.destroy();
     this.composition.reset();
     this.freeEditor();
   }
@@ -463,12 +588,14 @@ export class EditorView {
     const ed = this.editor;
     if (ed) {
       const changes = this.page.applyChanges(ed);
+      this.finder.update(changes);
       if (changes.style) this.keepPlace(() => this.showStyle(ed));
       this.changes++;
       // Setting the selection moves the focus to the page. A change of style alone
       // must not take it from the style panel.
       const redrawn = changes.updated.length > 0 || changes.removed.length > 0 || changes.order !== null;
-      if (redrawn || document.activeElement === this.host) syncDomSelection(ed, this.page);
+      if (redrawn && focusIsKept()) this.selectionBehind = true;
+      else if (redrawn || document.activeElement === this.host) syncDomSelection(ed, this.page);
     }
     this.updateCaret();
     this.afterFrame(t0, (ms) => (this.lastInputMs = ms));
@@ -518,6 +645,9 @@ export class EditorView {
   private updateCaret(): void {
     this.caret.update(this.editor, this.composing);
     this.selected = this.editor ? selectionState(this.editor) : null;
+    this.found = this.editor ? this.finder.state() : null;
+    // The page may have been drawn anew, or another match selected.
+    this.marking.refresh();
     this.emitStats();
   }
 
@@ -539,6 +669,7 @@ export class EditorView {
       openMs: this.openMs,
       selection: this.selected,
       style: this.style,
+      find: this.found,
       revision: this.revision,
     });
   }

@@ -31,6 +31,7 @@ mod block;
 mod document;
 mod editor;
 mod error;
+pub mod find;
 pub mod markdown;
 mod marks;
 mod position;

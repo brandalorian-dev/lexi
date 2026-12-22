@@ -6,7 +6,7 @@
   import type { DocumentFile, FileState } from "../files";
   import { startEventLog } from "./eventLog";
   import { generateText, SAMPLE_MARKDOWN } from "./samples";
-  import { formatReport, timeTyping } from "./timing";
+  import { formatReport, timeFind, timeTyping } from "./timing";
   import type { EditorView, ViewStats } from "./view";
 
   interface Props {
@@ -89,6 +89,22 @@
     }
   }
 
+  /** Times find and replace all. */
+  async function timeFindNow(): Promise<void> {
+    if (!view || !file || timingRunning) return;
+    const v = view;
+    timingRunning = true;
+    try {
+      await file.undisturbed(async () => {
+        timing = timeFind(v);
+      });
+    } catch (e) {
+      timing = `Timing failed: ${String(e)}`;
+    } finally {
+      timingRunning = false;
+    }
+  }
+
   function ms(value: number | null): string {
     return value === null ? "–" : `${value.toFixed(1)} ms`;
   }
@@ -105,6 +121,7 @@
     <label><input type="checkbox" bind:checked={logging} /> Log input events</label>
     <label><input type="checkbox" bind:checked={showPasted} /> Show last paste</label>
     <button type="button" onclick={timeTypingNow} disabled={!view || timingRunning}>Time typing</button>
+    <button type="button" onclick={timeFindNow} disabled={!view || timingRunning}>Time find</button>
     <span class="stat">Blocks {stats.blocks}</span>
     <span class="stat">Keystroke {ms(stats.lastInputMs)}</span>
     <span class="stat">Open {ms(stats.openMs)}</span>

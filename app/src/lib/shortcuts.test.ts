@@ -57,6 +57,8 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
     focusToolbar,
     paste,
     zoom,
+    find: vi.fn(),
+    findNext: vi.fn(),
     typingAids: false,
     toggleTypingAids: vi.fn(),
     toggleDebugPanel,
