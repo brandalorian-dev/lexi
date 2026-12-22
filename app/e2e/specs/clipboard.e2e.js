@@ -56,6 +56,19 @@ async function rightClick(selector) {
   await $('[role="menu"]').waitForExist();
 }
 
+/** Puts only plain text on the system's clipboard, as a plain text editor does. */
+async function copyPlain(text) {
+  await browser.execute((text) => {
+    const onCopy = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.clipboardData.setData("text/plain", text);
+    };
+    window.addEventListener("copy", onCopy, { capture: true, once: true });
+  }, text);
+  await press("c", { ctrl: true });
+}
+
 const item = (label) => $(`//*[@role="menuitem"][span[1]="${label}"]`);
 
 /** The menu's items that can be chosen, or null without a menu. */
@@ -218,6 +231,76 @@ describe("The right-click menu", () => {
     await rightClick("p.block");
     await item("Paste").click();
     await expectMarkdown(`${list}\n`);
+  });
+
+  it("pastes plain text when there is nothing else", async () => {
+    await type("ab");
+    await press("a", { ctrl: true });
+    await copyPlain("one");
+    await rightClick("p.block");
+    await item("Paste").click();
+    await expectMarkdown("one\n");
+    await press("v", { ctrl: true, shift: true });
+    await expectMarkdown("oneone\n");
+  });
+
+  it("keeps the selection when another field had the focus", async () => {
+    await type("word");
+    await press(Key.Enter);
+    await type("two");
+    await press(Key.ArrowLeft, { shift: true, times: 3 });
+    await $("#style-size").click();
+    await rightClick("p.block + p.block");
+    expect(await usable()).toEqual(["Cut", "Copy", "Paste", "Paste as plain text", "Select all"]);
+    await item("Cut").click();
+    await expectMarkdown("word\n");
+  });
+
+  it("keeps the repeats of the key that chose from the page", async () => {
+    // Whether a key press sent to the page is taken before it gets there.
+    const taken = (key) =>
+      browser.execute((key) => {
+        const e = new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true });
+        let reached = false;
+        const host = document.querySelector('[aria-label="Document"]');
+        host.addEventListener("keydown", () => (reached = true), { once: true });
+        host.dispatchEvent(e);
+        return e.defaultPrevented && !reached;
+      }, key);
+    await type("word");
+    for (const key of [Key.Enter, Key.Space]) {
+      const name = key === Key.Enter ? "Enter" : " ";
+      await rightClick("p.block");
+      await press(Key.ArrowUp);
+      await browser.action("key").down(key).perform(true);
+      expect(await usable()).toBeNull();
+      expect(await taken(name)).toBe(true);
+      await browser.action("key").up(key).perform();
+      expect(await taken(name)).toBe(false);
+    }
+    await expectMarkdown("word\n");
+  });
+
+  it("opens in the window when the caret is scrolled out of it", async () => {
+    await type("top");
+    await press(Key.Enter, { times: 60 });
+    const openByKey = () =>
+      browser.execute(async () => {
+        const host = document.querySelector('[aria-label="Document"]');
+        host.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+        await new Promise((r) => setTimeout(r, 100));
+        const box = document.querySelector('[role="menu"]').getBoundingClientRect();
+        return box.top >= 0 && box.bottom <= window.innerHeight;
+      });
+    const scrollTo = (selector) =>
+      browser.execute((s) => document.querySelector(s).scrollIntoView(), selector);
+    await scrollTo("p.block:first-of-type");
+    expect(await openByKey()).toBe(true);
+    await press(Key.Escape);
+    await press(Key.Home, { ctrl: true });
+    await scrollTo("p.block:last-of-type");
+    expect(await openByKey()).toBe(true);
+    await press(Key.Escape);
   });
 
   it("works with the keyboard and closes with a click elsewhere", async () => {

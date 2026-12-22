@@ -855,7 +855,11 @@ fn paste_blocks(
         .doc
         .block(to.block)
         .filter(|b| b.id() != from.block && b.kind().is_text())
-        .map(|b| (b.kind(), b.align()));
+        .map(|b| {
+            let rest = &b.text()[to.offset..];
+            let breaks: Vec<usize> = rest.match_indices('\n').map(|(o, _)| o).collect();
+            (b.kind(), b.align(), breaks)
+        });
     let caret = clear_for_text(d, sel)?.caret();
     let here = caret.block;
     let kind = d.block_kind(here);
@@ -901,12 +905,14 @@ fn paste_blocks(
         tail = Some(new_id);
     }
     let mut tail_kind = kind;
-    if let (Some(tail), Some((kind, align))) = (tail, ending) {
+    if let (Some(tail), Some((kind, align, breaks))) = (tail, ending) {
         if !kind.allows_line_breaks() {
             flatten_line_breaks(d, tail)?;
         }
         d.apply(Step::SetKind { block: tail, kind })?;
         d.apply(Step::SetAlign { block: tail, align })?;
+        // Joining it to a heading made spaces of them.
+        replace_characters(d, tail, breaks, "\n")?;
         tail_kind = kind;
     }
     if before && blocks.first().is_some_and(|b| joins(b, kind)) {
@@ -1159,12 +1165,26 @@ fn flatten_line_breaks(d: &mut Draft<'_>, id: BlockId) -> Result<(), ModelError>
     let Some(block) = d.doc.block(id) else {
         return Ok(());
     };
-    let breaks: Vec<(usize, Marks)> = block
-        .text()
-        .match_indices('\n')
-        .map(|(o, _)| (o, block.marks_at(o)))
-        .collect();
-    for (o, marks) in breaks {
+    let breaks = block.text().match_indices('\n').map(|(o, _)| o).collect();
+    replace_characters(d, id, breaks, " ")
+}
+
+/// Puts `by` in the place of the one-byte characters at `offsets`, with their formatting.
+/// `by` is one byte long too.
+fn replace_characters(
+    d: &mut Draft<'_>,
+    id: BlockId,
+    offsets: Vec<usize>,
+    by: &str,
+) -> Result<(), ModelError> {
+    for o in offsets {
+        let Some(block) = d.doc.block(id) else {
+            return Ok(());
+        };
+        if block.text()[o..].starts_with(by) {
+            continue;
+        }
+        let marks = block.marks_at(o);
         d.apply(Step::DeleteText {
             block: id,
             start: o,
@@ -1172,7 +1192,7 @@ fn flatten_line_breaks(d: &mut Draft<'_>, id: BlockId) -> Result<(), ModelError>
         })?;
         d.apply(Step::InsertText {
             at: Position::new(id, o),
-            text: " ".into(),
+            text: by.into(),
             runs: vec![Run::new(0, 1, marks)],
         })?;
     }

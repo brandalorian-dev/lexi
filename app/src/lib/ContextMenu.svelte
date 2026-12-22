@@ -18,6 +18,8 @@
   /** The commands that can run, as the page was when the menu opened. */
   let usable: readonly Command[] = $state.raw([]);
   let active: Command | null = $state.raw(null);
+  /** The key that closed the menu, until it is let go: its repeats are not for the page. */
+  let heldKey: string | null = null;
 
   /** Opens the menu with its corner at a point of the window, or as near as it fits. */
   export async function open(x: number, y: number): Promise<void> {
@@ -30,7 +32,8 @@
     const { width, height } = menu.getBoundingClientRect();
     place = {
       x: Math.max(0, Math.min(x, window.innerWidth - width)),
-      y: y + height > window.innerHeight ? Math.max(0, y - height) : y,
+      // The caret, where the menu key opens it, can be scrolled out of the window.
+      y: Math.max(0, Math.min(y + height > window.innerHeight ? y - height : y, window.innerHeight - height)),
     };
   }
 
@@ -53,7 +56,13 @@
   }
 
   function onKeyDown(e: KeyboardEvent): void {
-    if (!shown) return;
+    if (!shown) {
+      if (e.key === heldKey) {
+        e.preventDefault();
+        e.stopPropagation();
+      } else heldKey = null;
+      return;
+    }
     // The page and its shortcuts wait until the menu is closed.
     e.preventDefault();
     e.stopPropagation();
@@ -68,6 +77,12 @@
     if (next !== undefined) active = usable[next] ?? null;
     else if (e.key === "Escape" || e.key === "Tab") close();
     else if ((e.key === "Enter" || e.key === " ") && active && !e.repeat) choose(active);
+    if (!shown) heldKey = e.key;
+  }
+
+  function onBlur(): void {
+    close();
+    heldKey = null;
   }
 
   function onOutside(e: Event): void {
@@ -76,9 +91,10 @@
 </script>
 
 <svelte:window
-  onblur={close}
+  onblur={onBlur}
   onresize={close}
   onkeydowncapture={onKeyDown}
+  onkeyupcapture={() => (heldKey = null)}
   onmousedowncapture={onOutside}
   onwheelcapture={onOutside}
 />

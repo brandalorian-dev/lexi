@@ -101,6 +101,16 @@ pub fn read(text: &str) -> MarkdownFile {
     read::read(text)
 }
 
+/// Reads the source of raw blocks that were taken out of their file. `None` if it is
+/// something else.
+///
+/// A footnote (`[^1]`) or reference link (`[text][ref]`) is one only if the text also
+/// defines it. The definition may have stayed behind, so the source counts as raw if it
+/// is so with every label in it defined.
+pub fn read_raw(source: &str) -> Option<Vec<BlockContent>> {
+    raw::read_source(source)
+}
+
 /// Writes a document as Markdown. Blocks unchanged since `source` was read are
 /// written exactly as read; the others are written in Lexi's form. Pass
 /// `&Source::default()` for a document that was not read from a file.

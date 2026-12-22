@@ -400,6 +400,27 @@ fn the_text_after_a_paste_stays_what_it_was() {
 }
 
 #[test]
+fn the_text_after_a_paste_keeps_its_line_breaks() {
+    let verse = para("one\ntwo\nthree")
+        .with_runs(vec![Run::new(4, 9, Marks::bold())])
+        .unwrap();
+    let mut ed = editor(vec![heading("Title"), verse.clone()]);
+    select(&mut ed, (0, 2), (1, 3));
+    ed.paste_blocks(vec![para("x"), para("y")], 0.0).unwrap();
+    assert_eq!(texts(&ed), ["Tix", "y\ntwo\nthree"]);
+    assert_eq!(
+        ed.document().blocks()[1].runs(),
+        [Run::new(2, 7, Marks::bold())]
+    );
+    ed.undo().unwrap();
+    assert_eq!(texts(&ed), ["Title", verse.text()]);
+    // From the start of the heading, whose block the text after the paste then is.
+    select(&mut ed, (0, 0), (1, 3));
+    ed.paste_blocks(vec![para("x"), heading("y")], 0.0).unwrap();
+    assert_eq!(texts(&ed), ["x", "y", "\ntwo\nthree"]);
+}
+
+#[test]
 fn pasting_on_a_raw_block_goes_after_it() {
     let mut ed = editor(vec![BlockContent::raw("- a").unwrap(), para("b")]);
     caret_at(&mut ed, 0, 0);

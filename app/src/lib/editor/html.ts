@@ -166,8 +166,7 @@ class Reader {
 
   private element(el: HTMLElement, outer: Context): void {
     const tag = el.tagName.toLowerCase();
-    const source = el.getAttribute("style") ?? "";
-    if (SKIPPED.has(tag) || el.hasAttribute("hidden") || isHidden(el, source)) return;
+    if (SKIPPED.has(tag) || isHidden(el)) return;
 
     if (tag === "br") {
       // Browsers end what they copy with one of these.
@@ -194,7 +193,7 @@ class Reader {
       this.text((el.textContent ?? "").replace(/\u00a0/g, " "), { ...context, space: "keep" });
       return;
     }
-    if (/mso-tab-count/i.test(source)) {
+    if (/mso-tab-count/i.test(el.getAttribute("style") ?? "")) {
       // Word writes a tab as a row of spaces.
       this.text("\t", { ...context, space: "keep" });
       return;
@@ -210,10 +209,12 @@ class Reader {
     const c: Context = { ...outer };
 
     if (tag === "b" || tag === "strong") c.bold = true;
-    if (style.fontWeight) c.bold = /^bold/.test(style.fontWeight) || Number(style.fontWeight) >= 600;
+    if (isInherited(style.fontWeight)) c.bold = outer.bold;
+    else if (style.fontWeight) c.bold = /^bold/.test(style.fontWeight) || Number(style.fontWeight) >= 600;
 
     if (/^(i|em|cite|dfn|var)$/.test(tag)) c.italic = true;
-    if (style.fontStyle) c.italic = /^(italic|oblique)/.test(style.fontStyle);
+    if (isInherited(style.fontStyle)) c.italic = outer.italic;
+    else if (style.fontStyle) c.italic = /^(italic|oblique)/.test(style.fontStyle);
 
     // A line under text also shows under what is inside it, whatever that says.
     const lines = style.textDecorationLine || style.textDecoration;
@@ -228,7 +229,8 @@ class Reader {
     if (tag === "blockquote" || /^Mso(Intense)?Quote/.test(el.className)) c.quote = true;
 
     const align = style.textAlign || el.getAttribute("align")?.toLowerCase() || (tag === "center" ? "center" : "");
-    if (align.includes("center")) c.align = "center";
+    if (isInherited(align)) c.align = outer.align;
+    else if (align.includes("center")) c.align = "center";
     else if (align === "right") c.align = "right";
     // Elsewhere justified text is the look of the whole page, not the author's choice for
     // one paragraph.
@@ -236,7 +238,8 @@ class Reader {
     else if (align) c.align = "left";
 
     const space = style.whiteSpace || (tag === "pre" ? "pre" : "");
-    if (space === "pre-line") c.space = "lines";
+    if (isInherited(space)) c.space = outer.space;
+    else if (space === "pre-line") c.space = "lines";
     else if (/^(pre|break-spaces)/.test(space)) c.space = "keep";
     else if (space) c.space = "collapse";
     return c;
@@ -316,37 +319,59 @@ class Reader {
     const end = block.text.endsWith("\n") ? block.text.length - 1 : block.text.length;
     const shown = slice(block, 0, end);
     if (this.own) this.blocks.push(shown);
-    else this.blocks.push(...tidy(shown));
+    else this.blocks.push(...tidy(shown).map(trimmed));
   }
 
-  /** Each row becomes a paragraph, unless a cell holds several: then all stay as they are. */
+  /**
+   * Each row becomes a paragraph, unless a cell holds several: then all stay as they are.
+   * Empty cells keep their place in the row, except in a table with no more than one full
+   * cell in any row, which only lays out a page.
+   */
   private table(table: HTMLElement, context: Context): void {
+    const rows = this.rows(table, context).map((row) => ({
+      cells: row,
+      full: row.filter((blocks) => blocks.length > 0).length,
+    }));
+    const isData = rows.some(({ full }) => full > 1);
+    for (const { cells, full } of rows) {
+      const simple = full > 0 && cells.every(([b, more]) => !more && b?.kind !== "sceneBreak");
+      this.blocks.push(...(isData && simple && cells.length > 1 ? [joined(cells)] : cells.flat()));
+    }
+  }
+
+  /** The blocks in each cell of each row. A caption goes before the table. */
+  private rows(table: HTMLElement, context: Context): BlockContent[][][] {
+    const rows: BlockContent[][][] = [];
     for (const part of Array.from(table.children) as HTMLElement[]) {
       const tag = part.tagName.toLowerCase();
-      if (/^(thead|tbody|tfoot)$/.test(tag)) {
-        this.table(part, this.contextOf(part, tag, context));
-      } else if (tag === "tr") {
-        const row = this.contextOf(part, tag, context);
-        const cells = (Array.from(part.children) as HTMLElement[])
-          .map((cell) => {
-            const reader = new Reader(this.own);
-            reader.children(cell, reader.contextOf(cell, cell.tagName.toLowerCase(), row));
-            reader.endBlock();
-            return reader.blocks.filter((b) => b.text !== "" || b.kind === "sceneBreak");
-          })
-          .filter((blocks) => blocks.length > 0);
-        const simple = cells.length > 1 && cells.every(([b, more]) => !more && b?.kind !== "sceneBreak");
-        this.blocks.push(...(simple ? [joined(cells.flat())] : cells.flat()));
+      if (/^(thead|tbody|tfoot|tr)$/.test(tag)) {
+        if (isHidden(part)) continue;
+        const inner = this.contextOf(part, tag, context);
+        if (tag === "tr") rows.push(this.cells(part, inner));
+        else rows.push(...this.rows(part, inner));
       } else this.element(part, context);
     }
+    return rows;
+  }
+
+  private cells(row: HTMLElement, context: Context): BlockContent[][] {
+    return (Array.from(row.children) as HTMLElement[])
+      .filter((cell) => /^t[dh]$/i.test(cell.tagName) && !isHidden(cell))
+      .map((cell) => {
+        const reader = new Reader(this.own);
+        reader.children(cell, reader.contextOf(cell, cell.tagName.toLowerCase(), context));
+        reader.endBlock();
+        return reader.blocks.filter((b) => b.text !== "" || b.kind === "sceneBreak");
+      });
   }
 }
 
 /** The cells of a row in one paragraph, with tabs between them. */
-function joined(cells: BlockContent[]): BlockContent {
+function joined(cells: BlockContent[][]): BlockContent {
   const row: BlockContent = { kind: "paragraph", level: 0, align: "left", text: "", runs: [] };
-  cells.forEach((cell, i) => {
+  cells.forEach(([cell], i) => {
     if (i > 0) row.text += "\t";
+    if (!cell) return;
     const by = row.text.length;
     row.runs.push(...cell.runs.map((r) => ({ ...r, start: r.start + by, end: r.end + by })));
     row.text += cell.text.replace(/\n/g, " ");
@@ -354,9 +379,16 @@ function joined(cells: BlockContent[]): BlockContent {
   return row;
 }
 
+/** Whether a style's value is that of the element around it. Only for those that CSS inherits. */
+function isInherited(value: string): boolean {
+  return value === "inherit" || value === "unset";
+}
+
 /** Whether an element does not show, or is a part of the page that is not its text. */
-function isHidden(el: HTMLElement, style: string): boolean {
+function isHidden(el: HTMLElement): boolean {
+  const style = el.getAttribute("style") ?? "";
   return (
+    el.hasAttribute("hidden") ||
     el.style.display === "none" ||
     // Word: the bullet or number of a list item, comments, hidden text.
     /mso-list:\s*ignore|mso-element:\s*comment|mso-hide:\s*all/i.test(style) ||
@@ -426,16 +458,15 @@ export function fromHtml(html: string, plain = ""): BlockContent[] {
   const isEmpty = (block: BlockContent | undefined): boolean => block?.text === "" && block.kind !== "sceneBreak";
   while (isEmpty(blocks[0])) blocks.shift();
   while (isEmpty(blocks[blocks.length - 1])) blocks.pop();
-  const tidied = blocks.map(trimmed);
-  const [only] = tidied;
-  if (tidied.length === 1 && only) {
+  const [only] = blocks;
+  if (blocks.length === 1 && only) {
     if (/^[ \u00a0]/.test(plain)) {
       only.text = ` ${only.text}`;
       only.runs = only.runs.map((r) => ({ ...r, start: r.start + 1, end: r.end + 1 }));
     }
     if (/[ \u00a0]$/.test(plain)) only.text += " ";
   }
-  return tidied;
+  return blocks;
 }
 
 /** The blocks in the form the engine takes them in. The caller frees it. */

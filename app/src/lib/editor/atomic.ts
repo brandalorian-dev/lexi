@@ -306,6 +306,8 @@ export function rightMouseDown(core: ViewCore, e: MouseEvent): void {
   e.preventDefault();
   readDomSelection(ed, core.page);
   core.host.focus({ preventScroll: true });
+  // If the focus was elsewhere, Chromium has put a caret of its own in the page.
+  syncDomSelection(ed, core.page);
   const el = blockElementOf(core.host, e.target as Node);
   const at = el && isAtomic(el) ? { block: blockId(el), offset: 0 } : textAt(core, e);
   if (!at) return;

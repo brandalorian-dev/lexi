@@ -58,11 +58,8 @@ impl Fragment {
     /// Adds the source of a raw block. A web page could offer any text as one, so it is
     /// read as Markdown first: what would not be a raw block becomes paragraphs.
     pub fn add_raw(&mut self, source: &str) {
-        let read = markdown::read(source);
-        let blocks = read.document.blocks();
-        if read.source.header().is_none() && blocks.iter().all(|b| b.kind() == BlockKind::Raw) {
-            self.blocks
-                .extend(blocks.iter().map(|b| b.content().clone()));
+        if let Some(blocks) = markdown::read_raw(source) {
+            self.blocks.extend(blocks);
             return;
         }
         let lines = source.split(['\n', '\r']).filter(|l| !l.trim().is_empty());
@@ -115,6 +112,16 @@ mod tests {
         let para = |t: &str| (BlockKind::Paragraph, t.to_owned());
         assert_eq!(shape("- a\n- b"), [raw("- a\n- b")]);
         assert_eq!(shape("```\na\n\nb\n```"), [raw("```\na\n\nb\n```")]);
+        // Their definitions may have stayed in the file.
+        for text in [
+            "He left.[^1]",
+            "See [the\nmap][m] now.",
+            "A [map] and\n[^two].",
+            "> a[^1]",
+        ] {
+            assert_eq!(shape(text), [raw(text)]);
+        }
+        assert_eq!(shape("a [ ] \\[b\\]"), [para("a [ ] \\[b\\]")]);
         assert_eq!(shape("one\n\ntwo"), [para("one"), para("two")]);
         assert_eq!(
             shape("---\na: b\n---"),

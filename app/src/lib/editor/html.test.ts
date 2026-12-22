@@ -70,6 +70,15 @@ describe("copied text", () => {
     expect(throughClipboard("***\n")).toBe("***\n");
   });
 
+  it("keeps footnotes and reference links whose definition stayed behind", () => {
+    const from = Editor.fromMarkdown("He left.[^1]\n\nSee [the\nmap][m] now.\n\n[^1]: A note.\n\n[m]: map.png\n");
+    const [first, second] = JSON.parse(from.blocks()) as Array<{ id: number }>;
+    from.setSelection(first!.id, 0, second!.id, 0);
+    const to = Editor.fromMarkdown("");
+    to.pasteBlocks(toFragment(fromHtml(toHtml(selectedBlocks(from)))), 0);
+    expect(to.markdown()).toBe("He left.[^1]\n\nSee [the\nmap][m] now.\n");
+  });
+
   it("keeps spaces and line breaks at its ends", () => {
     const block = (text: string): BlockContent => ({ kind: "paragraph", level: 0, align: "left", text, runs: [] });
     for (const blocks of [[block(" a ")], [block("a\n")], [block("a"), block("")], [block("a\n"), block(" b")]]) {
@@ -142,6 +151,31 @@ describe("pasted HTML", () => {
     expect(read("<p>word </p>", "word ")).toEqual(["word "]);
     expect(read("<p><b>word</b></p>", " word\r\n")).toEqual([" **word**"]);
     expect(read("<p>word </p>", "word\r\n")).toEqual(["word"]);
+  });
+
+  it("keeps formatting that a style inherits", () => {
+    expect(read('<p><b><span style="font-weight: inherit">a</span></b> <i><em style="font-style: unset">b</em></i></p>')).toEqual(
+      ["**a** *b*"],
+    );
+    expect(read('<p><b style="font-weight: inherit">a</b></p>')).toEqual(["a"]);
+    expect(read('<div style="text-align: center"><p style="text-align: inherit">a</p></div>')).toEqual(["center: a"]);
+    expect(read('<pre>a\n<span style="white-space: inherit">b\nc</span></pre>')).toEqual(["a\nb\nc"]);
+  });
+
+  it("keeps the columns of a table with empty cells", () => {
+    const row = (...cells: string[]): string => `<tr>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
+    const table = `<table>${row("Name", "Age", "City")}${row("Anna", " ", "Oslo")}${row("", "20", "")}${row("", "", "")}</table>`;
+    expect(read(table)).toEqual(["Name\tAge\tCity", "Anna\t\tOslo", "\t20\t"]);
+    // One that only lays out a page.
+    expect(read(`<table>${row("", "Text", "")}${row("", "More", "")}</table>`)).toEqual(["Text", "More"]);
+  });
+
+  it("leaves out what a table hides", () => {
+    const hidden = '<tr style="display: none"><td>secret</td><td>x</td></tr><tr hidden><td>secret</td></tr>';
+    const cells = '<td>a</td><td style="mso-hide: all">secret</td><td hidden>secret</td><td>b</td>';
+    expect(read(`<table><tbody>${hidden}<tr>${cells}</tr></tbody><tbody hidden><tr><td>secret</td></tr></tbody></table>`)).toEqual(
+      ["a\tb"],
+    );
   });
 
   it("gives nothing for a picture alone", () => {

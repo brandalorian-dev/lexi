@@ -89,18 +89,73 @@ mod system {
     use super::ClipboardContent;
 
     pub fn read(_app: &tauri::AppHandle) -> Result<ClipboardContent, String> {
-        let mut clipboard = Clipboard::new().map_err(|e| e.to_string())?;
-        Ok(ClipboardContent {
-            html: found(clipboard.get().html())?,
-            text: found(clipboard.get().text())?,
-        })
+        // Without HTML that can be read there is still the plain text.
+        let html = html();
+        let text = match Clipboard::new().and_then(|mut c| c.get().text()) {
+            Ok(text) => Some(text),
+            Err(Error::ContentNotAvailable) => None,
+            Err(e) if html.is_none() => return Err(e.to_string()),
+            Err(_) => None,
+        };
+        Ok(ClipboardContent { html, text })
     }
 
-    fn found(result: Result<String, Error>) -> Result<Option<String>, String> {
-        match result {
-            Ok(text) => Ok(Some(text)),
-            Err(Error::ContentNotAvailable) => Ok(None),
-            Err(e) => Err(e.to_string()),
-        }
+    /// Not through `arboard`, which gives only the copied part, without the table that
+    /// spreadsheet cells need around them.
+    #[cfg(windows)]
+    fn html() -> Option<String> {
+        const ATTEMPTS: usize = 10;
+        let format = clipboard_win::register_format("HTML Format")?;
+        let _open = clipboard_win::Clipboard::new_attempts(ATTEMPTS).ok()?;
+        let mut data = Vec::new();
+        clipboard_win::raw::get_vec(format.get(), &mut data).ok()?;
+        super::windows_html(&data)
+    }
+
+    #[cfg(not(windows))]
+    fn html() -> Option<String> {
+        Clipboard::new().ok()?.get().html().ok()
+    }
+}
+
+/// The document in Windows' "HTML Format": a header with the byte offsets of its parts,
+/// then the HTML in UTF-8. The copied part alone is used only if the rest is not named.
+#[cfg(any(windows, test))]
+fn windows_html(data: &[u8]) -> Option<String> {
+    let offset = |name: &str| -> Option<usize> {
+        data.split(|b| matches!(b, b'\r' | b'\n'))
+            .take_while(|line| !line.starts_with(b"<"))
+            .find_map(|line| line.strip_prefix(name.as_bytes()))
+            .and_then(|value| str::from_utf8(value).ok()?.trim().parse().ok())
+    };
+    let part = |start: &str, end: &str| data.get(offset(start)?..offset(end)?);
+    let html = part("StartHTML:", "EndHTML:").or_else(|| part("StartFragment:", "EndFragment:"))?;
+    let html = String::from_utf8_lossy(html);
+    let html = html.trim_end_matches('\0');
+    (!html.is_empty()).then(|| html.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::windows_html;
+
+    #[test]
+    fn reads_the_windows_format() {
+        let cells = "<html><table>\r\n<!--StartFragment--><tr><td>é</td></tr><!--EndFragment--></table></html>";
+        let with = |start: &str, end: &str, from: usize, to: usize| {
+            let header = format!("Version:1.0\r\n{start}:{from:010}\r\n{end}:{to:010}\r\n");
+            [header.as_bytes(), cells.as_bytes(), b"\0"].concat()
+        };
+        let size = with("StartHTML", "EndHTML", 0, 0).len() - cells.len() - 1;
+        let data = with("StartHTML", "EndHTML", size, size + cells.len());
+        assert_eq!(windows_html(&data).as_deref(), Some(cells));
+        // Only the copied part is named.
+        let size = with("StartFragment", "EndFragment", 0, 0).len() - cells.len() - 1;
+        let data = with("StartFragment", "EndFragment", size + 7, size + 14);
+        assert_eq!(windows_html(&data).as_deref(), Some(&cells[7..14]));
+
+        assert_eq!(windows_html(&with("StartHTML", "EndHTML", 90, 9999)), None);
+        assert_eq!(windows_html(b"Version:1.0\r\nStartHTML:-1\r\n<p>"), None);
+        assert_eq!(windows_html(b""), None);
     }
 }
