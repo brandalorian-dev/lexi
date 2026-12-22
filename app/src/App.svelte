@@ -8,6 +8,7 @@
     COMMANDS,
     FILE_COMMANDS,
     isAvailable,
+    TYPING_AIDS,
     ZOOM_IN,
     ZOOM_OUT,
     ZOOM_RESET,
@@ -60,6 +61,10 @@
     },
     paste: (plain) => void pasteFromClipboard(plain),
     zoom: (change) => settings.changeZoom(change),
+    get typingAids() {
+      return settings.typingAids;
+    },
+    toggleTypingAids: () => settings.toggleTypingAids(),
     focusToolbar: () => toolbar.focus(),
     toggleDebugPanel: () => (debugShown = !debugShown),
   };
@@ -90,6 +95,9 @@
   });
 
   $effect(() => view?.setZoom(settings.zoom / 100));
+  $effect(() => {
+    if (view) view.typingAids = settings.typingAids;
+  });
 
   const title = $derived(windowTitle(fileState));
   $effect(() => {
@@ -232,6 +240,18 @@
     </span>
     <span>Words: 0</span>
     <span class="muted">Engine {engine}</span>
+    <button
+      type="button"
+      class="typing-aids"
+      role="switch"
+      aria-checked={settings.typingAids}
+      aria-label={TYPING_AIDS.label}
+      title={TYPING_AIDS.label}
+      onmousedown={(e) => e.preventDefault()}
+      onclick={() => TYPING_AIDS.run(commandContext)}
+    >
+      Curly quotes: {settings.typingAids ? "on" : "off"}
+    </button>
     <span class="zoom" role="group" aria-label="Zoom">
       {#each [ZOOM_OUT, ZOOM_RESET, ZOOM_IN] as command (command.name)}
         <button
@@ -406,6 +426,7 @@
     display: flex;
   }
 
+  .typing-aids,
   .zoom button {
     font: inherit;
     padding: 0 0.4rem;
@@ -416,6 +437,7 @@
     font-variant-numeric: tabular-nums;
   }
 
+  .typing-aids:hover,
   .zoom button:hover {
     color: var(--text);
   }

@@ -37,6 +37,7 @@ mod position;
 mod step;
 pub mod style;
 mod transaction;
+mod typing;
 
 pub use block::{Align, Block, BlockContent, BlockId, BlockKind};
 pub use document::Document;

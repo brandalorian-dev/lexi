@@ -168,6 +168,10 @@ impl Session {
             .map_err(|e| e.to_string())
     }
 
+    pub fn type_text(&mut self, text: &str, now: f64) -> Result<()> {
+        self.editor.type_text(text, now).map_err(|e| e.to_string())
+    }
+
     pub fn paste_text(&mut self, text: &str, now: f64) -> Result<()> {
         self.editor.paste_text(text, now).map_err(|e| e.to_string())
     }
@@ -185,6 +189,12 @@ impl Session {
     pub fn insert_line_break(&mut self, now: f64) -> Result<()> {
         self.editor
             .insert_line_break(now)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn insert_paragraph_before(&mut self, now: f64) -> Result<()> {
+        self.editor
+            .insert_paragraph_before(now)
             .map_err(|e| e.to_string())
     }
 

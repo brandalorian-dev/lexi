@@ -1,6 +1,6 @@
 # M2 plan: Editor
 
-Status: **reviewed by the owner** on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 done (#18), checked by hand on Linux; its file dialogs are not yet checked on Windows (section 4). Step 3 done (#19). Step 4 done (#20). Step 5 done (#21). Step 6 done (#22). Step 7 built, in review. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
+Status: **reviewed by the owner** on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 done (#18), checked by hand on Linux; its file dialogs are not yet checked on Windows (section 4). Step 3 done (#19). Step 4 done (#20). Step 5 done (#21). Step 6 done (#22). Step 7 done (#23). Step 8 built, in review. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
 
 ## 1. Goal
 
@@ -188,7 +188,7 @@ M1 keeps what Lexi cannot edit (lists, tables, code, images, HTML) as raw blocks
 - **Keys at these blocks** are handled by the view (`atomic.ts`), not left to the webview. Where two of them meet, neither webview has a place for a caret: WebKitGTK passes on no typing at all, and Chromium moves the caret to the start of the text when Lexi's window gets the focus back, which the view undoes. An input method gets an empty paragraph to write in there; if it then writes nothing, saving drops the paragraph.
 - **Deleting one** leaves the caret on what comes next, also if that is another such block. Backspace prefers the end of the text before it.
 - **Select all** is now a command of Lexi's own.
-- **Not possible yet:** putting text before a raw block or scene break that starts the file. Proposed for step 8.
+- **Text before a raw block or scene break that starts the file** was not possible until step 8: Up or Left with the caret on it, or a click above it, now adds an empty paragraph to write in. A key held down stops at the block. Saving drops the paragraph if nothing is written in it.
 - **To check by hand in step 11:** an input method with the caret between two raw blocks, and dragging a selection onto a raw block, on both systems.
 
 ### 3.7 Clipboard with formatting (step 7)
@@ -222,6 +222,15 @@ A novel needs proper quotation marks and dashes, and typing them by hand is not 
 - Each replacement is its own undo step: Ctrl+Z right after it gives back what was typed, as in Word.
 - They are on by default. One switch turns them off; it is kept with the app's settings.
 - The characters are stored as themselves in the Markdown. Quote styles for other languages are not in M2.
+
+**As built** (choices are Claude's):
+
+- **Only what is typed changes,** also through an input method or a dead key. Pasted text, spelling corrections and text already in the file stay as they are. The rules are in the engine (`crates/lexi-core/src/typing.rs`).
+- **A quote mark after a dash closes,** because speech that breaks off ("Wait—") is more common in a novel than speech that starts right after a dash.
+- **A quote mark right after an opening one of the other kind opens too** ("‘Go,’ she said").
+- **An apostrophe at the start of a word** ('tis, '90s) becomes an opening quote, as in Word. Ctrl+Z gives the straight one back.
+- **Longer rows:** a third hyphen or a fourth dot after a change that was undone changes nothing. `....` gives an ellipsis and a full stop.
+- **The switch** is in the status bar, "Curly quotes: on". It has no key.
 
 ### 3.9 Find and replace in a file (step 9)
 

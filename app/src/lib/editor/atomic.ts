@@ -27,9 +27,11 @@ export function atomicKey(core: ViewCore, ed: Editor, e: KeyboardEvent): boolean
   switch (e.key) {
     case "ArrowUp":
     case "ArrowDown":
+      if (e.key === "ArrowUp" && !ctrl && writeBefore(core, ed, e)) return true;
       return !ctrl && moveVertically(core, ed, e.key === "ArrowUp" ? -1 : 1, e.shiftKey);
     case "ArrowLeft":
     case "ArrowRight":
+      if (e.key === "ArrowLeft" && !ctrl && writeBefore(core, ed, e)) return true;
       return moveSideways(core, ed, e.key === "ArrowLeft" ? -1 : 1, e.shiftKey);
     case "Home":
     case "End":
@@ -75,7 +77,7 @@ function typeOnAtomic(core: ViewCore, ed: Editor, e: KeyboardEvent): boolean {
   readDomSelection(ed, core.page);
   if (!touchesAtomic(core, ed)) return false;
   const t0 = performance.now();
-  core.run(t0, () => ed.insertText(e.key, t0));
+  core.run(t0, () => core.type(e.key, t0));
   return true;
 }
 
@@ -171,6 +173,39 @@ function moveVertically(core: ViewCore, ed: Editor, direction: Direction, extend
   return true;
 }
 
+/**
+ * Up or Left with the caret on such a block that starts the document: there is no text
+ * before it to go to, so an empty paragraph is added to write in. A key held down, on its
+ * way to the top, stops at the block.
+ */
+function writeBefore(core: ViewCore, ed: Editor, e: KeyboardEvent): boolean {
+  if (e.shiftKey || e.repeat) return false;
+  readDomSelection(ed, core.page);
+  const { anchor, head } = selection(ed);
+  const el = core.page.element(head.block);
+  if (!el || !samePosition(anchor, head) || !isAtomic(el) || neighbour(el, -1)) return false;
+  addParagraphBefore(core, ed);
+  return true;
+}
+
+function addParagraphBefore(core: ViewCore, ed: Editor): void {
+  const t0 = performance.now();
+  core.run(t0, () => ed.insertParagraphBefore(t0));
+  showCaret(core);
+}
+
+/** A click in the margin above such a block that starts the document does the same. */
+function clickedBefore(core: ViewCore, ed: Editor, e: MouseEvent): boolean {
+  const first = core.page.blockElements()[0];
+  if (e.target !== core.host || e.shiftKey || !first || !isAtomic(first)) return false;
+  if (e.clientY >= first.getBoundingClientRect().top) return false;
+  e.preventDefault();
+  core.host.focus({ preventScroll: true });
+  setSelection(ed, { anchor: { block: blockId(first), offset: 0 }, head: { block: blockId(first), offset: 0 } });
+  addParagraphBefore(core, ed);
+  return true;
+}
+
 function lineHeight(el: HTMLElement): number {
   const style = getComputedStyle(el);
   return parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5;
@@ -256,6 +291,7 @@ export function atomicMouseDown(core: ViewCore, e: MouseEvent): boolean {
   const el = blockElementOf(core.host, e.target as Node);
   const onAtomic = el !== null && isAtomic(el);
   const ed = core.editor;
+  if (ed && clickedBefore(core, ed, e)) return true;
   if (ed) readDomSelection(ed, core.page);
   const extending = e.shiftKey && ed !== undefined && core.page.isAtomicAt(selection(ed).anchor);
   const pressed = onAtomic ? { block: blockId(el), offset: 0 } : extending ? textAt(core, e) : null;

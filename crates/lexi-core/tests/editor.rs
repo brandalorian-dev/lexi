@@ -57,6 +57,72 @@ fn undo_all(ed: &mut Editor) -> usize {
     groups
 }
 
+// Typing aids
+
+#[test]
+fn undo_gives_back_what_was_typed() {
+    let mut ed = Editor::new(Document::new());
+    for (i, c) in "a \"b--".chars().enumerate() {
+        ed.type_text(&c.to_string(), i as f64).unwrap();
+    }
+    assert_eq!(texts(&ed), ["a “b—"]);
+    let mut seen = Vec::new();
+    while ed.undo().unwrap() {
+        seen.push(texts(&ed).remove(0));
+    }
+    assert_eq!(seen, ["a “b--", "a “", "a \"", ""]);
+    while ed.redo().unwrap() {}
+    assert_eq!(texts(&ed), ["a “b—"]);
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 0, 9)));
+
+    // Typing goes on from what undo gave back.
+    ed.undo().unwrap();
+    ed.type_text("-", 10.0).unwrap();
+    ed.type_text("c", 11.0).unwrap();
+    assert_eq!(texts(&ed), ["a “b---c"]);
+}
+
+#[test]
+fn typing_aids_keep_the_formatting() {
+    let mut ed = editor(vec![para("ab")]);
+    select(&mut ed, (0, 1), (0, 2));
+    ed.toggle_mark(MarkKind::Italic, 0.0).unwrap();
+    // Over the selection, then on at the caret.
+    ed.type_text("\"", 1.0).unwrap();
+    ed.type_text("c", 2.0).unwrap();
+    assert_eq!(texts(&ed), ["a”c"]);
+    assert_eq!(
+        ed.document().blocks()[0].runs(),
+        [Run::new(1, 5, Marks::italic())]
+    );
+    ed.undo().unwrap();
+    ed.undo().unwrap();
+    assert_eq!(texts(&ed), ["a\""]);
+    ed.undo().unwrap();
+    assert_eq!(texts(&ed), ["ab"]);
+
+    // A mark chosen at the caret is for the changed character too.
+    let mut ed = editor(vec![para("a")]);
+    caret_at(&mut ed, 0, 1);
+    ed.toggle_mark(MarkKind::Bold, 0.0).unwrap();
+    ed.type_text("'", 1.0).unwrap();
+    assert_eq!(
+        ed.document().blocks()[0].runs(),
+        [Run::new(1, 4, Marks::bold())]
+    );
+}
+
+#[test]
+fn a_paragraph_can_be_added_before_the_first_block() {
+    let mut ed = editor(vec![BlockContent::raw("- a").unwrap(), para("b")]);
+    ed.insert_paragraph_before(0.0).unwrap();
+    assert_eq!(texts(&ed), ["", "- a", "b"]);
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 0, 0)));
+    ed.undo().unwrap();
+    assert_eq!(texts(&ed), ["- a", "b"]);
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 0, 0)));
+}
+
 // Typing and undo groups
 
 #[test]
@@ -1041,6 +1107,8 @@ fn changes_name_the_blocks_to_redraw() {
 enum Cmd {
     Select(u16, u16, u16, u16),
     Type(String),
+    TypeAided(String),
+    ParagraphBefore,
     Paste(String),
     PasteBlocks(Vec<BlockContent>),
     Enter,
@@ -1063,6 +1131,8 @@ fn cmd() -> impl Strategy<Value = Cmd> {
         3 => (any::<u16>(), any::<u16>(), any::<u16>(), any::<u16>())
             .prop_map(|(a, b, c, d)| Cmd::Select(a, b, c, d)),
         6 => text.prop_map(Cmd::Type),
+        3 => "[a \"'.-]{1,3}".prop_map(Cmd::TypeAided),
+        1 => Just(Cmd::ParagraphBefore),
         1 => "[ab\n\r]{0,6}".prop_map(Cmd::Paste),
         2 => prop::collection::vec(any_content(), 0..4).prop_map(Cmd::PasteBlocks),
         2 => Just(Cmd::Enter),
@@ -1123,6 +1193,8 @@ fn run(ed: &mut Editor, cmd: &Cmd, now: f64) {
             ed.set_selection(sel)
         }
         Cmd::Type(t) => ed.insert_text(t, now),
+        Cmd::TypeAided(t) => ed.type_text(t, now),
+        Cmd::ParagraphBefore => ed.insert_paragraph_before(now),
         Cmd::Paste(t) => ed.paste_text(t, now),
         Cmd::PasteBlocks(blocks) => ed.paste_blocks(blocks.clone(), now),
         Cmd::Enter => ed.split_block(now),

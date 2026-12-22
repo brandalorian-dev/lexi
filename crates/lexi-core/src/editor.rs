@@ -21,6 +21,7 @@ use crate::position::{Position, Selection};
 use crate::step::{Step, StepMap, runs_in};
 use crate::style::Style;
 use crate::transaction::Transaction;
+use crate::typing;
 
 /// The longest pause, in milliseconds, between two keystrokes of one undo group
 /// (Claude's choice).
@@ -441,6 +442,43 @@ impl Editor {
         Ok(())
     }
 
+    /// Types `text` as [`Editor::insert_text`] does, with the typing aids: straight quotes
+    /// become curly, `--` a dash and `...` an ellipsis. The change is an undo group of its
+    /// own, so that one undo gives back what was typed.
+    pub fn type_text(&mut self, text: &str, now: f64) -> Result<(), ModelError> {
+        self.insert_text(text, now)?;
+        let caret = self.selection.head;
+        if text.contains(['\n', '\r']) || !self.selection.is_collapsed() {
+            return Ok(());
+        }
+        let Some(before) = self
+            .doc
+            .block(caret.block)
+            .filter(|b| b.kind().is_text())
+            .and_then(|b| b.text()[..caret.offset].strip_suffix(text))
+        else {
+            return Ok(());
+        };
+        let Some((gone, better)) = typing::improve(before, text) else {
+            return Ok(());
+        };
+        let start = before.len() - gone;
+        let marks = inherited_marks(&self.doc, caret);
+        self.edit(EditKind::Other, now, |d, _| {
+            d.apply(Step::DeleteText {
+                block: caret.block,
+                start,
+                end: caret.offset,
+            })?;
+            insert(
+                d,
+                Selection::caret(Position::new(caret.block, start)),
+                &better,
+                marks,
+            )
+        })
+    }
+
     /// Pastes plain text over the selection. Each line becomes a paragraph. A paste
     /// is always its own undo group.
     pub fn paste_text(&mut self, text: &str, now: f64) -> Result<(), ModelError> {
@@ -498,6 +536,22 @@ impl Editor {
                 caret.block,
                 caret.offset + 1,
             )))
+        })
+    }
+
+    /// Adds an empty paragraph before the block the caret is in, and puts the caret there.
+    /// This is the way to write before a scene break or raw block that starts the
+    /// document.
+    pub fn insert_paragraph_before(&mut self, now: f64) -> Result<(), ModelError> {
+        self.edit(EditKind::Other, now, |d, sel| {
+            let index = d.block_index(sel.head.block)?;
+            let id = d.doc.new_block_id();
+            d.apply(Step::InsertBlock {
+                index,
+                id,
+                content: empty_paragraph(),
+            })?;
+            Ok(Selection::caret(Position::new(id, 0)))
         })
     }
 
