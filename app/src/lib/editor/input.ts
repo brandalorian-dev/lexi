@@ -75,7 +75,9 @@ export function beforeInput(core: ViewCore, composition: Composition, e: InputEv
     const type = e.inputType;
     if (type === "insertText" || type === "insertReplacementText") {
       useTarget();
-      ed.insertText(e.data ?? e.dataTransfer?.getData("text/plain") ?? "", t0);
+      const text = e.data ?? e.dataTransfer?.getData("text/plain") ?? "";
+      if (type === "insertText") core.type(text, t0);
+      else ed.insertText(text, t0);
       // The caret follows the text just typed, even where the line wraps after it.
       core.caret.hint = { upstream: true };
     } else if (type === "insertParagraph") {
@@ -154,6 +156,10 @@ export function keyDown(core: ViewCore, composition: Composition, e: KeyboardEve
     // The webview sends no `beforeinput` here, as it has nothing to delete. The
     // engine makes a heading or quote a paragraph.
     e.preventDefault();
+    // A key held down stops here: once an empty paragraph is gone, the next press would
+    // delete the scene break or raw block after it.
+    const next = core.page.element(selection(ed).head.block)?.nextElementSibling;
+    if (e.repeat && next && isAtomic(next)) return;
     const t0 = performance.now();
     core.run(t0, () => ed.deleteBackward(t0));
     return;

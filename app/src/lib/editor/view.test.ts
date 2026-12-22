@@ -64,6 +64,29 @@ describe("the view", () => {
     expect(logged).toHaveBeenCalled();
   });
 
+  it("improves what is typed, but not what a spelling correction or a paste puts in", () => {
+    const input = (inputType: string, data: string): void => {
+      const e = new InputEvent("beforeinput", { inputType, data, bubbles: true, cancelable: true });
+      // happy-dom does not have it.
+      e.getTargetRanges = () => [];
+      host.dispatchEvent(e);
+    };
+    view.load("");
+    host.focus();
+    input("insertText", '"');
+    input("insertText", "a--");
+    expect(view.markdown()).toBe("“a—\n");
+    view.undo();
+    expect(view.markdown()).toBe("“a--\n");
+    input("insertReplacementText", "'");
+    expect(view.markdown()).toBe("“a--'\n");
+    view.paste({ html: "", text: "..." });
+    expect(view.markdown()).toBe("“a--'...\n");
+    view.typingAids = false;
+    input("insertText", '"');
+    expect(view.markdown()).toBe("“a--'...\"\n");
+  });
+
   it("keeps the selected text when the clipboard has no text to paste", () => {
     const paste = (text: string): void => {
       const e = new Event("paste", { bubbles: true, cancelable: true });

@@ -107,7 +107,7 @@ export class Composition {
       this.core.page.removeStrayNodes();
       if (atomic || !el || !before || !el.isConnected) {
         // Typing on a scene break adds a paragraph after it, as for any key.
-        if (data) ed.insertText(data, t0);
+        if (data) this.core.type(data, t0);
       } else {
         // Text that fits at the engine's caret goes there: moving the selection
         // would end the undo step that a replaced selection started.
@@ -118,7 +118,7 @@ export class Composition {
             anchor: { block: id, offset: change.start },
             head: { block: id, offset: change.endOld },
           });
-          if (change.text) ed.insertText(change.text, t0);
+          if (change.text) this.core.type(change.text, t0);
           else ed.deleteSelection(t0);
         }
         // Redraw the block either way: the webview's DOM edits are discarded.

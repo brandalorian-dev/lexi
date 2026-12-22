@@ -20,5 +20,7 @@ export interface ViewCore {
   heldEnd: Position | null;
   /** Runs an engine command, then redraws and measures from `t0`. */
   run(t0: number, command: () => unknown): void;
+  /** Types text at the engine's selection, with the typing aids if they are on. Inside `run`. */
+  type(text: string, t0: number): void;
   updateCaret(): void;
 }

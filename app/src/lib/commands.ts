@@ -46,6 +46,9 @@ export interface CommandContext {
   /** Pastes what is on the clipboard, without its formatting if `plain`. */
   paste(plain: boolean): void;
   zoom(change: ZoomChange): void;
+  /** Whether quotes, dashes and ellipses are improved as they are typed. */
+  readonly typingAids: boolean;
+  toggleTypingAids(): void;
   focusToolbar(): void;
   toggleDebugPanel(): void;
 }
@@ -53,7 +56,7 @@ export interface CommandContext {
 export interface Command {
   readonly name: string;
   readonly label: string;
-  /** Keys as shown to the user, for example "Ctrl+Shift+Z". The first is the main one. */
+  /** Keys as shown to the user, for example "Ctrl+Shift+Z". The first is the main one; there may be none. */
   readonly keys: readonly string[];
   /**
    * Where the keys work: only with the focus in the page, anywhere but in a field with
@@ -196,6 +199,15 @@ export const ZOOM_OUT = zoom("out", "zoomOut", "Zoom out", "Ctrl+Minus");
 export const ZOOM_RESET = zoom("reset", "zoomReset", "Actual size", "Ctrl+0");
 export const ZOOM_IN = zoom("in", "zoomIn", "Zoom in", "Ctrl+Plus");
 
+export const TYPING_AIDS: Command = {
+  name: "typingAids",
+  label: "Curly quotes, dashes and ellipses as you type",
+  keys: [],
+  scope: "window",
+  run: (context) => context.toggleTypingAids(),
+  coverage: ({ typingAids }) => (typingAids ? "all" : "none"),
+};
+
 /** The first part of the right-click menu. */
 export const CLIPBOARD_COMMANDS: readonly Command[] = [
   {
@@ -257,6 +269,7 @@ export const COMMANDS: readonly Command[] = [
   ZOOM_OUT,
   ZOOM_RESET,
   ZOOM_IN,
+  TYPING_AIDS,
   {
     // Tab does nothing in the page, so the keyboard needs another way to the toolbar.
     name: "toolbar",

@@ -57,6 +57,8 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
     focusToolbar,
     paste,
     zoom,
+    typingAids: false,
+    toggleTypingAids: vi.fn(),
     toggleDebugPanel,
   };
   const send = (e: KeyPress, place: KeyPlace | boolean = "page"): boolean =>

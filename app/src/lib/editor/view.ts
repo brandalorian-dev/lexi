@@ -86,6 +86,8 @@ export class EditorView {
   private rightPressed = false;
   /** What was pasted last, for the debug panel. */
   lastPasted: Pasted | null = null;
+  /** Whether quotes, dashes and ellipses are improved as they are typed. */
+  typingAids = true;
   /** The last Enter was pressed in the page, not before it got the focus. */
   private enterStartedHere = false;
   private readonly cleanup: Array<() => void> = [];
@@ -164,6 +166,10 @@ export class EditorView {
         return view.editor;
       },
       run: (t0, command) => this.run(t0, command),
+      type: (text, t0) => {
+        if (this.typingAids) this.editor?.typeText(text, t0);
+        else this.editor?.insertText(text, t0);
+      },
       updateCaret: () => this.updateCaret(),
     };
   }

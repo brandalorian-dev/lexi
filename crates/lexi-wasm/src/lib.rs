@@ -162,6 +162,12 @@ impl Editor {
         js(self.session.insert_text(text, now))
     }
 
+    /// Types with the typing aids.
+    #[wasm_bindgen(js_name = typeText)]
+    pub fn type_text(&mut self, text: &str, now: f64) -> Result<(), JsError> {
+        js(self.session.type_text(text, now))
+    }
+
     #[wasm_bindgen(js_name = pasteText)]
     pub fn paste_text(&mut self, text: &str, now: f64) -> Result<(), JsError> {
         js(self.session.paste_text(text, now))
@@ -180,6 +186,11 @@ impl Editor {
     #[wasm_bindgen(js_name = insertLineBreak)]
     pub fn insert_line_break(&mut self, now: f64) -> Result<(), JsError> {
         js(self.session.insert_line_break(now))
+    }
+
+    #[wasm_bindgen(js_name = insertParagraphBefore)]
+    pub fn insert_paragraph_before(&mut self, now: f64) -> Result<(), JsError> {
+        js(self.session.insert_paragraph_before(now))
     }
 
     #[wasm_bindgen(js_name = insertSceneBreak)]

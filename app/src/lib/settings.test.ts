@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { inUnit, loadUnit, loadZoom, nextZoom, saveUnit, saveZoom, unitForLanguage } from "./settings";
+import {
+  inUnit,
+  loadTypingAids,
+  loadUnit,
+  loadZoom,
+  nextZoom,
+  saveTypingAids,
+  saveUnit,
+  saveZoom,
+  unitForLanguage,
+} from "./settings";
 
 function storage() {
   const values = new Map<string, string>();
@@ -25,6 +35,17 @@ describe("zoom", () => {
     expect(loadZoom(s)).toBe(150);
     s.setItem("lexi.zoom", "9000");
     expect(loadZoom(s)).toBe(100);
+  });
+});
+
+describe("the typing aids", () => {
+  it("are on until switched off, which is kept", () => {
+    const s = storage();
+    expect(loadTypingAids(s)).toBe(true);
+    saveTypingAids(false, s);
+    expect(loadTypingAids(s)).toBe(false);
+    saveTypingAids(true, s);
+    expect(loadTypingAids(s)).toBe(true);
   });
 });
 

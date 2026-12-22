@@ -8,6 +8,9 @@ import { blockElementOf, toEnginePosition, type DomPoint } from "./positions";
 import { BLOCK_ATTR, blockId, isAtomic, isLowSurrogate } from "./render";
 import { moveTo, readDomSelection, samePosition, showCaret, syncDomSelection } from "./selection";
 
+/** How far, in pixels, the mouse may move between press and release in a click. */
+const CLICK_SLACK = 3;
+
 /** Whether an end of the selection, or the caret, is on such a block. */
 export function touchesAtomic(core: ViewCore, ed: Editor): boolean {
   const { anchor, head } = selection(ed);
@@ -27,9 +30,11 @@ export function atomicKey(core: ViewCore, ed: Editor, e: KeyboardEvent): boolean
   switch (e.key) {
     case "ArrowUp":
     case "ArrowDown":
+      if (e.key === "ArrowUp" && !ctrl && writeBefore(core, ed, e)) return true;
       return !ctrl && moveVertically(core, ed, e.key === "ArrowUp" ? -1 : 1, e.shiftKey);
     case "ArrowLeft":
     case "ArrowRight":
+      if (e.key === "ArrowLeft" && !ctrl && writeBefore(core, ed, e)) return true;
       return moveSideways(core, ed, e.key === "ArrowLeft" ? -1 : 1, e.shiftKey);
     case "Home":
     case "End":
@@ -75,7 +80,7 @@ function typeOnAtomic(core: ViewCore, ed: Editor, e: KeyboardEvent): boolean {
   readDomSelection(ed, core.page);
   if (!touchesAtomic(core, ed)) return false;
   const t0 = performance.now();
-  core.run(t0, () => ed.insertText(e.key, t0));
+  core.run(t0, () => core.type(e.key, t0));
   return true;
 }
 
@@ -171,6 +176,34 @@ function moveVertically(core: ViewCore, ed: Editor, direction: Direction, extend
   return true;
 }
 
+/**
+ * Up or Left with the caret on such a block that starts the document: there is no text
+ * before it to go to, so an empty paragraph is added to write in. A key held down, on its
+ * way to the top, stops at the block.
+ */
+function writeBefore(core: ViewCore, ed: Editor, e: KeyboardEvent): boolean {
+  if (e.shiftKey || e.repeat) return false;
+  readDomSelection(ed, core.page);
+  const { anchor, head } = selection(ed);
+  const el = core.page.element(head.block);
+  if (!el || !samePosition(anchor, head) || !isAtomic(el) || neighbour(el, -1)) return false;
+  addParagraphBefore(core, ed);
+  return true;
+}
+
+function addParagraphBefore(core: ViewCore, ed: Editor): void {
+  const t0 = performance.now();
+  core.run(t0, () => ed.insertParagraphBefore(t0));
+  showCaret(core);
+}
+
+/** If the mouse is in the margin above such a block that starts the document, that block. */
+function blockBelowMargin(core: ViewCore, e: MouseEvent): HTMLElement | null {
+  const first = core.page.blockElements()[0];
+  if (e.target !== core.host || e.shiftKey || !first || !isAtomic(first)) return null;
+  return e.clientY < first.getBoundingClientRect().top ? first : null;
+}
+
 function lineHeight(el: HTMLElement): number {
   const style = getComputedStyle(el);
   return parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.5;
@@ -248,12 +281,15 @@ export function selectAll(core: ViewCore): void {
  * A press of the mouse on such a block puts the caret on it. Dragging from it, or onto
  * it from text, selects it whole. The webviews do nothing, stop the selection before
  * it, or select a part of a raw block's text. Shift with a click on text keeps a
- * selection's start on such a block, which the webview would leave out. Returns whether
+ * selection's start on such a block, which the webview would leave out. In the margin
+ * above such a block that starts the document, dragging selects from that block, and a
+ * click adds an empty paragraph before it, as Up does. Returns whether
  * the view has dealt with the press, so that the webview must not.
  */
 export function atomicMouseDown(core: ViewCore, e: MouseEvent): boolean {
   if (e.button !== 0) return false;
-  const el = blockElementOf(core.host, e.target as Node);
+  const below = blockBelowMargin(core, e);
+  const el = below ?? blockElementOf(core.host, e.target as Node);
   const onAtomic = el !== null && isAtomic(el);
   const ed = core.editor;
   if (ed) readDomSelection(ed, core.page);
@@ -267,11 +303,15 @@ export function atomicMouseDown(core: ViewCore, e: MouseEvent): boolean {
     choose(core, pressed, e.shiftKey);
   }
 
+  let dragged = false;
   const drag = (move: MouseEvent): void => {
     if ((move.buttons & 1) === 0) {
       stop();
       return;
     }
+    dragged ||= Math.hypot(move.clientX - e.clientX, move.clientY - e.clientY) > CLICK_SLACK;
+    // The hand is not quite still in a click.
+    if (below && !dragged) return;
     const over = blockElementOf(core.host, document.elementFromPoint(move.clientX, move.clientY));
     if (over && isAtomic(over)) {
       if (!own && !core.heldEnd && core.editor) readDomSelection(core.editor, core.page);
@@ -287,12 +327,17 @@ export function atomicMouseDown(core: ViewCore, e: MouseEvent): boolean {
   };
   const stop = (): void => {
     document.removeEventListener("mousemove", drag);
-    document.removeEventListener("mouseup", stop);
+    document.removeEventListener("mouseup", release);
     // The webview's last change of the selection is still to be reported.
     setTimeout(() => (core.heldEnd = null), 0);
   };
   document.addEventListener("mousemove", drag);
-  document.addEventListener("mouseup", stop);
+  const release = (): void => {
+    stop();
+    // Another document may have been opened meanwhile.
+    if (below?.isConnected && !dragged && core.editor) addParagraphBefore(core, core.editor);
+  };
+  document.addEventListener("mouseup", release);
   return own;
 }
 

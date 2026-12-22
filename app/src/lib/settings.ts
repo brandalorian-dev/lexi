@@ -1,5 +1,5 @@
 // The app's own settings, kept on this computer and never in a file: the zoom and the
-// unit lengths are shown in. The theme has its own module (theme.ts).
+// unit lengths are shown in, and the typing aids. The theme has its own module (theme.ts).
 
 /** The zoom steps, in percent. */
 export const ZOOM_STEPS: readonly number[] = [50, 67, 75, 90, 100, 110, 125, 150, 175, 200];
@@ -8,6 +8,7 @@ export type LengthUnit = "in" | "cm";
 
 const ZOOM_KEY = "lexi.zoom";
 const UNIT_KEY = "lexi.unit";
+const TYPING_AIDS_KEY = "lexi.typingAids";
 const POINTS: Record<LengthUnit, number> = { in: 72, cm: 72 / 2.54 };
 
 /** The regions that measure in inches. */
@@ -49,6 +50,15 @@ export function loadUnit(
 
 export function saveUnit(unit: LengthUnit, storage: Pick<Storage, "setItem"> = localStorage): void {
   storage.setItem(UNIT_KEY, unit);
+}
+
+/** Curly quotes, dashes and ellipses as you type: on unless switched off. */
+export function loadTypingAids(storage: Pick<Storage, "getItem"> = localStorage): boolean {
+  return storage.getItem(TYPING_AIDS_KEY) !== "off";
+}
+
+export function saveTypingAids(on: boolean, storage: Pick<Storage, "setItem"> = localStorage): void {
+  storage.setItem(TYPING_AIDS_KEY, on ? "on" : "off");
 }
 
 /** A length in points as a number in `unit`, with at most two places. */
