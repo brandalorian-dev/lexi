@@ -662,6 +662,53 @@ fn typing_marks_are_read_where_typed_text_goes() {
 }
 
 #[test]
+fn text_typed_over_a_selection_takes_the_marks_of_the_first_replaced_character() {
+    let linked_bold = Marks {
+        link: Some("Mira".into()),
+        ..Marks::bold()
+    };
+    // "one " plain, "two" bold and linked, " three" plain.
+    let start = || {
+        let runs = vec![Run::new(4, 7, linked_bold.clone())];
+        editor(vec![para("one two three").with_runs(runs).unwrap()])
+    };
+    let bold = |ed: &Editor| ed.document().blocks()[0].runs().to_vec();
+
+    let mut ed = start();
+    select(&mut ed, (0, 4), (0, 13));
+    assert_eq!(ed.typing_marks(), Marks::bold());
+    ed.insert_text("x", 0.0).unwrap();
+    ed.insert_text("y", 100.0).unwrap();
+    assert_eq!(texts(&ed), ["one xy"]);
+    assert_eq!(bold(&ed), [Run::new(4, 6, Marks::bold())]);
+
+    // An input method deletes first, and its text comes later.
+    let mut ed = start();
+    select(&mut ed, (0, 7), (0, 4));
+    ed.insert_text("", 0.0).unwrap();
+    ed.insert_text("xy", 5000.0).unwrap();
+    assert_eq!(bold(&ed), [Run::new(4, 6, Marks::bold())]);
+
+    // A selection that starts in plain text gives plain text.
+    let mut ed = start();
+    select(&mut ed, (0, 0), (0, 7));
+    ed.insert_text("x", 0.0).unwrap();
+    assert_eq!(bold(&ed), []);
+
+    // A selection that starts at the end of a block replaces text of the next one.
+    let mut ed = editor(vec![
+        para("a"),
+        para("b")
+            .with_runs(vec![Run::new(0, 1, Marks::bold())])
+            .unwrap(),
+    ]);
+    select(&mut ed, (0, 1), (1, 1));
+    ed.insert_text("x", 0.0).unwrap();
+    assert_eq!(texts(&ed), ["ax"]);
+    assert_eq!(bold(&ed), [Run::new(1, 2, Marks::bold())]);
+}
+
+#[test]
 fn typing_continues_the_formatting_before_the_caret_but_not_links() {
     let linked = Marks {
         link: Some("Mira".into()),

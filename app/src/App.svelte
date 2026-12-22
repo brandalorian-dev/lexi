@@ -3,7 +3,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { flushSync, onMount, untrack } from "svelte";
   import AskDialog from "./lib/AskDialog.svelte";
-  import { COMMANDS, FILE_COMMANDS, type CommandContext } from "./lib/commands";
+  import { COMMANDS, FILE_COMMANDS, isAvailable, type CommandContext } from "./lib/commands";
   import { engineVersion, loadEngine } from "./lib/engine";
   import DebugPanel from "./lib/editor/DebugPanel.svelte";
   import Editor from "./lib/editor/Editor.svelte";
@@ -14,6 +14,7 @@
   import PickingNotice from "./lib/PickingNotice.svelte";
   import { THEME_PREFERENCES, type ThemePreference } from "./lib/theme";
   import { themeState } from "./lib/themeState.svelte";
+  import Toolbar from "./lib/Toolbar.svelte";
 
   const labels: Record<ThemePreference, string> = {
     system: "System",
@@ -28,6 +29,7 @@
   let file: DocumentFile | undefined = $state();
   let fileState: FileState = $state(NO_FILE);
   let askDialog: AskDialog;
+  let toolbar: Toolbar;
   let debugShown = $state(false);
 
   const commandContext: CommandContext = {
@@ -37,6 +39,10 @@
     get file() {
       return file;
     },
+    get selection() {
+      return stats.selection;
+    },
+    focusToolbar: () => toolbar.focus(),
     toggleDebugPanel: () => (debugShown = !debugShown),
   };
 
@@ -117,14 +123,14 @@
 <svelte:window onkeydown={onKeyDown} oncontextmenu={onContextMenu} />
 
 <div class="shell">
-  <header class="toolbar">
+  <header class="header">
     <div class="file-commands">
       <span class="app-name">Lexi</span>
       {#each FILE_COMMANDS as command (command.name)}
         <button
           type="button"
           title={command.keys[0]}
-          disabled={!(command.isAvailable?.(commandContext) ?? true)}
+          disabled={!isAvailable(command, commandContext)}
           onclick={() => command.run(commandContext)}
         >
           {command.label}
@@ -144,6 +150,8 @@
       {/each}
     </div>
   </header>
+
+  <div class="formatting"><Toolbar bind:this={toolbar} context={commandContext} /></div>
 
   <nav class="pane explorer" aria-label="Project Explorer">
     <h2>Project</h2>
@@ -201,16 +209,21 @@
   .shell {
     display: grid;
     grid-template-columns: minmax(180px, 240px) 1fr minmax(200px, 280px);
-    grid-template-rows: auto 1fr auto;
+    grid-template-rows: auto auto 1fr auto;
     grid-template-areas:
-      "toolbar toolbar toolbar"
+      "header header header"
+      "formatting formatting formatting"
       "explorer main information"
       "status status status";
     height: 100vh;
   }
 
-  .toolbar {
-    grid-area: toolbar;
+  .formatting {
+    grid-area: formatting;
+  }
+
+  .header {
+    grid-area: header;
     display: flex;
     align-items: center;
     justify-content: space-between;

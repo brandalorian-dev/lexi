@@ -225,16 +225,28 @@ impl Editor {
         !self.redo.is_empty()
     }
 
-    /// The marks that text typed now would get. Typing replaces a selection, so
-    /// they are read at its start in document order, where the typed text goes.
+    /// The marks that text typed now would get. Over a selection they are those of
+    /// the first character it replaces, as in Word; at a caret, those of the text
+    /// before it. Links do not carry over.
     pub fn typing_marks(&self) -> Marks {
-        self.stored_marks.clone().unwrap_or_else(|| {
-            let start = self
-                .doc
-                .selection_range(self.selection)
-                .map_or(self.selection.head, |(start, _)| start);
-            inherited_marks(&self.doc, start)
-        })
+        if let Some(marks) = &self.stored_marks {
+            return marks.clone();
+        }
+        let replaced = text_segments(&self.doc, self.selection)
+            .ok()
+            .and_then(|segments| segments.first().copied());
+        if let Some((id, start, _)) = replaced {
+            let marks = self.doc.block(id).map(|b| b.marks_at(start));
+            return Marks {
+                link: None,
+                ..marks.unwrap_or_default()
+            };
+        }
+        let start = self
+            .doc
+            .selection_range(self.selection)
+            .map_or(self.selection.head, |(start, _)| start);
+        inherited_marks(&self.doc, start)
     }
 
     /// The marks, block kinds and alignments at the selection.
@@ -373,13 +385,14 @@ impl Editor {
         if replaces {
             self.close_group();
         }
-        let marks = self.stored_marks.clone();
-        self.edit(kind, now, |d, sel| insert(d, sel, &text, marks))?;
-        if replaces
-            && text.is_empty()
-            && let Some(group) = self.undo.last_mut()
-        {
-            group.awaits_text = group.open;
+        let marks = self.typing_marks();
+        self.edit(kind, now, |d, sel| insert(d, sel, &text, marks.clone()))?;
+        if replaces && text.is_empty() {
+            // For the text to come, which can no longer see what it replaces.
+            self.stored_marks = Some(marks);
+            if let Some(group) = self.undo.last_mut() {
+                group.awaits_text = group.open;
+            }
         }
         Ok(())
     }
@@ -388,7 +401,7 @@ impl Editor {
     /// is always its own undo group.
     pub fn paste_text(&mut self, text: &str, now: f64) -> Result<(), ModelError> {
         let text = normalize_newlines(text);
-        let marks = self.stored_marks.clone();
+        let marks = self.typing_marks();
         self.edit(EditKind::Other, now, |d, sel| insert(d, sel, &text, marks))
     }
 
@@ -405,7 +418,7 @@ impl Editor {
     /// Shift+Enter: a line break inside the paragraph. In a heading, which cannot
     /// hold one, it starts a new paragraph instead.
     pub fn insert_line_break(&mut self, now: f64) -> Result<(), ModelError> {
-        let marks = self.stored_marks.clone();
+        let marks = self.typing_marks();
         self.edit(EditKind::Other, now, |d, sel| {
             let caret = delete_selection(d, sel)?;
             let caret = ensure_text_block(d, caret)?;
@@ -413,7 +426,6 @@ impl Editor {
             if !kind.allows_line_breaks() {
                 return Ok(Selection::caret(split_at(d, caret, false)?));
             }
-            let marks = marks.unwrap_or_else(|| inherited_marks(d.doc, caret));
             d.apply(Step::InsertText {
                 at: caret,
                 text: "\n".into(),
@@ -740,11 +752,10 @@ fn insert(
     d: &mut Draft<'_>,
     sel: Selection,
     text: &str,
-    stored: Option<Marks>,
+    marks: Marks,
 ) -> Result<Selection, ModelError> {
     let caret = delete_selection(d, sel)?;
     let mut caret = ensure_text_block(d, caret)?;
-    let marks = stored.unwrap_or_else(|| inherited_marks(d.doc, caret));
     for (i, piece) in text.split('\n').enumerate() {
         if i > 0 {
             caret = split_at(d, caret, false)?;

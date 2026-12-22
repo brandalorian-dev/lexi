@@ -1,18 +1,23 @@
 // The command table (M2_PLAN section 3.1): every command once, with its label, its
-// keys and what it does. Shortcuts read it now; the toolbar and the menus will, so
-// a command behaves the same from every place.
+// keys and what it does. Shortcuts and the toolbar read it, and menus will, so a
+// command behaves the same from every place.
 
-import type { MarkName } from "./engine";
+import type { Align, BlockKind, Coverage, MarkName, SelectionState } from "./engine";
 
 /** What the commands need from the editor view. */
 export interface CommandView {
   /** An input method is writing: no command runs until it is done. */
   readonly composing: boolean;
-  readonly canUndo: boolean;
-  readonly canRedo: boolean;
+  /** Ends what an input method is writing and applies it, for a command chosen with the mouse. */
+  finishComposition(): Promise<void>;
+  /** Puts the focus back in the page, with the selection it had. */
+  focus(): void;
   undo(): void;
   redo(): void;
   toggleMark(mark: MarkName): void;
+  setBlockKind(kind: BlockKind, level: number): void;
+  setAlign(align: Align): void;
+  insertSceneBreak(): void;
 }
 
 /** What the commands need from the open file. */
@@ -26,8 +31,11 @@ export interface CommandFile {
 export interface CommandContext {
   /** The editor view, once the engine has loaded. */
   readonly view: CommandView | undefined;
+  /** What is on at the selection, once the engine has loaded. */
+  readonly selection: SelectionState | null;
   /** The open file, once the engine has loaded. */
   readonly file: CommandFile | undefined;
+  focusToolbar(): void;
   toggleDebugPanel(): void;
 }
 
@@ -41,8 +49,8 @@ export interface Command {
   run(context: CommandContext): void;
   /** Whether the command can run now. Left out when it always can. */
   isAvailable?(context: CommandContext): boolean;
-  /** Whether the command is on at the selection, for a toolbar button (step 4). */
-  isActive?(context: CommandContext): boolean;
+  /** Whether what the command sets is on in all, some or none of the selection. */
+  coverage?(context: CommandContext): Coverage;
 }
 
 function mark(name: MarkName, label: string, key: string): Command {
@@ -53,6 +61,42 @@ function mark(name: MarkName, label: string, key: string): Command {
     scope: "page",
     run: ({ view }) => view?.toggleMark(name),
     isAvailable: ({ view }) => view !== undefined,
+    coverage: ({ selection }) => selection?.[name] ?? "none",
+  };
+}
+
+/** "all" if `wanted` is the only one of the values, "some" if it is one of several. */
+function among<T>(values: readonly T[] | undefined, wanted: (value: T) => boolean): Coverage {
+  if (!values?.some(wanted)) return "none";
+  return values.length === 1 ? "all" : "some";
+}
+
+/** Whether the selection touches text: a scene break has no style or alignment to set. */
+function hasText({ selection }: CommandContext): boolean {
+  return (selection?.kinds.length ?? 0) > 0;
+}
+
+function style(name: string, label: string, key: string, kind: BlockKind, level = 0): Command {
+  return {
+    name,
+    label,
+    keys: [key],
+    scope: "page",
+    run: ({ view }) => view?.setBlockKind(kind, level),
+    isAvailable: hasText,
+    coverage: ({ selection }) => among(selection?.kinds, (k) => k.kind === kind && k.level === level),
+  };
+}
+
+function align(name: string, label: string, key: string, value: Align): Command {
+  return {
+    name,
+    label,
+    keys: [key],
+    scope: "page",
+    run: ({ view }) => view?.setAlign(value),
+    isAvailable: hasText,
+    coverage: ({ selection }) => among(selection?.aligns, (a) => a === value),
   };
 }
 
@@ -75,15 +119,16 @@ export const FILE_COMMANDS: readonly Command[] = [
   fileCommand("saveAs", "Save As…", "Ctrl+Shift+S"),
 ];
 
-export const COMMANDS: readonly Command[] = [
-  ...FILE_COMMANDS,
+// The parts of the toolbar above the page, in order.
+
+export const HISTORY_COMMANDS: readonly Command[] = [
   {
     name: "undo",
     label: "Undo",
     keys: ["Ctrl+Z"],
     scope: "page",
     run: ({ view }) => view?.undo(),
-    isAvailable: ({ view }) => view?.canUndo ?? false,
+    isAvailable: ({ selection }) => selection?.canUndo ?? false,
   },
   {
     name: "redo",
@@ -91,11 +136,57 @@ export const COMMANDS: readonly Command[] = [
     keys: ["Ctrl+Y", "Ctrl+Shift+Z"],
     scope: "page",
     run: ({ view }) => view?.redo(),
-    isAvailable: ({ view }) => view?.canRedo ?? false,
+    isAvailable: ({ selection }) => selection?.canRedo ?? false,
   },
+];
+
+/** The entries of the style list. */
+export const STYLE_COMMANDS: readonly Command[] = [
+  style("paragraph", "Paragraph", "Ctrl+Alt+0", "paragraph"),
+  ...[1, 2, 3, 4, 5, 6].map((n) => style(`heading${n}`, `Heading ${n}`, `Ctrl+Alt+${n}`, "heading", n)),
+  style("quote", "Block quote", "Ctrl+Shift+Q", "quote"),
+];
+
+export const MARK_COMMANDS: readonly Command[] = [
   mark("bold", "Bold", "Ctrl+B"),
   mark("italic", "Italic", "Ctrl+I"),
   mark("underline", "Underline", "Ctrl+U"),
+  mark("strikethrough", "Strikethrough", "Ctrl+Shift+X"),
+];
+
+export const ALIGN_COMMANDS: readonly Command[] = [
+  align("alignLeft", "Align left", "Ctrl+L", "left"),
+  align("alignCenter", "Centre", "Ctrl+E", "center"),
+  align("alignRight", "Align right", "Ctrl+R", "right"),
+  align("justify", "Justify", "Ctrl+J", "justify"),
+];
+
+export const INSERT_COMMANDS: readonly Command[] = [
+  {
+    name: "sceneBreak",
+    label: "Scene break",
+    keys: ["Ctrl+Enter"],
+    scope: "page",
+    run: ({ view }) => view?.insertSceneBreak(),
+    isAvailable: ({ view }) => view !== undefined,
+  },
+];
+
+export const COMMANDS: readonly Command[] = [
+  ...FILE_COMMANDS,
+  ...HISTORY_COMMANDS,
+  ...STYLE_COMMANDS,
+  ...MARK_COMMANDS,
+  ...ALIGN_COMMANDS,
+  ...INSERT_COMMANDS,
+  {
+    // Tab does nothing in the page, so the keyboard needs another way to the toolbar.
+    name: "toolbar",
+    label: "Go to the toolbar",
+    keys: ["F10"],
+    scope: "window",
+    run: (context) => context.focusToolbar(),
+  },
   {
     name: "debugPanel",
     label: "Debug panel",
@@ -104,3 +195,8 @@ export const COMMANDS: readonly Command[] = [
     run: (context) => context.toggleDebugPanel(),
   },
 ];
+
+/** Whether the command can run now. */
+export function isAvailable(command: Command, context: CommandContext): boolean {
+  return command.isAvailable?.(context) ?? true;
+}

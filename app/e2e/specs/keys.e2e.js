@@ -23,6 +23,24 @@ describe("Shortcuts", () => {
     await expectMarkdown("<u>word</u>\n");
   });
 
+  it("sets styles, alignment and scene breaks", async () => {
+    await type("one");
+    await press("2", { ctrl: true, alt: true });
+    await expectMarkdown("## one\n");
+    await press("q", { ctrl: true, shift: true });
+    await expectMarkdown("> one\n");
+    await press("0", { ctrl: true, alt: true });
+    await press("e", { ctrl: true });
+    await expectMarkdown("<!-- center -->\none\n");
+    await press("l", { ctrl: true });
+    await press(Key.Enter, { ctrl: true });
+    await type("two");
+    await expectMarkdown("one\n\n***\n\ntwo\n");
+    await press(Key.Home, { shift: true });
+    await press("x", { ctrl: true, shift: true });
+    await expectMarkdown("one\n\n***\n\n~~two~~\n");
+  });
+
   it("shows and hides the debug panel without touching the document", async () => {
     await type("kept");
     await press("d", { ctrl: true, shift: true });
@@ -62,6 +80,7 @@ describe("Shortcuts", () => {
     expect(seen).toHaveLength(keys.length);
     expect(seen.filter(([, prevented]) => !prevented)).toEqual([]);
     await type("!");
-    await expectMarkdown("safe!\n");
+    // Ctrl+R is Lexi's own key for aligning right.
+    await expectMarkdown("<!-- right -->\nsafe!\n");
   });
 });

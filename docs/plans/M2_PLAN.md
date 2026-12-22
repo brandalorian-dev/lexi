@@ -1,6 +1,6 @@
 # M2 plan: Editor
 
-Status: **reviewed by the owner** on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 done (#18), checked by hand on Linux; its file dialogs are not yet checked on Windows (section 4). Step 3 built, in review. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
+Status: **reviewed by the owner** on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 done (#18), checked by hand on Linux; its file dialogs are not yet checked on Windows (section 4). Step 3 done (#19). Step 4 built, in review. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
 
 ## 1. Goal
 
@@ -129,6 +129,17 @@ Proposed keys, settled in this step. Where Word has a key, Lexi uses it:
 | Paste as plain text | Ctrl+Shift+V |
 | Zoom in, out, reset | Ctrl+Plus, Ctrl+Minus, Ctrl+0 |
 
+**As built** (choices are Claude's):
+
+- **Keys** are as in the table. Find, replace, paste as plain text and zoom come with their own steps. The digits are also found by their place on the keyboard, for layouts such as French that need Shift for them. On layouts where Ctrl+Alt (AltGr) with a digit types a character, that character wins; the style list still works there.
+- **F10** goes to the toolbar, because Tab does nothing in the page. The arrow keys, Home and End move inside it, and Escape goes back to the page.
+- **The toolbar** (`Toolbar.svelte`) is made from the command table. After a command the focus is back in the page with the same selection. A button with a dashed edge is on in part of the selection; the style list then says "Several styles". On a scene break or raw block the style and alignment are off.
+- **Pressing an alignment or style again** keeps it; it does not go back to left or Paragraph.
+- **A key that an input method has taken** (key code 229) never runs a command. To check by hand in step 11: Ctrl+Enter and the other shortcuts with Fcitx on.
+- **Headings 3 to 6** got their own sizes on screen, down to 10pt, until step 5 settles the style.
+- **Text typed over a selection** takes the formatting of the first character it replaces, as in Word (owner's decision, 2026-12-22); links do not carry over. In M1 it took that of the text before it. Text from an input method and plain pasted text do the same.
+- **Found on the way,** older than this step: Ctrl+A selects nothing in the sample document, which ends in a raw block (step 6).
+
 ### 3.5 Style per file (step 5)
 
 Step 5 starts with **ADR-0012** as Proposed and waits for the owner, as step 6 of M1 did with ADR-0010. The record settles:
@@ -153,6 +164,7 @@ M1 keeps what Lexi cannot edit (lists, tables, code, images, HTML) as raw blocks
 
 - Each raw block shows a small label saying what it is (List, Table, Code, Image, Other) and that Lexi keeps it as it is. The engine works out the label from the source.
 - The caret steps onto a raw block as one unit, from either side and with Up and Down. Shift+arrows and the mouse select across it. Delete removes it whole, and undo brings it back.
+- Ctrl+A selects the whole file. In WebKitGTK it selects nothing in the sample document, which ends in a raw block (found in step 4).
 - Copy and cut include its source text.
 - It stays read-only. Images show their source line, not the picture: pictures need project paths (M3 and M7).
 
