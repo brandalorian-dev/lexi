@@ -10,6 +10,8 @@ export function paste(core: ViewCore, e: ClipboardEvent): void {
   if (!ed) return;
   e.preventDefault();
   const text = e.clipboardData?.getData("text/plain") ?? "";
+  // Nothing Lexi can paste, such as a picture: the selected text must stay.
+  if (!text) return;
   const t0 = performance.now();
   core.run(t0, () => ed.pasteText(text, t0));
 }

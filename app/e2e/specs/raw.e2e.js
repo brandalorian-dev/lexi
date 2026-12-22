@@ -188,7 +188,9 @@ describe("Blocks Lexi cannot edit", () => {
     await expectMarkdown(NOTE.replace(TABLE, `${TABLE}\n\none\n\ntwo`));
     await press("z", { ctrl: true, times: 3 });
     await expectMarkdown(NOTE);
-    // Pasting goes there too.
+    // Pasting goes there too. The click is for WebView2, which gives the page an empty
+    // clipboard until the driver has clicked in the window once.
+    await editor().click();
     await press(Key.Home, { ctrl: true });
     await press(Key.ArrowRight, { ctrl: true, shift: true });
     expect((await clipboardOf("c")).trim()).toBe("Research");
