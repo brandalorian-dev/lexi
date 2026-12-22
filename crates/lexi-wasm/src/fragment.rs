@@ -1,0 +1,125 @@
+//! Blocks on their way from the clipboard to the document, built piece by piece from the
+//! interface, so that the package needs no JSON parser.
+
+use lexi_core::markdown;
+use lexi_core::{BlockContent, BlockKind, Marks, Run};
+
+use crate::session::{Result, align_named};
+
+#[derive(Default)]
+pub struct Fragment {
+    blocks: Vec<BlockContent>,
+}
+
+impl Fragment {
+    /// Starts a block. `kind`: "paragraph", "quote", "heading" (with `level` 1–6) or
+    /// "sceneBreak".
+    pub fn start_block(&mut self, kind: &str, level: u8, align: &str) -> Result<()> {
+        let kind = match kind {
+            "paragraph" => BlockKind::Paragraph,
+            "quote" => BlockKind::BlockQuote,
+            "heading" => BlockKind::Heading(level),
+            "sceneBreak" => {
+                self.blocks.push(BlockContent::scene_break());
+                return Ok(());
+            }
+            other => return Err(format!("unknown block kind {other:?}")),
+        };
+        let block = BlockContent::new(kind, "")
+            .and_then(|b| b.with_align(align_named(align).unwrap_or_default()))
+            .map_err(|e| e.to_string())?;
+        self.blocks.push(block);
+        Ok(())
+    }
+
+    /// Adds formatted text at the end of the last block.
+    pub fn add_text(&mut self, text: &str, marks: Marks) -> Result<()> {
+        let last = self
+            .blocks
+            .pop_if(|b| b.kind().is_text())
+            .ok_or("no block to add text to")?;
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let text = if last.kind().allows_line_breaks() {
+            text
+        } else {
+            text.replace('\n', " ")
+        };
+        let start = last.text().len();
+        let mut runs = last.runs().to_vec();
+        runs.push(Run::new(start, start + text.len(), marks));
+        let block = BlockContent::new(last.kind(), format!("{}{text}", last.text()))
+            .and_then(|b| b.with_runs(runs))
+            .and_then(|b| b.with_align(last.align()))
+            .map_err(|e| e.to_string())?;
+        self.blocks.push(block);
+        Ok(())
+    }
+
+    /// Adds the source of a raw block. A web page could offer any text as one, so it is
+    /// read as Markdown first: what would not be a raw block becomes paragraphs.
+    pub fn add_raw(&mut self, source: &str) {
+        let read = markdown::read(source);
+        let blocks = read.document.blocks();
+        if read.source.header().is_none() && blocks.iter().all(|b| b.kind() == BlockKind::Raw) {
+            self.blocks
+                .extend(blocks.iter().map(|b| b.content().clone()));
+            return;
+        }
+        let lines = source.split(['\n', '\r']).filter(|l| !l.trim().is_empty());
+        self.blocks
+            .extend(lines.filter_map(|l| BlockContent::paragraph(l).ok()));
+    }
+
+    pub fn blocks(&self) -> &[BlockContent] {
+        &self.blocks
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_blocks_piece_by_piece() {
+        let mut f = Fragment::default();
+        assert!(f.add_text("x", Marks::none()).is_err());
+        f.start_block("heading", 2, "center").unwrap();
+        f.add_text("é\n", Marks::none()).unwrap();
+        f.add_text("two", Marks::bold()).unwrap();
+        f.start_block("sceneBreak", 0, "left").unwrap();
+        assert!(f.add_text("x", Marks::none()).is_err());
+        let [title, brk] = f.blocks() else {
+            panic!("{:?}", f.blocks())
+        };
+        assert_eq!(
+            (title.kind(), title.text()),
+            (BlockKind::Heading(2), "é two")
+        );
+        assert_eq!(title.runs(), [Run::new(3, 6, Marks::bold())]);
+        assert_eq!(brk.kind(), BlockKind::SceneBreak);
+        assert!(f.start_block("heading", 9, "left").is_err());
+        assert!(f.start_block("shape", 0, "left").is_err());
+    }
+
+    #[test]
+    fn takes_only_real_raw_blocks() {
+        let shape = |source: &str| {
+            let mut f = Fragment::default();
+            f.add_raw(source);
+            f.blocks()
+                .iter()
+                .map(|b| (b.kind(), b.text().to_owned()))
+                .collect::<Vec<_>>()
+        };
+        let raw = |t: &str| (BlockKind::Raw, t.to_owned());
+        let para = |t: &str| (BlockKind::Paragraph, t.to_owned());
+        assert_eq!(shape("- a\n- b"), [raw("- a\n- b")]);
+        assert_eq!(shape("```\na\n\nb\n```"), [raw("```\na\n\nb\n```")]);
+        assert_eq!(shape("one\n\ntwo"), [para("one"), para("two")]);
+        assert_eq!(
+            shape("---\na: b\n---"),
+            [para("---"), para("a: b"), para("---")]
+        );
+        assert!(shape(" ").is_empty());
+    }
+}

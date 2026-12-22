@@ -28,6 +28,12 @@
   let timing = $state("");
   let timingRunning = $state(false);
   let logging = $state(false);
+  let showPasted = $state(false);
+  /** What was pasted last, to be kept as a sample for the tests of html.ts. */
+  const pasted = $derived.by(() => {
+    void stats.revision;
+    return showPasted ? view?.lastPasted : undefined;
+  });
   let eventLog: string[] = $state([]);
 
   onDestroy(() => clearTimeout(outputTimer));
@@ -97,6 +103,7 @@
     <button type="button" disabled={timingRunning} onclick={() => open(generateText(100_000))}>100,000 words</button>
     <label><input type="checkbox" bind:checked={showText} /> Show Markdown</label>
     <label><input type="checkbox" bind:checked={logging} /> Log input events</label>
+    <label><input type="checkbox" bind:checked={showPasted} /> Show last paste</label>
     <button type="button" onclick={timeTypingNow} disabled={!view || timingRunning}>Time typing</button>
     <span class="stat">Blocks {stats.blocks}</span>
     <span class="stat">Keystroke {ms(stats.lastInputMs)}</span>
@@ -116,6 +123,11 @@
       <button type="button" onclick={() => (eventLog = [])}>Clear</button>
     </div>
     <pre class="output" aria-label="Input event log">{eventLog.join("\n")}</pre>
+  {/if}
+
+  {#if showPasted}
+    <pre class="output" aria-label="Last pasted HTML">{pasted?.html || "No HTML"}</pre>
+    <pre class="output" aria-label="Last pasted text">{pasted?.text || "No text"}</pre>
   {/if}
 
   {#if showText}

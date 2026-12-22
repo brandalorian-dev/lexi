@@ -1,6 +1,6 @@
 # M2 plan: Editor
 
-Status: **reviewed by the owner** on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 done (#18), checked by hand on Linux; its file dialogs are not yet checked on Windows (section 4). Step 3 done (#19). Step 4 done (#20). Step 5 done (#21). Step 6 built, in review. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
+Status: **reviewed by the owner** on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 done (#18), checked by hand on Linux; its file dialogs are not yet checked on Windows (section 4). Step 3 done (#19). Step 4 done (#20). Step 5 done (#21). Step 6 done (#22). Step 7 built, in review. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
 
 ## 1. Goal
 
@@ -55,7 +55,7 @@ Choices in this section are Claude's unless marked otherwise; the owner may over
 - **Commands** are in `app/src/lib/commands.ts` and key matching in `shortcuts.ts`. So far: undo, redo, bold, italic, underline and the debug panel. A shortcut needs exactly its modifiers; in the spike, Ctrl+Shift+B also meant bold.
 - **Debug panel:** Ctrl+Shift+D shows and hides it. `LEXI_DEBUG=1` shows it from the start; the input tests set it.
 - **The webview's own keys:** WebView2 has a setting that turns them all off (`browserAcceleratorKeys` in `tauri.conf.json`), and zoom keys are already off by default in Tauri. WebKitGTK has no such setting. Lexi therefore also cancels the known ones itself: F3, F5, F7, the browser keys, Alt+Left, Right and Home, and Ctrl with the keys for find, print, reload, save, open, zoom and the like.
-- **Right-click menu:** blocked everywhere except on editable text, because elsewhere it offers Reload, which would lose the document. In the page the webview's menu stays until step 7, for its Cut, Copy and Paste.
+- **Right-click menu:** blocked everywhere except on editable text, because elsewhere it offers Reload, which would lose the document. In the page the webview's menu stayed until step 7, for its Cut, Copy and Paste.
 
 ### 3.2 Open and save one file (step 2)
 
@@ -199,6 +199,18 @@ M1 keeps what Lexi cannot edit (lists, tables, code, images, HTML) as raw blocks
 - **Lexi to Lexi** goes through the same HTML, so there is one path to test.
 - **Right-click menu:** Cut, Copy, Paste, Paste as plain text, Select all, replacing the webview's own menu. To check in this step: a menu item cannot trigger a real paste in either webview, so Paste from the menu needs Tauri's clipboard plugin to read the clipboard.
 - **Samples:** the debug panel gains "show the last pasted HTML", so real clipboard contents from Word, LibreOffice, a browser and Obsidian can be saved as test fixtures.
+
+**As built** (choices are Claude's):
+
+- **Where pasted blocks go.** One block goes into the text at the caret; in an empty paragraph it brings its heading, quote or alignment along. Of several, the first joins the text before the caret and the last the text after it, if they are paragraphs or of the same kind; a heading or quote otherwise stays a block of its own. The text after the paste keeps the kind it had. Part of one paragraph is copied without its alignment or heading.
+- **Only from Lexi's own HTML** (it carries `data-lexi` marks): raw blocks, links, and justified alignment. From other programs a link becomes its text, and justified text becomes left-aligned, because web pages and Word documents are often justified throughout. A raw block pasted into Word shows as its source text.
+- **Table rows** become one paragraph with tabs between the cells, unless a cell holds several paragraphs; then each is a paragraph of its own. List bullets and numbers are dropped.
+- **Empty paragraphs** from other programs are kept in the middle of a paste and dropped at its ends. A heading that is bold throughout loses the bold, as headings are bold already.
+- **A clipboard with only a picture** pastes nothing and leaves the selected text.
+- **Right-click menu** (`ContextMenu.svelte`) reads the command table. Right-clicking inside the selection keeps it; elsewhere the caret goes under the mouse first. The focus stays in the page while the menu is open, because WebKitGTK otherwise loses the selection; the arrow keys, Enter and Escape work in the menu all the same. Text boxes keep the webview's own menu.
+- **Paste from the menu, and Ctrl+Shift+V,** read the clipboard with a small command of Lexi's own (`app/src-tauri/src/clipboard.rs`): GTK's clipboard on Linux and the `arboard` crate on Windows. This departs from the plan: Tauri's clipboard plugin cannot read HTML. Only the page's own Ctrl+V comes through the webview.
+- **The samples** for Word, LibreOffice, Google Docs and a web page (`app/src/lib/editor/fixtures/`) were written by Claude after what these programs produce. They are not real captures; Obsidian has none yet. Real ones can be saved from "Show last paste" in the debug panel.
+- **To check by hand in step 11:** copying to and from the real Word and LibreOffice, on both systems.
 
 ### 3.8 Typing aids (step 8)
 

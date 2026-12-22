@@ -1,0 +1,456 @@
+// Formatted text on the clipboard: blocks to HTML for copying, and HTML from Lexi or any
+// other program to blocks for pasting (M2_PLAN section 3.7).
+//
+// Pasted HTML is parsed into a document that is never shown, so nothing in it runs or
+// loads. Only text and the formatting Lexi knows are taken from it.
+
+import { Fragment, type BlockContent, type Marks, type Run } from "../engine";
+
+/**
+ * Marks HTML that Lexi wrote, which reads back exactly. Its value is "raw" on a raw
+ * block, and "ended" where the selection went on to the start of the next paragraph.
+ */
+const LEXI = "data-lexi";
+const LINK = "data-lexi-link";
+
+// Writing
+
+function escape(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/\u00a0/g, "&nbsp;");
+}
+
+/** The text of a block cut into pieces of the same formatting. */
+function pieces(block: BlockContent): Array<{ text: string; marks: Marks }> {
+  const plain: Marks = { bold: false, italic: false, underline: false, strikethrough: false, link: null };
+  const out: Array<{ text: string; marks: Marks }> = [];
+  let at = 0;
+  for (const run of block.runs) {
+    if (run.start > at) out.push({ text: block.text.slice(at, run.start), marks: plain });
+    out.push({ text: block.text.slice(run.start, run.end), marks: run });
+    at = run.end;
+  }
+  if (at < block.text.length) out.push({ text: block.text.slice(at), marks: plain });
+  return out;
+}
+
+function inline(block: BlockContent): string {
+  const html = pieces(block)
+    .map(({ text, marks }) => {
+      let piece = escape(text).replace(/\n/g, "<br>");
+      if (marks.strikethrough) piece = `<s>${piece}</s>`;
+      if (marks.underline) piece = `<u>${piece}</u>`;
+      if (marks.italic) piece = `<i>${piece}</i>`;
+      if (marks.bold) piece = `<b>${piece}</b>`;
+      if (marks.link !== null) piece = `<span ${LINK}="${escape(marks.link)}">${piece}</span>`;
+      return piece;
+    })
+    .join("");
+  // A line break at the end of a block shows only if another one follows.
+  return block.text === "" || block.text.endsWith("\n") ? `${html}<br>` : html;
+}
+
+/** Blocks as HTML. Text without a block of its own goes in without one. */
+export function toHtml(blocks: readonly BlockContent[]): string {
+  const [only] = blocks;
+  if (blocks.length === 1 && only?.kind === "paragraph" && only.align === "left") {
+    return `<span ${LEXI} style="white-space: pre-wrap">${inline(only)}</span>`;
+  }
+  const last = blocks[blocks.length - 1];
+  const ended = blocks.length > 1 && last?.text === "" && last.kind !== "sceneBreak";
+  const shown = ended ? blocks.slice(0, -1) : blocks;
+  let html = "";
+  shown.forEach((block, i) => {
+    const mark = ended && i === shown.length - 1 ? `${LEXI}="ended"` : LEXI;
+    const align = block.align === "left" ? "" : `; text-align: ${block.align}`;
+    const attributes = `${mark} style="white-space: pre-wrap${align}"`;
+    const quoted = (at: number): boolean => shown[at]?.kind === "quote";
+    if (quoted(i) && !quoted(i - 1)) html += "<blockquote>";
+    if (block.kind === "sceneBreak") html += `<hr ${mark}>`;
+    else if (block.kind === "raw") html += `<pre ${LEXI}="raw">${escape(block.text)}</pre>`;
+    else {
+      const tag = block.kind === "heading" ? `h${block.level}` : "p";
+      html += `<${tag} ${attributes}>${inline(block)}</${tag}>`;
+    }
+    if (quoted(i) && !quoted(i + 1)) html += "</blockquote>";
+  });
+  // A raw block has its own mark, so the end of the selection needs another place.
+  if (ended && shown[shown.length - 1]?.kind === "raw") html += `<span ${LEXI}="ended"></span>`;
+  return html;
+}
+
+// Reading
+
+/** Elements whose content is not text of the document. */
+const SKIPPED = new Set(
+  (
+    "script style template noscript title meta link iframe object embed applet audio video canvas svg img picture " +
+    "map input select textarea button progress datalist rt rp"
+  ).split(" "),
+);
+
+const BLOCKS = new Set(
+  (
+    "address article aside blockquote body caption center dd details dialog dir div dl dt fieldset figcaption figure " +
+    "footer form h1 h2 h3 h4 h5 h6 header legend li main menu nav ol p pre section summary ul"
+  ).split(" "),
+);
+
+/** What the elements around a text say about it. */
+interface Context extends Marks {
+  align: BlockContent["align"];
+  quote: boolean;
+  /** Level of the heading around it, or 0. */
+  level: number;
+  /** Inside a link of another program, whose underline is not the author's. */
+  linked: boolean;
+  /** How spaces and line breaks in the source count, as in CSS. */
+  space: "collapse" | "keep" | "lines";
+}
+
+const START: Context = {
+  bold: false,
+  italic: false,
+  underline: false,
+  strikethrough: false,
+  link: null,
+  align: "left",
+  quote: false,
+  level: 0,
+  linked: false,
+  space: "collapse",
+};
+
+function sameMarks(a: Marks, b: Marks): boolean {
+  return (
+    a.bold === b.bold &&
+    a.italic === b.italic &&
+    a.underline === b.underline &&
+    a.strikethrough === b.strikethrough &&
+    a.link === b.link
+  );
+}
+
+/** A part of a block's text, with its formatting. */
+function slice(block: BlockContent, start: number, end: number): BlockContent {
+  const runs = block.runs
+    .map((r) => ({ ...r, start: Math.max(r.start, start) - start, end: Math.min(r.end, end) - start }))
+    .filter((r) => r.start < r.end);
+  return { ...block, text: block.text.slice(start, end), runs };
+}
+
+/** Replaces matches by text of the same length, so that the formatting stays in place. */
+function replaceInPlace(block: BlockContent, pattern: RegExp, by: string): void {
+  block.text = block.text.replace(pattern, (match) => by.repeat(match.length));
+}
+
+class Reader {
+  readonly blocks: BlockContent[] = [];
+  private current: BlockContent | null = null;
+  /** The last character is a space that goes if the line ends after it. */
+  private looseSpace = false;
+
+  /** `own`: Lexi wrote the HTML. */
+  constructor(private readonly own: boolean) {}
+
+  children(parent: Node, context: Context): void {
+    for (const node of Array.from(parent.childNodes)) {
+      if (node.nodeType === Node.TEXT_NODE) this.text(node.nodeValue ?? "", context);
+      else if (node.nodeType === Node.ELEMENT_NODE) this.element(node as HTMLElement, context);
+    }
+  }
+
+  private element(el: HTMLElement, outer: Context): void {
+    const tag = el.tagName.toLowerCase();
+    const source = el.getAttribute("style") ?? "";
+    if (SKIPPED.has(tag) || el.hasAttribute("hidden") || isHidden(el, source)) return;
+
+    if (tag === "br") {
+      // Browsers end what they copy with one of these.
+      if (!el.classList.contains("Apple-interchange-newline")) this.lineBreak(outer);
+      return;
+    }
+    if (tag === "hr") {
+      this.endBlock();
+      this.blocks.push({ kind: "sceneBreak", level: 0, align: "left", text: "", runs: [] });
+      return;
+    }
+    if (this.own && el.getAttribute(LEXI) === "raw") {
+      this.endBlock();
+      this.blocks.push({ kind: "raw", level: 0, align: "left", text: el.textContent ?? "", runs: [] });
+      return;
+    }
+    const context = this.contextOf(el, tag, outer);
+    if (tag === "table") {
+      this.endBlock();
+      this.table(el, context);
+      return;
+    }
+    if (el.classList.contains("Apple-converted-space")) {
+      this.text((el.textContent ?? "").replace(/\u00a0/g, " "), { ...context, space: "keep" });
+      return;
+    }
+    if (/mso-tab-count/i.test(source)) {
+      // Word writes a tab as a row of spaces.
+      this.text("\t", { ...context, space: "keep" });
+      return;
+    }
+    const isBlock = BLOCKS.has(tag) || /^(block|flex|grid|list-item)$/.test(el.style.display);
+    if (isBlock) this.endBlock();
+    this.children(el, context);
+    if (isBlock) this.endBlock();
+  }
+
+  private contextOf(el: HTMLElement, tag: string, outer: Context): Context {
+    const { style } = el;
+    const c: Context = { ...outer };
+
+    if (tag === "b" || tag === "strong") c.bold = true;
+    if (style.fontWeight) c.bold = /^bold/.test(style.fontWeight) || Number(style.fontWeight) >= 600;
+
+    if (/^(i|em|cite|dfn|var)$/.test(tag)) c.italic = true;
+    if (style.fontStyle) c.italic = /^(italic|oblique)/.test(style.fontStyle);
+
+    // A line under text also shows under what is inside it, whatever that says.
+    const lines = style.textDecorationLine || style.textDecoration;
+    c.underline ||= lines ? lines.includes("underline") : tag === "u";
+    c.strikethrough ||= lines ? lines.includes("line-through") : /^(s|strike|del)$/.test(tag);
+    if (tag === "a" && el.hasAttribute("href")) c.linked = true;
+    if (c.linked) c.underline = false;
+    if (this.own) c.link = el.getAttribute(LINK) ?? c.link;
+
+    const level = /^h([1-6])$/.exec(tag);
+    if (level) c.level = Number(level[1]);
+    if (tag === "blockquote" || /^Mso(Intense)?Quote/.test(el.className)) c.quote = true;
+
+    const align = style.textAlign || el.getAttribute("align")?.toLowerCase() || (tag === "center" ? "center" : "");
+    if (align.includes("center")) c.align = "center";
+    else if (align === "right") c.align = "right";
+    // Elsewhere justified text is the look of the whole page, not the author's choice for
+    // one paragraph.
+    else if (align === "justify" && this.own) c.align = "justify";
+    else if (align) c.align = "left";
+
+    const space = style.whiteSpace || (tag === "pre" ? "pre" : "");
+    if (space === "pre-line") c.space = "lines";
+    else if (/^(pre|break-spaces)/.test(space)) c.space = "keep";
+    else if (space) c.space = "collapse";
+    return c;
+  }
+
+  private text(source: string, context: Context): void {
+    let text = source.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f\ufeff]/g, "");
+    if (context.space === "keep") {
+      const lines = text.split("\n");
+      lines.forEach((line, i) => {
+        if (i > 0) this.lineBreak(context);
+        if (line) this.add(line, context);
+      });
+      return;
+    }
+    if (context.space === "lines") {
+      const lines = text.split("\n");
+      lines.forEach((line, i) => {
+        if (i > 0) this.lineBreak(context);
+        this.text(line, { ...context, space: "collapse" });
+      });
+      return;
+    }
+    text = text.replace(/[ \t\n]+/g, " ");
+    if (text.startsWith(" ") && this.atLineStart()) text = text.slice(1);
+    if (!text) return;
+    this.add(text, context);
+    this.looseSpace = text.endsWith(" ");
+  }
+
+  /** Whether a space here would not show: at the start of a line or after another space. */
+  private atLineStart(): boolean {
+    return !this.current || this.current.text === "" || this.current.text.endsWith("\n") || this.looseSpace;
+  }
+
+  private add(text: string, context: Context): void {
+    const block = this.open(context);
+    const start = block.text.length;
+    block.text += text;
+    this.looseSpace = false;
+    const { bold, italic, underline, strikethrough, link } = context;
+    const marks: Marks = { bold, italic, underline, strikethrough, link };
+    if (!(bold || italic || underline || strikethrough || link !== null)) return;
+    const last = block.runs[block.runs.length - 1];
+    if (last && last.end === start && sameMarks(last, marks)) last.end = block.text.length;
+    else block.runs.push({ start, end: block.text.length, ...marks });
+  }
+
+  private open(context: Context): BlockContent {
+    this.current ??= {
+      kind: context.level > 0 ? "heading" : context.quote ? "quote" : "paragraph",
+      level: context.level,
+      align: context.align,
+      text: "",
+      runs: [],
+    };
+    return this.current;
+  }
+
+  private lineBreak(context: Context): void {
+    this.open(context);
+    this.dropLooseSpace();
+    this.add("\n", context);
+  }
+
+  private dropLooseSpace(): void {
+    if (this.current && this.looseSpace) this.current = slice(this.current, 0, this.current.text.length - 1);
+    this.looseSpace = false;
+  }
+
+  endBlock(): void {
+    this.dropLooseSpace();
+    const block = this.current;
+    this.current = null;
+    if (!block) return;
+    // The line break that ends a block does not show.
+    const end = block.text.endsWith("\n") ? block.text.length - 1 : block.text.length;
+    const shown = slice(block, 0, end);
+    if (this.own) this.blocks.push(shown);
+    else this.blocks.push(...tidy(shown));
+  }
+
+  /** Each row becomes a paragraph, unless a cell holds several: then all stay as they are. */
+  private table(table: HTMLElement, context: Context): void {
+    for (const part of Array.from(table.children) as HTMLElement[]) {
+      const tag = part.tagName.toLowerCase();
+      if (/^(thead|tbody|tfoot)$/.test(tag)) {
+        this.table(part, this.contextOf(part, tag, context));
+      } else if (tag === "tr") {
+        const row = this.contextOf(part, tag, context);
+        const cells = (Array.from(part.children) as HTMLElement[])
+          .map((cell) => {
+            const reader = new Reader(this.own);
+            reader.children(cell, reader.contextOf(cell, cell.tagName.toLowerCase(), row));
+            reader.endBlock();
+            return reader.blocks.filter((b) => b.text !== "" || b.kind === "sceneBreak");
+          })
+          .filter((blocks) => blocks.length > 0);
+        const simple = cells.length > 1 && cells.every(([b, more]) => !more && b?.kind !== "sceneBreak");
+        this.blocks.push(...(simple ? [joined(cells.flat())] : cells.flat()));
+      } else this.element(part, context);
+    }
+  }
+}
+
+/** The cells of a row in one paragraph, with tabs between them. */
+function joined(cells: BlockContent[]): BlockContent {
+  const row: BlockContent = { kind: "paragraph", level: 0, align: "left", text: "", runs: [] };
+  cells.forEach((cell, i) => {
+    if (i > 0) row.text += "\t";
+    const by = row.text.length;
+    row.runs.push(...cell.runs.map((r) => ({ ...r, start: r.start + by, end: r.end + by })));
+    row.text += cell.text.replace(/\n/g, " ");
+  });
+  return row;
+}
+
+/** Whether an element does not show, or is a part of the page that is not its text. */
+function isHidden(el: HTMLElement, style: string): boolean {
+  return (
+    el.style.display === "none" ||
+    // Word: the bullet or number of a list item, comments, hidden text.
+    /mso-list:\s*ignore|mso-element:\s*comment|mso-hide:\s*all/i.test(style) ||
+    el.classList.contains("MsoCommentReference")
+  );
+}
+
+/**
+ * A block from another program in the form Lexi's own text has: spaces that only laid out
+ * the page go, and an empty line starts a new paragraph.
+ */
+function tidy(block: BlockContent): BlockContent[] {
+  // Programs write several spaces, or one at an end, as no-break spaces to keep them.
+  replaceInPlace(block, /[ \u00a0]{2,}|^\u00a0|\u00a0$/gm, " ");
+  if (block.kind === "heading" && allBold(block)) {
+    // The look of the heading, not formatting in it.
+    const runs: Run[] = block.runs.map((r) => ({ ...r, bold: false }));
+    block.runs = runs.filter((r) => r.italic || r.underline || r.strikethrough);
+  }
+  const out: BlockContent[] = [];
+  const empty = (count: number): void => {
+    for (let i = 0; i < count; i++) out.push({ ...block, text: "", runs: [] });
+  };
+  if (block.text.trim() === "") {
+    empty(Math.max(1, block.text.split("\n").length));
+    return out;
+  }
+  let at = 0;
+  for (const gap of [...block.text.matchAll(/^\n+|\n{2,}|\n+$/g), null]) {
+    const end = gap?.index ?? block.text.length;
+    if (end > at) out.push(slice(block, at, end));
+    if (!gap) break;
+    const edge = end === 0 || end + gap[0].length === block.text.length;
+    empty(edge ? gap[0].length : gap[0].length - 2);
+    at = end + gap[0].length;
+  }
+  return out;
+}
+
+function allBold(block: BlockContent): boolean {
+  return Array.from(block.text).length > 0 && pieces(block).every(({ text, marks }) => marks.bold || text.trim() === "");
+}
+
+/** Without the spaces, tabs and line breaks at its ends. */
+function trimmed(block: BlockContent): BlockContent {
+  const start = block.text.length - block.text.trimStart().length;
+  return slice(block, start, Math.max(start, block.text.trimEnd().length));
+}
+
+/**
+ * The blocks in clipboard HTML; none if it holds no text. `plain` is the same content as
+ * plain text, which tells whether a space at an end was copied.
+ */
+export function fromHtml(html: string, plain = ""): BlockContent[] {
+  const { body } = new DOMParser().parseFromString(html, "text/html");
+  const own = body.querySelector(`[${LEXI}]`) !== null;
+  const reader = new Reader(own);
+  reader.children(body, START);
+  reader.endBlock();
+  const { blocks } = reader;
+  if (own) {
+    const last = blocks[blocks.length - 1];
+    const ended = body.querySelector(`[${LEXI}="ended"]`) !== null;
+    if (last && ended) blocks.push({ kind: "paragraph", level: 0, align: "left", text: "", runs: [] });
+    return blocks;
+  }
+  const isEmpty = (block: BlockContent | undefined): boolean => block?.text === "" && block.kind !== "sceneBreak";
+  while (isEmpty(blocks[0])) blocks.shift();
+  while (isEmpty(blocks[blocks.length - 1])) blocks.pop();
+  const tidied = blocks.map(trimmed);
+  const [only] = tidied;
+  if (tidied.length === 1 && only) {
+    if (/^[ \u00a0]/.test(plain)) {
+      only.text = ` ${only.text}`;
+      only.runs = only.runs.map((r) => ({ ...r, start: r.start + 1, end: r.end + 1 }));
+    }
+    if (/[ \u00a0]$/.test(plain)) only.text += " ";
+  }
+  return tidied;
+}
+
+/** The blocks in the form the engine takes them in. The caller frees it. */
+export function toFragment(blocks: readonly BlockContent[]): Fragment {
+  const fragment = new Fragment();
+  for (const block of blocks) {
+    if (block.kind === "raw") {
+      fragment.addRaw(block.text);
+      continue;
+    }
+    fragment.startBlock(block.kind, block.level, block.align);
+    for (const { text, marks } of pieces(block)) {
+      const { bold, italic, underline, strikethrough, link } = marks;
+      fragment.addText(text, bold, italic, underline, strikethrough, link);
+    }
+  }
+  return fragment;
+}

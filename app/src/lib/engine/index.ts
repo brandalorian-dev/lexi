@@ -3,9 +3,9 @@
 //
 // Offsets are UTF-16 code units, as the webview counts them. Block ids are numbers.
 
-import init, { Editor, engineVersion, initSync } from "./pkg/lexi_wasm.js";
+import init, { Editor, engineVersion, Fragment, initSync } from "./pkg/lexi_wasm.js";
 
-export { Editor, engineVersion };
+export { Editor, engineVersion, Fragment };
 
 /** What a raw block holds, as far as Lexi names it. */
 export type RawKind = "list" | "table" | "code" | "image" | "other";
@@ -28,8 +28,8 @@ export interface Run extends Marks {
   end: number;
 }
 
-export interface BlockData {
-  id: number;
+/** A block without its place in a document. */
+export interface BlockContent {
   kind: BlockKind;
   /** Heading level 1–6; 0 for other kinds. */
   level: number;
@@ -38,6 +38,10 @@ export interface BlockData {
   runs: Run[];
   /** Only on a raw block. */
   raw?: RawKind;
+}
+
+export interface BlockData extends BlockContent {
+  id: number;
 }
 
 /** Blocks to redraw since the last call to `takeChanges`. */
@@ -107,6 +111,11 @@ export function loadEngineFromBytes(bytes: BufferSource): void {
 
 export function blocks(editor: Editor): BlockData[] {
   return JSON.parse(editor.blocks()) as BlockData[];
+}
+
+/** The selection with its formatting; empty if nothing is selected. */
+export function selectedBlocks(editor: Editor): BlockContent[] {
+  return JSON.parse(editor.selectedBlocks()) as BlockContent[];
 }
 
 export function takeChanges(editor: Editor): Changes {

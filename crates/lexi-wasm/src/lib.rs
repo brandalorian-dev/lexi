@@ -7,12 +7,63 @@
 //! clock (`performance.now()`), used to group typing into undo steps.
 
 mod convert;
+mod fragment;
 mod json;
 mod session;
 
+use lexi_core::Marks;
 use wasm_bindgen::prelude::{JsError, wasm_bindgen};
 
 use crate::session::Session;
+
+/// Blocks to paste, built piece by piece.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct Fragment {
+    fragment: fragment::Fragment,
+}
+
+#[wasm_bindgen]
+impl Fragment {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Fragment {
+        Fragment::default()
+    }
+
+    /// `kind`: "paragraph", "quote", "heading" (with `level` 1–6) or "sceneBreak".
+    /// `align`: "left", "center", "right" or "justify".
+    #[wasm_bindgen(js_name = startBlock)]
+    pub fn start_block(&mut self, kind: &str, level: u8, align: &str) -> Result<(), JsError> {
+        js(self.fragment.start_block(kind, level, align))
+    }
+
+    /// Adds text to the block started last.
+    #[wasm_bindgen(js_name = addText)]
+    pub fn add_text(
+        &mut self,
+        text: &str,
+        bold: bool,
+        italic: bool,
+        underline: bool,
+        strikethrough: bool,
+        link: Option<String>,
+    ) -> Result<(), JsError> {
+        let marks = Marks {
+            bold,
+            italic,
+            underline,
+            strikethrough,
+            link,
+        };
+        js(self.fragment.add_text(text, marks))
+    }
+
+    /// Adds a raw block by its Markdown source.
+    #[wasm_bindgen(js_name = addRaw)]
+    pub fn add_raw(&mut self, source: &str) {
+        self.fragment.add_raw(source);
+    }
+}
 
 /// The version of the editor engine.
 #[wasm_bindgen(js_name = engineVersion)]
@@ -116,6 +167,11 @@ impl Editor {
         js(self.session.paste_text(text, now))
     }
 
+    #[wasm_bindgen(js_name = pasteBlocks)]
+    pub fn paste_blocks(&mut self, fragment: &Fragment, now: f64) -> Result<(), JsError> {
+        js(self.session.paste_blocks(fragment.fragment.blocks(), now))
+    }
+
     #[wasm_bindgen(js_name = splitBlock)]
     pub fn split_block(&mut self, now: f64) -> Result<(), JsError> {
         js(self.session.split_block(now))
@@ -199,6 +255,12 @@ impl Editor {
     #[wasm_bindgen(js_name = selectedText)]
     pub fn selected_text(&self) -> String {
         self.session.selected_text()
+    }
+
+    /// The selection as blocks with their formatting, as a JSON array.
+    #[wasm_bindgen(js_name = selectedBlocks)]
+    pub fn selected_blocks(&self) -> String {
+        self.session.selected_blocks_json()
     }
 
     /// The text of every block, separated by blank lines (debug only).

@@ -42,22 +42,26 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
     setAlign: vi.fn(),
     insertSceneBreak: vi.fn(),
     selectAll: vi.fn(),
+    copy: vi.fn(),
+    cut: vi.fn(),
   };
   const file = { newFile: vi.fn(), open: vi.fn(), save: vi.fn(), saveAs: vi.fn() };
   const toggleDebugPanel = vi.fn();
   const focusToolbar = vi.fn();
   const zoom = vi.fn();
+  const paste = vi.fn();
   const context: CommandContext = {
-    view: { composing: false, finishComposition: vi.fn(), focus: vi.fn(), ...calls, ...view },
+    view: { composing: false, finishComposition: vi.fn(), focus: vi.fn(), canCopy: false, element: document.createElement("div"), ...calls, ...view },
     file,
     selection: { ...PLAIN, ...selection },
     focusToolbar,
+    paste,
     zoom,
     toggleDebugPanel,
   };
   const send = (e: KeyPress, place: KeyPlace | boolean = "page"): boolean =>
     handleKey(e, COMMANDS, context, place === true ? "page" : place === false ? "elsewhere" : place);
-  return { ...calls, file, toggleDebugPanel, focusToolbar, zoom, context, send };
+  return { ...calls, file, toggleDebugPanel, focusToolbar, zoom, paste, context, send };
 }
 
 describe("the command table", () => {
@@ -97,7 +101,7 @@ describe("the command table", () => {
     const off = COMMANDS.filter((c) => c.scope !== "window" && !isAvailable(c, context)).map((c) => c.name);
     const headings = [1, 2, 3, 4, 5, 6].map((n) => `heading${n}`);
     const aligns = ["alignLeft", "alignCenter", "alignRight", "justify"];
-    expect(off).toEqual(["undo", "redo", "paragraph", ...headings, "quote", ...aligns]);
+    expect(off).toEqual(["undo", "redo", "paragraph", ...headings, "quote", ...aligns, "cut", "copy"]);
   });
 });
 
@@ -240,13 +244,23 @@ describe("the webview's own keys", () => {
     for (const key of keys) expect(isWebviewKey(press(key)), key).toBe(false);
   });
 
+  it("are left to the webview for copy, cut and paste, which it sends events for", () => {
+    const { send, copy, cut, paste } = setup({ canCopy: true });
+    for (const keys of ["Ctrl+c", "Ctrl+x", "Ctrl+v"]) expect(send(press(keys)), keys).toBe(false);
+    expect(copy).not.toHaveBeenCalled();
+    expect(cut).not.toHaveBeenCalled();
+    expect(paste).not.toHaveBeenCalled();
+    expect(send(press("Ctrl+Shift+V"))).toBe(true);
+    expect(paste).toHaveBeenCalledWith(true);
+  });
+
   it("are left alone when an input method has taken them", () => {
     expect(setup().send(press("Ctrl+Shift+U", { keyCode: 229 }))).toBe(false);
   });
 });
 
 describe("the webview's right-click menu", () => {
-  it("opens only on editable text", () => {
+  it("opens only in a field", () => {
     document.body.innerHTML = `
       <p id="outside">x</p><input id="field" />
       <div contenteditable="true"><p id="text"><span id="run">x</span></p>
@@ -254,7 +268,8 @@ describe("the webview's right-click menu", () => {
     const at = (id: string): boolean => keepsContextMenu(document.getElementById(id));
     expect(at("outside")).toBe(false);
     expect(at("field")).toBe(true);
-    expect(at("run")).toBe(true);
+    // The page has Lexi's own menu.
+    expect(at("run")).toBe(false);
     expect(at("break")).toBe(false);
     expect(keepsContextMenu(null)).toBe(false);
   });
