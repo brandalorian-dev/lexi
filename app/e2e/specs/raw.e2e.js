@@ -19,6 +19,14 @@ async function openNote() {
   fs.writeFileSync(file(), NOTE);
   await browser.refresh();
   await editor().waitForExist({ timeout: 30_000 });
+  // Opening the file takes its time on a CI machine.
+  await browser.waitUntil(
+    () =>
+      browser.execute(
+        () => document.title === "chapter.md – Lexi" && !!document.querySelector('[aria-label="Debug panel"]'),
+      ),
+    { timeout: 30_000 },
+  );
   await expectMarkdown(NOTE);
 }
 
@@ -38,7 +46,7 @@ async function clipboardOf(key) {
   await browser.execute(() => {
     window.copied = null;
     for (const type of ["copy", "cut"]) {
-      document.addEventListener(type, (e) => (window.copied = e.clipboardData.getData("text/plain")), { once: true });
+      window.addEventListener(type, (e) => (window.copied = e.clipboardData.getData("text/plain")), { once: true });
     }
   });
   await press(key, { ctrl: true });
@@ -202,6 +210,24 @@ describe("Blocks Lexi cannot edit", () => {
     await expectMarkdown(NOTE.replace(TABLE, `${TABLE}\n\n日本`));
   });
 
+  it("keep the caret when Lexi's window gets the focus back", async () => {
+    await press(Key.Home, { ctrl: true });
+    await press(Key.ArrowDown, { times: 2 });
+    // What Chromium does then, as it sees no caret between two of them.
+    await browser.execute(() => document.getSelection().collapse(document.querySelector("h1").firstChild, 0));
+    await browser.pause(100);
+    expect(await on()).toBe(kept("Table"));
+    // With the mouse it is meant.
+    const title = await browser.execute(() => {
+      const { x, y, height } = document.querySelector("h1").getBoundingClientRect();
+      return { x: Math.round(x + 1), y: Math.round(y + height / 2) };
+    });
+    await browser.action("pointer").move(title).down().up().perform();
+    expect(await on()).toBeNull();
+    await type("X");
+    await expectMarkdown(NOTE.replace("# Research", "# XResearch"));
+  });
+
   it("are all selected with Ctrl+A, also at the end of the text", async () => {
     await $("button=Sample").click();
     await press("a", { ctrl: true });
@@ -263,5 +289,88 @@ describe("Blocks Lexi cannot edit", () => {
     expect(await selected()).toEqual([]);
     await press(Key.Delete);
     await expectMarkdown(new RegExp(`^#?\\n*${LIST.slice(0, 14)}`));
+  });
+
+  it("leave the caret next to them when deleted, and get one paragraph from Enter", async () => {
+    await press(Key.Home, { ctrl: true });
+    await press(Key.ArrowDown);
+    await press(Key.Delete);
+    expect(await on()).toBe(kept("Table"));
+    const blocks = () => browser.execute(() => document.querySelectorAll("[data-block-id]").length);
+    const before = await blocks();
+    await press(Key.Enter);
+    expect(await blocks()).toBe(before + 1);
+    await type("new");
+    await expectMarkdown(NOTE.replace(`${LIST}\n\n`, "").replace(TABLE, `${TABLE}\n\nnew`));
+  });
+
+  it("are not selected with the paragraph above by Ctrl+Shift+Down", async () => {
+    await $("button=Sample").click();
+    await press(Key.ArrowDown, { ctrl: true, times: 6 });
+    await press(Key.ArrowDown, { ctrl: true, shift: true });
+    expect(await selected()).toEqual([]);
+    expect(await clipboardOf("c")).toMatch(/^She read .* Tomas\.$/);
+    await press(Key.ArrowDown, { ctrl: true, shift: true });
+    expect(await selected()).toEqual([kept("List")]);
+  });
+
+  it("are reached line by line, and left to the first line", async () => {
+    await $("button=Sample").click();
+    // Make the last paragraph two lines long. A list comes after it.
+    await press(Key.ArrowDown, { ctrl: true, times: 6 });
+    await type("The rain had come back and so had the wind. ");
+    await press(Key.Home);
+    await press(Key.End);
+    await press(Key.ArrowDown);
+    expect(await on()).toBeNull();
+    await press(Key.ArrowDown);
+    expect(await on()).toBe(kept("List"));
+
+    // From further right than the first line goes.
+    await press(Key.Home, { ctrl: true });
+    await press(Key.ArrowDown, { ctrl: true, times: 4 });
+    await press("r", { ctrl: true });
+    await press(Key.ArrowDown, { ctrl: true });
+    await press(Key.ArrowLeft);
+    await press(Key.ArrowDown);
+    expect(await on()).toBe("Scene break");
+    await press(Key.ArrowDown);
+    const [caret, first] = await browser.execute(() => {
+      const paragraph = document.querySelector(".sceneBreak + .paragraph").getBoundingClientRect();
+      return [document.querySelector(".caret").getBoundingClientRect(), paragraph].map((box) => box.top);
+    });
+    expect(Math.abs(caret - first)).toBeLessThan(12);
+  });
+
+  it("are let go by End after Ctrl+A, and by a quick click", async () => {
+    await $("button=Sample").click();
+    await press("a", { ctrl: true });
+    await press(Key.End);
+    expect(await selected()).toEqual([]);
+    expect(await on()).toBe(kept("List"));
+
+    await press("a", { ctrl: true });
+    // The button is released before the webview reports the new selection.
+    const left = await browser.execute(() => {
+      document.getSelection().collapse(document.querySelector("h1").firstChild, 3);
+      document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      return document.getSelection().isCollapsed;
+    });
+    expect(left).toBe(true);
+    await type("X");
+    await expectMarkdown(/\n# TheX lighthouse/);
+  });
+
+  it("stay in a selection that starts on them with Shift and a click", async () => {
+    const list = await middleOf(LIST_BLOCK);
+    await browser.action("pointer").move(list).down().up().perform();
+    await press(Key.ArrowDown);
+    expect(await on()).toBe(kept("Table"));
+    const title = await middleOf("h1");
+    await browser.actions([
+      browser.action("key").down(Key.Shift).pause(150).pause(0).up(Key.Shift),
+      browser.action("pointer").move(title).down().up(),
+    ]);
+    expect(await selected()).toEqual([kept("List"), kept("Table")]);
   });
 });

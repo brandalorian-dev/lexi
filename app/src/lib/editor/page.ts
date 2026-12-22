@@ -9,6 +9,8 @@ export class Page {
   private readonly data = new Map<number, BlockData>();
   /** The DOM lost a block element; redraw everything at the next change. */
   private rebuildPending = false;
+  /** The mouse was pressed in the page since the view last set the selection. */
+  pressed = false;
 
   constructor(readonly host: HTMLElement) {}
 
@@ -48,6 +50,16 @@ export class Page {
   isAtomicAt(pos: Position): boolean {
     const el = this.elements.get(pos.block);
     return el !== undefined && isAtomic(el);
+  }
+
+  /**
+   * Whether the webview can show a caret on a scene break or raw block: it needs text
+   * right before it. Where two of them meet, or at the start of the page, WebKitGTK
+   * passes on no typing.
+   */
+  hasPlaceFor(id: number): boolean {
+    const before = this.elements.get(id)?.previousElementSibling;
+    return !!before && before.hasAttribute(BLOCK_ATTR) && !isAtomic(before);
   }
 
   /** The position after the last character of a block; on an atomic block its only one. */

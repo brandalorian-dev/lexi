@@ -3,7 +3,7 @@
 import { selection } from "../engine";
 import { touchesAtomic } from "./atomic";
 import type { ViewCore } from "./core";
-import { samePosition } from "./selection";
+import { readDomSelection, samePosition, showCaret } from "./selection";
 
 export function paste(core: ViewCore, e: ClipboardEvent): void {
   const ed = core.editor;
@@ -17,6 +17,7 @@ export function paste(core: ViewCore, e: ClipboardEvent): void {
 export function copy(core: ViewCore, e: ClipboardEvent, cut: boolean): void {
   const ed = core.editor;
   if (!ed) return;
+  readDomSelection(ed, core.page);
   const { anchor, head } = selection(ed);
   const collapsed = samePosition(anchor, head);
   // A caret on a scene break or raw block stands for all of it.
@@ -28,5 +29,6 @@ export function copy(core: ViewCore, e: ClipboardEvent, cut: boolean): void {
   if (cut) {
     const t0 = performance.now();
     core.run(t0, () => (collapsed ? ed.deleteForward(t0) : ed.deleteSelection(t0)));
+    showCaret(core);
   }
 }

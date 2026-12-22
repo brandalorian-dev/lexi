@@ -104,20 +104,27 @@ export class EditorView {
     this.listen(host, "mousedown", (e) => {
       this.caret.hint = { pointerY: (e as MouseEvent).clientY };
       this.caret.column = null;
-      if (!this.composing) atomicMouseDown(core, e as MouseEvent);
+      if (!this.composing && atomicMouseDown(core, e as MouseEvent)) return;
+      this.page.pressed = true;
     });
     this.listen(document, "mouseup", () => this.onMouseUp());
-    // Without this the webview may not copy, cut or paste at a caret on a block,
+    // On the document: where two scene breaks or raw blocks meet, Chromium sees no caret
+    // and sends these to the body.
+    const onClipboard = (type: string, handler: (e: ClipboardEvent) => void): void =>
+      this.listen(document, type, (e) => {
+        if (document.activeElement === host) handler(e as ClipboardEvent);
+      });
+    // Without this the webview may not copy, cut or paste at a caret on a block.
     for (const type of ["beforecopy", "beforecut", "beforepaste"]) {
-      this.listen(host, type, (e) => {
+      onClipboard(type, (e) => {
         if (this.editor && touchesAtomic(core, this.editor)) e.preventDefault();
       });
     }
     this.listen(host, "compositionstart", () => this.composition.start());
     this.listen(host, "compositionend", (e) => this.composition.end(e as CompositionEvent));
-    this.listen(host, "paste", (e) => paste(core, e as ClipboardEvent));
-    this.listen(host, "copy", (e) => copy(core, e as ClipboardEvent, false));
-    this.listen(host, "cut", (e) => copy(core, e as ClipboardEvent, true));
+    onClipboard("paste", (e) => paste(core, e));
+    onClipboard("copy", (e) => copy(core, e, false));
+    onClipboard("cut", (e) => copy(core, e, true));
     this.listen(host, "drop", (e) => e.preventDefault());
     this.listen(host, "dragstart", (e) => e.preventDefault());
     this.listen(host, "focus", () => this.updateCaret());
@@ -440,6 +447,8 @@ export class EditorView {
   private onMouseUp(): void {
     const ed = this.editor;
     if (!ed || this.composing || document.activeElement !== this.host) return;
+    // A quick click is over before the webview reports the new selection.
+    if (!this.core.heldEnd) readDomSelection(ed, this.page);
     if (touchesAtomic(this.core, ed)) syncDomSelection(ed, this.page);
   }
 

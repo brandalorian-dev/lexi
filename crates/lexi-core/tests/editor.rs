@@ -301,7 +301,45 @@ fn typing_on_a_scene_break_adds_a_paragraph_after_it() {
     );
 }
 
+#[test]
+fn enter_on_a_scene_break_or_raw_block_adds_one_paragraph() {
+    for enter in [Editor::split_block, Editor::insert_line_break] {
+        let raw = BlockContent::raw("- list").unwrap();
+        let mut ed = editor(vec![raw, BlockContent::scene_break()]);
+        caret_at(&mut ed, 0, 0);
+        enter(&mut ed, 0.0).unwrap();
+        assert_eq!(texts(&ed), ["- list", "", ""]);
+        assert_eq!(ed.document().blocks()[1].kind(), BlockKind::Paragraph);
+        assert_eq!(ed.selection(), Selection::caret(pos(&ed, 1, 0)));
+        // Over both of them, it takes their place.
+        ed.undo().unwrap();
+        select(&mut ed, (0, 0), (1, 0));
+        enter(&mut ed, 0.0).unwrap();
+        assert_eq!(shape(&ed), [(BlockKind::Paragraph, "".into())]);
+    }
+}
+
 // Deleting
+
+#[test]
+fn deleting_a_raw_block_keeps_the_caret_next_to_it() {
+    let raw = |text: &str| BlockContent::raw(text).unwrap();
+    let blocks = || vec![para("one"), raw("- a"), raw("- b"), raw("- c")];
+    let after = |at: usize, delete: fn(&mut Editor, f64) -> Result<(), lexi_core::ModelError>| {
+        let mut ed = editor(blocks());
+        caret_at(&mut ed, at, 0);
+        delete(&mut ed, 0.0).unwrap();
+        let caret = ed.selection().head;
+        (ed.document().index_of(caret.block).unwrap(), caret.offset)
+    };
+    // On the block that comes in its place, or the last one.
+    assert_eq!(after(1, Editor::delete_forward), (1, 0));
+    assert_eq!(after(2, Editor::delete_forward), (2, 0));
+    assert_eq!(after(3, Editor::delete_forward), (2, 0));
+    // Backspace prefers the text before it.
+    assert_eq!(after(1, Editor::delete_backward), (0, 3));
+    assert_eq!(after(2, Editor::delete_backward), (2, 0));
+}
 
 #[test]
 fn backspace_deletes_whole_characters() {

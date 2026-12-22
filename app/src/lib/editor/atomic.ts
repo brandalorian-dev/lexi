@@ -5,8 +5,8 @@
 import { selection, setSelection, type Editor, type Position } from "../engine";
 import type { ViewCore } from "./core";
 import { blockElementOf, toEnginePosition, type DomPoint } from "./positions";
-import { BLOCK_ATTR, blockId, isAtomic } from "./render";
-import { moveTo, readDomSelection, samePosition, syncDomSelection } from "./selection";
+import { BLOCK_ATTR, blockId, isAtomic, isLowSurrogate } from "./render";
+import { moveTo, readDomSelection, samePosition, showCaret, syncDomSelection } from "./selection";
 
 /** Whether an end of the selection, or the caret, is on such a block. */
 export function touchesAtomic(core: ViewCore, ed: Editor): boolean {
@@ -19,7 +19,8 @@ export function touchesAtomic(core: ViewCore, ed: Editor): boolean {
  * it is none of those, or the webview does it well enough.
  */
 export function atomicKey(core: ViewCore, ed: Editor, e: KeyboardEvent): boolean {
-  if (e.altKey) return false;
+  // Windows reports AltGr, which types characters, as Ctrl+Alt on some keyboards.
+  if (e.altKey) return e.getModifierState("AltGraph") && typeOnAtomic(core, ed, e);
   const ctrl = e.ctrlKey || e.metaKey;
   const vertical = e.key === "ArrowUp" || e.key === "ArrowDown";
   if (!vertical) core.caret.column = null;
@@ -32,7 +33,9 @@ export function atomicKey(core: ViewCore, ed: Editor, e: KeyboardEvent): boolean
       return moveSideways(core, ed, e.key === "ArrowLeft" ? -1 : 1, e.shiftKey);
     case "Home":
     case "End":
-      return ctrl ? moveToEdge(core, ed, e.key === "Home", e.shiftKey) : isOnAtomic(core, ed);
+      return ctrl
+        ? moveToEdge(core, ed, e.key === "Home", e.shiftKey)
+        : moveInLine(core, ed, e.key === "Home", e.shiftKey);
     case "PageUp":
     case "PageDown":
       // The webview moves on from the nearest text.
@@ -53,6 +56,7 @@ export function atomicKey(core: ViewCore, ed: Editor, e: KeyboardEvent): boolean
       if (!touchesAtomic(core, ed)) return false;
       const t0 = performance.now();
       core.run(t0, () => (e.key === "Delete" ? ed.deleteForward(t0) : ed.deleteBackward(t0)));
+      showCaret(core);
       return true;
     }
     default:
@@ -77,15 +81,12 @@ function typeOnAtomic(core: ViewCore, ed: Editor, e: KeyboardEvent): boolean {
 
 /**
  * An input method or a dead key is about to write, and the caret is on such a block
- * with no text before it: gives it an empty paragraph after the block to write in.
+ * where the webview has no place for one: gives it an empty paragraph after the block to write in.
  */
 export function makeRoomToCompose(core: ViewCore, ed: Editor): void {
   readDomSelection(ed, core.page);
   const { anchor, head } = selection(ed);
-  const el = core.page.element(head.block);
-  if (!el || !isAtomic(el) || !samePosition(anchor, head)) return;
-  const before = neighbour(el, -1);
-  if (before && !isAtomic(before)) return;
+  if (!core.page.isAtomicAt(head) || !samePosition(anchor, head) || core.page.hasPlaceFor(head.block)) return;
   const t0 = performance.now();
   core.run(t0, () => ed.insertText("", t0));
 }
@@ -93,6 +94,18 @@ export function makeRoomToCompose(core: ViewCore, ed: Editor): void {
 function isOnAtomic(core: ViewCore, ed: Editor): boolean {
   readDomSelection(ed, core.page);
   return core.page.isAtomicAt(selection(ed).head);
+}
+
+/** Home and End: such a block has no line to go along, so the caret stays on it. */
+function moveInLine(core: ViewCore, ed: Editor, start: boolean, extend: boolean): boolean {
+  if (extend) return isOnAtomic(core, ed);
+  readDomSelection(ed, core.page);
+  const { anchor, head } = selection(ed);
+  const [from, to] = core.page.inOrder(anchor, head);
+  const at = start ? from : to;
+  if (!core.page.isAtomicAt(at)) return false;
+  moveTo(core, at, false);
+  return true;
 }
 
 type Direction = -1 | 1;
@@ -172,9 +185,18 @@ function nearestLine(core: ViewCore, el: HTMLElement, direction: Direction): Pos
     const box = el.getBoundingClientRect();
     const half = lineHeight(el) / 2;
     const x = Math.min(Math.max(column, box.left + 1), box.right - 1);
-    const point = domPointAt(x, direction < 0 ? box.bottom - half : box.top + half);
+    const y = direction < 0 ? box.bottom - half : box.top + half;
+    const point = domPointAt(x, y);
     if (!point || blockElementOf(core.host, point.node) !== el) return null;
-    return toEnginePosition(core.host, point.node, point.offset);
+    const at = toEnginePosition(core.host, point.node, point.offset);
+    if (!at || at.offset === 0) return at;
+    // Where a line wraps, its end is also the start of the next line, and the caret
+    // would be drawn there: stay before the space the line ends in.
+    core.caret.hint = null;
+    const drawn = core.caret.boxAt(el, at);
+    if (drawn.top <= y) return at;
+    const text = core.page.block(at.block)?.text ?? "";
+    return { block: at.block, offset: at.offset - (isLowSurrogate(text, at.offset - 1) ? 2 : 1) };
   };
   const found = find();
   if (found) return found;
@@ -225,16 +247,24 @@ export function selectAll(core: ViewCore): void {
 /**
  * A press of the mouse on such a block puts the caret on it. Dragging from it, or onto
  * it from text, selects it whole. The webviews do nothing, stop the selection before
- * it, or select a part of a raw block's text.
+ * it, or select a part of a raw block's text. Shift with a click on text keeps a
+ * selection's start on such a block, which the webview would leave out. Returns whether
+ * the view has dealt with the press, so that the webview must not.
  */
-export function atomicMouseDown(core: ViewCore, e: MouseEvent): void {
-  if (e.button !== 0) return;
+export function atomicMouseDown(core: ViewCore, e: MouseEvent): boolean {
+  if (e.button !== 0) return false;
   const el = blockElementOf(core.host, e.target as Node);
-  const fromAtomic = el !== null && isAtomic(el);
-  if (fromAtomic) {
+  const onAtomic = el !== null && isAtomic(el);
+  const ed = core.editor;
+  if (ed) readDomSelection(ed, core.page);
+  const extending = e.shiftKey && ed !== undefined && core.page.isAtomicAt(selection(ed).anchor);
+  const pressed = onAtomic ? { block: blockId(el), offset: 0 } : extending ? textAt(core, e) : null;
+  /** The view does the selecting, not the webview. */
+  const own = pressed !== null;
+  if (pressed) {
     e.preventDefault();
     core.host.focus({ preventScroll: true });
-    choose(core, { block: blockId(el), offset: 0 }, e.shiftKey);
+    choose(core, pressed, e.shiftKey);
   }
 
   const drag = (move: MouseEvent): void => {
@@ -244,16 +274,15 @@ export function atomicMouseDown(core: ViewCore, e: MouseEvent): void {
     }
     const over = blockElementOf(core.host, document.elementFromPoint(move.clientX, move.clientY));
     if (over && isAtomic(over)) {
-      if (!fromAtomic && !core.heldEnd && core.editor) readDomSelection(core.editor, core.page);
+      if (!own && !core.heldEnd && core.editor) readDomSelection(core.editor, core.page);
       core.heldEnd = { block: blockId(over), offset: 0 };
       choose(core, core.heldEnd, true);
       return;
     }
     core.heldEnd = null;
     // From text to text is the webview's.
-    if (!fromAtomic) return;
-    const point = domPointAt(move.clientX, move.clientY);
-    const at = point && core.host.contains(point.node) && toEnginePosition(core.host, point.node, point.offset);
+    if (!own) return;
+    const at = textAt(core, move);
     if (at) choose(core, at, true);
   };
   const stop = (): void => {
@@ -264,6 +293,13 @@ export function atomicMouseDown(core: ViewCore, e: MouseEvent): void {
   };
   document.addEventListener("mousemove", drag);
   document.addEventListener("mouseup", stop);
+  return own;
+}
+
+/** The place in the page's text under the mouse. */
+function textAt(core: ViewCore, e: MouseEvent): Position | null {
+  const point = domPointAt(e.clientX, e.clientY);
+  return point && core.host.contains(point.node) ? toEnginePosition(core.host, point.node, point.offset) : null;
 }
 
 /** Moves the caret or the selection's end without scrolling to it. */

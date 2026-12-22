@@ -158,8 +158,6 @@ export function keyDown(core: ViewCore, composition: Composition, e: KeyboardEve
     core.run(t0, () => ed.deleteBackward(t0));
     return;
   }
-  if (e.key === "End" && !ctrl) core.caret.hint = { upstream: true };
-  else if (!MODIFIER_KEYS.has(e.key) && !(ctrl && e.key.length === 1)) core.caret.hint = null;
   const taken = e.keyCode === INPUT_METHOD_KEY;
   if (e.key === "Dead" || (taken && (e.key.length === 1 || COMPOSING_KEYS.has(e.key)))) {
     makeRoomToCompose(core, ed);
@@ -167,6 +165,9 @@ export function keyDown(core: ViewCore, composition: Composition, e: KeyboardEve
     e.preventDefault();
     return;
   }
+  // After atomicKey, which must know the line the caret is drawn on.
+  if (e.key === "End" && !ctrl) core.caret.hint = { upstream: true };
+  else if (!MODIFIER_KEYS.has(e.key) && !(ctrl && e.key.length === 1)) core.caret.hint = null;
   if (!ctrl || e.altKey) return;
   if (e.key === "ArrowUp" || e.key === "ArrowDown") {
     e.preventDefault();
