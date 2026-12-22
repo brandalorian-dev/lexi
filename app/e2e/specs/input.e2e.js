@@ -4,6 +4,7 @@
 
 import { expect } from "@wdio/globals";
 import {
+  commitComposition,
   emptyDocument,
   expectMarkdown,
   insertText,
@@ -173,5 +174,37 @@ describe("Typing in the editor", () => {
     await expectMarkdown("a😀b\n");
     await press(Key.Backspace);
     await expectMarkdown("ab\n");
+  });
+
+  it("applies a composition with compositionstart", async () => {
+    await type("ab");
+    await press(Key.ArrowLeft);
+    await commitComposition("日本語", { start: true });
+    await expectMarkdown("a日本語b\n");
+    await press(Key.ArrowLeft);
+    await type("x");
+    await expectMarkdown("a日本x語b\n");
+  });
+
+  it("applies a composition committed without compositionstart", async () => {
+    // WebKitGTK with Fcitx under WSLg: only insertFromComposition and compositionend.
+    await type("ab");
+    await press(Key.ArrowLeft);
+    await commitComposition("日本語");
+    await expectMarkdown("a日本語b\n");
+    await press(Key.ArrowLeft);
+    await type("x");
+    await expectMarkdown("a日本x語b\n");
+    await press("z", { ctrl: true });
+    await expectMarkdown("a日本語b\n");
+    await press("z", { ctrl: true });
+    await expectMarkdown("ab\n");
+  });
+
+  it("applies a composition that sends only compositionend", async () => {
+    await commitComposition("私", { beforeinput: false });
+    await expectMarkdown("私\n");
+    await type("!");
+    await expectMarkdown("私!\n");
   });
 });

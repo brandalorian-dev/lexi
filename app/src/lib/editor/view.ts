@@ -143,6 +143,17 @@ export class EditorView {
     return this.host;
   }
 
+  /** The engine's selection and the composition state, for the input event log. */
+  debugState(): string {
+    const ed = this.editor;
+    if (!ed) return "no document";
+    const s = selection(ed);
+    const at = (p: Position): string => `${p.block}:${p.offset}`;
+    const sel = at(s.anchor) === at(s.head) ? at(s.head) : `${at(s.anchor)}–${at(s.head)}`;
+    const text = s.head.block >= 0 ? JSON.stringify(this.data.get(s.head.block)?.text.slice(0, 24) ?? "") : "";
+    return `engine ${sel} block ${text}${this.composing ? " composing" : ""}${this.caret.hidden ? " caret hidden" : ""}`;
+  }
+
   /**
    * Puts the caret at the start of the first text block, in the middle of the
    * middle one, or at the end of the last one (for the timing harness).
@@ -183,6 +194,11 @@ export class EditorView {
     if (!ed) return;
     // Composition is left to the webview and reconciled when it ends.
     if (e.inputType === "insertCompositionText" || e.inputType === "deleteCompositionText" || e.inputType === "insertFromComposition") {
+      // Some setups send no compositionstart: WebKitGTK with Fcitx under WSLg sends
+      // only insertFromComposition and compositionend when the text is committed.
+      // Start tracking here, before the webview writes, so that compositionend
+      // applies the text to the engine.
+      if (!this.composing) this.onCompositionStart();
       return;
     }
     if (this.composing) return;
@@ -344,6 +360,16 @@ export class EditorView {
   }
 
   private onCompositionEnd(e: CompositionEvent): void {
+    if (!this.composing && this.editor) {
+      // No compositionstart and no composition input before it: the webview has
+      // already written. The block the caret is in is compared with the engine's.
+      const here = blockElementOf(this.host, document.getSelection()?.focusNode ?? null);
+      if (here) {
+        this.composing = true;
+        this.compositionBlock = blockId(here);
+        this.compositionAtomic = isAtomic(here);
+      }
+    }
     this.compositionData = e.data ?? "";
     // Some webviews send the last input after compositionend: let it land first.
     this.finishTimer = setTimeout(() => this.finishComposition(), 0);

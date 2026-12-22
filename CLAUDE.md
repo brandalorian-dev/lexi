@@ -4,6 +4,7 @@ Lexi is a free, open-source, single-user desktop word processor for large creati
 
 - Plan: `docs/plans/PROJECT_PLAN.md` (milestones M0–M10). Each milestone has its own `docs/plans/M<n>_PLAN.md`.
 - Decisions: `docs/adr/`. Follow the accepted ones; propose a new record instead of quietly departing from one.
+- Status: M0 and M1 are done. M2 (the editor) is next; it needs its plan, `docs/plans/M2_PLAN.md`, before work starts.
 - Source summary from the owner: `docs/plans/PROJECT_SUMMARY.md`.
 
 ## Rules
@@ -14,6 +15,7 @@ Lexi is a free, open-source, single-user desktop word processor for large creati
 - Mark decisions you make yourself as Claude's, so the owner can overrule them.
 - Supported systems are Windows (WebView2) and Linux (WebKitGTK). macOS is out of scope until after 1.0, but do not add Windows-only code where a portable way exists.
 - No Chromium-only web APIs (for example `EditContext`): the interface must work in WebKitGTK.
+- Text input follows ADR-0011: the engine is the only source of truth, and the editor view must not rely on any one order of composition events (WebKitGTK with Fcitx sends no `compositionstart`). Add an input test for each new event sequence found; the debug panel's "Log input events" shows what a webview sends. `docs/plans/M1_GATE.md` is the checklist by hand for input changes.
 - Text files use LF line endings (`.gitattributes`). Files written by Windows tools must be converted back to LF before committing.
 - No network access from the app, except opening a saved web page in Research. No telemetry.
 
@@ -56,7 +58,7 @@ cargo clippy -p lexi-app --all-targets -- -D warnings
 pnpm --dir app e2e                                # input tests and timing in the built app (below)
 ```
 
-Input tests (`app/e2e/`, WebdriverIO through `tauri-driver`) drive the debug build in `target/debug/` with real key presses, then run the timing harness and log its numbers. They need `cargo install tauri-driver --version 2.2.0 --locked` and the webview's driver: `WebKitWebDriver` on PATH on Linux (package `webkit2gtk-driver`), or `msedgedriver.exe` matching the WebView2 runtime on Windows, named by `LEXI_NATIVE_DRIVER`. `LEXI_APP` overrides the app's path. In WSL without sudo, `apt-get download webkit2gtk-driver` and `dpkg -x` it into a folder put on PATH; run on the WSLg display (xvfb is not installed).
+Input tests (`app/e2e/`, WebdriverIO through `tauri-driver`) drive the debug build in `target/debug/` with real key presses, then run the timing harness and log its numbers. They need `cargo install tauri-driver --version 2.2.0 --locked` and the webview's driver: `WebKitWebDriver` on PATH on Linux (package `webkit2gtk-driver`), or `msedgedriver.exe` matching the WebView2 runtime on Windows, named by `LEXI_NATIVE_DRIVER`. `LEXI_APP` overrides the app's path. In WSL without sudo, `apt-get download webkit2gtk-driver` and `dpkg -x` it into a folder put on PATH; run on the WSLg display (xvfb is not installed). Once Fcitx is installed it becomes every GTK app's input method, and with the owner's shared input state a running Fcitx in Japanese mode swallows the tests' key presses: run them with `GTK_IM_MODULE=gtk-im-context-simple`.
 
 Smoke test (opens the window, exits 0 once the interface and the WebAssembly engine have loaded, 1 if the engine failed or after 30 s): set `LEXI_SMOKE=1` and run `target/debug/lexi-app`.
 
