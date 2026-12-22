@@ -20,12 +20,15 @@ The app is `~/code/lexi/target/release/lexi-app`.
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y fcitx5 fcitx5-mozc fcitx5-frontend-gtk3 fonts-noto-cjk fonts-noto-color-emoji
+sudo apt-get install -y fcitx5 fcitx5-mozc fcitx5-hangul fcitx5-frontend-gtk3 fonts-noto-cjk fonts-noto-color-emoji
 ```
 
-**Set up the input methods** (once): plain US keyboard, Japanese (Mozc), and US International with dead keys:
+**Set up the input methods** (once): plain US keyboard, Japanese (Mozc), US International with dead keys, and Korean (Hangul, the standard two-set layout). If you set up Fcitx before Korean was added, run `sudo apt-get install -y fcitx5-hangul` and then this block again; it replaces the old profile:
+
+Fcitx saves its settings when it exits, so the block stops it first; otherwise it could write its old settings over these.
 
 ```sh
+pkill -x fcitx5; sleep 1
 mkdir -p ~/.config/fcitx5
 cat > ~/.config/fcitx5/profile <<'EOF'
 [Groups/0]
@@ -45,36 +48,63 @@ Layout=
 Name=keyboard-us-intl
 Layout=
 
+[Groups/0/Items/3]
+Name=hangul
+Layout=
+
 [GroupOrder]
 0=Default
 EOF
+cat > ~/.config/fcitx5/config <<'EOF'
+[Behavior]
+# One input method state for all windows, so switching from a terminal applies to Lexi
+ShareInputState=All
+EOF
 ```
 
-**Each time**, in a WSL terminal:
+**Each time**, paste this whole block into one WSL terminal. The variables must be set in the same terminal that starts the app:
 
 ```sh
 export GTK_IM_MODULE=fcitx QT_IM_MODULE=fcitx XMODIFIERS=@im=fcitx
-fcitx5 -d --replace
+fcitx5 -d --replace --disable=wayland,waylandim
+sleep 2
 ~/code/lexi/target/release/lexi-app
 ```
 
-To change the input method, run one of these from a second WSL terminal:
+Until step 8 is merged, start `~/.cache/lexi-step8-target/release/lexi-app` instead, built by Claude with the row 5 fix (M1_PLAN 5.6).
+
+`--disable=wayland,waylandim` is needed in WSL: WSLg does not let Fcitx act as a Wayland input method, and without it Fcitx quits silently right after starting. Lexi still reaches Fcitx through D-Bus. The `libEGL` and `MESA` warnings are harmless: they come from WSLg's graphics.
+
+To change the input method, either click into Lexi's page and press **Ctrl+Space**, which switches between plain US and Japanese, or run one of these from a second WSL terminal:
 
 | Input method | Command |
 |---|---|
 | Plain US | `fcitx5-remote -s keyboard-us` |
 | Japanese | `fcitx5-remote -s mozc` |
 | US International (dead keys) | `fcitx5-remote -s keyboard-us-intl` |
+| Korean | `fcitx5-remote -s hangul` |
 
-If Japanese typing shows plain letters, the composed text appears outside the window, or nothing happens, close the app and start it again with `GDK_BACKEND=x11` in front of the last command.
+Switch only while Lexi is open, after starting it with the "Each time" block: the setup block stops Fcitx, and `fcitx5-remote` then starts a Fcitx of its own without `--disable=wayland,waylandim`, which does not work in WSL. After switching from the terminal, click back into Lexi's page. Run `fcitx5-remote` to check: `2` means an input method is on.
+
+If Japanese or Korean typing shows plain letters:
+
+1. Run `fcitx5-remote` in the second terminal. `2` means an input method is active, `1` means the plain keyboard, and an error means Fcitx is not running.
+2. Close Lexi and start it with the X11 backend. `GDK_BACKEND=x11` must be on the same line as the app, or it has no effect:
+
+   ```sh
+   GDK_BACKEND=x11 ~/code/lexi/target/release/lexi-app
+   ```
+
+3. If it still fails, run `fcitx5-diagnose > ~/fcitx5-diagnose.txt` and send the file.
 
 ## 2. Windows setup
 
 **Keyboards** (once), in Settings > Time & language > Language & region:
 - Add the language **Japanese**, which brings the Microsoft IME.
+- Add the language **Korean**, which brings the Microsoft Korean IME.
 - Under English, add the keyboard **United States-International**.
 
-Win+Space switches between them.
+Win+Space switches between them. The Japanese and Korean IMEs can start in Latin mode: press Alt+` (Japanese) or Right Alt (Korean, the 한/영 key) to switch to Japanese or Korean input. The language button in the taskbar shows あ or 가 when it is on.
 
 **The app.** Try A first. Use B if Smart App Control blocks A, and always use B for the budgets.
 
@@ -101,15 +131,18 @@ Unless a row says otherwise, start from **Empty** in the debug panel above the p
 | 3 | Open **Sample**. Drag to select, double-click a word, triple-click a paragraph, Shift+click, and Shift with the arrow keys. Then type over a selection | The selection matches what was done; typing replaces it |
 | 4 | Copy, cut and paste inside Lexi, and to and from another program: Notepad on Windows, which WSL shares the clipboard with. Include text of several paragraphs | The text arrives as it was, with its paragraphs |
 | 5 | Switch to Japanese. Type `nihongo`, then Space, then Enter. Do it at the end of a paragraph and in the middle of one. Then Backspace | While composing, にほんご is shown in place, underlined. Space offers 日本語 and Enter commits it once (the Markdown shows it once). Backspace deletes one character at a time |
-| 5b | Optional: Korean (Windows: add Korean; WSL: `sudo apt-get install fcitx5-hangul`, then add `hangul` to the profile). Type `gksrmf` | 한글 appears once, with no doubled or lost letters |
+| 5b | Switch to Korean. Type `gksrmf`, then Space, then `dkssudgktpdy` (the keys for 한글 and 안녕하세요 in the two-set layout). Do it at the end of a paragraph and in the middle of one. Then press Backspace while a syllable is still being composed, and again after it is finished. Then Left and Right over the text | Each syllable is built up as you type and finished when the next one starts: 한글 안녕하세요 appears once, with no letters doubled, lost or out of order. Backspace while composing removes the last letter of the syllable; after it, the whole syllable. The caret steps one syllable per arrow press |
 | 6 | Switch to US International. Type `'` then `e`, `"` then `a`, and `'` then Space. Then select a word and type `'` then `e` | é, ä and `'` appear. With the word selected, é replaces it |
 | 7 | Insert 😀, a family (👨‍👩‍👧) and a flag (🇯🇵). Windows: Win+. opens the emoji picker. It has no flags, so copy 🇯🇵 from this page and paste it. WSL: Ctrl+Alt+Shift+U opens Fcitx's Unicode search for 😀; copy the family and the flag from this page and paste them | Left and Right step over each emoji in one press; Backspace deletes each whole |
 | 8 | After each of rows 1–7: Ctrl+Z several times, then Ctrl+Y (or Ctrl+Shift+Z) | Undo restores the text and the selection as they were; redo returns the result |
 | 9 | With Show Markdown ticked, after all of the above | The Markdown matches what is on screen |
 
+**If a row fails:** tick **Log input events** in the debug panel, click **Clear**, repeat the row, then select the log under the page, copy it and send it with the result. It shows what the webview and the input method sent, and where Lexi's engine put the caret after each event.
+
 Known, not failures:
 - Typing over a selection undoes in two steps: the typed text, then the replacement. That is the engine's grouping from step 3.
 - Empty paragraphs are not written to the Markdown.
+- In WSL, the Japanese being composed shows in Fcitx's own small box near the caret, not in the page (row 5, accepted).
 - Lists and other blocks Lexi cannot edit yet are shown as grey raw blocks.
 
 ## 4. Budgets

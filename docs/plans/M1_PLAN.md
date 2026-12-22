@@ -136,8 +136,8 @@ Fuzzing with `cargo-fuzz` needs a nightly compiler and Linux. It is left to M2; 
 
 For the checks by hand the owner needs:
 
-- **Windows:** the Japanese Microsoft IME and the "United States-International" keyboard added in Windows settings.
-- **WSL:** an input method (`fcitx5` with `mozc`), which needs `sudo`. Claude writes the exact commands in step 8.
+- **Windows:** the Japanese and Korean Microsoft IMEs and the "United States-International" keyboard added in Windows settings.
+- **WSL:** an input method (`fcitx5` with `mozc` and `hangul`), which needs `sudo`. The exact commands are in [M1_GATE.md](M1_GATE.md).
 
 Japanese does not need to be read. The checklist gives the keys to press, for example `nihongo`, Space, Enter, and the text that should appear, 日本語.
 
@@ -154,6 +154,7 @@ The setup, the exact keys for each row and how to read the budgets are in [M1_GA
 | 3 | Select with the mouse (drag, double-click, triple-click, Shift+click) and with Shift+arrow; type over a selection |
 | 4 | Copy, cut and paste inside Lexi, and to and from another program |
 | 5 | Japanese composition: the text being composed is shown in place and is committed once |
+| 5b | Korean composition: each syllable is built up and committed once as the next starts (added on 2026-12-21 at the owner's request) |
 | 6 | Dead keys: `'` then `e` gives é |
 | 7 | Emoji from the system picker, including a family emoji and a flag; the caret and Backspace treat each as one character |
 | 8 | Undo and redo after each of checks 1–7 restore both text and selection |
@@ -177,6 +178,33 @@ The gate passes on a system when every checklist row passes, or has an exception
 ### 5.4 If it fails
 
 The alternative from PROJECT_PLAN section 6 is built as step 8a: a hidden input element receives all typing and composition, and Lexi draws the selection as well as the caret. The engine, the binding and the Markdown work are unaffected; only the editor view changes.
+
+### 5.5 Results
+
+Filled in as the owner runs the gate ([M1_GATE.md](M1_GATE.md)).
+
+| # | Linux (WSL, WSLg) | Windows |
+|---|---|---|
+| 1 | Pass (2026-12-21) | |
+| 2 | Pass (2026-12-21) | |
+| 3 | Pass (2026-12-21) | |
+| 4 | Pass (2026-12-21) | |
+| 5 | Pass after a fix (2026-12-21). Composing and committing work, and the caret follows the committed text. While composing, the text shows in Fcitx's own box near the caret, not in the page: under WSLg Fcitx keeps the text being composed and sends WebKit only the result (no `compositionupdate`). Accepted by the owner. Before the fix, the committed text was on screen but not in the engine, so the caret was stuck (see 5.6) | |
+| 5b | Pass (2026-12-21), with the row 5 fix | |
+| 6 | Pass (2026-12-21) | |
+| 7 | Pass (2026-12-21) | |
+| 8 | Pass (2026-12-21) | |
+| 9 | Pass (2026-12-21) | |
+| Keystroke budget | Pass (2026-12-21): 95th percentile 2.0 ms without the frame wait (median 1.0, max 3.0), 500 keystrokes at each of start, middle and end of 50,000 words, release engine. With the frame wait: median 40 ms, 95th percentile 48 ms, because WSLg draws frames slowly. WebKitGTK reports times in whole milliseconds | |
+| Open budget | Pass (2026-12-21): 100,000 words open in 52 ms | |
+
+**Linux meets the passing rule in 5.3** (2026-12-21); the owner makes the call in ADR-0011. Every row passes, row 5 with the owner's acceptance of the composing text being shown in Fcitx's box under WSLg, and both budgets are met.
+
+### 5.6 Found and fixed during the gate
+
+- **Composition without `compositionstart` (row 5, Linux).** WebKitGTK with Fcitx under WSLg sends no `compositionstart` or `compositionupdate`, only `beforeinput` of type `insertFromComposition` and `compositionend` when the text is committed. The view started tracking a composition only at `compositionstart`, so the committed text reached the page but not the engine, and the caret could not move. The view now starts tracking at the first composition input, or at `compositionend` if nothing came before it. Three input tests replay these sequences in the real webviews; without the fix two of them fail.
+- **An input event log** in the debug panel (Log input events) shows what the webview and the input method send and the engine's selection after each event. It found the bug above.
+- **WSL setup:** Fcitx quits silently at start under WSLg unless its Wayland add-ons are off (`--disable=wayland,waylandim`); M1_GATE has the corrected commands.
 
 ## 6. Risks in this milestone
 

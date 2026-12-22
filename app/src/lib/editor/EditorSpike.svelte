@@ -1,9 +1,10 @@
 <script lang="ts">
   // The M1 input spike: the editor view on a page, with a debug panel
   // (M1_PLAN section 3.4).
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { loadEngine } from "../engine";
   import { generateText, SAMPLE_MARKDOWN } from "./samples";
+  import { startEventLog } from "./eventLog";
   import { formatReport, timeTyping } from "./timing";
   import { EditorView, type ViewStats } from "./view";
 
@@ -27,6 +28,8 @@
   let outputTimer: ReturnType<typeof setTimeout> | undefined;
   let timing = $state("");
   let timingRunning = $state(false);
+  let logging = $state(false);
+  let eventLog: string[] = $state([]);
 
   onMount(() => {
     let created: EditorView | undefined;
@@ -55,6 +58,18 @@
       output = v.markdown();
       outputRevision = revision;
     }, 250);
+  });
+
+  // The input event log (M1_GATE.md): on while the box is ticked.
+  $effect(() => {
+    if (!logging || !view) return;
+    const v = view;
+    // Untracked: the log adds lines, which must not restart this effect.
+    return untrack(() =>
+      startEventLog(v, (line) => {
+        eventLog = [...eventLog.slice(-399), line];
+      }),
+    );
   });
 
   function open(text: string): void {
@@ -118,6 +133,7 @@
       />
     </label>
     <label><input type="checkbox" bind:checked={showText} /> Show Markdown</label>
+    <label><input type="checkbox" bind:checked={logging} /> Log input events</label>
     <button type="button" onclick={timeTypingNow} disabled={!view || timingRunning}>Time typing</button>
     <span class="stat">Blocks {stats.blocks}</span>
     <span class="stat">Keystroke {ms(stats.lastInputMs)}</span>
@@ -149,6 +165,14 @@
     ></div>
     <div class="caret" bind:this={caret} hidden aria-hidden="true"></div>
   </div>
+
+  {#if logging || eventLog.length > 0}
+    <div class="log-bar">
+      <span class="label">Input event log: select the text and copy it</span>
+      <button type="button" onclick={() => (eventLog = [])}>Clear</button>
+    </div>
+    <pre class="output" aria-label="Input event log">{eventLog.join("\n")}</pre>
+  {/if}
 
   {#if showText}
     <pre class="output" aria-label="Document Markdown" data-revision={outputRevision}>{output}</pre>
@@ -348,6 +372,15 @@
     font-size: 0.8rem;
     font-variant-numeric: tabular-nums;
     white-space: pre-wrap;
+  }
+
+  .log-bar {
+    display: flex;
+    gap: 0.6rem;
+    align-items: center;
+    max-width: 8.5in;
+    margin: 0 auto;
+    font-size: 0.8rem;
   }
 
   .output {

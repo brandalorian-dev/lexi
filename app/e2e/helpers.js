@@ -74,7 +74,9 @@ export async function selectedText() {
  */
 async function shownMarkdown() {
   return browser.execute(() => {
-    const box = document.querySelector('input[type="checkbox"]');
+    const box = Array.from(document.querySelectorAll("label"))
+      .find((l) => l.textContent?.includes("Show Markdown"))
+      ?.querySelector("input");
     if (box instanceof HTMLInputElement && !box.checked) box.click();
     const panel = document.querySelector('[aria-label="Debug panel"]');
     const output = document.querySelector('[aria-label="Document Markdown"]');
@@ -97,4 +99,51 @@ export async function expectMarkdown(expected) {
       `Markdown was ${JSON.stringify(last)}, expected ${JSON.stringify(expected)}`,
     );
   }
+}
+
+/**
+ * Plays a committed composition as an input method sends it, and writes the
+ * text at the caret as the webview would. No test driver can drive a real input
+ * method, so the events are synthetic; the view's handling of them is real.
+ *
+ * - `start`: send compositionstart first (most input methods).
+ * - `beforeinput`: send `beforeinput` of type insertFromComposition before the
+ *   text is written. WebKitGTK with Fcitx under WSLg sends only that and
+ *   compositionend (M1 gate, row 5).
+ */
+export async function commitComposition(data, { start = false, beforeinput = true } = {}) {
+  await browser.execute(
+    (data, start, beforeinput) => {
+      const host = document.querySelector('[aria-label="Document"]');
+      if (!host) throw new Error("no editor");
+      if (start) host.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
+      if (beforeinput) {
+        host.dispatchEvent(
+          new InputEvent("beforeinput", {
+            inputType: "insertFromComposition",
+            data,
+            isComposing: true,
+            bubbles: true,
+            cancelable: false,
+          }),
+        );
+      }
+      const sel = document.getSelection();
+      const node = sel?.focusNode;
+      const offset = sel?.focusOffset ?? 0;
+      if (!sel || !node) throw new Error("no caret");
+      if (node.nodeType === Node.TEXT_NODE) {
+        node.insertData(offset, data);
+        sel.collapse(node, offset + data.length);
+      } else {
+        const text = document.createTextNode(data);
+        node.insertBefore(text, node.childNodes[offset] ?? null);
+        sel.collapse(text, data.length);
+      }
+      host.dispatchEvent(new CompositionEvent("compositionend", { data, bubbles: true }));
+    },
+    data,
+    start,
+    beforeinput,
+  );
 }
