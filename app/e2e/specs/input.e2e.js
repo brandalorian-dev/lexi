@@ -216,6 +216,22 @@ describe("Typing in the editor", () => {
     expect(await selectedText()).toBe("two");
   });
 
+  it("undoes a composition over a selection in one step next to the same text", async () => {
+    await insertText("日x日");
+    await press(Key.ArrowLeft);
+    await press(Key.ArrowLeft, { shift: true });
+    await commitComposition("日", { start: true });
+    await expectMarkdown("日日日\n");
+    // The caret is after the new text, not after the one that was there.
+    await type("a");
+    await expectMarkdown("日日a日\n");
+    await press(Key.Backspace);
+    await press("z", { ctrl: true });
+    await press("z", { ctrl: true });
+    await expectMarkdown("日x日\n");
+    expect(await selectedText()).toBe("x");
+  });
+
   it("turns a heading or quote into a paragraph with Backspace, then joins it", async () => {
     await $("button=Sample").click();
     await expectMarkdown(/\n\n# The lighthouse/);
@@ -250,6 +266,20 @@ describe("Typing in the editor", () => {
     await press(Key.Tab, { shift: true });
     await type("b");
     await expectMarkdown("ab\n");
+  });
+
+  it("leaves Tab to an input method that handles it", async () => {
+    // Key code 229 marks a key the input method has taken.
+    const cancelled = await browser.execute(() => {
+      const press = (keyCode) => {
+        const e = new KeyboardEvent("keydown", { key: "Tab", code: "Tab", bubbles: true, cancelable: true });
+        Object.defineProperty(e, "keyCode", { value: keyCode });
+        document.querySelector('[aria-label="Document"]')?.dispatchEvent(e);
+        return e.defaultPrevented;
+      };
+      return [press(9), press(229)];
+    });
+    expect(cancelled).toEqual([true, false]);
   });
 
   it("applies a composition that sends only compositionend", async () => {

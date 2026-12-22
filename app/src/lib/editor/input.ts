@@ -115,8 +115,9 @@ export function keyDown(core: ViewCore, composition: Composition, e: KeyboardEve
   const ed = core.editor;
   if (!ed || composition.active || e.isComposing) return;
   const ctrl = e.ctrlKey || e.metaKey;
-  // WebKitGTK names the key "Unidentified" with Shift.
-  if (e.key === "Tab" || e.code === "Tab") {
+  // WebKitGTK names the key "Unidentified" with Shift. An input method may use Tab
+  // to choose a candidate.
+  if ((e.key === "Tab" || e.code === "Tab") && e.keyCode !== INPUT_METHOD_KEY) {
     e.preventDefault();
     return;
   }

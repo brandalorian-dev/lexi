@@ -154,9 +154,26 @@ fn an_input_method_replaces_a_selection_in_one_group() {
     select(&mut ed, (0, 4), (0, 7));
     ed.insert_text("", 0.0).unwrap();
     assert_eq!(texts(&ed), ["one "]);
-    ed.insert_text("日本", 0.0).unwrap();
+    // However long it took, and typing on without a pause joins too.
+    ed.insert_text("日本", 5000.0).unwrap();
+    ed.insert_text("語", 5900.0).unwrap();
+    assert_eq!(texts(&ed), ["one 日本語"]);
     assert_eq!(undo_all(&mut ed), 1);
     assert_eq!(texts(&ed), ["one two"]);
+
+    // After the text, a pause ends the group as usual.
+    select(&mut ed, (0, 4), (0, 7));
+    ed.insert_text("", 10_000.0).unwrap();
+    ed.insert_text("日", 15_000.0).unwrap();
+    ed.insert_text("本", 17_000.0).unwrap();
+    assert_eq!(undo_all(&mut ed), 2);
+
+    // So does moving the caret before any text came.
+    select(&mut ed, (0, 4), (0, 7));
+    ed.insert_text("", 20_000.0).unwrap();
+    caret_at(&mut ed, 0, 0);
+    ed.insert_text("x", 20_100.0).unwrap();
+    assert_eq!(undo_all(&mut ed), 2);
 }
 
 #[test]
@@ -483,6 +500,28 @@ fn a_scene_break_after_other_blocks_leads_to_a_paragraph() {
     assert_eq!(after(BlockContent::quote("").unwrap()), [scene, para]);
     let raw = BlockContent::raw("- list").unwrap();
     assert_eq!(after(raw), [BlockKind::Raw, scene, para]);
+}
+
+#[test]
+fn a_scene_break_at_the_end_of_a_heading_or_quote_leads_to_a_paragraph() {
+    for block in [
+        BlockContent::heading(1, "two").unwrap(),
+        BlockContent::quote("two").unwrap(),
+    ] {
+        let kind = block.kind();
+        let mut ed = editor(vec![block]);
+        caret_at(&mut ed, 0, 3);
+        ed.insert_scene_break(0.0).unwrap();
+        assert_eq!(
+            shape(&ed),
+            [
+                (kind, "two".into()),
+                (BlockKind::SceneBreak, "".into()),
+                (BlockKind::Paragraph, "".into())
+            ]
+        );
+        assert_eq!(ed.selection(), Selection::caret(pos(&ed, 2, 0)));
+    }
 }
 
 #[test]

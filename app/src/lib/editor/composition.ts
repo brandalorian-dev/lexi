@@ -19,11 +19,6 @@ export class Composition {
   private atomic = false;
   /** The text of the last compositionend. */
   private data = "";
-  /**
-   * When the composition replaced a selection, the time that was: its text is
-   * inserted as of then, so that both are one undo step however long it took.
-   */
-  private replacedAt: number | undefined;
   private finishTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly core: ViewCore) {}
@@ -34,7 +29,6 @@ export class Composition {
     this.finishTimer = undefined;
     this.active = false;
     this.block = undefined;
-    this.replacedAt = undefined;
     this.core.host.classList.remove("composing");
   }
 
@@ -54,12 +48,12 @@ export class Composition {
     }
 
     // Delete a selection through the engine first, so that the composition only
-    // writes inside one block instead of deleting across blocks in the DOM.
+    // writes inside one block instead of deleting across blocks in the DOM. The
+    // engine keeps the undo step open for the text, however long that takes.
     const s = selection(ed);
     if (s.anchor.block !== s.head.block || s.anchor.offset !== s.head.offset) {
       const t0 = performance.now();
       this.core.run(t0, () => ed.insertText("", t0));
-      this.replacedAt = t0;
     }
 
     const head = selection(ed).head;
@@ -98,8 +92,6 @@ export class Composition {
     const id = this.block;
     const atomic = this.atomic;
     const data = this.data;
-    const replacedAt = this.replacedAt;
-    this.replacedAt = undefined;
     this.active = false;
     this.block = undefined;
     this.atomic = false;
@@ -108,7 +100,6 @@ export class Composition {
     if (!ed || id === undefined) return;
 
     const t0 = performance.now();
-    const typedAt = replacedAt ?? t0;
     this.core.run(t0, () => {
       const el = this.core.page.element(id);
       const before = this.core.page.block(id);
@@ -116,15 +107,18 @@ export class Composition {
       this.core.page.removeStrayNodes();
       if (atomic || !el || !before || !el.isConnected) {
         // Typing on a scene break adds a paragraph after it, as for any key.
-        if (data) ed.insertText(data, typedAt);
+        if (data) ed.insertText(data, t0);
       } else {
-        const change = diffText(before.text, domText(el));
+        // Text that fits at the engine's caret goes there: moving the selection
+        // would end the undo step that a replaced selection started.
+        const caret = selection(ed).head;
+        const change = diffText(before.text, domText(el), caret.block === id ? caret.offset : undefined);
         if (change) {
           setSelection(ed, {
             anchor: { block: id, offset: change.start },
             head: { block: id, offset: change.endOld },
           });
-          if (change.text) ed.insertText(change.text, typedAt);
+          if (change.text) ed.insertText(change.text, t0);
           else ed.deleteSelection(t0);
         }
         // Redraw the block either way: the webview's DOM edits are discarded.

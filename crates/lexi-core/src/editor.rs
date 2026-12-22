@@ -119,6 +119,9 @@ struct Group {
     last_time: f64,
     /// Whether the next edit of the same kind may still join this group.
     open: bool,
+    /// The group deleted a selection for text that is still to come (an input
+    /// method is composing it): that text joins however long it takes.
+    awaits_text: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -357,7 +360,8 @@ impl Editor {
     /// Types `text` over the selection. Line breaks in `text` start new paragraphs.
     /// Replacing a selection starts an undo group that further typing joins. Empty
     /// `text` deletes the selection as the start of such a group: an input method
-    /// needs the selection gone before it has text to put there.
+    /// needs the selection gone before it has text to put there. That text joins
+    /// the group whenever it comes, unless the caret moves first.
     pub fn insert_text(&mut self, text: &str, now: f64) -> Result<(), ModelError> {
         let text = normalize_newlines(text);
         let kind = if text.contains('\n') {
@@ -365,11 +369,19 @@ impl Editor {
         } else {
             EditKind::Typing
         };
-        if !self.selection.is_collapsed() {
+        let replaces = !self.selection.is_collapsed();
+        if replaces {
             self.close_group();
         }
         let marks = self.stored_marks.clone();
-        self.edit(kind, now, |d, sel| insert(d, sel, &text, marks))
+        self.edit(kind, now, |d, sel| insert(d, sel, &text, marks))?;
+        if replaces
+            && text.is_empty()
+            && let Some(group) = self.undo.last_mut()
+        {
+            group.awaits_text = group.open;
+        }
+        Ok(())
     }
 
     /// Pastes plain text over the selection. Each line becomes a paragraph. A paste
@@ -424,9 +436,8 @@ impl Editor {
             let mut caret = ensure_text_block(d, caret)?;
             if caret.offset > 0 {
                 caret = split_at(d, caret, false)?;
-            } else if d.text_len(caret.block) == 0
-                && d.block_kind(caret.block) != BlockKind::Paragraph
-            {
+            }
+            if d.text_len(caret.block) == 0 && d.block_kind(caret.block) != BlockKind::Paragraph {
                 // The new scene does not start in an empty heading or quote.
                 d.apply(Step::SetKind {
                     block: caret.block,
@@ -643,12 +654,13 @@ impl Editor {
             && group.open
             && kind != EditKind::Other
             && group.kind == kind
-            && now >= group.last_time
-            && now - group.last_time <= GROUP_PAUSE_MS
+            && (group.awaits_text
+                || (now >= group.last_time && now - group.last_time <= GROUP_PAUSE_MS))
         {
             group.forward.push(forward);
             group.inverse.push(inverse);
             group.last_time = now;
+            group.awaits_text = false;
             return;
         }
         self.close_group();
@@ -658,6 +670,7 @@ impl Editor {
             kind,
             last_time: now,
             open: kind != EditKind::Other,
+            awaits_text: false,
         });
         if self.undo.len() > HISTORY_LIMIT {
             self.undo.remove(0);
@@ -1133,6 +1146,7 @@ mod tests {
             kind: EditKind::Other,
             last_time: 0.0,
             open: false,
+            awaits_text: false,
         }
     }
 

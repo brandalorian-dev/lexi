@@ -106,8 +106,9 @@ The engine already changes block kind and alignment over a selection, and handle
 - **Selection state:** `Editor::selection_state` in `lexi-core`, `selectionState` in the interface. At a caret it gives the marks the next typed text would get. Block kinds and alignments list only the text blocks the selection touches, which are the ones the commands change.
 - **Insert scene break:** at the end of a paragraph an empty one starts after the break; at the start the break goes before it, without an empty paragraph; over a selection it replaces the text. The new scene never starts in an empty heading or quote. It has no key until step 4.
 - **Backspace** keeps the alignment when it makes a heading or quote a paragraph. It also works in the first block.
-- **One undo step** covers the selection and the typing that follows it without a pause, also with an input method, however long the composition took.
+- **One undo step** covers the selection and the typing that follows it without a pause, also with an input method, however long the composition took. The engine keeps the step open until the text comes; moving the caret first ends it.
 - **Found on the way:** WebKitGTK sends no `beforeinput` for Backspace at the start of the document, and names the key of Shift+Tab "Unidentified". Both have an input test. Editing the first block dropped the blank line after the YAML header, against ADR-0010; the writer now keeps it.
+- **To check by hand in step 11:** with Fcitx, Tab still moves through the candidates. Lexi leaves Tab alone when the input method has taken the key (key code 229); no test can drive a real input method.
 
 ### 3.4 Toolbar and shortcuts (step 4)
 
