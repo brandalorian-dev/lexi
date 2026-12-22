@@ -296,6 +296,30 @@ export function atomicMouseDown(core: ViewCore, e: MouseEvent): boolean {
   return own;
 }
 
+/**
+ * A press of the right button, before the menu opens: the caret goes to the place under
+ * the mouse, unless that is selected. The webviews differ here, so the view does it.
+ */
+export function rightMouseDown(core: ViewCore, e: MouseEvent): void {
+  const ed = core.editor;
+  if (!ed) return;
+  e.preventDefault();
+  readDomSelection(ed, core.page);
+  core.host.focus({ preventScroll: true });
+  // If the focus was elsewhere, Chromium has put a caret of its own in the page.
+  syncDomSelection(ed, core.page);
+  const el = blockElementOf(core.host, e.target as Node);
+  const at = el && isAtomic(el) ? { block: blockId(el), offset: 0 } : textAt(core, e);
+  if (!at) return;
+  const { anchor, head } = selection(ed);
+  if (!samePosition(anchor, head)) {
+    const [from, to] = core.page.inOrder(anchor, head);
+    const inside = core.page.inOrder(from, at)[0] === from && core.page.inOrder(at, to)[0] === at;
+    if (inside) return;
+  }
+  choose(core, at, false);
+}
+
 /** The place in the page's text under the mouse. */
 function textAt(core: ViewCore, e: MouseEvent): Position | null {
   const point = domPointAt(e.clientX, e.clientY);

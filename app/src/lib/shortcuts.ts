@@ -113,6 +113,7 @@ export function handleKey(
   if (e.isComposing || e.keyCode === INPUT_METHOD_KEY) return false;
   if (!context.view?.composing) {
     const command = commands.find((c) => worksIn(c, place) && c.keys.some((key) => matchesShortcut(e, key)));
+    if (command?.webviewKeys) return false;
     if (command) {
       if (isAvailable(command, context)) command.run(context);
       return true;
@@ -122,13 +123,9 @@ export function handleKey(
 }
 
 /**
- * Whether the webview's right-click menu may open at `target`. Outside editable
- * text it offers Reload, which would lose the document. In the page it stays, for
- * its Cut, Copy and Paste, until Lexi has its own menu (step 7).
+ * Whether the webview's right-click menu may open at `target`: only in a field. The page
+ * has Lexi's own, and elsewhere the webview's offers Reload, which would lose the document.
  */
 export function keepsContextMenu(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  if (target.closest("input, textarea")) return true;
-  // Scene breaks and raw blocks are not editable, though the page around them is.
-  return target.closest("[contenteditable]")?.getAttribute("contenteditable") === "true";
+  return target instanceof Element && target.closest("input, textarea") !== null;
 }

@@ -172,6 +172,12 @@ impl Session {
         self.editor.paste_text(text, now).map_err(|e| e.to_string())
     }
 
+    pub fn paste_blocks(&mut self, blocks: &[BlockContent], now: f64) -> Result<()> {
+        self.editor
+            .paste_blocks(blocks.to_vec(), now)
+            .map_err(|e| e.to_string())
+    }
+
     pub fn split_block(&mut self, now: f64) -> Result<()> {
         self.editor.split_block(now).map_err(|e| e.to_string())
     }
@@ -229,13 +235,7 @@ impl Session {
 
     /// `align`: "left", "center", "right" or "justify".
     pub fn set_align(&mut self, align: &str, now: f64) -> Result<()> {
-        let align = match align {
-            "left" => Align::Left,
-            "center" => Align::Center,
-            "right" => Align::Right,
-            "justify" => Align::Justify,
-            other => return Err(format!("unknown alignment {other:?}")),
-        };
+        let align = align_named(align).ok_or_else(|| format!("unknown alignment {align:?}"))?;
         self.editor.set_align(align, now).map_err(|e| e.to_string())
     }
 
@@ -279,6 +279,20 @@ impl Session {
         self.editor.selected_text()
     }
 
+    /// The selection as blocks with their formatting, as a JSON array of blocks without
+    /// ids (see `Editor::selected_blocks`).
+    pub fn selected_blocks_json(&self) -> String {
+        let mut out = String::from("[");
+        for (i, block) in self.editor.selected_blocks().iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            json::content(&mut out, block);
+        }
+        out.push(']');
+        out
+    }
+
     /// The text of every block, separated by blank lines.
     pub fn plain_text(&self) -> String {
         let texts: Vec<&str> = self
@@ -309,6 +323,17 @@ impl Session {
             .ok_or_else(|| format!("no block with id {block}"))?;
         let offset16 = whole(offset16).ok_or_else(|| format!("bad offset {offset16}"))?;
         Ok(Position::new(id, from_utf16(block.text(), offset16)?))
+    }
+}
+
+/// "left", "center", "right" or "justify".
+pub fn align_named(name: &str) -> Option<Align> {
+    match name {
+        "left" => Some(Align::Left),
+        "center" => Some(Align::Center),
+        "right" => Some(Align::Right),
+        "justify" => Some(Align::Justify),
+        _ => None,
     }
 }
 
@@ -401,6 +426,24 @@ mod tests {
             s.take_changes_json()
                 .ends_with(r#""removed":[2],"order":[1],"style":false}"#)
         );
+    }
+
+    #[test]
+    fn copies_the_selection_as_blocks() {
+        let mut s = Session::from_markdown("# é**Ti**tle\n\n- a\n");
+        s.set_selection(1.0, 1.0, 2.0, 0.0).unwrap();
+        assert_eq!(
+            s.selected_blocks_json(),
+            concat!(
+                r#"[{"kind":"heading","level":1,"align":"left","text":"Title","runs":["#,
+                r#"{"start":0,"end":2,"bold":true,"italic":false,"underline":false,"#,
+                r#""strikethrough":false,"link":null}]},"#,
+                r#"{"kind":"raw","level":0,"align":"left","text":"- a","runs":[],"raw":"list"}]"#
+            )
+        );
+        let blocks = [BlockContent::scene_break()];
+        s.paste_blocks(&blocks, 0.0).unwrap();
+        assert_eq!(s.markdown(), "# é\n\n***\n");
     }
 
     #[test]

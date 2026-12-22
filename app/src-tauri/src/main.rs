@@ -3,6 +3,7 @@
 
 //! Lexi desktop application: the Tauri 2 shell around the Svelte interface.
 
+mod clipboard;
 mod files;
 mod fonts;
 
@@ -73,6 +74,7 @@ fn main() {
             files::write_file,
             files::check_file,
             fonts::list_fonts,
+            clipboard::read_clipboard,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Lexi");

@@ -6,7 +6,7 @@ use std::fmt::Write;
 
 use lexi_core::markdown::{HeaderProblem, HeaderStyle, RawKind};
 use lexi_core::style::Setting;
-use lexi_core::{Align, Block, BlockKind, Coverage, Marks, SelectionState, Style};
+use lexi_core::{Align, Block, BlockContent, BlockKind, Coverage, Marks, SelectionState, Style};
 
 use crate::convert::to_utf16;
 
@@ -143,11 +143,22 @@ pub fn style(out: &mut String, style: &Style, header: &HeaderStyle) {
 /// `{"id","kind","level","align","text","runs":[{"start","end",marks...}]}`. A raw
 /// block also has `"raw":"list"|"table"|"code"|"image"|"other"`, what it holds.
 pub fn block(out: &mut String, block: &Block) {
+    let _ = write!(out, "{{\"id\":{},", block.id().0);
+    block_fields(out, block.content());
+}
+
+/// Appends a block that is in no document, as for [`block`] but without an id.
+pub fn content(out: &mut String, content: &BlockContent) {
+    out.push('{');
+    block_fields(out, content);
+}
+
+/// Appends the fields of a block after its id, and the closing brace.
+fn block_fields(out: &mut String, block: &BlockContent) {
     let (kind, level) = kind_name(block.kind());
     let _ = write!(
         out,
-        "{{\"id\":{},\"kind\":\"{kind}\",\"level\":{level},\"align\":\"{}\",\"text\":",
-        block.id().0,
+        "\"kind\":\"{kind}\",\"level\":{level},\"align\":\"{}\",\"text\":",
         align_name(block.align())
     );
     string(out, block.text());

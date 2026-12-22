@@ -1,9 +1,12 @@
 //! What a raw block holds, for the label the editor view shows on it (M2_PLAN
 //! section 3.6).
 
+use std::collections::BTreeSet;
+
 use pulldown_cmark::{Event, LinkType, Parser, Tag, TagEnd};
 
 use super::read::options;
+use crate::block::{Block, BlockContent, BlockKind};
 
 /// The kinds of Markdown Lexi keeps but cannot edit, as far as it names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -75,6 +78,62 @@ fn only_pictures<'a>(events: impl Iterator<Item = Event<'a>>) -> bool {
 fn is_picture(name: &str) -> bool {
     let ending = name.rsplit_once('.').map(|(_, ending)| ending);
     ending.is_some_and(|e| PICTURES.iter().any(|p| p.eq_ignore_ascii_case(e)))
+}
+
+/// See [`super::read_raw`].
+pub(super) fn read_source(source: &str) -> Option<Vec<BlockContent>> {
+    let raw = |blocks: &[Block]| {
+        let raw = !blocks.is_empty() && blocks.iter().all(|b| b.kind() == BlockKind::Raw);
+        raw.then(|| blocks.iter().map(|b| b.content().clone()).collect())
+    };
+    let read = super::read(source);
+    if read.source.header().is_some() {
+        return None;
+    }
+    if let Some(blocks) = raw(read.document.blocks()) {
+        return Some(blocks);
+    }
+    let mut text = String::new();
+    for label in labels(source) {
+        text.push_str(&format!("[{label}]: x\n\n"));
+    }
+    if text.is_empty() {
+        return None;
+    }
+    // The scene break shows where the definitions end.
+    text.push_str("***\n\n");
+    text.push_str(source);
+    let read = super::read(&text);
+    let blocks = read.document.blocks();
+    let end = blocks
+        .iter()
+        .position(|b| b.kind() == BlockKind::SceneBreak)?;
+    raw(&blocks[end + 1..])
+}
+
+/// Everything in square brackets, without the brackets.
+fn labels(source: &str) -> BTreeSet<String> {
+    let mut labels = BTreeSet::new();
+    let mut start = None;
+    let mut escaped = false;
+    for (i, c) in source.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '[' => start = Some(i + 1),
+            ']' => {
+                if let Some(start) = start.take() {
+                    // A label may run over the end of a line.
+                    let words: Vec<&str> = source[start..i].split_whitespace().collect();
+                    if !words.is_empty() {
+                        labels.insert(words.join(" "));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    labels
 }
 
 #[cfg(test)]

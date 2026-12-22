@@ -286,6 +286,179 @@ fn copied_text_pastes_back_as_the_same_paragraphs() {
     assert_eq!(texts(&ed), ["one", "two", "three"]);
 }
 
+// Copying and pasting blocks
+
+fn heading(text: &str) -> BlockContent {
+    BlockContent::heading(2, text).unwrap()
+}
+
+fn quote(text: &str) -> BlockContent {
+    BlockContent::quote(text).unwrap()
+}
+
+/// Pastes into one block with the caret at `[` or the selection `[…]`, and shows each
+/// block after it as its kind and text, with the caret as `|`.
+fn pasted(into: BlockContent, blocks: Vec<BlockContent>) -> Vec<String> {
+    let text = into.text().to_owned();
+    let from = text.find('[').unwrap();
+    let to = text.find(']').map_or(from, |i| i - 1);
+    let mut ed = editor(vec![
+        BlockContent::new(into.kind(), text.replace(['[', ']'], "")).unwrap(),
+    ]);
+    let before = shape(&ed);
+    select(&mut ed, (0, from), (0, to));
+    ed.paste_blocks(blocks, 0.0).unwrap();
+    let head = ed.selection().head;
+    let shown = ed
+        .document()
+        .blocks()
+        .iter()
+        .map(|b| {
+            let mut text = b.text().to_owned();
+            if b.id() == head.block {
+                text.insert(head.offset, '|');
+            }
+            let kind = match b.kind() {
+                BlockKind::Paragraph => "p",
+                BlockKind::Heading(_) => "h",
+                BlockKind::BlockQuote => "q",
+                BlockKind::SceneBreak => "break",
+                BlockKind::Raw => "raw",
+            };
+            format!("{kind} {text}")
+        })
+        .collect();
+    assert_eq!(undo_all(&mut ed), 1);
+    assert_eq!(shape(&ed), before);
+    shown
+}
+
+#[test]
+fn one_pasted_block_goes_into_the_text() {
+    assert_eq!(pasted(para("a[b"), vec![para("x")]), ["p ax|b"]);
+    assert_eq!(pasted(para("a[bc]d"), vec![heading("x")]), ["p ax|d"]);
+    assert_eq!(pasted(heading("a[b"), vec![para("x\ny")]), ["h ax y|b"]);
+    // An empty block takes its kind, but a paragraph has none to bring.
+    assert_eq!(pasted(para("["), vec![heading("x")]), ["h x|"]);
+    assert_eq!(pasted(quote("["), vec![para("x")]), ["q x|"]);
+    let mut ed = Editor::new(Document::new());
+    let centred = para("x").with_align(Align::Center).unwrap();
+    ed.paste_blocks(vec![centred], 0.0).unwrap();
+    assert_eq!(ed.document().blocks()[0].align(), Align::Center);
+}
+
+#[test]
+fn several_pasted_blocks_join_the_text_around_them() {
+    let two = || vec![para("x"), para("y")];
+    assert_eq!(pasted(para("a[b"), two()), ["p ax", "p y|b"]);
+    assert_eq!(pasted(para("["), two()), ["p x", "p y|"]);
+    assert_eq!(pasted(para("[b"), two()), ["p x", "p y|b"]);
+    assert_eq!(pasted(para("a["), two()), ["p ax", "p y|"]);
+    assert_eq!(pasted(heading("a[b"), two()), ["h ax", "h y|b"]);
+    // A heading or quote stays a block of its own.
+    let mixed = || vec![heading("x"), para("y"), quote("z")];
+    assert_eq!(
+        pasted(para("a[b"), mixed()),
+        ["p a", "h x", "p y", "q z|", "p b"]
+    );
+    assert_eq!(
+        pasted(quote("a[b"), mixed()),
+        ["q a", "h x", "p y", "q z|b"]
+    );
+    // An empty last block: what was copied went on to the next paragraph.
+    let ended = || vec![para("x"), para("")];
+    assert_eq!(pasted(para("a[b"), ended()), ["p ax", "p |b"]);
+    assert_eq!(pasted(para("a["), ended()), ["p ax", "p |"]);
+}
+
+#[test]
+fn pasted_scene_breaks_and_raw_blocks_stand_alone() {
+    let brk = BlockContent::scene_break;
+    let list = || BlockContent::raw("- a").unwrap();
+    assert_eq!(pasted(para("a[b"), vec![brk()]), ["p a", "break ", "p |b"]);
+    assert_eq!(pasted(para("a["), vec![list()]), ["p a", "raw - a", "p |"]);
+    assert_eq!(pasted(para("[b"), vec![brk()]), ["break ", "p |b"]);
+    assert_eq!(pasted(para("["), vec![brk()]), ["break ", "p |"]);
+    assert_eq!(
+        pasted(para("a[b"), vec![para("x"), brk(), para("y")]),
+        ["p ax", "break ", "p y|b"]
+    );
+}
+
+#[test]
+fn the_text_after_a_paste_stays_what_it_was() {
+    let mut ed = editor(vec![heading("Title"), para("one two")]);
+    select(&mut ed, (0, 2), (1, 3));
+    ed.paste_blocks(vec![para("x"), para("y")], 0.0).unwrap();
+    assert_eq!(
+        shape(&ed),
+        [
+            (BlockKind::Heading(2), "Tix".into()),
+            (BlockKind::Paragraph, "y two".into())
+        ]
+    );
+}
+
+#[test]
+fn the_text_after_a_paste_keeps_its_line_breaks() {
+    let verse = para("one\ntwo\nthree")
+        .with_runs(vec![Run::new(4, 9, Marks::bold())])
+        .unwrap();
+    let mut ed = editor(vec![heading("Title"), verse.clone()]);
+    select(&mut ed, (0, 2), (1, 3));
+    ed.paste_blocks(vec![para("x"), para("y")], 0.0).unwrap();
+    assert_eq!(texts(&ed), ["Tix", "y\ntwo\nthree"]);
+    assert_eq!(
+        ed.document().blocks()[1].runs(),
+        [Run::new(2, 7, Marks::bold())]
+    );
+    ed.undo().unwrap();
+    assert_eq!(texts(&ed), ["Title", verse.text()]);
+    // From the start of the heading, whose block the text after the paste then is.
+    select(&mut ed, (0, 0), (1, 3));
+    ed.paste_blocks(vec![para("x"), heading("y")], 0.0).unwrap();
+    assert_eq!(texts(&ed), ["x", "y", "\ntwo\nthree"]);
+}
+
+#[test]
+fn pasting_on_a_raw_block_goes_after_it() {
+    let mut ed = editor(vec![BlockContent::raw("- a").unwrap(), para("b")]);
+    caret_at(&mut ed, 0, 0);
+    ed.paste_blocks(vec![heading("x"), para("y")], 0.0).unwrap();
+    assert_eq!(texts(&ed), ["- a", "x", "y", "b"]);
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 2, 1)));
+}
+
+#[test]
+fn copied_blocks_keep_their_formatting() {
+    let bold = para("one two")
+        .with_runs(vec![Run::new(4, 7, Marks::bold())])
+        .unwrap();
+    let title = heading("Title").with_align(Align::Center).unwrap();
+    let mut ed = editor(vec![
+        title.clone(),
+        bold,
+        BlockContent::scene_break(),
+        quote("q"),
+    ]);
+    assert!(ed.selected_blocks().is_empty());
+    // A part of one block is only text; all of it is the block.
+    select(&mut ed, (0, 1), (0, 3));
+    assert_eq!(ed.selected_blocks(), [para("it")]);
+    select(&mut ed, (0, 5), (0, 0));
+    assert_eq!(ed.selected_blocks(), [title]);
+    select(&mut ed, (1, 5), (3, 0));
+    let wo = para("wo")
+        .with_runs(vec![Run::new(0, 2, Marks::bold())])
+        .unwrap();
+    assert_eq!(
+        ed.selected_blocks(),
+        [wo, BlockContent::scene_break(), quote("")]
+    );
+    caret_at(&mut ed, 2, 0);
+    assert_eq!(ed.selected_blocks(), [BlockContent::scene_break()]);
+}
+
 #[test]
 fn typing_on_a_scene_break_adds_a_paragraph_after_it() {
     let mut ed = editor(vec![para("a"), BlockContent::scene_break()]);
@@ -869,6 +1042,7 @@ enum Cmd {
     Select(u16, u16, u16, u16),
     Type(String),
     Paste(String),
+    PasteBlocks(Vec<BlockContent>),
     Enter,
     LineBreak,
     SceneBreak,
@@ -890,6 +1064,7 @@ fn cmd() -> impl Strategy<Value = Cmd> {
             .prop_map(|(a, b, c, d)| Cmd::Select(a, b, c, d)),
         6 => text.prop_map(Cmd::Type),
         1 => "[ab\n\r]{0,6}".prop_map(Cmd::Paste),
+        2 => prop::collection::vec(any_content(), 0..4).prop_map(Cmd::PasteBlocks),
         2 => Just(Cmd::Enter),
         1 => Just(Cmd::LineBreak),
         1 => Just(Cmd::SceneBreak),
@@ -903,6 +1078,26 @@ fn cmd() -> impl Strategy<Value = Cmd> {
         1 => Just(Cmd::Undo),
         1 => Just(Cmd::Redo),
     ]
+}
+
+fn any_content() -> impl Strategy<Value = BlockContent> {
+    (0u8..6, "[ab é]{0,4}").prop_map(|(kind, text)| match kind {
+        0 => BlockContent::scene_break(),
+        1 => BlockContent::raw("- item").unwrap(),
+        2 => BlockContent::heading(2, text).unwrap(),
+        3 => BlockContent::quote(format!("{text}\nq")).unwrap(),
+        4 => BlockContent::paragraph(text)
+            .unwrap()
+            .with_align(Align::Center)
+            .unwrap(),
+        _ => {
+            let run = Run::new(0, text.len(), Marks::italic());
+            BlockContent::paragraph(text)
+                .unwrap()
+                .with_runs(vec![run])
+                .unwrap()
+        }
+    })
 }
 
 fn any_position(doc: &Document, block: u16, offset: u16) -> Position {
@@ -929,6 +1124,7 @@ fn run(ed: &mut Editor, cmd: &Cmd, now: f64) {
         }
         Cmd::Type(t) => ed.insert_text(t, now),
         Cmd::Paste(t) => ed.paste_text(t, now),
+        Cmd::PasteBlocks(blocks) => ed.paste_blocks(blocks.clone(), now),
         Cmd::Enter => ed.split_block(now),
         Cmd::LineBreak => ed.insert_line_break(now),
         Cmd::SceneBreak => ed.insert_scene_break(now),
@@ -1011,6 +1207,26 @@ fn sample() -> Document {
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
+
+    /// Pasting what was just copied, over the selection it came from, loses no text.
+    #[test]
+    fn copied_blocks_paste_back_as_they_were(
+        a in any::<u16>(), b in any::<u16>(), c in any::<u16>(), d in any::<u16>()
+    ) {
+        let mut ed = Editor::new(sample());
+        let doc = ed.document();
+        let sel = Selection::new(any_position(doc, a, b), any_position(doc, c, d));
+        ed.set_selection(sel).unwrap();
+        prop_assume!(!sel.is_collapsed());
+        // Deleting joins what is left to the first block, and a heading has no line breaks.
+        let words = |ed: &Editor| -> Vec<String> {
+            let filled = texts(ed).into_iter().filter(|t| !t.is_empty());
+            filled.map(|t| t.replace('\n', " ")).collect()
+        };
+        let before = words(&ed);
+        ed.paste_blocks(ed.selected_blocks(), 0.0).unwrap();
+        prop_assert_eq!(words(&ed), before);
+    }
 
     /// No command fails on a valid editor; every command keeps the model rules and
     /// a valid selection; undoing everything restores the document, and redoing

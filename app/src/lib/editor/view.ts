@@ -8,7 +8,7 @@
 // This file wires the parts together and holds what the interface calls:
 //   input.ts        beforeinput and caret keys
 //   composition.ts  input methods and dead keys
-//   clipboard.ts    copy, cut, paste
+//   clipboard.ts    copy, cut, paste; html.ts has the formatted form
 //   selection.ts    the webview's selection and the engine's
 //   page.ts         the block elements
 //   caret.ts        the drawn caret
@@ -28,9 +28,9 @@ import {
   type StyleData,
   type StyleSetting,
 } from "../engine";
-import { atomicMouseDown, selectAll, touchesAtomic } from "./atomic";
+import { atomicMouseDown, rightMouseDown, selectAll, touchesAtomic } from "./atomic";
 import { Caret } from "./caret";
-import { copy, paste } from "./clipboard";
+import { canCopy, copy, paste, type Pasted } from "./clipboard";
 import { Composition } from "./composition";
 import type { ViewCore } from "./core";
 import { beforeInput, keyDown } from "./input";
@@ -77,10 +77,15 @@ export class EditorView {
   private readonly composition: Composition;
   private readonly core: ViewCore;
   private changes = 0;
+  private loads = 0;
   private lastInputMs: number | null = null;
   private openMs: number | null = null;
   private selected: SelectionState | null = null;
   private style: StyleData | null = null;
+  /** The right button was pressed in the page, and the menu for it has not opened yet. */
+  private rightPressed = false;
+  /** What was pasted last, for the debug panel. */
+  lastPasted: Pasted | null = null;
   /** The last Enter was pressed in the page, not before it got the focus. */
   private enterStartedHere = false;
   private readonly cleanup: Array<() => void> = [];
@@ -104,6 +109,11 @@ export class EditorView {
     this.listen(host, "mousedown", (e) => {
       this.caret.hint = { pointerY: (e as MouseEvent).clientY };
       this.caret.column = null;
+      this.rightPressed = (e as MouseEvent).button === 2;
+      if (this.rightPressed) {
+        if (!this.composing) rightMouseDown(core, e as MouseEvent);
+        return;
+      }
       if (!this.composing && atomicMouseDown(core, e as MouseEvent)) return;
       this.page.pressed = true;
     });
@@ -122,7 +132,11 @@ export class EditorView {
     }
     this.listen(host, "compositionstart", () => this.composition.start());
     this.listen(host, "compositionend", (e) => this.composition.end(e as CompositionEvent));
-    onClipboard("paste", (e) => paste(core, e));
+    onClipboard("paste", (e) => {
+      e.preventDefault();
+      const from = (type: string): string => e.clipboardData?.getData(type) ?? "";
+      this.paste({ html: from("text/html"), text: from("text/plain") });
+    });
     onClipboard("copy", (e) => copy(core, e, false));
     onClipboard("cut", (e) => copy(core, e, true));
     this.listen(host, "drop", (e) => e.preventDefault());
@@ -168,6 +182,7 @@ export class EditorView {
     this.page.renderAll(next);
     this.showStyle(next);
     this.changes++;
+    this.loads++;
     this.host.focus();
     syncDomSelection(next, this.page);
     this.updateCaret();
@@ -182,6 +197,11 @@ export class EditorView {
   /** Increases with every change to the document. */
   get revision(): number {
     return this.changes;
+  }
+
+  /** Which document is open: another number after each `load`. */
+  get opened(): number {
+    return this.loads;
   }
 
   /**
@@ -253,6 +273,43 @@ export class EditorView {
 
   selectAll(): void {
     selectAll(this.core);
+  }
+
+  /** Whether there is something to copy or cut. */
+  get canCopy(): boolean {
+    return canCopy(this.core);
+  }
+
+  /** Copy and Cut from a menu. The webview sends the same event as for its keys. */
+  copy(): void {
+    document.execCommand("copy");
+  }
+
+  cut(): void {
+    document.execCommand("cut");
+  }
+
+  /** Pastes over the selection. Without `html`, the text has no formatting. */
+  paste(pasted: Pasted): void {
+    if (this.composing) return;
+    this.lastPasted = pasted;
+    paste(this.core, pasted);
+  }
+
+  /**
+   * Where the right-click menu opens: at the mouse, or at the caret if the menu key
+   * opened it.
+   */
+  menuPlace(e: MouseEvent): { x: number; y: number } {
+    const byMouse = this.rightPressed;
+    this.rightPressed = false;
+    // WebKitGTK selects the word under the mouse before it asks for the menu.
+    if (this.editor) syncDomSelection(this.editor, this.page);
+    if (byMouse) return { x: e.clientX, y: e.clientY };
+    const head = this.editor && selection(this.editor).head.block;
+    const shown = this.caret.hidden && head !== undefined ? this.page.element(head) : this.caret.element;
+    const box = (shown ?? this.host).getBoundingClientRect();
+    return { x: box.left, y: Math.min(box.bottom, window.innerHeight) };
   }
 
   insertSceneBreak(): void {

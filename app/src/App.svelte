@@ -3,6 +3,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { flushSync, onMount, untrack } from "svelte";
   import AskDialog from "./lib/AskDialog.svelte";
+  import { readClipboard } from "./lib/clipboardBackend";
   import {
     COMMANDS,
     FILE_COMMANDS,
@@ -12,6 +13,7 @@
     ZOOM_RESET,
     type CommandContext,
   } from "./lib/commands";
+  import ContextMenu from "./lib/ContextMenu.svelte";
   import { engineVersion, loadEngine } from "./lib/engine";
   import DebugPanel from "./lib/editor/DebugPanel.svelte";
   import Editor from "./lib/editor/Editor.svelte";
@@ -43,6 +45,7 @@
   let fileState: FileState = $state(NO_FILE);
   let askDialog: AskDialog;
   let toolbar: Toolbar;
+  let contextMenu: ContextMenu;
   let debugShown = $state(false);
 
   const commandContext: CommandContext = {
@@ -55,6 +58,7 @@
     get selection() {
       return stats.selection;
     },
+    paste: (plain) => void pasteFromClipboard(plain),
     zoom: (change) => settings.changeZoom(change),
     focusToolbar: () => toolbar.focus(),
     toggleDebugPanel: () => (debugShown = !debugShown),
@@ -97,8 +101,23 @@
     if (handleKey(e, COMMANDS, commandContext, placeOf(e.target, view?.element))) e.preventDefault();
   }
 
+  async function pasteFromClipboard(plain: boolean): Promise<void> {
+    const opened = view?.opened;
+    try {
+      const { html, text } = await readClipboard();
+      // Not into a document opened since.
+      if (view && view.opened === opened) view.paste({ html: plain ? "" : html, text });
+    } catch (error) {
+      console.error("lexi: the clipboard could not be read", error);
+    }
+  }
+
   function onContextMenu(e: MouseEvent): void {
-    if (!keepsContextMenu(e.target)) e.preventDefault();
+    if (keepsContextMenu(e.target)) return;
+    e.preventDefault();
+    if (!view || view.composing || placeOf(e.target, view.element) !== "page") return;
+    const { x, y } = view.menuPlace(e);
+    void contextMenu.open(x, y);
   }
 
   $effect(() => {
@@ -230,6 +249,7 @@
 </div>
 
 <AskDialog bind:this={askDialog} />
+<ContextMenu bind:this={contextMenu} context={commandContext} />
 {#if fileState.picking}
   <PickingNotice />
 {/if}

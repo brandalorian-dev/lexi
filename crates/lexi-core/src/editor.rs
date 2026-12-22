@@ -320,7 +320,7 @@ impl Editor {
     /// an atomic block includes it, and so does a caret on one.
     ///
     /// Line breaks inside a paragraph come back as separate paragraphs: plain text
-    /// cannot tell them apart. A richer clipboard format is for M2 (Claude's choice).
+    /// cannot tell them apart. [`Editor::selected_blocks`] keeps them.
     pub fn selected_text(&self) -> String {
         let Ok((from, to)) = self.doc.selection_range(self.selection) else {
             return String::new();
@@ -348,6 +348,42 @@ impl Editor {
             }
         }
         lines.join("\n")
+    }
+
+    /// The selection as blocks with their formatting, for the clipboard, so that
+    /// [`Editor::paste_blocks`] gives them back. It covers the same text as
+    /// [`Editor::selected_text`]. A part of a single block is only text: it comes as a
+    /// paragraph, and takes the kind of the block it is pasted into.
+    pub fn selected_blocks(&self) -> Vec<BlockContent> {
+        let Ok((from, to)) = self.doc.selection_range(self.selection) else {
+            return Vec::new();
+        };
+        let blocks = blocks_in(&self.doc, self.selection).unwrap_or_default();
+        if from == to && blocks.iter().all(|b| b.kind().is_text()) {
+            return Vec::new();
+        }
+        let single = blocks.len() == 1;
+        blocks
+            .iter()
+            .map(|b| {
+                if !b.kind().is_text() {
+                    return b.content().clone();
+                }
+                let start = if b.id() == from.block { from.offset } else { 0 };
+                let end = if b.id() == to.block {
+                    to.offset
+                } else {
+                    b.text().len()
+                };
+                let part = single && (start > 0 || end < b.text().len());
+                BlockContent {
+                    kind: if part { BlockKind::Paragraph } else { b.kind() },
+                    align: if part { Align::Left } else { b.align() },
+                    text: b.text()[start..end].to_owned(),
+                    runs: runs_in(b.runs(), start, end),
+                }
+            })
+            .collect()
     }
 
     /// The blocks changed since the last call.
@@ -411,6 +447,19 @@ impl Editor {
         let text = normalize_newlines(text);
         let marks = self.typing_marks();
         self.edit(EditKind::Other, now, |d, sel| insert(d, sel, &text, marks))
+    }
+
+    /// Pastes blocks with their formatting over the selection, as one undo group.
+    ///
+    /// One text block goes into the text at the caret; into an empty block, it brings
+    /// its kind and alignment along. Of several, the first joins the text before the
+    /// caret and the last the text after it, if they are paragraphs or of the kind of
+    /// the block there. A heading or quote stays a block of its own.
+    pub fn paste_blocks(&mut self, blocks: Vec<BlockContent>, now: f64) -> Result<(), ModelError> {
+        if blocks.is_empty() {
+            return Ok(());
+        }
+        self.edit(EditKind::Other, now, |d, sel| paste_blocks(d, sel, blocks))
     }
 
     /// Enter: replaces the selection and starts a new paragraph at the caret.
@@ -794,6 +843,135 @@ fn insert(
     Ok(Selection::caret(caret))
 }
 
+fn paste_blocks(
+    d: &mut Draft<'_>,
+    sel: Selection,
+    mut blocks: Vec<BlockContent>,
+) -> Result<Selection, ModelError> {
+    let (from, to) = d.doc.selection_range(sel)?;
+    // Deleting joins the block the selection ends in to the first one. If other blocks
+    // come between the two, it stays what it was.
+    let ending = d
+        .doc
+        .block(to.block)
+        .filter(|b| b.id() != from.block && b.kind().is_text())
+        .map(|b| {
+            let rest = &b.text()[to.offset..];
+            let breaks: Vec<usize> = rest.match_indices('\n').map(|(o, _)| o).collect();
+            (b.kind(), b.align(), breaks)
+        });
+    let caret = clear_for_text(d, sel)?.caret();
+    let here = caret.block;
+    let kind = d.block_kind(here);
+    let len = d.text_len(here);
+
+    if let [block] = &blocks[..]
+        && block.kind.is_text()
+    {
+        if len == 0 {
+            if block.kind != BlockKind::Paragraph && block.kind != kind {
+                d.apply(Step::SetKind {
+                    block: here,
+                    kind: block.kind,
+                })?;
+            }
+            if block.align != Align::Left {
+                d.apply(Step::SetAlign {
+                    block: here,
+                    align: block.align,
+                })?;
+            }
+        }
+        return Ok(Selection::caret(insert_content(d, caret, block)?));
+    }
+
+    let before = caret.offset > 0;
+    let after = caret.offset < len;
+    /// Whether text of the block may run on in one of `kind`.
+    fn joins(block: &BlockContent, kind: BlockKind) -> bool {
+        block.kind == BlockKind::Paragraph || block.kind == kind
+    }
+    // The block with the text after the caret.
+    let mut tail = after.then_some(here);
+    if before && after {
+        let align = d.doc.block(here).map_or(Align::Left, |b| b.align());
+        let new_id = d.doc.new_block_id();
+        d.apply(Step::SplitBlock {
+            at: caret,
+            new_id,
+            kind,
+            align,
+        })?;
+        tail = Some(new_id);
+    }
+    let mut tail_kind = kind;
+    if let (Some(tail), Some((kind, align, breaks))) = (tail, ending) {
+        if !kind.allows_line_breaks() {
+            flatten_line_breaks(d, tail)?;
+        }
+        d.apply(Step::SetKind { block: tail, kind })?;
+        d.apply(Step::SetAlign { block: tail, align })?;
+        // Joining it to a heading made spaces of them.
+        replace_characters(d, tail, breaks, "\n")?;
+        tail_kind = kind;
+    }
+    if before && blocks.first().is_some_and(|b| joins(b, kind)) {
+        insert_content(d, caret, &blocks.remove(0))?;
+    }
+    let mut end = None;
+    if let Some(tail) = tail
+        && blocks.last().is_some_and(|b| joins(b, tail_kind))
+        && let Some(last) = blocks.pop()
+    {
+        end = Some(insert_content(d, Position::new(tail, 0), &last)?);
+    }
+    if tail.is_none() && blocks.last().is_some_and(|b| !b.kind.is_text()) {
+        // Somewhere to go on writing, as after inserting a scene break.
+        blocks.push(empty_paragraph());
+    }
+
+    let start = d.block_index(here)? + usize::from(before);
+    let mut last_new = None;
+    for (index, content) in (start..).zip(blocks) {
+        let id = d.doc.new_block_id();
+        let text = content.kind.is_text().then_some(content.text.len());
+        d.apply(Step::InsertBlock { index, id, content })?;
+        last_new = text.map(|len| Position::new(id, len));
+    }
+    if len == 0 {
+        // The new blocks take the place of the empty one.
+        d.apply(Step::RemoveBlock { block: here })?;
+    }
+    let end = end
+        .or(last_new)
+        .or(tail.map(|id| Position::new(id, 0)))
+        .unwrap_or_else(|| d.doc.end());
+    Ok(Selection::caret(end))
+}
+
+/// Inserts the text of a block with its formatting. Its line breaks become spaces in a
+/// heading. Returns the position after the text.
+fn insert_content(
+    d: &mut Draft<'_>,
+    at: Position,
+    content: &BlockContent,
+) -> Result<Position, ModelError> {
+    if content.text.is_empty() {
+        return Ok(at);
+    }
+    let text = if d.block_kind(at.block).allows_line_breaks() {
+        content.text.clone()
+    } else {
+        content.text.replace('\n', " ")
+    };
+    d.apply(Step::InsertText {
+        at,
+        text,
+        runs: content.runs.clone(),
+    })?;
+    Ok(Position::new(at.block, at.offset + content.text.len()))
+}
+
 fn delete_backward(d: &mut Draft<'_>, sel: Selection) -> Result<Selection, ModelError> {
     if !sel.is_collapsed() {
         return Ok(Selection::caret(delete_selection(d, sel)?));
@@ -987,12 +1165,26 @@ fn flatten_line_breaks(d: &mut Draft<'_>, id: BlockId) -> Result<(), ModelError>
     let Some(block) = d.doc.block(id) else {
         return Ok(());
     };
-    let breaks: Vec<(usize, Marks)> = block
-        .text()
-        .match_indices('\n')
-        .map(|(o, _)| (o, block.marks_at(o)))
-        .collect();
-    for (o, marks) in breaks {
+    let breaks = block.text().match_indices('\n').map(|(o, _)| o).collect();
+    replace_characters(d, id, breaks, " ")
+}
+
+/// Puts `by` in the place of the one-byte characters at `offsets`, with their formatting.
+/// `by` is one byte long too.
+fn replace_characters(
+    d: &mut Draft<'_>,
+    id: BlockId,
+    offsets: Vec<usize>,
+    by: &str,
+) -> Result<(), ModelError> {
+    for o in offsets {
+        let Some(block) = d.doc.block(id) else {
+            return Ok(());
+        };
+        if block.text()[o..].starts_with(by) {
+            continue;
+        }
+        let marks = block.marks_at(o);
         d.apply(Step::DeleteText {
             block: id,
             start: o,
@@ -1000,7 +1192,7 @@ fn flatten_line_breaks(d: &mut Draft<'_>, id: BlockId) -> Result<(), ModelError>
         })?;
         d.apply(Step::InsertText {
             at: Position::new(id, o),
-            text: " ".into(),
+            text: by.into(),
             runs: vec![Run::new(0, 1, marks)],
         })?;
     }

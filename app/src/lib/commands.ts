@@ -1,5 +1,5 @@
 // The command table (M2_PLAN section 3.1): every command once, with its label, its
-// keys and what it does. Shortcuts and the toolbar read it, and menus will, so a
+// keys and what it does. Shortcuts, the toolbar and the right-click menu read it, so a
 // command behaves the same from every place.
 
 import type { ZoomChange } from "./settings";
@@ -20,6 +20,12 @@ export interface CommandView {
   setAlign(align: Align): void;
   insertSceneBreak(): void;
   selectAll(): void;
+  /** Whether there is something to copy or cut. */
+  readonly canCopy: boolean;
+  copy(): void;
+  cut(): void;
+  /** The editable element. */
+  readonly element: HTMLElement;
 }
 
 /** What the commands need from the open file. */
@@ -37,6 +43,8 @@ export interface CommandContext {
   readonly selection: SelectionState | null;
   /** The open file, once the engine has loaded. */
   readonly file: CommandFile | undefined;
+  /** Pastes what is on the clipboard, without its formatting if `plain`. */
+  paste(plain: boolean): void;
   zoom(change: ZoomChange): void;
   focusToolbar(): void;
   toggleDebugPanel(): void;
@@ -52,6 +60,8 @@ export interface Command {
    * something typed in it (which has its own undo), or anywhere in the window.
    */
   readonly scope: "page" | "document" | "window";
+  /** The webview acts on the keys and sends an event that the view handles. */
+  readonly webviewKeys?: true;
   run(context: CommandContext): void;
   /** Whether the command can run now. Left out when it always can. */
   isAvailable?(context: CommandContext): boolean;
@@ -186,8 +196,47 @@ export const ZOOM_OUT = zoom("out", "zoomOut", "Zoom out", "Ctrl+Minus");
 export const ZOOM_RESET = zoom("reset", "zoomReset", "Actual size", "Ctrl+0");
 export const ZOOM_IN = zoom("in", "zoomIn", "Zoom in", "Ctrl+Plus");
 
+/** The first part of the right-click menu. */
+export const CLIPBOARD_COMMANDS: readonly Command[] = [
+  {
+    name: "cut",
+    label: "Cut",
+    keys: ["Ctrl+X"],
+    scope: "page",
+    webviewKeys: true,
+    run: ({ view }) => view?.cut(),
+    isAvailable: ({ view }) => view?.canCopy ?? false,
+  },
+  {
+    name: "copy",
+    label: "Copy",
+    keys: ["Ctrl+C"],
+    scope: "page",
+    webviewKeys: true,
+    run: ({ view }) => view?.copy(),
+    isAvailable: ({ view }) => view?.canCopy ?? false,
+  },
+  {
+    name: "paste",
+    label: "Paste",
+    keys: ["Ctrl+V"],
+    scope: "page",
+    webviewKeys: true,
+    run: (context) => context.paste(false),
+    isAvailable: ({ view }) => view !== undefined,
+  },
+  {
+    name: "pastePlain",
+    label: "Paste as plain text",
+    keys: ["Ctrl+Shift+V"],
+    scope: "page",
+    run: (context) => context.paste(true),
+    isAvailable: ({ view }) => view !== undefined,
+  },
+];
+
 /** Lexi's own: WebKitGTK selects nothing if the text ends in a block without a caret. */
-const SELECT_ALL: Command = {
+export const SELECT_ALL: Command = {
   name: "selectAll",
   label: "Select all",
   keys: ["Ctrl+A"],
@@ -203,6 +252,7 @@ export const COMMANDS: readonly Command[] = [
   ...MARK_COMMANDS,
   ...ALIGN_COMMANDS,
   ...INSERT_COMMANDS,
+  ...CLIPBOARD_COMMANDS,
   SELECT_ALL,
   ZOOM_OUT,
   ZOOM_RESET,
