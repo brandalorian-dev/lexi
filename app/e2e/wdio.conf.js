@@ -68,7 +68,11 @@ export const config = {
       ? ["--native-driver", process.env.LEXI_NATIVE_DRIVER]
       : [];
     exiting = false;
-    tauriDriver = spawn(tauriDriverPath, args, { stdio: [null, process.stdout, process.stderr] });
+    tauriDriver = spawn(tauriDriverPath, args, {
+      stdio: [null, process.stdout, process.stderr],
+      // The app inherits this: the tests use the debug panel.
+      env: { ...process.env, LEXI_DEBUG: "1" },
+    });
     tauriDriver.on("error", (error) => {
       console.error("tauri-driver did not start:", error);
       process.exit(1);

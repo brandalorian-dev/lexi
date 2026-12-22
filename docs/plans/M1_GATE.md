@@ -122,6 +122,8 @@ Win+Space switches between them. The Japanese and Korean IMEs can start in Latin
 
 ## 3. Checklist
 
+The debug panel is hidden since M2 step 1: press **Ctrl+Shift+D** to show it, or start the app with `LEXI_DEBUG=1`.
+
 Unless a row says otherwise, start from **Empty** in the debug panel above the page, then click into the page. Tick **Show Markdown** for row 9; it shows what saving would write.
 
 | # | Steps | Passes when |

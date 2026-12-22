@@ -1,0 +1,119 @@
+// Draws the document: one page element per block, kept in step with the engine.
+
+import { blocks, takeChanges, type BlockData, type Editor, type Position } from "../engine";
+import { toDomPoint, type DomPoint } from "./positions";
+import { BLOCK_ATTR, blockId, domText, isAtomic, renderBlock } from "./render";
+
+export class Page {
+  private readonly elements = new Map<number, HTMLElement>();
+  private readonly data = new Map<number, BlockData>();
+  /** The DOM lost a block element; redraw everything at the next change. */
+  private rebuildPending = false;
+
+  constructor(private readonly host: HTMLElement) {}
+
+  /** The number of blocks drawn. */
+  get size(): number {
+    return this.elements.size;
+  }
+
+  element(id: number): HTMLElement | undefined {
+    return this.elements.get(id);
+  }
+
+  /** The engine's data for a block, as last drawn. */
+  block(id: number): BlockData | undefined {
+    return this.data.get(id);
+  }
+
+  /** Block elements in document order. */
+  blockElements(): HTMLElement[] {
+    return Array.from(this.host.children).filter((c): c is HTMLElement => c.hasAttribute(BLOCK_ATTR));
+  }
+
+  /** The DOM point of an engine position, or null if its block is not drawn. */
+  domPoint(pos: Position): DomPoint | null {
+    const el = this.elements.get(pos.block);
+    return el ? toDomPoint(this.host, el, pos.offset) : null;
+  }
+
+  /** Draws every block from the engine, replacing whatever the host holds. */
+  renderAll(ed: Editor): void {
+    this.host.replaceChildren();
+    this.elements.clear();
+    this.data.clear();
+    for (const block of blocks(ed)) {
+      const el = renderBlock(document, block);
+      this.elements.set(block.id, el);
+      this.data.set(block.id, block);
+      this.host.append(el);
+    }
+    this.rebuildPending = false;
+  }
+
+  /** Redraws the blocks the engine changed since the last call. */
+  applyChanges(ed: Editor): void {
+    const changes = takeChanges(ed);
+    if (this.rebuildPending) {
+      this.renderAll(ed);
+      return;
+    }
+    for (const id of changes.removed) {
+      this.elements.get(id)?.remove();
+      this.elements.delete(id);
+      this.data.delete(id);
+    }
+    for (const block of changes.updated) {
+      const el = renderBlock(document, block);
+      this.elements.get(block.id)?.replaceWith(el);
+      this.elements.set(block.id, el);
+      this.data.set(block.id, block);
+    }
+    if (changes.order) {
+      let prev: Element | null = null;
+      for (const id of changes.order) {
+        const el = this.elements.get(id);
+        if (!el) continue;
+        const wanted: ChildNode | null = prev ? prev.nextSibling : this.host.firstChild;
+        if (wanted !== el) this.host.insertBefore(el, wanted);
+        prev = el;
+      }
+    }
+  }
+
+  /** Redraws one block from the engine's data (after a composition). */
+  redraw(id: number): void {
+    const block = this.data.get(id);
+    const old = this.elements.get(id);
+    if (!block || !old) return;
+    const el = renderBlock(document, block);
+    old.replaceWith(el);
+    this.elements.set(id, el);
+  }
+
+  /** Redraws a text block whose DOM text no longer matches the engine's. */
+  redrawIfChanged(id: number): void {
+    const el = this.elements.get(id);
+    const block = this.data.get(id);
+    if (el && block && !isAtomic(el) && domText(el) !== block.text) this.redraw(id);
+  }
+
+  /** Removes nodes the webview put in the host outside the blocks drawn here. */
+  removeStrayNodes(): void {
+    for (const child of Array.from(this.host.childNodes)) {
+      const own =
+        child instanceof HTMLElement && child.hasAttribute(BLOCK_ATTR) && this.elements.get(blockId(child)) === child;
+      if (!own) child.remove();
+    }
+  }
+
+  /** Plans a full redraw at the next change if the webview removed a block element. */
+  checkForLostBlocks(): void {
+    for (const el of this.elements.values()) {
+      if (!el.isConnected) {
+        this.rebuildPending = true;
+        return;
+      }
+    }
+  }
+}

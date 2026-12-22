@@ -1,6 +1,6 @@
 # M2 plan: Editor
 
-Status: **reviewed by the owner** on 2026-12-21, questions answered (section 7). Not started. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
+Status: **reviewed by the owner** on 2026-12-21, questions answered (section 7). Step 1 built, in review. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
 
 ## 1. Goal
 
@@ -48,6 +48,15 @@ Choices in this section are Claude's unless marked otherwise; the owner may over
 - **Shortcuts and AltGr:** on Windows, AltGr arrives as Ctrl+Alt. Shortcuts never fire when AltGr is held, so typing `¡` or `²` on the US International keyboard cannot trigger one.
 - **The webview's own keys** (reload, its own find, print, zoom, the default right-click menu) are switched off or replaced, so they cannot reload the page and lose text. To check in this step: which of them each webview has.
 - **Debug panel:** kept, because the input tests, the timing harness and the input event log use it. It is hidden behind a switch (a key, and a setting the tests turn on).
+
+**As built** (choices are Claude's):
+
+- **Modules:** `view.ts` wires the parts together: `input.ts`, `composition.ts`, `clipboard.ts`, `selection.ts`, `page.ts` (drawing) and `caret.ts`, which share the small interface in `core.ts`. The debug panel is its own component, `DebugPanel.svelte`.
+- **Commands** are in `app/src/lib/commands.ts` and key matching in `shortcuts.ts`. So far: undo, redo, bold, italic, underline and the debug panel. A shortcut needs exactly its modifiers; in the spike, Ctrl+Shift+B also meant bold.
+- **Debug panel:** Ctrl+Shift+D shows and hides it. `LEXI_DEBUG=1` shows it from the start; the input tests set it.
+- **The webview's own keys:** WebView2 has a setting that turns them all off (`browserAcceleratorKeys` in `tauri.conf.json`), and zoom keys are already off by default in Tauri. WebKitGTK has no such setting. Lexi therefore also cancels the known ones itself: F3, F5, F7, the browser keys, Alt+Left, Right and Home, and Ctrl with the keys for find, print, reload, save, open, zoom and the like.
+- **Right-click menu:** blocked everywhere except on editable text, because elsewhere it offers Reload, which would lose the document. In the page the webview's menu stays until step 7, for its Cut, Copy and Paste.
+- **At start** the sample document still opens; step 2 replaces it.
 
 ### 3.2 Open and save one file (step 2)
 

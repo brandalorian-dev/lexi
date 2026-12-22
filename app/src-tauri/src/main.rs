@@ -12,7 +12,19 @@ const SMOKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// WebAssembly engine have loaded, with code 1 if the engine failed to load,
 /// and with code 1 after [`SMOKE_TIMEOUT`]. CI uses it to prove the window opens.
 fn smoke_mode() -> bool {
-    std::env::var_os("LEXI_SMOKE").is_some_and(|value| value == "1")
+    switched_on("LEXI_SMOKE")
+}
+
+/// Whether an environment variable is set to `1`.
+fn switched_on(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|value| value == "1")
+}
+
+/// Whether the debug panel is shown from the start (`LEXI_DEBUG=1`). The input
+/// tests set it; by hand, Ctrl+Shift+D shows and hides the panel.
+#[tauri::command]
+fn debug_panel_wanted() -> bool {
+    switched_on("LEXI_DEBUG")
 }
 
 /// Called by the interface once it has mounted and tried to load the WebAssembly
@@ -49,7 +61,7 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![frontend_ready])
+        .invoke_handler(tauri::generate_handler![frontend_ready, debug_panel_wanted])
         .run(tauri::generate_context!())
         .expect("error while running Lexi");
 }

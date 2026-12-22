@@ -1,0 +1,128 @@
+// @vitest-environment happy-dom
+import { describe, expect, it, vi } from "vitest";
+import { COMMANDS, type CommandContext, type CommandView } from "./commands";
+import { handleKey, isWebviewKey, keepsContextMenu, matchesShortcut, type KeyPress } from "./shortcuts";
+
+/** A key press written like a shortcut, with "AltGr" as a modifier too. */
+function press(keys: string, more: Partial<KeyPress> = {}): KeyPress {
+  const parts = keys === "Ctrl++" ? ["Ctrl", "+"] : keys.split("+");
+  const key = parts.pop() ?? "";
+  return {
+    key,
+    keyCode: 0,
+    ctrlKey: parts.includes("Ctrl"),
+    metaKey: false,
+    shiftKey: parts.includes("Shift"),
+    altKey: parts.includes("Alt"),
+    isComposing: false,
+    getModifierState: (name: string) => name === "AltGraph" && parts.includes("AltGr"),
+    ...more,
+  };
+}
+
+function setup(view: Partial<CommandView> = {}) {
+  const calls = { undo: vi.fn(), redo: vi.fn(), toggleMark: vi.fn() };
+  const toggleDebugPanel = vi.fn();
+  const context: CommandContext = {
+    view: { composing: false, canUndo: true, canRedo: true, ...calls, ...view },
+    toggleDebugPanel,
+  };
+  const send = (e: KeyPress, inPage = true): boolean => handleKey(e, COMMANDS, context, inPage);
+  return { ...calls, toggleDebugPanel, send };
+}
+
+describe("the command table", () => {
+  it("gives every command its own name and keys", () => {
+    const names = COMMANDS.map((c) => c.name);
+    const keys = COMMANDS.flatMap((c) => c.keys);
+    expect(new Set(names).size).toBe(names.length);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+});
+
+describe("shortcuts", () => {
+  it("need exactly their modifiers, in either letter case", () => {
+    expect(matchesShortcut(press("Ctrl+z"), "Ctrl+Z")).toBe(true);
+    // Caps Lock
+    expect(matchesShortcut(press("Ctrl+Z"), "Ctrl+Z")).toBe(true);
+    expect(matchesShortcut(press("Ctrl+Shift+Z"), "Ctrl+Z")).toBe(false);
+    expect(matchesShortcut(press("Ctrl+Alt+z"), "Ctrl+Z")).toBe(false);
+    expect(matchesShortcut(press("z"), "Ctrl+Z")).toBe(false);
+  });
+
+  it("run their command and keep the key from the webview", () => {
+    const t = setup();
+    expect(t.send(press("Ctrl+z"))).toBe(true);
+    expect(t.undo).toHaveBeenCalledOnce();
+    expect(t.send(press("Ctrl+y"))).toBe(true);
+    expect(t.send(press("Ctrl+Shift+Z"))).toBe(true);
+    expect(t.redo).toHaveBeenCalledTimes(2);
+    expect(t.send(press("Ctrl+b"))).toBe(true);
+    expect(t.toggleMark).toHaveBeenCalledWith("bold");
+  });
+
+  it("do nothing when the command is not available", () => {
+    const t = setup({ canUndo: false });
+    expect(t.send(press("Ctrl+z"))).toBe(true);
+    expect(t.undo).not.toHaveBeenCalled();
+  });
+
+  it("for the page work only with the focus in it", () => {
+    const t = setup();
+    expect(t.send(press("Ctrl+z"), false)).toBe(false);
+    expect(t.undo).not.toHaveBeenCalled();
+    expect(t.send(press("Ctrl+Shift+D"), false)).toBe(true);
+    expect(t.toggleDebugPanel).toHaveBeenCalledOnce();
+  });
+
+  it("never fire with AltGr, even when it arrives as Ctrl+Alt", () => {
+    const t = setup();
+    for (const keys of ["AltGr+b", "Ctrl+Alt+AltGr+b", "Ctrl+AltGr+z", "Ctrl+Alt+AltGr+¡"]) {
+      expect(t.send(press(keys))).toBe(false);
+    }
+    expect(t.toggleMark).not.toHaveBeenCalled();
+    expect(t.undo).not.toHaveBeenCalled();
+  });
+
+  it("wait while an input method is writing", () => {
+    const view = setup({ composing: true });
+    view.send(press("Ctrl+z"));
+    expect(view.undo).not.toHaveBeenCalled();
+    const event = setup();
+    event.send(press("Ctrl+z", { isComposing: true }));
+    expect(event.undo).not.toHaveBeenCalled();
+  });
+});
+
+describe("the webview's own keys", () => {
+  it("are stopped", () => {
+    const keys = ["F3", "Shift+F3", "F5", "Ctrl+F5", "F7", "Ctrl+r", "Ctrl+Shift+R", "Ctrl+f", "Ctrl+g", "Ctrl+p"];
+    keys.push("Ctrl+s", "Ctrl+o", "Ctrl++", "Ctrl+-", "Ctrl+=", "Ctrl+0", "Alt+ArrowLeft", "Alt+ArrowRight");
+    for (const key of keys) expect(setup().send(press(key)), key).toBe(true);
+  });
+
+  it("do not include typing, editing and caret keys", () => {
+    const keys = ["a", "F", "Enter", "Tab", "ArrowLeft", "Ctrl+a", "Ctrl+c", "Ctrl+v", "Ctrl+x", "Ctrl+Shift+V"];
+    keys.push("Ctrl+ArrowLeft", "Ctrl+Backspace", "Ctrl+Home", "Shift+Home");
+    for (const key of keys) expect(isWebviewKey(press(key)), key).toBe(false);
+  });
+
+  it("are left alone when an input method has taken them", () => {
+    expect(setup().send(press("Ctrl+Shift+U", { keyCode: 229 }))).toBe(false);
+  });
+});
+
+describe("the webview's right-click menu", () => {
+  it("opens only on editable text", () => {
+    document.body.innerHTML = `
+      <p id="outside">x</p><input id="field" />
+      <div contenteditable="true"><p id="text"><span id="run">x</span></p>
+      <div id="break" contenteditable="false"></div></div>`;
+    const at = (id: string): boolean => keepsContextMenu(document.getElementById(id));
+    expect(at("outside")).toBe(false);
+    expect(at("field")).toBe(true);
+    expect(at("run")).toBe(true);
+    expect(at("break")).toBe(false);
+    expect(keepsContextMenu(null)).toBe(false);
+  });
+});

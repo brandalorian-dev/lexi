@@ -1,26 +1,23 @@
 <script lang="ts">
-  // The M1 input spike: the editor view on a page, with a debug panel
-  // (M1_PLAN section 3.4).
-  import { onMount, untrack } from "svelte";
-  import { loadEngine } from "../engine";
-  import { generateText, SAMPLE_MARKDOWN } from "./samples";
+  // The debug panel: sample documents, the Markdown output, the input event log and
+  // the timing harness. The input tests and docs/plans/M1_GATE.md use it. It is
+  // hidden until Ctrl+Shift+D, or shown from the start with LEXI_DEBUG=1.
+  import { onDestroy, untrack } from "svelte";
   import { startEventLog } from "./eventLog";
+  import { generateText, SAMPLE_MARKDOWN } from "./samples";
   import { formatReport, timeTyping } from "./timing";
-  import { EditorView, type ViewStats } from "./view";
+  import type { EditorView, ViewStats } from "./view";
 
-  let host: HTMLDivElement;
-  let caret: HTMLDivElement;
-  let view: EditorView | undefined = $state();
-  let error = $state("");
+  interface Props {
+    view: EditorView | undefined;
+    stats: ViewStats;
+    /** The panel keeps its state while hidden, so a running measurement stays safe. */
+    shown: boolean;
+  }
+
+  let { view, stats, shown }: Props = $props();
+
   let openError = $state("");
-  let stats: ViewStats = $state({
-    blocks: 0,
-    lastInputMs: null,
-    openMs: null,
-    canUndo: false,
-    canRedo: false,
-    revision: 0,
-  });
   let showText = $state(false);
   let output = $state("");
   /** The revision the output was made from, so a reader can tell it is current. */
@@ -31,26 +28,13 @@
   let logging = $state(false);
   let eventLog: string[] = $state([]);
 
-  onMount(() => {
-    let created: EditorView | undefined;
-    loadEngine()
-      .then(() => {
-        created = new EditorView(host, caret, (s) => (stats = s));
-        created.load(SAMPLE_MARKDOWN);
-        view = created;
-      })
-      .catch((e: unknown) => (error = String(e)));
-    return () => {
-      clearTimeout(outputTimer);
-      created?.destroy();
-    };
-  });
+  onDestroy(() => clearTimeout(outputTimer));
 
   // Refreshes the text output a little after the last change, so a long
   // document does not slow typing down.
   $effect(() => {
     void stats.revision;
-    if (!showText || !view) return;
+    if (!shown || !showText || !view) return;
     clearTimeout(outputTimer);
     const v = view;
     const revision = stats.revision;
@@ -62,7 +46,7 @@
 
   // The input event log (M1_GATE.md): on while the box is ticked.
   $effect(() => {
-    if (!logging || !view) return;
+    if (!shown || !logging || !view) return;
     const v = view;
     // Untracked: the log adds lines, which must not restart this effect.
     return untrack(() =>
@@ -115,9 +99,9 @@
   }
 </script>
 
-<div class="spike">
+{#if shown}
   <section class="debug" aria-label="Debug panel" data-revision={stats.revision}>
-    <span class="label">Input spike</span>
+    <span class="label">Debug</span>
     <button type="button" disabled={timingRunning} onclick={() => open("")}>Empty</button>
     <button type="button" disabled={timingRunning} onclick={() => open(SAMPLE_MARKDOWN)}>Sample</button>
     <button type="button" disabled={timingRunning} onclick={() => open(generateText(50_000))}>50,000 words</button>
@@ -145,27 +129,11 @@
     <pre class="timing" aria-label="Typing times">{timing}</pre>
   {/if}
 
-  {#if error}
-    <p class="error">The engine did not load: {error}</p>
-  {/if}
   {#if openError}
     <p class="error">The text could not be opened: {openError}</p>
   {/if}
 
-  <div class="frame">
-    <div
-      class="page editor"
-      bind:this={host}
-      contenteditable="true"
-      spellcheck="false"
-      role="textbox"
-      aria-multiline="true"
-      aria-label="Document"
-      tabindex="0"
-    ></div>
-    <div class="caret" bind:this={caret} hidden aria-hidden="true"></div>
-  </div>
-
+  <!-- Shown under the page (see .output). -->
   {#if logging || eventLog.length > 0}
     <div class="log-bar">
       <span class="label">Input event log: select the text and copy it</span>
@@ -177,15 +145,9 @@
   {#if showText}
     <pre class="output" aria-label="Document Markdown" data-revision={outputRevision}>{output}</pre>
   {/if}
-</div>
+{/if}
 
 <style>
-  .spike {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-  }
-
   .debug {
     display: flex;
     flex-wrap: wrap;
@@ -235,137 +197,6 @@
     text-align: center;
   }
 
-  .frame {
-    position: relative;
-    width: 100%;
-  }
-
-  .page {
-    box-sizing: border-box;
-    max-width: 8.5in;
-    min-height: 60vh;
-    margin: 0 auto;
-    padding: 1in;
-    background: var(--paper);
-    color: var(--ink);
-    box-shadow: 0 1px 4px var(--shadow);
-    font-family: Georgia, Gelasio, serif;
-    font-size: 12pt;
-    line-height: 1.5;
-    outline: none;
-  }
-
-  /* Lexi draws its own caret; the native one is hidden except while an input
-     method composes, when the webview needs to show where it is writing. */
-  .editor {
-    caret-color: transparent;
-  }
-
-  .editor:global(.composing) {
-    caret-color: auto;
-  }
-
-  .editor :global(.block) {
-    white-space: pre-wrap;
-    overflow-wrap: break-word;
-    margin: 0 0 0.6em;
-  }
-
-  .editor :global(h1.block),
-  .editor :global(h2.block),
-  .editor :global(h3.block),
-  .editor :global(h4.block),
-  .editor :global(h5.block),
-  .editor :global(h6.block) {
-    font-weight: normal;
-    margin: 0.4em 0 0.8em;
-  }
-
-  .editor :global(h1.block) {
-    font-size: 18pt;
-  }
-
-  .editor :global(h2.block) {
-    font-size: 15pt;
-  }
-
-  .editor :global(blockquote.block) {
-    margin-left: 2em;
-    margin-right: 2em;
-  }
-
-  .editor :global(.sceneBreak) {
-    text-align: center;
-    user-select: none;
-  }
-
-  .editor :global(.sceneBreak)::after {
-    content: "*   *   *";
-  }
-
-  .editor :global(pre.raw) {
-    font-family: ui-monospace, monospace;
-    font-size: 0.85em;
-    color: var(--muted);
-    background: var(--chrome);
-    padding: 0.3em 0.5em;
-  }
-
-  .editor :global(.caret-on) {
-    outline: 2px solid var(--accent);
-    outline-offset: 2px;
-  }
-
-  .editor :global(.b) {
-    font-weight: bold;
-  }
-
-  .editor :global(.i) {
-    font-style: italic;
-  }
-
-  .editor :global(.u) {
-    text-decoration: underline;
-  }
-
-  .editor :global(.s) {
-    text-decoration: line-through;
-  }
-
-  .editor :global(.u.s) {
-    text-decoration: underline line-through;
-  }
-
-  .editor :global(.link) {
-    color: var(--accent);
-  }
-
-  .caret {
-    position: absolute;
-    width: 2px;
-    background: var(--ink);
-    pointer-events: none;
-  }
-
-  /* After a pause the caret flashes slowly instead of blinking fast. */
-  .caret:global(.idle) {
-    animation: caret-flash 1.6s ease-in-out infinite;
-  }
-
-  @keyframes caret-flash {
-    0%,
-    45% {
-      opacity: 1;
-    }
-    55%,
-    95% {
-      opacity: 0.15;
-    }
-    100% {
-      opacity: 1;
-    }
-  }
-
   .timing {
     max-width: 8.5in;
     margin: 0 auto;
@@ -375,6 +206,7 @@
   }
 
   .log-bar {
+    order: 1;
     display: flex;
     gap: 0.6rem;
     align-items: center;
@@ -384,6 +216,7 @@
   }
 
   .output {
+    order: 1;
     max-width: 8.5in;
     max-height: 30vh;
     margin: 0 auto;

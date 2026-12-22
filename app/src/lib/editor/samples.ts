@@ -1,4 +1,4 @@
-// Documents for the input spike's debug panel: a short sample to type in, and
+// Documents for the debug panel: a short sample to type in, and
 // generated long documents for the budgets in M1_PLAN section 5.2.
 
 export const SAMPLE_MARKDOWN = `---

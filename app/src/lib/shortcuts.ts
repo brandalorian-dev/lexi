@@ -1,0 +1,98 @@
+// Matches key presses to the command table, and stops the webview's own keys.
+
+import type { Command, CommandContext } from "./commands";
+
+/** The parts of a keydown event the shortcuts read. */
+export type KeyPress = Pick<
+  KeyboardEvent,
+  "key" | "keyCode" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "isComposing" | "getModifierState"
+>;
+
+/** Whether a key press is `shortcut`, written as in the command table ("Ctrl+Shift+Z"). */
+export function matchesShortcut(e: KeyPress, shortcut: string): boolean {
+  const parts = shortcut.split("+");
+  const key = parts.pop() ?? "";
+  return (
+    e.key.toLowerCase() === key.toLowerCase() &&
+    (e.ctrlKey || e.metaKey) === parts.includes("Ctrl") &&
+    e.shiftKey === parts.includes("Shift") &&
+    e.altKey === parts.includes("Alt")
+  );
+}
+
+/** Keys the webview may act on alone or with any modifier: find next, reload, caret browsing. */
+const WEBVIEW_KEYS = new Set([
+  "F3",
+  "F5",
+  "F7",
+  "BrowserBack",
+  "BrowserForward",
+  "BrowserRefresh",
+  "BrowserSearch",
+  "BrowserHome",
+]);
+
+/**
+ * Keys the webview may act on with Ctrl, with or without Shift: find, print, reload,
+ * save, open, zoom, source, new window and the like. Not here: the editing keys
+ * (A, C, V, X, Y, Z) and I, which opens the inspector in debug builds.
+ */
+const WEBVIEW_CTRL_KEYS = new Set([..."defghjklnoprstuw", ..."0+-=_"]);
+
+/** Keys the webview may use with Alt to go back, forward or home. */
+const WEBVIEW_ALT_KEYS = new Set(["ArrowLeft", "ArrowRight", "Home"]);
+
+/**
+ * Whether the webview itself could act on a key in a way that loses text or makes
+ * no sense in Lexi. WebView2 also has these switched off (tauri.conf.json); this
+ * covers WebKitGTK, and a browser during development.
+ */
+export function isWebviewKey(e: KeyPress): boolean {
+  if (WEBVIEW_KEYS.has(e.key)) return true;
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && !e.altKey) return WEBVIEW_CTRL_KEYS.has(e.key.toLowerCase());
+  return e.altKey && !ctrl && WEBVIEW_ALT_KEYS.has(e.key);
+}
+
+/** The keyCode of a key press that an input method has taken. */
+const INPUT_METHOD_KEY = 229;
+
+/**
+ * Runs the command for a key press, if there is one. Returns true if the webview
+ * must not act on the key.
+ *
+ * AltGr types characters: Windows reports it as Ctrl+Alt on some keyboards, so no
+ * shortcut fires while it is held.
+ */
+export function handleKey(
+  e: KeyPress,
+  commands: readonly Command[],
+  context: CommandContext,
+  inPage: boolean,
+): boolean {
+  if (e.getModifierState("AltGraph")) return false;
+  if (!e.isComposing && !context.view?.composing) {
+    const command = commands.find(
+      (c) => (c.scope === "window" || inPage) && c.keys.some((key) => matchesShortcut(e, key)),
+    );
+    if (command) {
+      if (command.isAvailable?.(context) ?? true) command.run(context);
+      return true;
+    }
+  }
+  // Ctrl+Shift+U starts typing a character by its code in Linux input methods.
+  if (e.isComposing || e.keyCode === INPUT_METHOD_KEY) return false;
+  return isWebviewKey(e);
+}
+
+/**
+ * Whether the webview's right-click menu may open at `target`. Outside editable
+ * text it offers Reload, which would lose the document. In the page it stays, for
+ * its Cut, Copy and Paste, until Lexi has its own menu (step 7).
+ */
+export function keepsContextMenu(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  if (target.closest("input, textarea")) return true;
+  // Scene breaks and raw blocks are not editable, though the page around them is.
+  return target.closest("[contenteditable]")?.getAttribute("contenteditable") === "true";
+}
