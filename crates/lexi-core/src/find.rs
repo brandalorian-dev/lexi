@@ -63,7 +63,11 @@ impl Finder {
         while let Some(at) = folded.text[from..].find(&self.needle) {
             let (start, end) = (from + at, from + at + self.needle.len());
             let place = folded.original(start).zip(folded.original(end));
-            match place.filter(|&(s, e)| !self.whole_words || stands_alone(text, s, e)) {
+            let fits = |&(s, e): &(usize, usize)| {
+                // An accent of its own after the match makes its last letter another one.
+                !text[e..].starts_with(is_accent) && (!self.whole_words || stands_alone(text, s, e))
+            };
+            match place.filter(fits) {
                 Some((s, e)) => {
                     found.push(Match {
                         block: block.id(),
@@ -99,7 +103,12 @@ fn stands_alone(text: &str, start: usize, end: usize) -> bool {
 /// Letters, digits and the accents that follow a letter. An apostrophe is none, so that
 /// the whole word "Anna" is found in "Anna's".
 fn is_word_character(c: char) -> bool {
-    c.is_alphanumeric() || c == '_' || matches!(c, '\u{300}'..='\u{36f}')
+    c.is_alphanumeric() || c == '_' || is_accent(c)
+}
+
+/// A character that puts an accent on the one before it.
+fn is_accent(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}')
 }
 
 /// Which characters count as the same.
@@ -226,6 +235,18 @@ mod tests {
         assert_eq!(found("ax x x", "x x", false, true), ["x x"]);
         // Signs at the ends need nothing around them.
         assert_eq!(found("no!yes", "!", false, true), ["!"]);
+    }
+
+    #[test]
+    fn accents_count_however_they_are_stored() {
+        assert_eq!(
+            found("caf\u{e9} cafe\u{301} cafe", "cafe", false, false).len(),
+            1
+        );
+        assert_eq!(
+            found("cafe\u{301}s cafes", "cafe\u{301}", false, false),
+            ["cafe\u{301}"]
+        );
     }
 
     #[test]

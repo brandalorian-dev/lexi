@@ -241,12 +241,13 @@ A novel needs proper quotation marks and dashes, and typing them by hand is not 
 
 **As built** (choices are Claude's):
 
-- **Marks use the CSS Custom Highlight API.** WebKitGTK 2.52 on Ubuntu 24.04 has it and draws it correctly, so Lexi draws no rectangles. The layer is `app/src/lib/editor/marking.ts`; a new kind of mark needs a name there and a rule in `app.css`. Only blocks on the screen and within half a screen of it are marked.
+- **Marks use the CSS Custom Highlight API.** WebKitGTK 2.52 on Ubuntu 24.04 has it and draws it correctly, so Lexi draws no rectangles. The layer is `app/src/lib/editor/marking.ts`; a new kind of mark needs a name there and a rule in `app.css`. Only blocks on the screen and within half a screen of it are marked. In a paragraph with many matches only that part is marked, so one very long paragraph works too.
 - **What a keyboard has finds what the typing aids make of it:** a straight quote also finds curly ones, `--` a dash, `...` an ellipsis and a space a no-break space. A curly quote in the search text finds only curly ones of its kind.
-- **Case** is ignored unless "Match case" is on, also outside English. Accents always count: "naive" does not find "naïve".
+- **Case** is ignored unless "Match case" is on, also outside English. Accents always count: "naive" does not find "naïve". That holds for accents stored as characters of their own too, but the two ways of storing them do not find each other.
 - **Whole words:** an apostrophe ends a word, so "Anna" is found in "Anna's".
 - **Replaced text** gets the formatting of the first character it replaces, and goes through the typing aids if they are on. It is put in exactly as typed: "The" replaced with "a" gives "a", not "A".
 - **Replace** changes the selected match and goes to the next. If no match is selected, it only goes to the next one. After Replace all the focus is in the page, so Ctrl+Z undoes it; in a field Ctrl+Z undoes the typing there.
+- **Focus:** Ctrl+S and other file commands leave the focus in the find bar, because the next letter would replace the selected match in the page. Opening another document moves it to the page.
 - **The bar** sits under the toolbar and covers no text. It stays open while writing, and count and marks follow the text. Ctrl+F takes over selected text from one paragraph. Escape closes it from the page too, and leaves the match selected. Search goes round at the end of the file.
 - **Find has a button** at the end of the toolbar.
 

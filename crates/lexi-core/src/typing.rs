@@ -5,6 +5,9 @@
 /// `before` go, and the text that takes the place of those and of `typed`. `None` if
 /// everything stays as typed.
 pub(crate) fn improve(before: &str, typed: &str) -> Option<(usize, String)> {
+    // The rules look at three characters at most, and `before` can be a long paragraph.
+    let from = before.char_indices().rev().nth(3).map_or(0, |(i, _)| i);
+    let before = &before[from..];
     let mut text = before.to_owned();
     // The part of `before` that is still there.
     let mut kept = before.len();

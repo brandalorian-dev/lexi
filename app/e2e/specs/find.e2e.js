@@ -1,7 +1,7 @@
 // The find bar and the marks over the text (M2_PLAN section 3.9).
 
 import { browser, expect, $ } from "@wdio/globals";
-import { editor, emptyDocument, expectMarkdown, Key, press, selectedText, type } from "../helpers.js";
+import { editor, emptyDocument, expectMarkdown, insertText, Key, press, selectedText, type } from "../helpers.js";
 
 const bar = () => $('[role="search"]');
 const field = () => $('input[aria-label="Find"]');
@@ -42,6 +42,16 @@ async function picture() {
   expect(now === last).toBe(true);
   return now;
 }
+
+/** Whether the current match is on the screen. */
+const isShown = () =>
+  browser.execute(() => {
+    const [range] = CSS.highlights.get("find-current") ?? [];
+    if (!range) return false;
+    const { top, bottom } = range.getBoundingClientRect();
+    const pane = document.querySelector('[role="search"]').getBoundingClientRect();
+    return top > pane.bottom && bottom < innerHeight;
+  });
 
 describe("Find", () => {
   beforeEach(async () => {
@@ -112,8 +122,7 @@ describe("Find", () => {
     await write("one two one", "One");
     await press("h", { ctrl: true });
     await type("one");
-    await replacement().click();
-    await type("six");
+    await replacement().setValue("six");
     await press(Key.Enter);
     await expectMarkdown("six two one\n\nOne\n");
     await expectMessage("1 of 2");
@@ -171,21 +180,69 @@ describe("Find", () => {
     await browser.execute(() => (document.querySelector(".main").style.overflow = ""));
   });
 
+  it("shows the count again for the next search after replacing all", async () => {
+    await write("one two", "one");
+    await press("h", { ctrl: true });
+    await type("one");
+    await replacement().setValue("one six");
+    await button("Replace all").click();
+    await expectMessage("Replaced 2");
+    await press(Key.F3);
+    await expectMessage(/^\d of 2$/);
+    await button("Replace all").click();
+    await expectMessage("Replaced 2");
+    await press(Key.Home, { ctrl: true });
+    await press(Key.ArrowRight, { shift: true, times: 3 });
+    await press("f", { ctrl: true });
+    await expectMessage("1 of 2");
+  });
+
+  it("gives the focus back to the page after ending a composition there", async () => {
+    await write("one two one");
+    await press("f", { ctrl: true });
+    await type("one");
+    await editor().click();
+    // As an input method does it, without the end (see commitComposition).
+    await browser.execute(() => {
+      const host = document.querySelector('[aria-label="Document"]');
+      host.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
+    });
+    await bar().$('[aria-label="Next match"]').click();
+    await browser.waitUntil(async () => (await focused()) === "Document");
+    await expectMarked("find-current", ["one"]);
+    await press(Key.Escape);
+    await expect(bar()).not.toBeExisting();
+  });
+
+  it("works in one very long paragraph", async () => {
+    await insertText("the end of ".repeat(30_000));
+    await press(Key.Home, { ctrl: true });
+    await press("h", { ctrl: true });
+    await type("the");
+    await expectMessage("1 of 30,000");
+    await expectMarked("find-current", ["the"]);
+    const near = await marked("find");
+    expect(near.length).toBeGreaterThan(20);
+    expect(near.length).toBeLessThan(2_000);
+    await press(Key.Enter, { shift: true });
+    await expectMessage("30,000 of 30,000");
+    await browser.waitUntil(isShown);
+    await replacement().setValue("a");
+    const started = Date.now();
+    await button("Replace all").click();
+    await expectMessage("Replaced 30,000");
+    console.log(`Replaced 30,000 in one paragraph in about ${Date.now() - started} ms`);
+  });
+
   it("shows a match far down a long document, and marks only what is near", async () => {
     await $("button=100,000 words").click();
     await browser.waitUntil(async () => (await editor().getText()).length > 100_000, { timeout: 30_000 });
+    // The mouse has been used in the page, which must not count later.
+    await $('[aria-label="Document"] p:first-of-type').click();
     await press("f", { ctrl: true });
     await type("the");
     await expectMessage(/^[\d,]+ of [\d,]+$/);
     await press(Key.Enter, { shift: true });
-    const isShown = () =>
-      browser.execute(() => {
-        const [range] = CSS.highlights.get("find-current") ?? [];
-        if (!range) return false;
-        const { top, bottom } = range.getBoundingClientRect();
-        const pane = document.querySelector('[role="search"]').getBoundingClientRect();
-        return top > pane.bottom && bottom < innerHeight;
-      });
     // The last match, far from the first: its mark comes with the next frame.
     await browser.waitUntil(isShown);
     // From the last to the first, and to one in between.
@@ -194,5 +251,14 @@ describe("Find", () => {
     await press(Key.Enter, { times: 40 });
     await browser.waitUntil(isShown);
     expect((await marked("find")).length).toBeLessThan(500);
+    // Back in the page the match is still on the screen, and selected.
+    const place = () => browser.execute(() => document.querySelector(".main").scrollTop);
+    const before = await place();
+    expect(before).toBeGreaterThan(1_000);
+    await press(Key.Escape);
+    expect(await focused()).toBe("Document");
+    expect((await selectedText()).toLowerCase()).toBe("the");
+    await browser.pause(200);
+    expect(Math.abs((await place()) - before)).toBeLessThan(50);
   });
 });

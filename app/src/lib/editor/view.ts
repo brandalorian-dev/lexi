@@ -172,6 +172,8 @@ export class EditorView {
     });
     this.listen(host, "blur", () => {
       this.enterStartedHere = false;
+      // The press is over; the next focus may come from the keyboard.
+      this.page.pressed = false;
       this.updateCaret();
     });
     this.listen(document, "selectionchange", () => this.onSelectionChange());
@@ -248,7 +250,8 @@ export class EditorView {
    * closed and replaced through here, which must work after the engine has crashed.
    */
   focus(): void {
-    this.host.focus();
+    // Chromium would scroll to where it puts its own caret first.
+    this.host.focus({ preventScroll: true });
     if (!this.editor || this.composing) return;
     try {
       syncDomSelection(this.editor, this.page);
@@ -256,6 +259,11 @@ export class EditorView {
     } catch (error) {
       console.error("lexi: the selection could not be shown", error);
     }
+  }
+
+  /** Gives the focus back to the page after a command, unless the find bar has it. */
+  returnFocus(): void {
+    if (!focusIsKept()) this.focus();
   }
 
   /** The editable element. */

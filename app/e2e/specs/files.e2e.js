@@ -61,6 +61,16 @@ describe("Files", () => {
     await waitForTitle("chapter.md – Lexi");
   });
 
+  it("saves from the find bar, where the next keys go too", async () => {
+    await press("f", { ctrl: true });
+    await type("Fir");
+    await press("s", { ctrl: true });
+    await type("st");
+    await expect($('input[aria-label="Find"]')).toHaveValue("First");
+    await press(Key.Escape);
+    await expectMarkdown("\ufeffThe First\r\n\r\nSecond\r\n");
+  });
+
   it("opens again as it was saved", async () => {
     await reopen();
     await expectMarkdown("\ufeffThe First\r\n\r\nSecond\r\n");

@@ -45,6 +45,8 @@ export interface DocumentView {
   markdown(): string;
   load(markdown: string): void;
   focus(): void;
+  /** The same, unless a part of the window that keeps the focus has it (the find bar). */
+  returnFocus(): void;
 }
 
 export interface Question<Id extends string = string> {
@@ -143,6 +145,8 @@ export class DocumentFile {
   private autosaving: Promise<void> | null = null;
   /** A command is running, perhaps waiting for an answer. Others are ignored. */
   private busy = false;
+  /** The running command has put another document in the page. */
+  private replaced = false;
 
   constructor(
     private readonly view: DocumentView,
@@ -494,6 +498,7 @@ export class DocumentFile {
       const { text, version } = await this.backend.read(path);
       if (!stillWanted()) return false;
       this.view.load(text);
+      this.replaced = true;
       this.version = version;
       this.set({ path, name: fileName(path), conflict: null, message: null, openMs: performance.now() - t0 });
       this.markSaved(this.view.markdown(), this.view.revision);
@@ -507,6 +512,7 @@ export class DocumentFile {
   private startUntitled(text: string): void {
     try {
       this.view.load(text);
+      this.replaced = true;
     } catch (error) {
       this.set({ message: `The text could not be opened: ${String(error)}` });
       return;
@@ -530,6 +536,7 @@ export class DocumentFile {
   private async command(run: () => Promise<void>): Promise<void> {
     if (this.busy) return;
     this.busy = true;
+    this.replaced = false;
     try {
       this.view.commitField();
       await this.view.finishComposition();
@@ -539,7 +546,10 @@ export class DocumentFile {
       this.set({ message: reason(error) });
     } finally {
       this.busy = false;
-      this.view.focus();
+      // Another document is there to be written in. After saving, though, the next keys are
+      // for where the last ones went: from the find bar they would replace the match.
+      if (this.replaced) this.view.focus();
+      else this.view.returnFocus();
     }
   }
 

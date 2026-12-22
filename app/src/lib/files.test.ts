@@ -40,6 +40,7 @@ class FakeView {
     this.revision++;
   }
   focus(): void {}
+  returnFocus(): void {}
   markdown(): string {
     if (this.crashed) throw new Error("recursive use of an object");
     return this.text;

@@ -17,6 +17,20 @@ export type MarkSource = (block: number) => readonly Span[];
 export type MarkKind = "find" | "find-current";
 const ORDER: readonly MarkKind[] = ["find", "find-current"];
 
+/** A block with more marks than this may reach far beyond the screen. */
+const MANY = 100;
+
+/** The first of `count` places in order for which `fits` is true, or `count`. */
+function firstOf(count: number, fits: (i: number) => boolean): number {
+  let [low, high] = [0, count];
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (fits(mid)) high = mid;
+    else low = mid + 1;
+  }
+  return low;
+}
+
 export class MarkingLayer {
   private readonly sources = new Map<MarkKind, MarkSource>();
   private frame: number | undefined;
@@ -47,16 +61,21 @@ export class MarkingLayer {
     if (this.frame !== undefined) cancelAnimationFrame(this.frame);
     this.frame = undefined;
     if (!this.highlights) return;
-    const blocks = this.sources.size > 0 ? this.nearBlocks() : [];
+    // What shows, and half a screen more on both sides, for scrolling.
+    const { top, bottom } = this.view();
+    const [from, to] = [top - (bottom - top) / 2, bottom + (bottom - top) / 2];
+    const blocks = this.sources.size > 0 ? this.page.blocksBetween(from, to) : [];
     ORDER.forEach((kind, priority) => {
       const source = this.sources.get(kind);
-      const ranges = source ? blocks.flatMap((id) => source(id).flatMap((s) => this.page.range(id, s) ?? [])) : [];
+      const ranges = source ? blocks.flatMap((id) => this.nearRanges(id, source(id), from, to)) : [];
       // WebKitGTK redraws the old places only when the ranges are taken out one by one or
       // with `clear`, not when the highlight is replaced or deleted.
       this.highlights?.get(kind)?.clear();
       this.highlights?.delete(kind);
       if (ranges.length === 0) return;
-      const highlight = new Highlight(...ranges);
+      const highlight = new Highlight();
+      // Not as arguments, whose number is limited.
+      for (const range of ranges) highlight.add(range);
       highlight.priority = priority;
       this.highlights?.set(kind, highlight);
     });
@@ -67,10 +86,16 @@ export class MarkingLayer {
     this.paint();
   }
 
-  /** The blocks on the screen, and those within half a screen of it, for scrolling. */
-  private nearBlocks(): number[] {
-    const { top, bottom } = this.view();
-    const margin = (bottom - top) / 2;
-    return this.page.blocksBetween(top - margin, bottom + margin);
+  /** The marks of a block between two heights on the screen; if they are few, all. */
+  private nearRanges(block: number, spans: readonly Span[], from: number, to: number): Range[] {
+    let near = spans;
+    if (spans.length > MANY) {
+      const box = (i: number): DOMRect | undefined =>
+        this.page.range(block, spans[i] as Span)?.getBoundingClientRect();
+      const first = firstOf(spans.length, (i) => (box(i)?.bottom ?? Infinity) > from);
+      const last = firstOf(spans.length, (i) => (box(i)?.top ?? Infinity) >= to);
+      near = spans.slice(first, last);
+    }
+    return near.flatMap((span) => this.page.range(block, span) ?? []);
   }
 }

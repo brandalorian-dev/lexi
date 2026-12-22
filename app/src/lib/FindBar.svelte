@@ -49,15 +49,27 @@
   }
 
   export async function next(direction: Direction): Promise<void> {
-    if (!view) return;
     if (text === "") return open(false);
-    if (view.composing) await view.finishComposition();
-    if (!shown) show();
-    view.findNext(direction);
+    await act((v) => {
+      if (!shown) show();
+      v.findNext(direction);
+    });
+  }
+
+  /** Runs a command on the page, which first ends what an input method writes there. */
+  async function act(command: (view: EditorView) => void): Promise<void> {
+    if (!view) return;
+    done = null;
+    // Ending it takes the focus from the page.
+    const { composing } = view;
+    if (composing) await view.finishComposition();
+    command(view);
+    if (composing) view.focus();
   }
 
   function show(): void {
     shown = true;
+    done = null;
     view?.find(query, false);
   }
 
@@ -68,23 +80,21 @@
   }
 
   /** Something else to look for: goes to the first match from here on. */
-  function search(): void {
-    done = null;
-    view?.find(query);
+  function search(): Promise<void> {
+    return act((v) => v.find(query));
   }
 
-  async function replaceOne(): Promise<void> {
-    if (view?.composing) await view.finishComposition();
-    view?.replace(replacement);
+  function replaceOne(): Promise<void> {
+    return act((v) => v.replace(replacement));
   }
 
-  async function replaceAll(): Promise<void> {
-    if (!view) return;
-    if (view.composing) await view.finishComposition();
-    const count = view.replaceAll(query, replacement);
-    done = { text: `Replaced ${count.toLocaleString("en")}`, revision: view.revision };
-    // So that Ctrl+Z undoes this, not the typing in the field.
-    view.focus();
+  function replaceAll(): Promise<void> {
+    return act((v) => {
+      const count = v.replaceAll(query, replacement);
+      done = { text: `Replaced ${count.toLocaleString("en")}`, revision: v.revision };
+      // So that Ctrl+Z undoes this, not the typing in the field.
+      v.focus();
+    });
   }
 
   function onFieldKey(e: KeyboardEvent, enter: (back: boolean) => void): void {
@@ -125,7 +135,7 @@
         bind:this={field}
         bind:value={text}
         oninput={search}
-        onkeydown={(e) => onFieldKey(e, (back) => view?.findNext(back ? "previous" : "next"))}
+        onkeydown={(e) => onFieldKey(e, (back) => void next(back ? "previous" : "next"))}
       />
       <button
         type="button"

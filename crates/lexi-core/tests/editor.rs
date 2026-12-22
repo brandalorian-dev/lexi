@@ -132,6 +132,59 @@ fn replaced_text_keeps_its_formatting_and_link() {
 }
 
 #[test]
+fn replace_all_moves_what_is_between_the_matches() {
+    let mut ed = editor(vec![
+        para("a one b one c TWO d")
+            .with_runs(vec![
+                Run::new(0, 1, Marks::bold()),
+                Run::new(5, 10, Marks::italic()),
+                Run::new(14, 19, Marks::bold()),
+            ])
+            .unwrap(),
+    ]);
+    // From inside the second match to the end of the last word.
+    select(&mut ed, (0, 9), (0, 19));
+    let matches = find(&ed, "one");
+    ed.replace_matches(&matches, "three", true, 0.0).unwrap();
+    assert_eq!(texts(&ed), ["a three b three c TWO d"]);
+    assert_eq!(
+        ed.document().blocks()[0].runs(),
+        [
+            Run::new(0, 1, Marks::bold()),
+            Run::new(7, 15, Marks::italic()),
+            Run::new(18, 23, Marks::bold()),
+        ]
+    );
+    let sel = Selection::new(pos(&ed, 0, 10), pos(&ed, 0, 23));
+    assert_eq!(ed.selection(), sel);
+
+    // Matches that are the same already stay, also as the first and the last.
+    let before = ed.document().blocks()[0].runs().to_vec();
+    let matches = find(&ed, "t");
+    assert_eq!(ed.replace_matches(&matches, "T", true, 0.0), Ok(2));
+    assert_eq!(texts(&ed), ["a Three b Three c TWO d"]);
+    assert_eq!(ed.document().blocks()[0].runs(), before);
+    ed.undo().unwrap();
+    assert_eq!(ed.replace_matches(&matches, "t", true, 0.0), Ok(1));
+    assert_eq!(texts(&ed), ["a three b three c tWO d"]);
+    assert_eq!(ed.document().blocks()[0].runs(), before);
+}
+
+#[test]
+fn replace_all_is_quick_in_one_long_paragraph() {
+    let mut ed = editor(vec![para(&"the end of ".repeat(50_000))]);
+    let matches = find(&ed, "the");
+    // Anew for each match it would take minutes in a debug build.
+    let started = std::time::Instant::now();
+    let replaced = ed.replace_matches(&matches, "\"a\"", true, 0.0);
+    assert!(started.elapsed().as_secs() < 10);
+    assert_eq!(replaced, Ok(50_000));
+    assert_eq!(texts(&ed), ["“a” end of ".repeat(50_000)]);
+    ed.undo().unwrap();
+    assert_eq!(texts(&ed), ["the end of ".repeat(50_000)]);
+}
+
+#[test]
 fn replacing_uses_the_typing_aids() {
     let mut ed = editor(vec![para("x a x")]);
     let matches = find(&ed, "x");
