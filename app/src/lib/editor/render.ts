@@ -85,3 +85,9 @@ export function domText(el: Element): string {
   for (let n = walker.nextNode(); n; n = walker.nextNode()) text += n.nodeValue ?? "";
   return text;
 }
+
+/** Whether the UTF-16 unit at `i` is the second half of a character. */
+export function isLowSurrogate(text: string, i: number): boolean {
+  const c = text.charCodeAt(i);
+  return c >= 0xdc00 && c <= 0xdfff;
+}

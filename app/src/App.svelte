@@ -1,8 +1,12 @@
 <script lang="ts">
   import { invoke, isTauri } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
+  import { COMMANDS, type CommandContext } from "./lib/commands";
   import { engineVersion, loadEngine } from "./lib/engine";
-  import EditorSpike from "./lib/editor/EditorSpike.svelte";
+  import DebugPanel from "./lib/editor/DebugPanel.svelte";
+  import Editor from "./lib/editor/Editor.svelte";
+  import { NO_STATS, type EditorView, type ViewStats } from "./lib/editor/view";
+  import { handleKey, keepsContextMenu } from "./lib/shortcuts";
   import { THEME_PREFERENCES, type ThemePreference } from "./lib/theme";
   import { themeState } from "./lib/themeState.svelte";
 
@@ -14,6 +18,25 @@
 
   /** The WebAssembly engine version once it has loaded, or the load error. */
   let engine = $state("loading");
+  let view: EditorView | undefined = $state();
+  let stats: ViewStats = $state(NO_STATS);
+  let debugShown = $state(false);
+
+  const commandContext: CommandContext = {
+    get view() {
+      return view;
+    },
+    toggleDebugPanel: () => (debugShown = !debugShown),
+  };
+
+  function onKeyDown(e: KeyboardEvent): void {
+    const inPage = e.target instanceof Node && (view?.element.contains(e.target) ?? false);
+    if (handleKey(e, COMMANDS, commandContext, inPage)) e.preventDefault();
+  }
+
+  function onContextMenu(e: MouseEvent): void {
+    if (!keepsContextMenu(e.target)) e.preventDefault();
+  }
 
   $effect(() => {
     document.documentElement.dataset.theme = themeState.theme;
@@ -22,6 +45,11 @@
   onMount(() => {
     let stop: (() => void) | undefined;
     themeState.start().then((s) => (stop = s));
+    if (isTauri()) {
+      invoke<boolean>("debug_panel_wanted")
+        .then((wanted) => (debugShown ||= wanted))
+        .catch(console.error);
+    }
     loadEngine()
       .then(() => (engine = engineVersion()))
       .catch((error: unknown) => (engine = `failed: ${String(error)}`))
@@ -32,6 +60,8 @@
     return () => stop?.();
   });
 </script>
+
+<svelte:window onkeydown={onKeyDown} oncontextmenu={onContextMenu} />
 
 <div class="shell">
   <header class="toolbar">
@@ -61,7 +91,10 @@
   </nav>
 
   <main class="pane main">
-    <EditorSpike />
+    <div class="document">
+      <DebugPanel {view} {stats} shown={debugShown} />
+      <Editor bind:view bind:stats />
+    </div>
   </main>
 
   <aside class="pane information" aria-label="Information">
@@ -159,6 +192,11 @@
     padding: 2rem 1rem;
   }
 
+  .document {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+  }
 
   .information {
     grid-area: information;
