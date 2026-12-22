@@ -49,13 +49,15 @@ export async function insertText(text) {
  * Presses one key, with modifiers held down around it. `ctrl` is Ctrl on
  * Windows and Linux, the only systems the tests run on.
  */
-export async function press(key, { shift = false, ctrl = false, times = 1 } = {}) {
+export async function press(key, { shift = false, ctrl = false, alt = false, times = 1 } = {}) {
   for (let i = 0; i < times; i++) {
     let action = browser.action("key");
     if (ctrl) action = action.down(Key.Ctrl);
+    if (alt) action = action.down(Key.Alt);
     if (shift) action = action.down(Key.Shift);
     action = action.down(key).up(key);
     if (shift) action = action.up(Key.Shift);
+    if (alt) action = action.up(Key.Alt);
     if (ctrl) action = action.up(Key.Ctrl);
     await action.perform();
   }
@@ -91,16 +93,18 @@ async function shownMarkdown() {
  * regular expression, and fails with the last one seen.
  */
 export async function expectMarkdown(expected) {
-  let last = null;
+  // Not browser.waitUntil: it reads the wall clock, which WSL sets back or forward by
+  // seconds now and then, so it could give up at once.
+  const end = performance.now() + 3_000;
   const matches = (text) => (expected instanceof RegExp ? text !== null && expected.test(text) : text === expected);
-  try {
-    await browser.waitUntil(async () => matches((last = await shownMarkdown())), {
-      timeout: 3_000,
-      interval: 100,
-    });
-  } catch {
-    const wanted = expected instanceof RegExp ? String(expected) : JSON.stringify(expected);
-    throw new Error(`Markdown was ${JSON.stringify(last)}, expected ${wanted}`);
+  let last = await shownMarkdown();
+  while (!matches(last)) {
+    if (performance.now() > end) {
+      const wanted = expected instanceof RegExp ? String(expected) : JSON.stringify(expected);
+      throw new Error(`Markdown was ${JSON.stringify(last)}, expected ${wanted}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    last = await shownMarkdown();
   }
 }
 

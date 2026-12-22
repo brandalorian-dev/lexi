@@ -102,7 +102,7 @@
     <span class="stat">Keystroke {ms(stats.lastInputMs)}</span>
     <span class="stat">Open {ms(stats.openMs)}</span>
     <span class="stat">File read {ms(fileState.openMs)} · saved {ms(fileState.saveMs)}</span>
-    <span class="stat">Undo {stats.canUndo ? "yes" : "no"} · Redo {stats.canRedo ? "yes" : "no"}</span>
+    <span class="stat">Undo {stats.selection?.canUndo ? "yes" : "no"} · Redo {stats.selection?.canRedo ? "yes" : "no"}</span>
   </section>
 
   {#if timing}

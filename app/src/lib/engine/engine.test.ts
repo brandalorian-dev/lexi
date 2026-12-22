@@ -52,7 +52,8 @@ describe("engine", () => {
     expect(blocks(ed)[0]!.runs).toEqual([
       { start: 1, end: 4, bold: true, italic: false, underline: false, strikethrough: false, link: null },
     ]);
-    expect(typingMarks(ed).bold).toBe(false);
+    // Text typed over the selection keeps its formatting.
+    expect(typingMarks(ed).bold).toBe(true);
 
     expect(ed.undo()).toBe(true);
     expect(ed.undo()).toBe(true);

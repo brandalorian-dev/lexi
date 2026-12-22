@@ -662,6 +662,87 @@ fn typing_marks_are_read_where_typed_text_goes() {
 }
 
 #[test]
+fn text_typed_over_a_selection_takes_the_marks_of_the_first_replaced_character() {
+    let linked_bold = Marks {
+        link: Some("Mira".into()),
+        ..Marks::bold()
+    };
+    // "one " plain, "two" bold and linked, " three" plain.
+    let start = || {
+        let runs = vec![Run::new(4, 7, linked_bold.clone())];
+        editor(vec![para("one two three").with_runs(runs).unwrap()])
+    };
+    let bold = |ed: &Editor| ed.document().blocks()[0].runs().to_vec();
+
+    let mut ed = start();
+    select(&mut ed, (0, 4), (0, 13));
+    assert_eq!(ed.typing_marks(), Marks::bold());
+    ed.insert_text("x", 0.0).unwrap();
+    ed.insert_text("y", 100.0).unwrap();
+    assert_eq!(texts(&ed), ["one xy"]);
+    assert_eq!(bold(&ed), [Run::new(4, 6, Marks::bold())]);
+
+    // An input method deletes first, and its text comes later.
+    let mut ed = start();
+    select(&mut ed, (0, 7), (0, 4));
+    ed.insert_text("", 0.0).unwrap();
+    ed.insert_text("xy", 5000.0).unwrap();
+    assert_eq!(bold(&ed), [Run::new(4, 6, Marks::bold())]);
+
+    // A selection that starts in plain text gives plain text.
+    let mut ed = start();
+    select(&mut ed, (0, 0), (0, 7));
+    ed.insert_text("x", 0.0).unwrap();
+    assert_eq!(bold(&ed), []);
+
+    // A selection that starts at the end of a block replaces text of the next one.
+    let mut ed = editor(vec![
+        para("a"),
+        para("b")
+            .with_runs(vec![Run::new(0, 1, Marks::bold())])
+            .unwrap(),
+    ]);
+    select(&mut ed, (0, 1), (1, 1));
+    ed.insert_text("x", 0.0).unwrap();
+    assert_eq!(texts(&ed), ["ax"]);
+    assert_eq!(bold(&ed), [Run::new(1, 2, Marks::bold())]);
+}
+
+#[test]
+fn typing_over_a_selection_without_text_continues_the_text_it_joins() {
+    for first in [BlockContent::scene_break(), para("")] {
+        let bold = para("b").with_runs(vec![Run::new(0, 1, Marks::bold())]);
+        let mut ed = editor(vec![first, bold.unwrap()]);
+        select(&mut ed, (0, 0), (1, 0));
+        ed.insert_text("x", 0.0).unwrap();
+        assert_eq!(texts(&ed), ["xb"]);
+        let runs = ed.document().blocks()[0].runs();
+        assert_eq!(runs, [Run::new(0, 2, Marks::bold())]);
+    }
+}
+
+#[test]
+fn a_selection_that_ends_at_the_start_of_a_block_leaves_it_alone() {
+    // What a triple click on the first paragraph selects.
+    let mut ed = editor(vec![para("title"), para("text")]);
+    select(&mut ed, (0, 0), (1, 0));
+    assert_eq!(ed.selection_state().kinds, [BlockKind::Paragraph]);
+    ed.set_block_kind(BlockKind::Heading(1), 0.0).unwrap();
+    ed.set_align(Align::Center, 0.0).unwrap();
+    let blocks = ed.document().blocks();
+    assert_eq!(blocks[0].kind(), BlockKind::Heading(1));
+    assert_eq!(blocks[0].align(), Align::Center);
+    assert_eq!(blocks[1].kind(), BlockKind::Paragraph);
+    assert_eq!(blocks[1].align(), Align::Left);
+    let state = ed.selection_state();
+    assert_eq!(state.kinds, [BlockKind::Heading(1)]);
+    assert_eq!(state.aligns, [Align::Center]);
+    // A caret at the start of a block is in it.
+    caret_at(&mut ed, 1, 0);
+    assert_eq!(ed.selection_state().kinds, [BlockKind::Paragraph]);
+}
+
+#[test]
 fn typing_continues_the_formatting_before_the_caret_but_not_links() {
     let linked = Marks {
         link: Some("Mira".into()),
@@ -877,6 +958,12 @@ proptest! {
             now += f64::from(*gap);
             let state = ed.selection_state();
             let can_toggle = has_text_to_format(&ed);
+            // Typed text gets the marks the editor says it would.
+            let mut typed = ed.clone();
+            typed.insert_text("x", now).unwrap();
+            let end = typed.selection().head;
+            let block = typed.document().block(end.block).unwrap();
+            prop_assert_eq!(block.marks_at(end.offset - 1), ed.typing_marks());
             run(&mut ed, cmd, now);
             if let Cmd::Mark(m) = cmd && can_toggle {
                 // The toolbar's state says what the toggle does.

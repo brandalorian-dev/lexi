@@ -225,25 +225,44 @@ impl Editor {
         !self.redo.is_empty()
     }
 
-    /// The marks that text typed now would get. Typing replaces a selection, so
-    /// they are read at its start in document order, where the typed text goes.
+    /// The marks that text typed now would get. Over a selection they are those of
+    /// the first character it replaces, as in Word; at a caret, those of the text
+    /// before it. Links do not carry over.
     pub fn typing_marks(&self) -> Marks {
-        self.stored_marks.clone().unwrap_or_else(|| {
-            let start = self
-                .doc
-                .selection_range(self.selection)
-                .map_or(self.selection.head, |(start, _)| start);
-            inherited_marks(&self.doc, start)
-        })
+        if let Some(marks) = &self.stored_marks {
+            return marks.clone();
+        }
+        let replaced = text_segments(&self.doc, self.selection)
+            .ok()
+            .and_then(|segments| segments.first().copied());
+        if let Some((id, start, _)) = replaced {
+            let marks = self.doc.block(id).map(|b| b.marks_at(start));
+            return Marks {
+                link: None,
+                ..marks.unwrap_or_default()
+            };
+        }
+        // No text is replaced. The new text goes to the selection's start; if there is
+        // none before it there (an empty or atomic block), it joins the end block.
+        let at = match self.doc.selection_range(self.selection) {
+            Ok((from, to))
+                if self
+                    .doc
+                    .block(from.block)
+                    .is_none_or(|b| b.end_offset() == 0) =>
+            {
+                to
+            }
+            Ok((from, _)) => from,
+            Err(_) => self.selection.head,
+        };
+        inherited_marks(&self.doc, at)
     }
 
     /// The marks, block kinds and alignments at the selection.
     pub fn selection_state(&self) -> SelectionState {
         let mut state = SelectionState::default();
-        let Ok(blocks) = blocks_in(&self.doc, self.selection) else {
-            return state;
-        };
-        for block in blocks.iter().filter(|b| b.kind().is_text()) {
+        for block in text_blocks_in(&self.doc, self.selection).unwrap_or_default() {
             if !state.kinds.contains(&block.kind()) {
                 state.kinds.push(block.kind());
             }
@@ -373,13 +392,14 @@ impl Editor {
         if replaces {
             self.close_group();
         }
-        let marks = self.stored_marks.clone();
-        self.edit(kind, now, |d, sel| insert(d, sel, &text, marks))?;
-        if replaces
-            && text.is_empty()
-            && let Some(group) = self.undo.last_mut()
-        {
-            group.awaits_text = group.open;
+        let marks = self.typing_marks();
+        self.edit(kind, now, |d, sel| insert(d, sel, &text, marks.clone()))?;
+        if replaces && text.is_empty() {
+            // For the text to come, which can no longer see what it replaces.
+            self.stored_marks = Some(marks);
+            if let Some(group) = self.undo.last_mut() {
+                group.awaits_text = group.open;
+            }
         }
         Ok(())
     }
@@ -388,7 +408,7 @@ impl Editor {
     /// is always its own undo group.
     pub fn paste_text(&mut self, text: &str, now: f64) -> Result<(), ModelError> {
         let text = normalize_newlines(text);
-        let marks = self.stored_marks.clone();
+        let marks = self.typing_marks();
         self.edit(EditKind::Other, now, |d, sel| insert(d, sel, &text, marks))
     }
 
@@ -405,7 +425,7 @@ impl Editor {
     /// Shift+Enter: a line break inside the paragraph. In a heading, which cannot
     /// hold one, it starts a new paragraph instead.
     pub fn insert_line_break(&mut self, now: f64) -> Result<(), ModelError> {
-        let marks = self.stored_marks.clone();
+        let marks = self.typing_marks();
         self.edit(EditKind::Other, now, |d, sel| {
             let caret = delete_selection(d, sel)?;
             let caret = ensure_text_block(d, caret)?;
@@ -413,7 +433,6 @@ impl Editor {
             if !kind.allows_line_breaks() {
                 return Ok(Selection::caret(split_at(d, caret, false)?));
             }
-            let marks = marks.unwrap_or_else(|| inherited_marks(d.doc, caret));
             d.apply(Step::InsertText {
                 at: caret,
                 text: "\n".into(),
@@ -503,7 +522,7 @@ impl Editor {
             return Err(ModelError::NotTextKind(kind));
         }
         self.edit(EditKind::Other, now, |d, sel| {
-            for id in text_blocks_in(d.doc, sel)? {
+            for id in text_block_ids(d.doc, sel)? {
                 if !kind.allows_line_breaks() {
                     flatten_line_breaks(d, id)?;
                 }
@@ -518,7 +537,7 @@ impl Editor {
     /// Aligns every text block the selection touches.
     pub fn set_align(&mut self, align: Align, now: f64) -> Result<(), ModelError> {
         self.edit(EditKind::Other, now, |d, sel| {
-            for id in text_blocks_in(d.doc, sel)? {
+            for id in text_block_ids(d.doc, sel)? {
                 if d.doc.block(id).map(|b| b.align()) != Some(align) {
                     d.apply(Step::SetAlign { block: id, align })?;
                 }
@@ -740,11 +759,10 @@ fn insert(
     d: &mut Draft<'_>,
     sel: Selection,
     text: &str,
-    stored: Option<Marks>,
+    marks: Marks,
 ) -> Result<Selection, ModelError> {
     let caret = delete_selection(d, sel)?;
     let mut caret = ensure_text_block(d, caret)?;
-    let marks = stored.unwrap_or_else(|| inherited_marks(d.doc, caret));
     for (i, piece) in text.split('\n').enumerate() {
         if i > 0 {
             caret = split_at(d, caret, false)?;
@@ -1073,14 +1091,20 @@ fn text_segments(
         .collect())
 }
 
-/// The text blocks the selection touches, including the ones it only starts or
-/// ends in.
-fn text_blocks_in(doc: &Document, sel: Selection) -> Result<Vec<BlockId>, ModelError> {
+/// The text blocks the selection touches. One that ends at the start of a block has
+/// not reached it: a triple click or Shift+Down selects a paragraph that way, and
+/// only that paragraph looks selected.
+fn text_blocks_in(doc: &Document, sel: Selection) -> Result<Vec<&Block>, ModelError> {
+    let (from, to) = doc.selection_range(sel)?;
     Ok(blocks_in(doc, sel)?
         .iter()
         .filter(|b| b.kind().is_text())
-        .map(|b| b.id())
+        .filter(|b| b.id() == from.block || b.id() != to.block || to.offset > 0)
         .collect())
+}
+
+fn text_block_ids(doc: &Document, sel: Selection) -> Result<Vec<BlockId>, ModelError> {
+    Ok(text_blocks_in(doc, sel)?.iter().map(|b| b.id()).collect())
 }
 
 /// All blocks from the one the selection starts in to the one it ends in.

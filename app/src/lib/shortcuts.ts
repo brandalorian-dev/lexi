@@ -1,19 +1,23 @@
 // Matches key presses to the command table, and stops the webview's own keys.
 
-import type { Command, CommandContext } from "./commands";
+import { isAvailable, type Command, type CommandContext } from "./commands";
 
 /** The parts of a keydown event the shortcuts read. */
 export type KeyPress = Pick<
   KeyboardEvent,
-  "key" | "keyCode" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "isComposing" | "getModifierState"
+  "key" | "code" | "keyCode" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "isComposing" | "getModifierState"
 >;
 
-/** Whether a key press is `shortcut`, written as in the command table ("Ctrl+Shift+Z"). */
+/**
+ * Whether a key press is `shortcut`, written as in the command table ("Ctrl+Shift+Z").
+ * A digit is also found by its place on the keyboard: some layouts (French) type
+ * something else there without Shift.
+ */
 export function matchesShortcut(e: KeyPress, shortcut: string): boolean {
   const parts = shortcut.split("+");
   const key = parts.pop() ?? "";
   return (
-    e.key.toLowerCase() === key.toLowerCase() &&
+    (e.key.toLowerCase() === key.toLowerCase() || (/^\d$/.test(key) && e.code === `Digit${key}`)) &&
     (e.ctrlKey || e.metaKey) === parts.includes("Ctrl") &&
     e.shiftKey === parts.includes("Shift") &&
     e.altKey === parts.includes("Alt")
@@ -71,17 +75,18 @@ export function handleKey(
   inPage: boolean,
 ): boolean {
   if (e.getModifierState("AltGraph")) return false;
-  if (!e.isComposing && !context.view?.composing) {
+  // A key that an input method has taken is not Lexi's. One of them: Ctrl+Shift+U
+  // starts typing a character by its code in Linux input methods.
+  if (e.isComposing || e.keyCode === INPUT_METHOD_KEY) return false;
+  if (!context.view?.composing) {
     const command = commands.find(
       (c) => (c.scope === "window" || inPage) && c.keys.some((key) => matchesShortcut(e, key)),
     );
     if (command) {
-      if (command.isAvailable?.(context) ?? true) command.run(context);
+      if (isAvailable(command, context)) command.run(context);
       return true;
     }
   }
-  // Ctrl+Shift+U starts typing a character by its code in Linux input methods.
-  if (e.isComposing || e.keyCode === INPUT_METHOD_KEY) return false;
   return isWebviewKey(e);
 }
 

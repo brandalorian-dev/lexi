@@ -13,7 +13,18 @@
 //   page.ts         the block elements
 //   caret.ts        the drawn caret
 
-import { Editor, selection, setSelection, takeChanges, type MarkName, type Position } from "../engine";
+import {
+  Editor,
+  selection,
+  selectionState,
+  setSelection,
+  takeChanges,
+  type Align,
+  type BlockKind,
+  type MarkName,
+  type Position,
+  type SelectionState,
+} from "../engine";
 import { Caret } from "./caret";
 import { copy, paste } from "./clipboard";
 import { Composition } from "./composition";
@@ -30,8 +41,8 @@ export interface ViewStats {
   lastInputMs: number | null;
   /** From the text in memory to the document drawn with a usable caret, in ms. */
   openMs: number | null;
-  canUndo: boolean;
-  canRedo: boolean;
+  /** What is on at the selection, and whether undo and redo are available. */
+  selection: SelectionState | null;
   /** Increases with every change, so listeners know to refresh. */
   revision: number;
 }
@@ -41,8 +52,7 @@ export const NO_STATS: ViewStats = {
   blocks: 0,
   lastInputMs: null,
   openMs: null,
-  canUndo: false,
-  canRedo: false,
+  selection: null,
   revision: 0,
 };
 
@@ -54,6 +64,9 @@ export class EditorView {
   private changes = 0;
   private lastInputMs: number | null = null;
   private openMs: number | null = null;
+  private selected: SelectionState | null = null;
+  /** The last Enter was pressed in the page, not before it got the focus. */
+  private enterStartedHere = false;
   private readonly cleanup: Array<() => void> = [];
 
   constructor(
@@ -67,7 +80,10 @@ export class EditorView {
     this.composition = new Composition(core);
 
     this.listen(host, "beforeinput", (e) => beforeInput(core, this.composition, e as InputEvent));
-    this.listen(host, "keydown", (e) => keyDown(core, this.composition, e as KeyboardEvent));
+    this.listen(host, "keydown", (e) => {
+      if (this.isStrayEnter(e as KeyboardEvent)) e.preventDefault();
+      else keyDown(core, this.composition, e as KeyboardEvent);
+    });
     this.listen(host, "mousedown", (e) => (this.caret.hint = { pointerY: (e as MouseEvent).clientY }));
     this.listen(host, "compositionstart", () => this.composition.start());
     this.listen(host, "compositionend", (e) => this.composition.end(e as CompositionEvent));
@@ -77,7 +93,10 @@ export class EditorView {
     this.listen(host, "drop", (e) => e.preventDefault());
     this.listen(host, "dragstart", (e) => e.preventDefault());
     this.listen(host, "focus", () => this.updateCaret());
-    this.listen(host, "blur", () => this.updateCaret());
+    this.listen(host, "blur", () => {
+      this.enterStartedHere = false;
+      this.updateCaret();
+    });
     this.listen(document, "selectionchange", () => this.onSelectionChange());
     this.listen(window, "resize", () => this.updateCaret());
   }
@@ -126,8 +145,19 @@ export class EditorView {
     return this.changes;
   }
 
+  /**
+   * Puts the focus in the page, with the engine's selection. Never throws: files are
+   * closed and replaced through here, which must work after the engine has crashed.
+   */
   focus(): void {
     this.host.focus();
+    if (!this.editor || this.composing) return;
+    try {
+      syncDomSelection(this.editor, this.page);
+      this.updateCaret();
+    } catch (error) {
+      console.error("lexi: the selection could not be shown", error);
+    }
   }
 
   /** The editable element. */
@@ -152,14 +182,6 @@ export class EditorView {
     if (this.composing) this.composition.finish();
   }
 
-  get canUndo(): boolean {
-    return this.editor?.canUndo() ?? false;
-  }
-
-  get canRedo(): boolean {
-    return this.editor?.canRedo() ?? false;
-  }
-
   undo(): void {
     this.command((ed) => ed.undo());
   }
@@ -170,6 +192,18 @@ export class EditorView {
 
   toggleMark(mark: MarkName): void {
     this.command((ed, t0) => ed.toggleMark(mark, t0));
+  }
+
+  setBlockKind(kind: BlockKind, level: number): void {
+    this.command((ed, t0) => ed.setBlockKind(kind, level, t0));
+  }
+
+  setAlign(align: Align): void {
+    this.command((ed, t0) => ed.setAlign(align, t0));
+  }
+
+  insertSceneBreak(): void {
+    this.command((ed, t0) => ed.insertSceneBreak(t0));
   }
 
   private command(run: (ed: Editor, t0: number) => unknown): void {
@@ -256,6 +290,16 @@ export class EditorView {
     this.afterFrame(t0, (ms) => (this.lastInputMs = ms));
   }
 
+  /**
+   * Whether this is Enter still held down from a toolbar button or a dialog that gave
+   * the page the focus: its repeats would replace the selection.
+   */
+  private isStrayEnter(e: KeyboardEvent): boolean {
+    if (e.key !== "Enter") return false;
+    if (!e.repeat) this.enterStartedHere = true;
+    return !this.enterStartedHere;
+  }
+
   private onSelectionChange(): void {
     const ed = this.editor;
     if (!ed || this.composing) return;
@@ -264,6 +308,7 @@ export class EditorView {
 
   private updateCaret(): void {
     this.caret.update(this.editor, this.composing);
+    this.selected = this.editor ? selectionState(this.editor) : null;
     this.emitStats();
   }
 
@@ -283,8 +328,7 @@ export class EditorView {
       blocks: this.page.size,
       lastInputMs: this.lastInputMs,
       openMs: this.openMs,
-      canUndo: this.canUndo,
-      canRedo: this.canRedo,
+      selection: this.selected,
       revision: this.revision,
     });
   }

@@ -107,6 +107,22 @@
     font-size: 15pt;
   }
 
+  .editor :global(h3.block) {
+    font-size: 13.5pt;
+  }
+
+  .editor :global(h4.block) {
+    font-size: 12pt;
+  }
+
+  .editor :global(h5.block) {
+    font-size: 11pt;
+  }
+
+  .editor :global(h6.block) {
+    font-size: 10pt;
+  }
+
   .editor :global(blockquote.block) {
     margin-left: 2em;
     margin-right: 2em;

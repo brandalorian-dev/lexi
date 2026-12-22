@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vitest";
-import { COMMANDS, type CommandContext, type CommandView } from "./commands";
+import { COMMANDS, isAvailable, type CommandContext, type CommandView } from "./commands";
+import type { SelectionState } from "./engine";
 import { handleKey, isWebviewKey, keepsContextMenu, matchesShortcut, type KeyPress } from "./shortcuts";
 
 /** A key press written like a shortcut, with "AltGr" as a modifier too. */
@@ -9,6 +10,7 @@ function press(keys: string, more: Partial<KeyPress> = {}): KeyPress {
   const key = parts.pop() ?? "";
   return {
     key,
+    code: "",
     keyCode: 0,
     ctrlKey: parts.includes("Ctrl"),
     metaKey: false,
@@ -20,17 +22,38 @@ function press(keys: string, more: Partial<KeyPress> = {}): KeyPress {
   };
 }
 
-function setup(view: Partial<CommandView> = {}) {
-  const calls = { undo: vi.fn(), redo: vi.fn(), toggleMark: vi.fn() };
+const PLAIN: SelectionState = {
+  bold: "none",
+  italic: "none",
+  underline: "none",
+  strikethrough: "none",
+  kinds: [{ kind: "paragraph", level: 0 }],
+  aligns: ["left"],
+  canUndo: true,
+  canRedo: true,
+};
+
+function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionState> = {}) {
+  const calls = {
+    undo: vi.fn(),
+    redo: vi.fn(),
+    toggleMark: vi.fn(),
+    setBlockKind: vi.fn(),
+    setAlign: vi.fn(),
+    insertSceneBreak: vi.fn(),
+  };
   const file = { newFile: vi.fn(), open: vi.fn(), save: vi.fn(), saveAs: vi.fn() };
   const toggleDebugPanel = vi.fn();
+  const focusToolbar = vi.fn();
   const context: CommandContext = {
-    view: { composing: false, canUndo: true, canRedo: true, ...calls, ...view },
+    view: { composing: false, finishComposition: vi.fn(), focus: vi.fn(), ...calls, ...view },
     file,
+    selection: { ...PLAIN, ...selection },
+    focusToolbar,
     toggleDebugPanel,
   };
   const send = (e: KeyPress, inPage = true): boolean => handleKey(e, COMMANDS, context, inPage);
-  return { ...calls, file, toggleDebugPanel, send };
+  return { ...calls, file, toggleDebugPanel, focusToolbar, context, send };
 }
 
 describe("the command table", () => {
@@ -39,6 +62,38 @@ describe("the command table", () => {
     const keys = COMMANDS.flatMap((c) => c.keys);
     expect(new Set(names).size).toBe(names.length);
     expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  /** The commands that are on, and those on in part of the selection. */
+  function on(selection: Partial<SelectionState>) {
+    const { context } = setup({}, selection);
+    const names = (wanted: string): string[] =>
+      COMMANDS.filter((c) => c.coverage?.(context) === wanted).map((c) => c.name);
+    return { all: names("all"), some: names("some") };
+  }
+
+  it("tells what is on at the selection", () => {
+    expect(on({})).toEqual({ all: ["paragraph", "alignLeft"], some: [] });
+    expect(on({ bold: "all", italic: "some", kinds: [{ kind: "heading", level: 2 }], aligns: ["center"] })).toEqual({
+      all: ["heading2", "bold", "alignCenter"],
+      some: ["italic"],
+    });
+    const several: Partial<SelectionState> = {
+      kinds: [
+        { kind: "paragraph", level: 0 },
+        { kind: "quote", level: 0 },
+      ],
+      aligns: ["left", "justify"],
+    };
+    expect(on(several)).toEqual({ all: [], some: ["paragraph", "quote", "alignLeft", "justify"] });
+  });
+
+  it("has no style or alignment to set on a scene break", () => {
+    const { context } = setup({}, { kinds: [], aligns: [], canUndo: false, canRedo: false });
+    const off = COMMANDS.filter((c) => c.scope === "page" && !isAvailable(c, context)).map((c) => c.name);
+    const headings = [1, 2, 3, 4, 5, 6].map((n) => `heading${n}`);
+    const aligns = ["alignLeft", "alignCenter", "alignRight", "justify"];
+    expect(off).toEqual(["undo", "redo", "paragraph", ...headings, "quote", ...aligns]);
   });
 });
 
@@ -63,8 +118,36 @@ describe("shortcuts", () => {
     expect(t.toggleMark).toHaveBeenCalledWith("bold");
   });
 
+  it("set styles and alignment, and insert a scene break", () => {
+    const t = setup();
+    t.send(press("Ctrl+Alt+0"));
+    t.send(press("Ctrl+Alt+6"));
+    t.send(press("Ctrl+Shift+Q"));
+    expect(t.setBlockKind.mock.calls).toEqual([
+      ["paragraph", 0],
+      ["heading", 6],
+      ["quote", 0],
+    ]);
+    for (const key of ["l", "e", "r", "j"]) t.send(press(`Ctrl+${key}`));
+    expect(t.setAlign.mock.calls.flat()).toEqual(["left", "center", "right", "justify"]);
+    t.send(press("Ctrl+Shift+X"));
+    expect(t.toggleMark).toHaveBeenCalledWith("strikethrough");
+    t.send(press("Enter"));
+    expect(t.insertSceneBreak).not.toHaveBeenCalled();
+    t.send(press("Ctrl+Enter"));
+    expect(t.insertSceneBreak).toHaveBeenCalledOnce();
+  });
+
+  it("find digits by their place too, for layouts that need Shift for them", () => {
+    const t = setup();
+    // The 1 key of a French keyboard.
+    expect(t.send(press("Ctrl+Alt+&", { code: "Digit1" }))).toBe(true);
+    expect(t.setBlockKind).toHaveBeenCalledWith("heading", 1);
+    expect(t.send(press("&", { code: "Digit1" }))).toBe(false);
+  });
+
   it("do nothing when the command is not available", () => {
-    const t = setup({ canUndo: false });
+    const t = setup({}, { canUndo: false });
     expect(t.send(press("Ctrl+z"))).toBe(true);
     expect(t.undo).not.toHaveBeenCalled();
   });
@@ -75,6 +158,8 @@ describe("shortcuts", () => {
     expect(t.undo).not.toHaveBeenCalled();
     expect(t.send(press("Ctrl+Shift+D"), false)).toBe(true);
     expect(t.toggleDebugPanel).toHaveBeenCalledOnce();
+    expect(t.send(press("F10"), false)).toBe(true);
+    expect(t.focusToolbar).toHaveBeenCalledOnce();
   });
 
   it("for files work from anywhere in the window", () => {
@@ -102,6 +187,9 @@ describe("shortcuts", () => {
     const event = setup();
     event.send(press("Ctrl+z", { isComposing: true }));
     expect(event.undo).not.toHaveBeenCalled();
+    // Some setups only mark the key as taken.
+    expect(event.send(press("Ctrl+Enter", { keyCode: 229 }))).toBe(false);
+    expect(event.insertSceneBreak).not.toHaveBeenCalled();
   });
 });
 
