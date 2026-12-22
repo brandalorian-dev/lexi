@@ -18,7 +18,7 @@ use crate::document::Document;
 use crate::error::ModelError;
 use crate::marks::{Marks, Run};
 use crate::position::{Position, Selection};
-use crate::step::{Bias, Step, StepMap, runs_in};
+use crate::step::{Step, StepMap, runs_in};
 use crate::style::Style;
 use crate::transaction::Transaction;
 
@@ -316,9 +316,8 @@ impl Editor {
 
     /// The selected text as plain text, for the clipboard: one line per block, so
     /// that [`Editor::paste_text`] gives the same paragraphs back. A scene break is
-    /// written `***` and a raw block as its text. A selection that starts on an
-    /// atomic block includes it; one that ends on one stops before it, as
-    /// [`Editor::delete_selection`] does.
+    /// written `***` and a raw block as its text. A selection that starts or ends on
+    /// an atomic block includes it, and so does a caret on one.
     ///
     /// Line breaks inside a paragraph come back as separate paragraphs: plain text
     /// cannot tell them apart. A richer clipboard format is for M2 (Claude's choice).
@@ -330,9 +329,6 @@ impl Editor {
         else {
             return String::new();
         };
-        if from == to {
-            return String::new();
-        }
         let mut lines: Vec<&str> = Vec::new();
         for (i, block) in (fi..=ti).zip(&self.doc.blocks()[fi..=ti]) {
             if block.kind().is_text() {
@@ -343,8 +339,7 @@ impl Editor {
                     block.text().len()
                 };
                 lines.push(&block.text()[start..end]);
-            } else if i != ti {
-                // An atomic block is selected whole, unless the selection ends at it.
+            } else {
                 lines.push(if block.kind() == BlockKind::SceneBreak {
                     "***"
                 } else {
@@ -421,9 +416,12 @@ impl Editor {
     /// Enter: replaces the selection and starts a new paragraph at the caret.
     pub fn split_block(&mut self, now: f64) -> Result<(), ModelError> {
         self.edit(EditKind::Other, now, |d, sel| {
-            let caret = delete_selection(d, sel)?;
-            let caret = ensure_text_block(d, caret)?;
-            let caret = split_at(d, caret, true)?;
+            let caret = clear_for_text(d, sel)?;
+            let caret = match caret {
+                Cleared::Text(caret) => split_at(d, caret, true)?,
+                // On a scene break or raw block, that is the new paragraph.
+                Cleared::New(caret) => caret,
+            };
             Ok(Selection::caret(caret))
         })
     }
@@ -433,8 +431,11 @@ impl Editor {
     pub fn insert_line_break(&mut self, now: f64) -> Result<(), ModelError> {
         let marks = self.typing_marks();
         self.edit(EditKind::Other, now, |d, sel| {
-            let caret = delete_selection(d, sel)?;
-            let caret = ensure_text_block(d, caret)?;
+            let caret = clear_for_text(d, sel)?;
+            let caret = match caret {
+                Cleared::Text(caret) => caret,
+                Cleared::New(caret) => return Ok(Selection::caret(caret)),
+            };
             let kind = d.block_kind(caret.block);
             if !kind.allows_line_breaks() {
                 return Ok(Selection::caret(split_at(d, caret, false)?));
@@ -457,8 +458,7 @@ impl Editor {
     /// goes before it.
     pub fn insert_scene_break(&mut self, now: f64) -> Result<(), ModelError> {
         self.edit(EditKind::Other, now, |d, sel| {
-            let caret = delete_selection(d, sel)?;
-            let mut caret = ensure_text_block(d, caret)?;
+            let mut caret = clear_for_text(d, sel)?.caret();
             if caret.offset > 0 {
                 caret = split_at(d, caret, false)?;
             }
@@ -777,8 +777,7 @@ fn insert(
     text: &str,
     marks: Marks,
 ) -> Result<Selection, ModelError> {
-    let caret = delete_selection(d, sel)?;
-    let mut caret = ensure_text_block(d, caret)?;
+    let mut caret = clear_for_text(d, sel)?.caret();
     for (i, piece) in text.split('\n').enumerate() {
         if i > 0 {
             caret = split_at(d, caret, false)?;
@@ -887,8 +886,9 @@ fn delete_forward(d: &mut Draft<'_>, sel: Selection) -> Result<Selection, ModelE
 /// the first and last block. Returns where the caret goes.
 ///
 /// Scene breaks and raw blocks are atomic, with offset 0 as their only position. A
-/// selection that starts at one covers it, so it is removed; a selection that ends
-/// at one stops before it, so it stays.
+/// selection that starts or ends at one covers it, so it is removed. (With nothing
+/// selected, a caret on one deletes nothing here: that is for
+/// [`Editor::delete_backward`] and [`Editor::delete_forward`].)
 fn delete_selection(d: &mut Draft<'_>, sel: Selection) -> Result<Position, ModelError> {
     let (from, to) = d.doc.selection_range(sel)?;
     if from == to {
@@ -933,17 +933,25 @@ fn delete_selection(d: &mut Draft<'_>, sel: Selection) -> Result<Position, Model
             join_into(d, from.block)?;
             Ok(from)
         }
-        // The selection ends before the atomic last block, which stays.
-        (true, false) => Ok(from),
-        (false, _) => {
-            remove_whole(d, from.block)?;
+        (true, false) => {
+            d.apply(Step::RemoveBlock { block: to.block })?;
+            Ok(from)
+        }
+        (false, true) => {
+            d.apply(Step::RemoveBlock { block: from.block })?;
             Ok(Position::new(to.block, 0))
+        }
+        (false, false) => {
+            d.apply(Step::RemoveBlock { block: from.block })?;
+            remove_whole(d, to.block)
         }
     }
 }
 
 /// Removes a block. If it is the only block, an empty paragraph takes its place.
-/// Returns where positions in the removed block went.
+/// Returns where the caret goes: the start of the next block, or else the end of the
+/// one before. That can be another scene break or raw block, so that the caret stays
+/// where the user is looking.
 fn remove_whole(d: &mut Draft<'_>, id: BlockId) -> Result<Position, ModelError> {
     if d.doc.len() == 1 {
         let new_id = d.doc.new_block_id();
@@ -953,9 +961,12 @@ fn remove_whole(d: &mut Draft<'_>, id: BlockId) -> Result<Position, ModelError> 
             content: empty_paragraph(),
         })?;
     }
+    let index = d.block_index(id)?;
     d.apply(Step::RemoveBlock { block: id })?;
-    let map = d.maps.last().cloned().unwrap_or(StepMap::Identity);
-    Ok(map.map(Position::new(id, 0), Bias::Before))
+    Ok(match d.doc.blocks().get(index) {
+        Some(next) => Position::new(next.id(), 0),
+        None => d.doc.end(),
+    })
 }
 
 /// Joins the text block after `id` into it. A heading cannot hold line breaks, so
@@ -994,6 +1005,47 @@ fn flatten_line_breaks(d: &mut Draft<'_>, id: BlockId) -> Result<(), ModelError>
         })?;
     }
     Ok(())
+}
+
+/// Where text can go once the selection is deleted.
+enum Cleared {
+    /// In a block that was there.
+    Text(Position),
+    /// In an empty paragraph added for it, as only scene breaks and raw blocks were.
+    New(Position),
+}
+
+impl Cleared {
+    fn caret(self) -> Position {
+        match self {
+            Self::Text(caret) | Self::New(caret) => caret,
+        }
+    }
+}
+
+/// Deletes the selection to put something in its place.
+fn clear_for_text(d: &mut Draft<'_>, sel: Selection) -> Result<Cleared, ModelError> {
+    let (from, to) = d.doc.selection_range(sel)?;
+    let is_atomic = |d: &Draft<'_>, pos: Position| !d.block_kind(pos.block).is_text();
+    if from != to && is_atomic(d, from) && is_atomic(d, to) {
+        // Neither end leaves a block for the text to go in.
+        let index = d.block_index(from.block)?;
+        let id = d.doc.new_block_id();
+        d.apply(Step::InsertBlock {
+            index,
+            id,
+            content: empty_paragraph(),
+        })?;
+        delete_selection(d, sel)?;
+        return Ok(Cleared::New(Position::new(id, 0)));
+    }
+    let caret = delete_selection(d, sel)?;
+    let text = ensure_text_block(d, caret)?;
+    Ok(if text == caret {
+        Cleared::Text(text)
+    } else {
+        Cleared::New(text)
+    })
 }
 
 /// If the caret is on a scene break or raw block, adds an empty paragraph after it

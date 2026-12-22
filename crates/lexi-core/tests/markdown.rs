@@ -46,6 +46,43 @@ fn link(target: &str) -> Marks {
 // Reading
 
 #[test]
+fn names_the_raw_blocks_of_a_note_and_keeps_them_around_edits() {
+    use lexi_core::markdown::RawKind::{self, *};
+    let mut file = read(NOTE);
+    let kinds: Vec<_> = file
+        .document
+        .blocks()
+        .iter()
+        .filter(|b| b.kind() == BlockKind::Raw)
+        .map(|b| RawKind::of(b.text()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            List, Table, Code, Code, Other, Other, Other, Other, Image, Other, Other, Other, Other,
+            Other
+        ]
+    );
+
+    // Removing each one and undoing it gives the file back exactly.
+    let source = file.source.clone();
+    for i in 0..file.document.len() {
+        let mut ed = Editor::new(file.document.clone());
+        let id = ed.document().blocks()[i].id();
+        if ed.document().blocks()[i].kind() != BlockKind::Raw {
+            continue;
+        }
+        ed.set_selection(Selection::caret(Position::new(id, 0)))
+            .unwrap();
+        ed.delete_forward(0.0).unwrap();
+        assert!(ed.document().block(id).is_none());
+        ed.undo().unwrap();
+        file.document = ed.into_document();
+        assert_eq!(write(&file.document, &source), NOTE);
+    }
+}
+
+#[test]
 fn reads_the_chapter_fixture() {
     use BlockKind::*;
     let file = read(CHAPTER);

@@ -13,7 +13,7 @@ use crate::marks::{Marks, Run};
 
 /// The parser's extensions: those whose constructs must be recognised (and kept
 /// as raw blocks) rather than read as text, plus strikethrough and wikilinks.
-fn options() -> Options {
+pub(super) fn options() -> Options {
     Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_WIKILINKS
         | Options::ENABLE_TABLES

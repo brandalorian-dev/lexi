@@ -62,12 +62,43 @@ export function toEnginePosition(host: Element, node: Node, offset: number): Pos
 }
 
 /**
- * The DOM point of an engine position. At a boundary between two text nodes it
- * chooses the start of the later one. Atomic blocks map to the point before them.
+ * The engine positions of a DOM range, start first, or null if it is not in the blocks.
+ *
+ * A selection that ends on an atomic block includes it. A range that stops just before
+ * one (a triple click on the paragraph above does) must therefore end in the block
+ * before, and one that stops just after it, on it.
  */
-export function toDomPoint(host: Element, el: HTMLElement, offset: number): DomPoint {
+export function toEngineRange(host: Element, start: DomPoint, end: DomPoint): [Position, Position] | null {
+  const from = toEnginePosition(host, start.node, start.offset);
+  const to = toEnginePosition(host, end.node, end.offset);
+  if (!from || !to) return null;
+  let previous: Element | null;
+  if (end.node === host) {
+    previous = end.offset > 0 ? (host.childNodes[end.offset - 1] as Element) : null;
+    if (previous && isBlock(previous) && isAtomic(previous)) return [from, endPosition(previous)];
+  } else {
+    const el = blockElementOf(host, end.node);
+    const atStart = end.offset === 0 && (end.node === el || end.node === el?.firstChild);
+    previous = atStart ? el.previousElementSibling : null;
+  }
+  const el = host.querySelector(`:scope > [${BLOCK_ATTR}="${to.block}"]`);
+  if (from.block === to.block || !el || !isAtomic(el) || !previous || !isBlock(previous)) return [from, to];
+  return [from, endPosition(previous)];
+}
+
+function isBlock(el: Element): el is HTMLElement {
+  return el.nodeType === Node.ELEMENT_NODE && el.hasAttribute(BLOCK_ATTR);
+}
+
+/**
+ * The DOM point of an engine position. At a boundary between two text nodes it
+ * chooses the start of the later one. Atomic blocks map to the point before them, or
+ * the one `after` them, for a selection that ends there and includes them.
+ */
+export function toDomPoint(host: Element, el: HTMLElement, offset: number, after = false): DomPoint {
   if (isAtomic(el)) {
-    return { node: host, offset: Array.prototype.indexOf.call(host.childNodes, el) as number };
+    const index = Array.prototype.indexOf.call(host.childNodes, el) as number;
+    return { node: host, offset: after ? index + 1 : index };
   }
   let remaining = offset;
   let last: Text | null = null;

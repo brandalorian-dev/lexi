@@ -7,6 +7,9 @@ import init, { Editor, engineVersion, initSync } from "./pkg/lexi_wasm.js";
 
 export { Editor, engineVersion };
 
+/** What a raw block holds, as far as Lexi names it. */
+export type RawKind = "list" | "table" | "code" | "image" | "other";
+
 export type BlockKind = "paragraph" | "heading" | "quote" | "sceneBreak" | "raw";
 export type Align = "left" | "center" | "right" | "justify";
 export type MarkName = "bold" | "italic" | "underline" | "strikethrough";
@@ -33,6 +36,8 @@ export interface BlockData {
   align: Align;
   text: string;
   runs: Run[];
+  /** Only on a raw block. */
+  raw?: RawKind;
 }
 
 /** Blocks to redraw since the last call to `takeChanges`. */

@@ -67,7 +67,7 @@ export const config = {
   beforeSession(_config, _capabilities, specs) {
     // The file tests start Lexi with a file, and find its path here too. The
     // others start without one.
-    const wantsFile = specs.some((spec) => spec.includes("files.e2e"));
+    const wantsFile = specs.some((spec) => /files\.e2e|raw\.e2e/.test(spec));
     if (wantsFile) {
       const folder = fs.mkdtempSync(path.join(os.tmpdir(), "lexi-e2e-"));
       process.env.LEXI_OPEN = path.join(folder, "chapter.md");

@@ -19,6 +19,7 @@ export interface CommandView {
   setBlockKind(kind: BlockKind, level: number): void;
   setAlign(align: Align): void;
   insertSceneBreak(): void;
+  selectAll(): void;
 }
 
 /** What the commands need from the open file. */
@@ -185,6 +186,16 @@ export const ZOOM_OUT = zoom("out", "zoomOut", "Zoom out", "Ctrl+Minus");
 export const ZOOM_RESET = zoom("reset", "zoomReset", "Actual size", "Ctrl+0");
 export const ZOOM_IN = zoom("in", "zoomIn", "Zoom in", "Ctrl+Plus");
 
+/** Lexi's own: WebKitGTK selects nothing if the text ends in a block without a caret. */
+const SELECT_ALL: Command = {
+  name: "selectAll",
+  label: "Select all",
+  keys: ["Ctrl+A"],
+  scope: "page",
+  run: ({ view }) => view?.selectAll(),
+  isAvailable: ({ view }) => view !== undefined,
+};
+
 export const COMMANDS: readonly Command[] = [
   ...FILE_COMMANDS,
   ...HISTORY_COMMANDS,
@@ -192,6 +203,7 @@ export const COMMANDS: readonly Command[] = [
   ...MARK_COMMANDS,
   ...ALIGN_COMMANDS,
   ...INSERT_COMMANDS,
+  SELECT_ALL,
   ZOOM_OUT,
   ZOOM_RESET,
   ZOOM_IN,

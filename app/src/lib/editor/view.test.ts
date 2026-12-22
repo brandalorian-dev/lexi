@@ -64,6 +64,20 @@ describe("the view", () => {
     expect(logged).toHaveBeenCalled();
   });
 
+  it("keeps the selected text when the clipboard has no text to paste", () => {
+    const paste = (text: string): void => {
+      const e = new Event("paste", { bubbles: true, cancelable: true });
+      Object.assign(e, { clipboardData: { getData: () => text } });
+      host.dispatchEvent(e);
+    };
+    host.focus();
+    view.selectAll();
+    paste("");
+    expect(view.markdown()).toBe("one\n");
+    paste("two");
+    expect(view.markdown()).toBe("two\n");
+  });
+
   it("ignores Enter held down since before it had the focus", () => {
     const enter = (repeat: boolean): boolean => {
       const e = new KeyboardEvent("keydown", { key: "Enter", repeat, bubbles: true, cancelable: true });

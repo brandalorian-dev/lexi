@@ -97,7 +97,8 @@ impl Document {
     /// Checks that a position names a block in this document and a valid offset in it.
     ///
     /// Scene breaks and raw blocks are atomic: the only position in one is offset 0,
-    /// and a caret there stands for the whole block.
+    /// and a caret there stands for the whole block. A selection that starts or ends
+    /// there includes the block.
     pub fn check_position(&self, pos: Position) -> Result<(), ModelError> {
         let block = self
             .block(pos.block)

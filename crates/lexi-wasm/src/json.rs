@@ -4,7 +4,7 @@
 
 use std::fmt::Write;
 
-use lexi_core::markdown::{HeaderProblem, HeaderStyle};
+use lexi_core::markdown::{HeaderProblem, HeaderStyle, RawKind};
 use lexi_core::style::Setting;
 use lexi_core::{Align, Block, BlockKind, Coverage, Marks, SelectionState, Style};
 
@@ -140,7 +140,8 @@ pub fn style(out: &mut String, style: &Style, header: &HeaderStyle) {
 }
 
 /// Appends a block as a JSON object:
-/// `{"id","kind","level","align","text","runs":[{"start","end",marks...}]}`.
+/// `{"id","kind","level","align","text","runs":[{"start","end",marks...}]}`. A raw
+/// block also has `"raw":"list"|"table"|"code"|"image"|"other"`, what it holds.
 pub fn block(out: &mut String, block: &Block) {
     let (kind, level) = kind_name(block.kind());
     let _ = write!(
@@ -164,7 +165,18 @@ pub fn block(out: &mut String, block: &Block) {
         mark_fields(out, &run.marks);
         out.push('}');
     }
-    out.push_str("]}");
+    out.push(']');
+    if block.kind() == BlockKind::Raw {
+        let holds = match RawKind::of(block.text()) {
+            RawKind::List => "list",
+            RawKind::Table => "table",
+            RawKind::Code => "code",
+            RawKind::Image => "image",
+            RawKind::Other => "other",
+        };
+        let _ = write!(out, ",\"raw\":\"{holds}\"");
+    }
+    out.push('}');
 }
 
 #[cfg(test)]
@@ -177,6 +189,20 @@ mod tests {
         let mut out = String::new();
         string(&mut out, "a\"b\\c\nd\u{1}é🙂");
         assert_eq!(out, r#""a\"b\\c\nd\u0001é🙂""#);
+    }
+
+    #[test]
+    fn says_what_a_raw_block_holds() {
+        let doc = Document::from_contents(vec![BlockContent::raw("- a").unwrap()]).unwrap();
+        let mut out = String::new();
+        block(&mut out, &doc.blocks()[0]);
+        assert_eq!(
+            out,
+            concat!(
+                r#"{"id":1,"kind":"raw","level":0,"align":"left","text":"- a","#,
+                r#""runs":[],"raw":"list"}"#
+            )
+        );
     }
 
     #[test]

@@ -41,6 +41,7 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
     setBlockKind: vi.fn(),
     setAlign: vi.fn(),
     insertSceneBreak: vi.fn(),
+    selectAll: vi.fn(),
   };
   const file = { newFile: vi.fn(), open: vi.fn(), save: vi.fn(), saveAs: vi.fn() };
   const toggleDebugPanel = vi.fn();

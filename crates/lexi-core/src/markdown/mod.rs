@@ -10,6 +10,7 @@
 //! reduced to their [saved form](saved_form).
 
 mod header;
+mod raw;
 mod read;
 mod saved;
 mod write;
@@ -21,6 +22,7 @@ use crate::document::Document;
 use crate::style::Style;
 
 pub use header::{HeaderProblem, HeaderStyle};
+pub use raw::RawKind;
 pub use saved::{link_target_is_writable, saved_form};
 
 /// A Markdown file read into a document.
