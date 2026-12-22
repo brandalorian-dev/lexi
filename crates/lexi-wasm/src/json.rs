@@ -4,7 +4,7 @@
 
 use std::fmt::Write;
 
-use lexi_core::{Align, Block, BlockKind, Marks};
+use lexi_core::{Align, Block, BlockKind, Coverage, Marks, SelectionState};
 
 use crate::convert::to_utf16;
 
@@ -64,6 +64,36 @@ pub fn marks(out: &mut String, marks: &Marks) {
     out.push('{');
     mark_fields(out, marks);
     out.push('}');
+}
+
+/// Appends the state of the selection as a JSON object:
+/// `{"bold","italic","underline","strikethrough":"all"|"some"|"none",
+/// "kinds":[{"kind","level"}],"aligns":[names],"canUndo","canRedo"}`.
+pub fn selection_state(out: &mut String, state: &SelectionState, can_undo: bool, can_redo: bool) {
+    let name = |coverage| match coverage {
+        Coverage::All => "all",
+        Coverage::Some => "some",
+        Coverage::None => "none",
+    };
+    let _ = write!(
+        out,
+        "{{\"bold\":\"{}\",\"italic\":\"{}\",\"underline\":\"{}\",\"strikethrough\":\"{}\",\"kinds\":[",
+        name(state.bold),
+        name(state.italic),
+        name(state.underline),
+        name(state.strikethrough)
+    );
+    for (i, kind) in state.kinds.iter().enumerate() {
+        let (kind, level) = kind_name(*kind);
+        let comma = if i > 0 { "," } else { "" };
+        let _ = write!(out, "{comma}{{\"kind\":\"{kind}\",\"level\":{level}}}");
+    }
+    out.push_str("],\"aligns\":[");
+    for (i, align) in state.aligns.iter().enumerate() {
+        let comma = if i > 0 { "," } else { "" };
+        let _ = write!(out, "{comma}\"{}\"", align_name(*align));
+    }
+    let _ = write!(out, "],\"canUndo\":{can_undo},\"canRedo\":{can_redo}}}");
 }
 
 /// Appends a block as a JSON object:

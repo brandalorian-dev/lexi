@@ -38,7 +38,9 @@ mod transaction;
 
 pub use block::{Align, Block, BlockContent, BlockId, BlockKind};
 pub use document::Document;
-pub use editor::{Changes, Editor, GROUP_PAUSE_MS, HISTORY_LIMIT, MarkKind};
+pub use editor::{
+    Changes, Coverage, Editor, GROUP_PAUSE_MS, HISTORY_LIMIT, MarkKind, SelectionState,
+};
 pub use error::ModelError;
 pub use marks::{Marks, Run, normalize_runs};
 pub use position::{Position, Selection};

@@ -1,6 +1,6 @@
 # M2 plan: Editor
 
-Status: **reviewed by the owner** on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 built, in review. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
+Status: **reviewed by the owner** on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 done (#18), checked by hand on Linux; its file dialogs are not yet checked on Windows (section 4). Step 3 built, in review. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
 
 ## 1. Goal
 
@@ -101,6 +101,14 @@ The engine already changes block kind and alignment over a selection, and handle
 - **Undo grouping** (owner's decision, section 7): typing over a selection becomes one undo step, as in Word. Today it takes two: the typed text, then the replacement.
 - **Tab** inserts nothing (owner's decision, section 7): first-line indent comes from the file's style, and the saved form removes tabs at the start of a paragraph anyway. Tab does not move the focus out of the page either.
 
+**As built** (choices are Claude's):
+
+- **Selection state:** `Editor::selection_state` in `lexi-core`, `selectionState` in the interface. At a caret it gives the marks the next typed text would get. Block kinds and alignments list only the text blocks the selection touches, which are the ones the commands change.
+- **Insert scene break:** at the end of a paragraph an empty one starts after the break; at the start the break goes before it, without an empty paragraph; over a selection it replaces the text. The new scene never starts in an empty heading or quote. It has no key until step 4.
+- **Backspace** keeps the alignment when it makes a heading or quote a paragraph. It also works in the first block.
+- **One undo step** covers the selection and the typing that follows it without a pause, also with an input method, however long the composition took.
+- **Found on the way:** WebKitGTK sends no `beforeinput` for Backspace at the start of the document, and names the key of Shift+Tab "Unidentified". Both have an input test. Editing the first block dropped the blank line after the YAML header, against ADR-0010; the writer now keeps it.
+
 ### 3.4 Toolbar and shortcuts (step 4)
 
 The toolbar sits above the page: undo and redo; a block style list (Paragraph, Heading 1–6, Block quote); bold, italic, underline, strikethrough; alignment; scene break. Each button shows whether it is on at the selection, has a text label for screen readers and shows its key in a tooltip.
@@ -190,6 +198,8 @@ A novel needs proper quotation marks and dashes, and typing them by hand is not 
 | By hand | The checklists in section 5.2, on both systems |
 
 Playwright with a stand-in backend (PROJECT_PLAN section 7) is not added in M2: the `tauri-driver` tests already run in both real webviews.
+
+**Checks by hand on Windows wait until they are required** (owner's decision, 2026-12-21): Smart App Control blocked the CI-built app twice after step 2. Until then the steps are checked by hand in WSL only, and the input tests in CI cover Windows. Open since step 2: the system's Open and Save As dialogs and the close button on Windows. Step 11 needs a way to run Lexi on Windows for the chapter and the checklists: a signed build (PROJECT_PLAN open question 1) or, for the checklists only, Windows Sandbox.
 
 Known limit, from M1: the Windows input tests run on the `windows-2022` runner, whose WebView2 is older than version 150 (ADR-0011). If that runner's WebView2 is updated, the tests need the self-test mode or a fixed-version runtime; that work would be added to the step in progress.
 

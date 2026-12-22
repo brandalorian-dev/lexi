@@ -2,7 +2,7 @@
 // Each test starts from an empty document and checks the engine's Markdown,
 // which is what saving would write.
 
-import { expect } from "@wdio/globals";
+import { $, browser, expect } from "@wdio/globals";
 import {
   commitComposition,
   emptyDocument,
@@ -139,15 +139,13 @@ describe("Typing in the editor", () => {
     await press(Key.ArrowLeft, { shift: true, times: 5 });
     await type("there");
     await expectMarkdown("Hello there\n");
-    // Replacing the selection is one undo group and the typing after it another
-    // (the engine's grouping from step 3).
-    await press("z", { ctrl: true });
-    await expectMarkdown("Hello t\n");
+    // Typing over a selection is one undo step, as in Word (M2_PLAN section 3.3).
     await press("z", { ctrl: true });
     await expectMarkdown("Hello world\n");
     expect(await selectedText()).toBe("world");
     await press("y", { ctrl: true });
-    await expectMarkdown("Hello t\n");
+    await expectMarkdown("Hello there\n");
+    await press("z", { ctrl: true });
     await press("z", { ctrl: true, shift: true });
     await expectMarkdown("Hello there\n");
 
@@ -198,6 +196,59 @@ describe("Typing in the editor", () => {
     await press("z", { ctrl: true });
     await expectMarkdown("a日本語b\n");
     await press("z", { ctrl: true });
+    await expectMarkdown("ab\n");
+  });
+
+  it("undoes a composition over a selection in one step", async () => {
+    await type("one two");
+    await press(Key.ArrowLeft, { shift: true, times: 3 });
+    await browser.execute(() => {
+      document
+        .querySelector('[aria-label="Document"]')
+        ?.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
+    });
+    // Longer than the pause that ends an undo step.
+    await browser.pause(1_200);
+    await commitComposition("日本");
+    await expectMarkdown("one 日本\n");
+    await press("z", { ctrl: true });
+    await expectMarkdown("one two\n");
+    expect(await selectedText()).toBe("two");
+  });
+
+  it("turns a heading or quote into a paragraph with Backspace, then joins it", async () => {
+    await $("button=Sample").click();
+    await expectMarkdown(/\n\n# The lighthouse/);
+    // The caret starts in the heading, the first block: there is nothing to join.
+    await press(Key.Backspace);
+    await expectMarkdown(/\n\nThe lighthouse/);
+    await press(Key.Backspace);
+    await expectMarkdown(/\n\nThe lighthouse/);
+    await press(Key.ArrowDown, { ctrl: true, times: 4 });
+    await expectMarkdown(/nothing\.\n\n> "Café/);
+    await press(Key.Backspace);
+    await expectMarkdown(/nothing\.\n\n"Café/);
+    await press(Key.Backspace);
+    await expectMarkdown(/nothing\."Café/);
+    await press("z", { ctrl: true });
+    await expectMarkdown(/nothing\.\n\n> "Café/);
+  });
+
+  it("removes a scene break with Backspace after it", async () => {
+    await $("button=Sample").click();
+    await expectMarkdown(/\n\n\*\*\*\n\nShe read/);
+    await press(Key.ArrowDown, { ctrl: true, times: 6 });
+    await press(Key.Backspace);
+    await expectMarkdown(/flag\.<\/u>\n\nShe read/);
+    await type("Then ");
+    await expectMarkdown(/\n\nThen She read/);
+  });
+
+  it("does nothing for Tab", async () => {
+    await type("a");
+    await press(Key.Tab);
+    await press(Key.Tab, { shift: true });
+    await type("b");
     await expectMarkdown("ab\n");
   });
 

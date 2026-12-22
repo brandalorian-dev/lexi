@@ -1,8 +1,8 @@
 //! Tests for the editing commands and the undo history (M1_PLAN section 3.2).
 
 use lexi_core::{
-    Align, BlockContent, BlockKind, Document, Editor, GROUP_PAUSE_MS, MarkKind, Marks, Position,
-    Run, Selection,
+    Align, BlockContent, BlockKind, Coverage, Document, Editor, GROUP_PAUSE_MS, MarkKind, Marks,
+    Position, Run, Selection, SelectionState,
 };
 use proptest::prelude::*;
 
@@ -120,6 +120,43 @@ fn typing_and_deleting_are_separate_groups() {
     assert_eq!(texts(&ed), ["abcd"]);
     ed.undo().unwrap();
     assert_eq!(texts(&ed), [""]);
+}
+
+#[test]
+fn typing_over_a_selection_is_one_undo_group() {
+    let mut ed = editor(vec![para("Hello world")]);
+    select(&mut ed, (0, 6), (0, 11));
+    type_keys(&mut ed, "there", 0.0);
+    assert_eq!(texts(&ed), ["Hello there"]);
+    ed.undo().unwrap();
+    assert_eq!(texts(&ed), ["Hello world"]);
+    let sel = Selection::new(pos(&ed, 0, 6), pos(&ed, 0, 11));
+    assert_eq!(ed.selection(), sel);
+    assert!(!ed.can_undo());
+    ed.redo().unwrap();
+    assert_eq!(texts(&ed), ["Hello there"]);
+}
+
+#[test]
+fn typing_over_a_selection_does_not_join_the_typing_before() {
+    let mut ed = Editor::new(Document::new());
+    type_keys(&mut ed, "ab", 0.0);
+    select(&mut ed, (0, 0), (0, 2));
+    type_keys(&mut ed, "c", 300.0);
+    ed.undo().unwrap();
+    assert_eq!(texts(&ed), ["ab"]);
+}
+
+#[test]
+fn an_input_method_replaces_a_selection_in_one_group() {
+    // The selection goes when the composition starts, the text comes when it ends.
+    let mut ed = editor(vec![para("one two")]);
+    select(&mut ed, (0, 4), (0, 7));
+    ed.insert_text("", 0.0).unwrap();
+    assert_eq!(texts(&ed), ["one "]);
+    ed.insert_text("日本", 0.0).unwrap();
+    assert_eq!(undo_all(&mut ed), 1);
+    assert_eq!(texts(&ed), ["one two"]);
 }
 
 #[test]
@@ -266,6 +303,28 @@ fn backspace_at_a_block_start_joins_with_the_one_before() {
 }
 
 #[test]
+fn backspace_at_the_start_of_a_heading_or_quote_makes_it_a_paragraph_first() {
+    for block in [
+        BlockContent::heading(2, "two").unwrap(),
+        BlockContent::quote("two").unwrap(),
+    ] {
+        let block = block.with_align(Align::Center).unwrap();
+        let mut ed = editor(vec![para("one"), block]);
+        caret_at(&mut ed, 1, 0);
+        ed.delete_backward(0.0).unwrap();
+        assert_eq!(shape(&ed)[1], (BlockKind::Paragraph, "two".into()));
+        assert_eq!(ed.document().blocks()[1].align(), Align::Center);
+        assert_eq!(ed.selection(), Selection::caret(pos(&ed, 1, 0)));
+        ed.delete_backward(100.0).unwrap();
+        assert_eq!(texts(&ed), ["onetwo"]);
+    }
+    // Also in the first block, where there is nothing to join.
+    let mut ed = editor(vec![BlockContent::heading(1, "Title").unwrap()]);
+    ed.delete_backward(0.0).unwrap();
+    assert_eq!(shape(&ed), [(BlockKind::Paragraph, "Title".into())]);
+}
+
+#[test]
 fn backspace_after_a_scene_break_removes_it() {
     let mut ed = editor(vec![para("one"), BlockContent::scene_break(), para("two")]);
     caret_at(&mut ed, 2, 0);
@@ -366,6 +425,130 @@ fn typing_replaces_the_selection() {
     select(&mut ed, (0, 4), (1, 2));
     ed.insert_text("X", 0.0).unwrap();
     assert_eq!(texts(&ed), ["one Xree"]);
+}
+
+// Scene breaks
+
+#[test]
+fn a_scene_break_splits_a_paragraph() {
+    let mut ed = editor(vec![para("onetwo")]);
+    caret_at(&mut ed, 0, 3);
+    ed.insert_scene_break(0.0).unwrap();
+    assert_eq!(
+        shape(&ed),
+        [
+            (BlockKind::Paragraph, "one".into()),
+            (BlockKind::SceneBreak, "".into()),
+            (BlockKind::Paragraph, "two".into())
+        ]
+    );
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 2, 0)));
+    assert_eq!(undo_all(&mut ed), 1);
+    assert_eq!(texts(&ed), ["onetwo"]);
+}
+
+#[test]
+fn a_scene_break_at_the_ends_of_a_paragraph() {
+    let kinds = |ed: &Editor| shape(ed).into_iter().map(|(k, _)| k).collect::<Vec<_>>();
+    // At the end: writing goes on in a new paragraph.
+    let mut ed = editor(vec![para("one"), para("two")]);
+    caret_at(&mut ed, 0, 3);
+    ed.insert_scene_break(0.0).unwrap();
+    assert_eq!(texts(&ed), ["one", "", "", "two"]);
+    assert_eq!(kinds(&ed)[1], BlockKind::SceneBreak);
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 2, 0)));
+    // At the start: no empty paragraph before the break.
+    let mut ed = editor(vec![para("one"), para("two")]);
+    caret_at(&mut ed, 1, 0);
+    ed.insert_scene_break(0.0).unwrap();
+    assert_eq!(texts(&ed), ["one", "", "two"]);
+    assert_eq!(kinds(&ed)[1], BlockKind::SceneBreak);
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 2, 0)));
+}
+
+#[test]
+fn a_scene_break_after_other_blocks_leads_to_a_paragraph() {
+    let after = |block: BlockContent| {
+        let mut ed = editor(vec![block]);
+        let end = ed.document().end();
+        ed.set_selection(Selection::caret(end)).unwrap();
+        ed.insert_scene_break(0.0).unwrap();
+        let caret = ed.selection().head;
+        assert_eq!(caret, pos(&ed, ed.document().len() - 1, 0));
+        shape(&ed).into_iter().map(|(k, _)| k).collect::<Vec<_>>()
+    };
+    let (scene, para) = (BlockKind::SceneBreak, BlockKind::Paragraph);
+    let title = BlockContent::heading(1, "Title").unwrap();
+    assert_eq!(after(title), [BlockKind::Heading(1), scene, para]);
+    assert_eq!(after(BlockContent::quote("").unwrap()), [scene, para]);
+    let raw = BlockContent::raw("- list").unwrap();
+    assert_eq!(after(raw), [BlockKind::Raw, scene, para]);
+}
+
+#[test]
+fn a_scene_break_replaces_the_selection() {
+    let mut ed = editor(vec![para("one two"), para("three")]);
+    select(&mut ed, (0, 3), (1, 2));
+    ed.insert_scene_break(0.0).unwrap();
+    assert_eq!(texts(&ed), ["one", "", "ree"]);
+    assert_eq!(undo_all(&mut ed), 1);
+    assert_eq!(texts(&ed), ["one two", "three"]);
+}
+
+// The state of the selection
+
+#[test]
+fn the_state_at_a_caret_is_what_typing_gets() {
+    let mut ed = editor(vec![
+        para("ab")
+            .with_runs(vec![Run::new(0, 1, Marks::bold())])
+            .unwrap(),
+        BlockContent::scene_break(),
+    ]);
+    caret_at(&mut ed, 0, 1);
+    let state = ed.selection_state();
+    assert_eq!(state.bold, Coverage::All);
+    assert_eq!(state.italic, Coverage::None);
+    assert_eq!(state.kinds, [BlockKind::Paragraph]);
+    assert_eq!(state.aligns, [Align::Left]);
+    ed.toggle_mark(MarkKind::Bold, 0.0).unwrap();
+    ed.toggle_mark(MarkKind::Italic, 0.0).unwrap();
+    assert_eq!(ed.selection_state().bold, Coverage::None);
+    assert_eq!(ed.selection_state().italic, Coverage::All);
+    // A scene break has no text to format.
+    caret_at(&mut ed, 1, 0);
+    assert_eq!(ed.selection_state(), SelectionState::default());
+}
+
+#[test]
+fn the_state_of_a_selection_over_blocks() {
+    let bold_italic = Marks {
+        italic: true,
+        ..Marks::bold()
+    };
+    let mut ed = editor(vec![
+        BlockContent::heading(1, "xab")
+            .unwrap()
+            .with_runs(vec![Run::new(1, 3, Marks::bold())])
+            .unwrap(),
+        BlockContent::scene_break(),
+        para(""),
+        para("cdy")
+            .with_align(Align::Center)
+            .unwrap()
+            .with_runs(vec![Run::new(0, 2, bold_italic)])
+            .unwrap(),
+    ]);
+    // Backwards; empty blocks and scene breaks do not count against a mark.
+    select(&mut ed, (3, 2), (0, 1));
+    let state = ed.selection_state();
+    assert_eq!(state.bold, Coverage::All);
+    assert_eq!(state.italic, Coverage::Some);
+    assert_eq!(state.underline, Coverage::None);
+    assert_eq!(state.kinds, [BlockKind::Heading(1), BlockKind::Paragraph]);
+    assert_eq!(state.aligns, [Align::Left, Align::Center]);
+    select(&mut ed, (0, 0), (3, 2));
+    assert_eq!(ed.selection_state().bold, Coverage::Some);
 }
 
 // Marks
@@ -507,6 +690,7 @@ enum Cmd {
     Paste(String),
     Enter,
     LineBreak,
+    SceneBreak,
     Backspace,
     Delete,
     DeleteSelection,
@@ -526,6 +710,7 @@ fn cmd() -> impl Strategy<Value = Cmd> {
         1 => "[ab\n\r]{0,6}".prop_map(Cmd::Paste),
         2 => Just(Cmd::Enter),
         1 => Just(Cmd::LineBreak),
+        1 => Just(Cmd::SceneBreak),
         3 => Just(Cmd::Backspace),
         2 => Just(Cmd::Delete),
         1 => Just(Cmd::DeleteSelection),
@@ -563,6 +748,7 @@ fn run(ed: &mut Editor, cmd: &Cmd, now: f64) {
         Cmd::Paste(t) => ed.paste_text(t, now),
         Cmd::Enter => ed.split_block(now),
         Cmd::LineBreak => ed.insert_line_break(now),
+        Cmd::SceneBreak => ed.insert_scene_break(now),
         Cmd::Backspace => ed.delete_backward(now),
         Cmd::Delete => ed.delete_forward(now),
         Cmd::DeleteSelection => ed.delete_selection(now),
@@ -592,6 +778,32 @@ fn run(ed: &mut Editor, cmd: &Cmd, now: f64) {
         Cmd::Redo => ed.redo().map(|_| ()),
     };
     assert!(result.is_ok(), "{cmd:?} failed: {result:?}");
+}
+
+fn coverage(state: &SelectionState, mark: u8) -> Coverage {
+    [
+        state.bold,
+        state.italic,
+        state.underline,
+        state.strikethrough,
+    ][mark as usize % 4]
+}
+
+/// Whether switching a mark has something to work on: a caret in a text block, or a
+/// selection with text of one in it.
+fn has_text_to_format(ed: &Editor) -> bool {
+    let (from, to) = ed.document().selection_range(ed.selection()).unwrap();
+    let index = |p: Position| ed.document().index_of(p.block).unwrap();
+    let blocks = &ed.document().blocks()[index(from)..=index(to)];
+    blocks.iter().filter(|b| b.kind().is_text()).any(|b| {
+        let start = if b.id() == from.block { from.offset } else { 0 };
+        let end = if b.id() == to.block {
+            to.offset
+        } else {
+            b.text().len()
+        };
+        from == to || start < end
+    })
 }
 
 fn sample() -> Document {
@@ -624,7 +836,17 @@ proptest! {
         let mut now = 0.0;
         for (cmd, gap) in &cmds {
             now += f64::from(*gap);
+            let state = ed.selection_state();
+            let can_toggle = has_text_to_format(&ed);
             run(&mut ed, cmd, now);
+            if let Cmd::Mark(m) = cmd && can_toggle {
+                // The toolbar's state says what the toggle does.
+                let expected = match coverage(&state, *m) {
+                    Coverage::All => Coverage::None,
+                    _ => Coverage::All,
+                };
+                prop_assert_eq!(coverage(&ed.selection_state(), *m), expected);
+            }
             prop_assert!(ed.document().check_invariants().is_ok(), "{:?} broke the model", cmd);
             prop_assert!(ed.document().check_selection(ed.selection()).is_ok(),
                 "{:?} left an invalid selection", cmd);

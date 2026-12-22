@@ -6,12 +6,14 @@
 //!
 //! Undo groups: consecutive typing, or consecutive deleting, joins one undo group
 //! while the pauses between edits stay under [`GROUP_PAUSE_MS`]. Moving the caret,
-//! any other kind of edit, or a longer pause starts a new group. The engine has no
+//! any other kind of edit, or a longer pause starts a new group. Typing over a
+//! selection starts a group that the typing after it joins, so one undo brings the
+//! replaced text back. The engine has no
 //! clock, so every command takes the time from the caller, in milliseconds.
 
 use std::collections::BTreeSet;
 
-use crate::block::{Align, BlockContent, BlockId, BlockKind};
+use crate::block::{Align, Block, BlockContent, BlockId, BlockKind};
 use crate::document::Document;
 use crate::error::ModelError;
 use crate::marks::{Marks, Run};
@@ -36,6 +38,13 @@ pub enum MarkKind {
 }
 
 impl MarkKind {
+    const ALL: [Self; 4] = [
+        Self::Bold,
+        Self::Italic,
+        Self::Underline,
+        Self::Strikethrough,
+    ];
+
     fn get(self, marks: &Marks) -> bool {
         match self {
             Self::Bold => marks.bold,
@@ -65,6 +74,33 @@ pub struct Changes {
     pub removed: Vec<BlockId>,
     /// True when blocks were added, removed or reordered.
     pub structure: bool,
+}
+
+/// How much of the selected text has a mark.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Coverage {
+    #[default]
+    None,
+    Some,
+    All,
+}
+
+/// What the toolbar shows about the selection.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SelectionState {
+    /// At a caret, the marks of the text typed next: all or none. Over a selection,
+    /// [`Editor::toggle_mark`] removes a mark that is [`Coverage::All`] and adds it
+    /// otherwise.
+    pub bold: Coverage,
+    pub italic: Coverage,
+    pub underline: Coverage,
+    pub strikethrough: Coverage,
+    /// The kinds of the text blocks the selection touches, each once, in document
+    /// order. These are the blocks [`Editor::set_block_kind`] changes; empty when
+    /// the selection holds only scene breaks and raw blocks.
+    pub kinds: Vec<BlockKind>,
+    /// The alignments of the same blocks, each once, in document order.
+    pub aligns: Vec<Align>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,6 +234,59 @@ impl Editor {
         })
     }
 
+    /// The marks, block kinds and alignments at the selection.
+    pub fn selection_state(&self) -> SelectionState {
+        let mut state = SelectionState::default();
+        let Ok(blocks) = blocks_in(&self.doc, self.selection) else {
+            return state;
+        };
+        for block in blocks.iter().filter(|b| b.kind().is_text()) {
+            if !state.kinds.contains(&block.kind()) {
+                state.kinds.push(block.kind());
+            }
+            if !state.aligns.contains(&block.align()) {
+                state.aligns.push(block.align());
+            }
+        }
+
+        let coverage: [Coverage; 4] = if self.selection.is_collapsed() {
+            let marks = self.typing_marks();
+            MarkKind::ALL.map(|mark| {
+                if mark.get(&marks) {
+                    Coverage::All
+                } else {
+                    Coverage::None
+                }
+            })
+        } else {
+            let segments = text_segments(&self.doc, self.selection).unwrap_or_default();
+            let mut total = 0;
+            let mut marked = [0; 4];
+            for (id, start, end) in segments {
+                total += end - start;
+                let runs = self.doc.block(id).map_or(&[][..], |b| b.runs());
+                for run in runs.iter().filter(|r| r.start < end && r.end > start) {
+                    let len = run.end.min(end) - run.start.max(start);
+                    for (sum, mark) in marked.iter_mut().zip(MarkKind::ALL) {
+                        *sum += if mark.get(&run.marks) { len } else { 0 };
+                    }
+                }
+            }
+            marked.map(|len| match len {
+                0 => Coverage::None,
+                len if len == total => Coverage::All,
+                _ => Coverage::Some,
+            })
+        };
+        [
+            state.bold,
+            state.italic,
+            state.underline,
+            state.strikethrough,
+        ] = coverage;
+        state
+    }
+
     /// The selected text as plain text, for the clipboard: one line per block, so
     /// that [`Editor::paste_text`] gives the same paragraphs back. A scene break is
     /// written `***` and a raw block as its text. A selection that starts on an
@@ -266,13 +355,19 @@ impl Editor {
     }
 
     /// Types `text` over the selection. Line breaks in `text` start new paragraphs.
+    /// Replacing a selection starts an undo group that further typing joins. Empty
+    /// `text` deletes the selection as the start of such a group: an input method
+    /// needs the selection gone before it has text to put there.
     pub fn insert_text(&mut self, text: &str, now: f64) -> Result<(), ModelError> {
         let text = normalize_newlines(text);
-        let kind = if text.contains('\n') || !self.selection.is_collapsed() {
+        let kind = if text.contains('\n') {
             EditKind::Other
         } else {
             EditKind::Typing
         };
+        if !self.selection.is_collapsed() {
+            self.close_group();
+        }
         let marks = self.stored_marks.clone();
         self.edit(kind, now, |d, sel| insert(d, sel, &text, marks))
     }
@@ -319,8 +414,39 @@ impl Editor {
         })
     }
 
-    /// Backspace: deletes the selection, or the character before the caret, or
-    /// joins the block with the one before it.
+    /// Inserts a scene break at the caret, replacing the selection, and puts the
+    /// caret after it. Inside a paragraph the paragraph is split around the break,
+    /// at its end an empty one starts after the break, and at its start the break
+    /// goes before it.
+    pub fn insert_scene_break(&mut self, now: f64) -> Result<(), ModelError> {
+        self.edit(EditKind::Other, now, |d, sel| {
+            let caret = delete_selection(d, sel)?;
+            let mut caret = ensure_text_block(d, caret)?;
+            if caret.offset > 0 {
+                caret = split_at(d, caret, false)?;
+            } else if d.text_len(caret.block) == 0
+                && d.block_kind(caret.block) != BlockKind::Paragraph
+            {
+                // The new scene does not start in an empty heading or quote.
+                d.apply(Step::SetKind {
+                    block: caret.block,
+                    kind: BlockKind::Paragraph,
+                })?;
+            }
+            let index = d.block_index(caret.block)?;
+            let id = d.doc.new_block_id();
+            d.apply(Step::InsertBlock {
+                index,
+                id,
+                content: BlockContent::scene_break(),
+            })?;
+            Ok(Selection::caret(caret))
+        })
+    }
+
+    /// Backspace: deletes the selection, or the character before the caret. At the
+    /// start of a heading or block quote it makes that a paragraph; at the start of
+    /// a paragraph it joins it with the block before.
     ///
     /// Deletes one Unicode scalar value. The editor view normally passes the exact
     /// range to delete from the webview (which knows grapheme clusters), using
@@ -655,6 +781,13 @@ fn delete_backward(d: &mut Draft<'_>, sel: Selection) -> Result<Selection, Model
         let landing = remove_whole(d, pos.block)?;
         return Ok(Selection::caret(prev.unwrap_or(landing)));
     }
+    if kind != BlockKind::Paragraph {
+        d.apply(Step::SetKind {
+            block: pos.block,
+            kind: BlockKind::Paragraph,
+        })?;
+        return Ok(sel);
+    }
     if i == 0 {
         return Ok(sel);
     }
@@ -911,9 +1044,7 @@ fn text_segments(
     sel: Selection,
 ) -> Result<Vec<(BlockId, usize, usize)>, ModelError> {
     let (from, to) = doc.selection_range(sel)?;
-    let fi = doc.index_of(from.block).unwrap_or(0);
-    let ti = doc.index_of(to.block).unwrap_or(0);
-    Ok(doc.blocks()[fi..=ti]
+    Ok(blocks_in(doc, sel)?
         .iter()
         .filter(|b| b.kind().is_text())
         .map(|b| {
@@ -932,14 +1063,19 @@ fn text_segments(
 /// The text blocks the selection touches, including the ones it only starts or
 /// ends in.
 fn text_blocks_in(doc: &Document, sel: Selection) -> Result<Vec<BlockId>, ModelError> {
-    let (from, to) = doc.selection_range(sel)?;
-    let fi = doc.index_of(from.block).unwrap_or(0);
-    let ti = doc.index_of(to.block).unwrap_or(0);
-    Ok(doc.blocks()[fi..=ti]
+    Ok(blocks_in(doc, sel)?
         .iter()
         .filter(|b| b.kind().is_text())
         .map(|b| b.id())
         .collect())
+}
+
+/// All blocks from the one the selection starts in to the one it ends in.
+fn blocks_in(doc: &Document, sel: Selection) -> Result<&[Block], ModelError> {
+    let (from, to) = doc.selection_range(sel)?;
+    let fi = doc.index_of(from.block).unwrap_or(0);
+    let ti = doc.index_of(to.block).unwrap_or(0);
+    Ok(&doc.blocks()[fi..=ti])
 }
 
 /// The marks typed text gets at `pos`: those of the character before it, or at the

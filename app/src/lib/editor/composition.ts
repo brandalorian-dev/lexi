@@ -19,6 +19,11 @@ export class Composition {
   private atomic = false;
   /** The text of the last compositionend. */
   private data = "";
+  /**
+   * When the composition replaced a selection, the time that was: its text is
+   * inserted as of then, so that both are one undo step however long it took.
+   */
+  private replacedAt: number | undefined;
   private finishTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly core: ViewCore) {}
@@ -29,6 +34,7 @@ export class Composition {
     this.finishTimer = undefined;
     this.active = false;
     this.block = undefined;
+    this.replacedAt = undefined;
     this.core.host.classList.remove("composing");
   }
 
@@ -52,7 +58,8 @@ export class Composition {
     const s = selection(ed);
     if (s.anchor.block !== s.head.block || s.anchor.offset !== s.head.offset) {
       const t0 = performance.now();
-      this.core.run(t0, () => ed.deleteSelection(t0));
+      this.core.run(t0, () => ed.insertText("", t0));
+      this.replacedAt = t0;
     }
 
     const head = selection(ed).head;
@@ -91,6 +98,8 @@ export class Composition {
     const id = this.block;
     const atomic = this.atomic;
     const data = this.data;
+    const replacedAt = this.replacedAt;
+    this.replacedAt = undefined;
     this.active = false;
     this.block = undefined;
     this.atomic = false;
@@ -99,6 +108,7 @@ export class Composition {
     if (!ed || id === undefined) return;
 
     const t0 = performance.now();
+    const typedAt = replacedAt ?? t0;
     this.core.run(t0, () => {
       const el = this.core.page.element(id);
       const before = this.core.page.block(id);
@@ -106,7 +116,7 @@ export class Composition {
       this.core.page.removeStrayNodes();
       if (atomic || !el || !before || !el.isConnected) {
         // Typing on a scene break adds a paragraph after it, as for any key.
-        if (data) ed.insertText(data, t0);
+        if (data) ed.insertText(data, typedAt);
       } else {
         const change = diffText(before.text, domText(el));
         if (change) {
@@ -114,7 +124,7 @@ export class Composition {
             anchor: { block: id, offset: change.start },
             head: { block: id, offset: change.endOld },
           });
-          if (change.text) ed.insertText(change.text, t0);
+          if (change.text) ed.insertText(change.text, typedAt);
           else ed.deleteSelection(t0);
         }
         // Redraw the block either way: the webview's DOM edits are discarded.

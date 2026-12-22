@@ -103,6 +103,11 @@ impl Editor {
         js(self.session.insert_line_break(now))
     }
 
+    #[wasm_bindgen(js_name = insertSceneBreak)]
+    pub fn insert_scene_break(&mut self, now: f64) -> Result<(), JsError> {
+        js(self.session.insert_scene_break(now))
+    }
+
     #[wasm_bindgen(js_name = deleteBackward)]
     pub fn delete_backward(&mut self, now: f64) -> Result<(), JsError> {
         js(self.session.delete_backward(now))
@@ -158,6 +163,13 @@ impl Editor {
     #[wasm_bindgen(js_name = typingMarks)]
     pub fn typing_marks(&self) -> String {
         self.session.typing_marks_json()
+    }
+
+    /// The marks, block kinds and alignments at the selection, and whether undo and
+    /// redo are available, as JSON (see `json::selection_state`).
+    #[wasm_bindgen(js_name = selectionState)]
+    pub fn selection_state(&self) -> String {
+        self.session.selection_state_json()
     }
 
     /// The selected text for the clipboard: one line per block.
