@@ -2,3 +2,7 @@ Lexi
 Copyright 2026 The Lexi contributors
 
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It includes the Gelasio font, Copyright 2022 The Gelasio Project Authors
+(https://github.com/SorkinType/Gelasio), licensed under the SIL Open Font
+License, Version 1.1 (see app/public/licenses/Gelasio-OFL.txt).

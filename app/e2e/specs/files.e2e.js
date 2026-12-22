@@ -66,6 +66,20 @@ describe("Files", () => {
     await expectMarkdown("\ufeffThe First\r\n\r\nSecond\r\n");
   });
 
+  it("locks the style when the header cannot be read", async () => {
+    const before = onDisk();
+    const text = "---\ntitle: a: b\n---\n\nFirst\n";
+    fs.writeFileSync(file(), text);
+    await reopen();
+    await expect($("#style-size")).toBeDisabled();
+    await expect($("#style-font")).toBeDisabled();
+    await expect($("p*=is not valid YAML")).toBeExisting();
+    await expectMarkdown(text);
+    fs.writeFileSync(file(), before);
+    await reopen();
+    await expect($("#style-size")).toBeEnabled();
+  });
+
   it("saves by itself after a pause", async () => {
     await editor().click();
     await press(Key.End, { ctrl: true });

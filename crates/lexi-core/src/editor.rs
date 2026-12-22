@@ -19,6 +19,7 @@ use crate::error::ModelError;
 use crate::marks::{Marks, Run};
 use crate::position::{Position, Selection};
 use crate::step::{Bias, Step, StepMap, runs_in};
+use crate::style::Style;
 use crate::transaction::Transaction;
 
 /// The longest pause, in milliseconds, between two keystrokes of one undo group
@@ -74,6 +75,8 @@ pub struct Changes {
     pub removed: Vec<BlockId>,
     /// True when blocks were added, removed or reordered.
     pub structure: bool,
+    /// True when the style of the file changed.
+    pub style: bool,
 }
 
 /// How much of the selected text has a mark.
@@ -129,6 +132,7 @@ struct Tracker {
     updated: BTreeSet<BlockId>,
     removed: BTreeSet<BlockId>,
     structure: bool,
+    style: bool,
 }
 
 impl Tracker {
@@ -150,6 +154,7 @@ impl Tracker {
             (_, StepMap::Remove { block, .. }) => self.remove(*block),
             (Step::InsertBlock { id, .. }, _) => self.add(*id),
             (Step::InsertText { at, .. }, _) => self.update(at.block),
+            (Step::SetStyle { .. }, _) => self.style = true,
             (
                 Step::DeleteText { block, .. }
                 | Step::SetRuns { block, .. }
@@ -361,6 +366,7 @@ impl Editor {
                 .collect(),
             removed: t.removed.into_iter().collect(),
             structure: t.structure,
+            style: t.style,
         }
     }
 
@@ -541,6 +547,16 @@ impl Editor {
                 if d.doc.block(id).map(|b| b.align()) != Some(align) {
                     d.apply(Step::SetAlign { block: id, align })?;
                 }
+            }
+            Ok(sel)
+        })
+    }
+
+    /// Sets the style of the file. Each change is its own undo group.
+    pub fn set_style(&mut self, style: Style, now: f64) -> Result<(), ModelError> {
+        self.edit(EditKind::Other, now, |d, sel| {
+            if d.doc.style != style {
+                d.apply(Step::SetStyle { style })?;
             }
             Ok(sel)
         })

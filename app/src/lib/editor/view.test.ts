@@ -29,6 +29,32 @@ afterEach(() => {
 });
 
 describe("the view", () => {
+  it("draws the file's style and changes it", () => {
+    const shown = (name: string): string => host.style.getPropertyValue(name);
+    view.load('---\nstyle:\n  font: "A \\"B\\""\n  indent: 1in\n---\n\none\n');
+    expect(shown("--font")).toBe('"A \\"B\\""');
+    expect(shown("--indent")).toBe("72pt");
+    expect(shown("--size")).toBe("12pt");
+    expect(view.setStyle("size", "14pt")).toBeNull();
+    expect(shown("--size")).toBe("14pt");
+    expect(view.setStyle("size", "500pt")).toMatch(/cannot use/);
+    expect(shown("--size")).toBe("14pt");
+    view.undo();
+    expect(shown("--size")).toBe("12pt");
+    expect(view.resetStyle()).toBeNull();
+    expect(view.markdown()).toBe("one\n");
+    // The next document has its own style.
+    view.load("two\n");
+    expect(shown("--indent")).toBe("14.4pt");
+  });
+
+  it("says why a style cannot be changed", () => {
+    const text = "---\na: b: c\n---\n\none\n";
+    view.load(text);
+    expect(view.setStyle("size", "14pt")).toMatch(/header cannot be read/);
+    expect(view.markdown()).toBe(text);
+  });
+
   it("takes the focus without an error after the engine crashed", () => {
     vi.spyOn(Editor.prototype, "selection").mockImplementation(() => {
       throw new Error("recursive use of an object");

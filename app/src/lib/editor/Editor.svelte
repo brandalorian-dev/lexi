@@ -60,16 +60,19 @@
 
   .page {
     box-sizing: border-box;
-    max-width: 8.5in;
+    /* The file's style (ADR-0012) and the zoom, which the view sets. Zoom is part of
+       every size rather than a transform, so that text and caret stay sharp. */
+    --zoom: 1;
+    max-width: calc(8.5in * var(--zoom));
     min-height: 60vh;
     margin: 0 auto;
-    padding: 1in;
+    padding: calc(1in * var(--zoom));
     background: var(--paper);
     color: var(--ink);
     box-shadow: 0 1px 4px var(--shadow);
-    font-family: Georgia, Gelasio, serif;
-    font-size: 12pt;
-    line-height: 1.5;
+    font-family: var(--font, Georgia), Gelasio, serif;
+    font-size: calc(var(--size, 12pt) * var(--zoom));
+    line-height: calc(1.2 * var(--line-spacing, 1.25));
     outline: none;
   }
 
@@ -86,7 +89,18 @@
   .editor :global(.block) {
     white-space: pre-wrap;
     overflow-wrap: break-word;
-    margin: 0 0 0.6em;
+    margin: 0 0 calc(var(--paragraph-spacing, 0pt) * var(--zoom));
+  }
+
+  .editor :global(.paragraph) {
+    text-indent: calc(var(--indent, 0pt) * var(--zoom));
+  }
+
+  /* As in printed novels, a new start is not indented. */
+  .editor :global(.paragraph:first-child),
+  .editor :global(.heading + .paragraph),
+  .editor :global(.sceneBreak + .paragraph) {
+    text-indent: 0;
   }
 
   .editor :global(h1.block),
@@ -100,32 +114,43 @@
   }
 
   .editor :global(h1.block) {
-    font-size: 18pt;
+    font-size: 1.5em;
   }
 
   .editor :global(h2.block) {
-    font-size: 15pt;
+    font-size: 1.25em;
   }
 
   .editor :global(h3.block) {
-    font-size: 13.5pt;
+    font-size: 1.125em;
   }
 
   .editor :global(h4.block) {
-    font-size: 12pt;
+    font-size: 1em;
   }
 
   .editor :global(h5.block) {
-    font-size: 11pt;
+    font-size: 0.92em;
   }
 
   .editor :global(h6.block) {
-    font-size: 10pt;
+    font-size: 0.83em;
   }
 
   .editor :global(blockquote.block) {
     margin-left: 2em;
     margin-right: 2em;
+  }
+
+  /* Around a quote, a scene break and a raw block there is space in every style. */
+  .editor :global(.quote + .block:not(.quote)),
+  .editor :global(.block:not(.quote) + .quote) {
+    margin-top: 0.6em;
+  }
+
+  .editor :global(.sceneBreak),
+  .editor :global(.raw) {
+    margin: 0.6em 0;
   }
 
   .editor :global(.sceneBreak) {

@@ -15,6 +15,7 @@
 
 import {
   Editor,
+  fileStyle,
   selection,
   selectionState,
   setSelection,
@@ -24,6 +25,8 @@ import {
   type MarkName,
   type Position,
   type SelectionState,
+  type StyleData,
+  type StyleSetting,
 } from "../engine";
 import { Caret } from "./caret";
 import { copy, paste } from "./clipboard";
@@ -43,6 +46,8 @@ export interface ViewStats {
   openMs: number | null;
   /** What is on at the selection, and whether undo and redo are available. */
   selection: SelectionState | null;
+  /** The style of the file (ADR-0012). */
+  style: StyleData | null;
   /** Increases with every change, so listeners know to refresh. */
   revision: number;
 }
@@ -53,6 +58,7 @@ export const NO_STATS: ViewStats = {
   lastInputMs: null,
   openMs: null,
   selection: null,
+  style: null,
   revision: 0,
 };
 
@@ -65,6 +71,7 @@ export class EditorView {
   private lastInputMs: number | null = null;
   private openMs: number | null = null;
   private selected: SelectionState | null = null;
+  private style: StyleData | null = null;
   /** The last Enter was pressed in the page, not before it got the focus. */
   private enterStartedHere = false;
   private readonly cleanup: Array<() => void> = [];
@@ -99,6 +106,8 @@ export class EditorView {
     });
     this.listen(document, "selectionchange", () => this.onSelectionChange());
     this.listen(window, "resize", () => this.updateCaret());
+    // A font that was still loading moves the text.
+    if (document.fonts) this.listen(document.fonts, "loadingdone", () => this.updateCaret());
   }
 
   /** The view as its parts see it. */
@@ -128,6 +137,7 @@ export class EditorView {
     this.editor = next;
     takeChanges(next);
     this.page.renderAll(next);
+    this.showStyle(next);
     this.changes++;
     this.host.focus();
     syncDomSelection(next, this.page);
@@ -206,6 +216,37 @@ export class EditorView {
     this.command((ed, t0) => ed.insertSceneBreak(t0));
   }
 
+  /**
+   * Sets a setting of the file's style, or its default without a value. Returns a
+   * message if Lexi cannot use the value or change the file's header.
+   */
+  setStyle(setting: StyleSetting, value: string | null): string | null {
+    return this.styleCommand((ed, t0) => ed.setStyle(setting, value ?? undefined, t0));
+  }
+
+  /** Sets the whole style to the defaults. */
+  resetStyle(): string | null {
+    return this.styleCommand((ed, t0) => ed.resetStyle(t0));
+  }
+
+  private styleCommand(run: (ed: Editor, t0: number) => void): string | null {
+    let message: string | null = null;
+    this.command((ed, t0) => {
+      try {
+        run(ed, t0);
+      } catch (error) {
+        message = error instanceof Error ? error.message : String(error);
+      }
+    });
+    return message;
+  }
+
+  /** Enlarges the page on screen; 1 is its real size. The file does not change. */
+  setZoom(zoom: number): void {
+    this.host.style.setProperty("--zoom", String(zoom));
+    this.updateCaret();
+  }
+
   private command(run: (ed: Editor, t0: number) => unknown): void {
     const ed = this.editor;
     if (!ed) return;
@@ -282,7 +323,7 @@ export class EditorView {
     }
     const ed = this.editor;
     if (ed) {
-      this.page.applyChanges(ed);
+      if (this.page.applyChanges(ed).style) this.showStyle(ed);
       this.changes++;
       syncDomSelection(ed, this.page);
     }
@@ -298,6 +339,18 @@ export class EditorView {
     if (e.key !== "Enter") return false;
     if (!e.repeat) this.enterStartedHere = true;
     return !this.enterStartedHere;
+  }
+
+  /** Draws the page in the file's style. Editor.svelte has the rules that use it. */
+  private showStyle(ed: Editor): void {
+    const style = fileStyle(ed);
+    const set = (name: string, value: string): void => this.host.style.setProperty(name, value);
+    set("--font", `"${style.font.replace(/["\\]/g, "\\$&")}"`);
+    set("--size", `${style.size}pt`);
+    set("--indent", `${style.indent.points}pt`);
+    set("--line-spacing", String(style.lineSpacing));
+    set("--paragraph-spacing", `${style.paragraphSpacing}pt`);
+    this.style = style;
   }
 
   private onSelectionChange(): void {
@@ -329,6 +382,7 @@ export class EditorView {
       lastInputMs: this.lastInputMs,
       openMs: this.openMs,
       selection: this.selected,
+      style: this.style,
       revision: this.revision,
     });
   }

@@ -9,6 +9,7 @@
 //! Blocks that were edited, or are new, are written in Lexi's form after being
 //! reduced to their [saved form](saved_form).
 
+mod header;
 mod read;
 mod saved;
 mod write;
@@ -17,7 +18,9 @@ use std::collections::HashMap;
 
 use crate::block::{BlockContent, BlockId};
 use crate::document::Document;
+use crate::style::Style;
 
+pub use header::{HeaderProblem, HeaderStyle};
 pub use saved::{link_target_is_writable, saved_form};
 
 /// A Markdown file read into a document.
@@ -33,6 +36,7 @@ pub struct Source {
     bom: bool,
     crlf: bool,
     header: Option<String>,
+    header_style: HeaderStyle,
     groups: Vec<Group>,
     /// The blank text after the last group.
     trailing: String,
@@ -66,6 +70,17 @@ impl Source {
         self.header.as_deref()
     }
 
+    /// What the header says about the style.
+    pub fn header_style(&self) -> &HeaderStyle {
+        &self.header_style
+    }
+
+    /// Whether [`write()`] can put `style` in the header. If not, the header would stay
+    /// as it was read.
+    pub fn check_style(&self, style: &Style) -> Result<(), HeaderProblem> {
+        header::with_style(self.header(), &self.header_style, style).map(|_| ())
+    }
+
     /// The same file details (header, byte order mark, line ending) without the
     /// source of any block, so that writing puts every block in Lexi's form.
     pub fn without_blocks(&self) -> Source {
@@ -73,6 +88,7 @@ impl Source {
             bom: self.bom,
             crlf: self.crlf,
             header: self.header.clone(),
+            header_style: self.header_style.clone(),
             ..Source::default()
         }
     }

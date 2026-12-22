@@ -108,7 +108,7 @@ export class Caret {
     // Nothing measurable: the block's first line.
     const box = el.getBoundingClientRect();
     return {
-      left: lineStart(el, style),
+      left: lineStart(el, style, true),
       top: box.top + parseFloat(style.paddingTop || "0"),
       height: line,
     };
@@ -128,8 +128,8 @@ export class Caret {
   }
 }
 
-/** Where an empty line of the block starts, from its alignment. */
-function lineStart(el: HTMLElement, style: CSSStyleDeclaration): number {
+/** Where an empty line of the block starts, from its alignment and first-line indent. */
+function lineStart(el: HTMLElement, style: CSSStyleDeclaration, isFirst = false): number {
   const box = el.getBoundingClientRect();
   const left = box.left + (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.paddingLeft) || 0);
   const right = box.right - (parseFloat(style.borderRightWidth) || 0) - (parseFloat(style.paddingRight) || 0);
@@ -140,6 +140,6 @@ function lineStart(el: HTMLElement, style: CSSStyleDeclaration): number {
     case "end":
       return right;
     default:
-      return left;
+      return left + (isFirst ? parseFloat(style.textIndent) || 0 : 0);
   }
 }

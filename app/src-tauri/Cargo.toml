@@ -21,6 +21,7 @@ lexi-core.workspace = true
 lexi-project.workspace = true
 serde = { version = "1", features = ["derive"] }
 tauri-plugin-dialog = "2.9.0"
+fontdb = "0.24.0"
 
 [lints]
 workspace = true

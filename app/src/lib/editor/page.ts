@@ -1,6 +1,6 @@
 // Draws the document: one page element per block, kept in step with the engine.
 
-import { blocks, takeChanges, type BlockData, type Editor, type Position } from "../engine";
+import { blocks, takeChanges, type BlockData, type Changes, type Editor, type Position } from "../engine";
 import { toDomPoint, type DomPoint } from "./positions";
 import { BLOCK_ATTR, blockId, domText, isAtomic, renderBlock } from "./render";
 
@@ -52,11 +52,11 @@ export class Page {
   }
 
   /** Redraws the blocks the engine changed since the last call. */
-  applyChanges(ed: Editor): void {
+  applyChanges(ed: Editor): Changes {
     const changes = takeChanges(ed);
     if (this.rebuildPending) {
       this.renderAll(ed);
-      return;
+      return changes;
     }
     for (const id of changes.removed) {
       this.elements.get(id)?.remove();
@@ -79,6 +79,7 @@ export class Page {
         prev = el;
       }
     }
+    return changes;
   }
 
   /** Redraws one block from the engine's data (after a composition). */

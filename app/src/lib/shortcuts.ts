@@ -8,14 +8,22 @@ export type KeyPress = Pick<
   "key" | "code" | "keyCode" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "isComposing" | "getModifierState"
 >;
 
+/** What the keys named "Plus" and "Minus" send, as the sign may need Shift. */
+const SIGN_KEYS: Record<string, readonly string[]> = { Plus: ["+", "="], Minus: ["-", "_"] };
+
 /**
  * Whether a key press is `shortcut`, written as in the command table ("Ctrl+Shift+Z").
+ * "Plus" and "Minus" are the keys with those signs, with or without Shift.
  * A digit is also found by its place on the keyboard: some layouts (French) type
  * something else there without Shift.
  */
 export function matchesShortcut(e: KeyPress, shortcut: string): boolean {
   const parts = shortcut.split("+");
   const key = parts.pop() ?? "";
+  const sign = SIGN_KEYS[key];
+  if (sign) {
+    return sign.includes(e.key) && (e.ctrlKey || e.metaKey) === parts.includes("Ctrl") && !e.altKey;
+  }
   return (
     (e.key.toLowerCase() === key.toLowerCase() || (/^\d$/.test(key) && e.code === `Digit${key}`)) &&
     (e.ctrlKey || e.metaKey) === parts.includes("Ctrl") &&

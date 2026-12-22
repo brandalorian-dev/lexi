@@ -1,3 +1,19 @@
+/* The bundled fallback for Georgia, with the same metrics (ADR-0012). Its license is in
+   public/licenses. */
+@font-face {
+  font-family: "Gelasio";
+  src: url("./assets/fonts/Gelasio.ttf") format("truetype");
+  font-weight: 400 700;
+  font-style: normal;
+}
+
+@font-face {
+  font-family: "Gelasio";
+  src: url("./assets/fonts/Gelasio-Italic.ttf") format("truetype");
+  font-weight: 400 700;
+  font-style: italic;
+}
+
 /* Theme colours. App.svelte sets data-theme on <html> to "light" or "dark". */
 
 :root,

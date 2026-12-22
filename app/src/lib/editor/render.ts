@@ -54,6 +54,8 @@ export function renderBlock(doc: Document, block: BlockData): HTMLElement {
   el.setAttribute(BLOCK_ATTR, String(block.id));
   el.className = `block ${block.kind}`;
   if (block.align !== "left") el.style.textAlign = block.align;
+  // The first-line indent would move the line off centre, or do nothing.
+  if (block.align === "center" || block.align === "right") el.style.textIndent = "0";
 
   if (block.kind === "sceneBreak" || block.kind === "raw") {
     el.setAttribute("data-atomic", "true");

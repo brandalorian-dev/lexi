@@ -4,6 +4,7 @@
 //! Lexi desktop application: the Tauri 2 shell around the Svelte interface.
 
 mod files;
+mod fonts;
 
 use std::time::Duration;
 
@@ -71,6 +72,7 @@ fn main() {
             files::read_file,
             files::write_file,
             files::check_file,
+            fonts::list_fonts,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Lexi");

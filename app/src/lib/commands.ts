@@ -2,6 +2,7 @@
 // keys and what it does. Shortcuts and the toolbar read it, and menus will, so a
 // command behaves the same from every place.
 
+import type { ZoomChange } from "./settings";
 import type { Align, BlockKind, Coverage, MarkName, SelectionState } from "./engine";
 
 /** What the commands need from the editor view. */
@@ -35,6 +36,7 @@ export interface CommandContext {
   readonly selection: SelectionState | null;
   /** The open file, once the engine has loaded. */
   readonly file: CommandFile | undefined;
+  zoom(change: ZoomChange): void;
   focusToolbar(): void;
   toggleDebugPanel(): void;
 }
@@ -111,6 +113,10 @@ function fileCommand(name: keyof CommandFile, label: string, key: string): Comma
   };
 }
 
+function zoom(change: ZoomChange, name: string, label: string, key: string): Command {
+  return { name, label, keys: [key], scope: "window", run: (context) => context.zoom(change) };
+}
+
 /** The buttons in the window's header. */
 export const FILE_COMMANDS: readonly Command[] = [
   fileCommand("newFile", "New", "Ctrl+N"),
@@ -172,6 +178,10 @@ export const INSERT_COMMANDS: readonly Command[] = [
   },
 ];
 
+export const ZOOM_OUT = zoom("out", "zoomOut", "Zoom out", "Ctrl+Minus");
+export const ZOOM_RESET = zoom("reset", "zoomReset", "Actual size", "Ctrl+0");
+export const ZOOM_IN = zoom("in", "zoomIn", "Zoom in", "Ctrl+Plus");
+
 export const COMMANDS: readonly Command[] = [
   ...FILE_COMMANDS,
   ...HISTORY_COMMANDS,
@@ -179,6 +189,9 @@ export const COMMANDS: readonly Command[] = [
   ...MARK_COMMANDS,
   ...ALIGN_COMMANDS,
   ...INSERT_COMMANDS,
+  ZOOM_OUT,
+  ZOOM_RESET,
+  ZOOM_IN,
   {
     // Tab does nothing in the page, so the keyboard needs another way to the toolbar.
     name: "toolbar",

@@ -24,7 +24,8 @@
 //!
 //! # Markdown
 //!
-//! The [`markdown`] module reads and writes the Lexi Markdown dialect (ADR-0010).
+//! The [`markdown`] module reads and writes the Lexi Markdown dialect (ADR-0010),
+//! with the file's [`Style`] in its YAML header (ADR-0012).
 
 mod block;
 mod document;
@@ -34,6 +35,7 @@ pub mod markdown;
 mod marks;
 mod position;
 mod step;
+pub mod style;
 mod transaction;
 
 pub use block::{Align, Block, BlockContent, BlockId, BlockKind};
@@ -45,6 +47,7 @@ pub use error::ModelError;
 pub use marks::{Marks, Run, normalize_runs};
 pub use position::{Position, Selection};
 pub use step::{Bias, Mapping, Step, StepMap};
+pub use style::Style;
 pub use transaction::{Applied, Transaction};
 
 /// The version of this crate, shown by the CLI and the app.

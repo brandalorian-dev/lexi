@@ -41,6 +41,8 @@ export interface Changes {
   removed: number[];
   /** Every block id in order; null when no block was added, removed or moved. */
   order: number[] | null;
+  /** Whether the style of the file changed. */
+  style: boolean;
 }
 
 export interface Position {
@@ -65,6 +67,26 @@ export interface SelectionState extends Record<MarkName, Coverage> {
   canRedo: boolean;
 }
 
+/** The settings of a file's style, by their names in the YAML header (ADR-0012). */
+export type StyleSetting = "font" | "size" | "indent" | "line-spacing" | "paragraph-spacing";
+
+export interface StyleData {
+  font: string;
+  /** In points. */
+  size: number;
+  /** As the file has it, and in points. */
+  indent: { value: number; unit: "pt" | "in" | "cm" | "mm"; points: number };
+  /** A multiple of single spacing, which is 1.2 times the size. */
+  lineSpacing: number;
+  /** In points. */
+  paragraphSpacing: number;
+  isDefault: boolean;
+  /** Settings whose value in the file Lexi cannot use; they show their default. */
+  unusable: StyleSetting[];
+  /** Why the style can be neither read nor changed, if so. */
+  problem: "invalid" | "notEntries" | null;
+}
+
 let loading: Promise<void> | undefined;
 
 /** Loads the engine in the window. Safe to call more than once. */
@@ -84,6 +106,10 @@ export function blocks(editor: Editor): BlockData[] {
 
 export function takeChanges(editor: Editor): Changes {
   return JSON.parse(editor.takeChanges()) as Changes;
+}
+
+export function fileStyle(editor: Editor): StyleData {
+  return JSON.parse(editor.style()) as StyleData;
 }
 
 export function typingMarks(editor: Editor): Marks {

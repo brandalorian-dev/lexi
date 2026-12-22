@@ -45,15 +45,17 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
   const file = { newFile: vi.fn(), open: vi.fn(), save: vi.fn(), saveAs: vi.fn() };
   const toggleDebugPanel = vi.fn();
   const focusToolbar = vi.fn();
+  const zoom = vi.fn();
   const context: CommandContext = {
     view: { composing: false, finishComposition: vi.fn(), focus: vi.fn(), ...calls, ...view },
     file,
     selection: { ...PLAIN, ...selection },
     focusToolbar,
+    zoom,
     toggleDebugPanel,
   };
   const send = (e: KeyPress, inPage = true): boolean => handleKey(e, COMMANDS, context, inPage);
-  return { ...calls, file, toggleDebugPanel, focusToolbar, context, send };
+  return { ...calls, file, toggleDebugPanel, focusToolbar, zoom, context, send };
 }
 
 describe("the command table", () => {
@@ -136,6 +138,14 @@ describe("shortcuts", () => {
     expect(t.insertSceneBreak).not.toHaveBeenCalled();
     t.send(press("Ctrl+Enter"));
     expect(t.insertSceneBreak).toHaveBeenCalledOnce();
+  });
+
+  it("zoom with the plus and minus keys, with or without Shift", () => {
+    const t = setup();
+    for (const key of ["Ctrl++", "Ctrl+=", "Ctrl+-", "Ctrl+0"]) expect(t.send(press(key), false)).toBe(true);
+    t.send(press("Ctrl++", { shiftKey: true }));
+    expect(t.zoom.mock.calls.flat()).toEqual(["in", "in", "out", "reset", "in"]);
+    expect(t.send(press("="))).toBe(false);
   });
 
   it("find digits by their place too, for layouts that need Shift for them", () => {
