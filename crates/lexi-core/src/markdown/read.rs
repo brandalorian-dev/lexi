@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use pulldown_cmark::{Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 
+use super::header::read_style;
 use super::{Group, MarkdownFile, Source};
 use crate::block::{Align, BlockContent, BlockKind};
 use crate::document::Document;
@@ -555,15 +556,18 @@ impl Builder<'_> {
 
     fn finish(self, bom: bool, crlf: bool, header: Option<String>) -> MarkdownFile {
         let trailing = self.body[self.pos..].to_owned();
-        let document = if self.contents.is_empty() {
+        let mut document = if self.contents.is_empty() {
             Document::new()
         } else {
             Document::from_contents(self.contents.clone()).unwrap_or_else(|_| Document::new())
         };
+        let header_style = header.as_deref().map(read_style).unwrap_or_default();
+        document.style = header_style.style.clone();
         let mut source = Source {
             bom,
             crlf,
             header,
+            header_style,
             trailing,
             ..Source::default()
         };

@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use crate::block::{Block, BlockContent, BlockId};
 use crate::error::ModelError;
 use crate::position::{Position, Selection};
+use crate::style::Style;
 
 /// An open document.
 ///
@@ -18,6 +19,7 @@ pub struct Document {
     /// Block id → index in `blocks`.
     pub(crate) index: HashMap<BlockId, usize>,
     pub(crate) next_id: u64,
+    pub(crate) style: Style,
 }
 
 impl Default for Document {
@@ -42,6 +44,7 @@ impl Document {
             blocks: Vec::with_capacity(contents.len()),
             index: HashMap::with_capacity(contents.len()),
             next_id: 1,
+            style: Style::default(),
         };
         for content in contents {
             content.validate()?;
@@ -50,6 +53,11 @@ impl Document {
             doc.blocks.push(Block::new(id, content));
         }
         Ok(doc)
+    }
+
+    /// The style of the file (ADR-0012).
+    pub fn style(&self) -> &Style {
+        &self.style
     }
 
     /// The blocks in order.

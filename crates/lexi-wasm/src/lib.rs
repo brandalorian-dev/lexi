@@ -65,6 +65,29 @@ impl Editor {
         self.session.take_changes_json()
     }
 
+    /// The style of the file, as JSON (see `json::style`).
+    pub fn style(&self) -> String {
+        self.session.style_json()
+    }
+
+    /// Sets a setting of the style by its name in the YAML header (ADR-0012), from
+    /// its text, such as "14pt". Without a value it sets the default.
+    #[wasm_bindgen(js_name = setStyle)]
+    pub fn set_style(
+        &mut self,
+        name: &str,
+        value: Option<String>,
+        now: f64,
+    ) -> Result<(), JsError> {
+        js(self.session.set_style(name, value.as_deref(), now))
+    }
+
+    /// Sets every setting of the style to its default.
+    #[wasm_bindgen(js_name = resetStyle)]
+    pub fn reset_style(&mut self, now: f64) -> Result<(), JsError> {
+        js(self.session.reset_style(now))
+    }
+
     /// `[anchorBlock, anchorOffset, headBlock, headOffset]`.
     pub fn selection(&self) -> Vec<f64> {
         self.session.selection().to_vec()

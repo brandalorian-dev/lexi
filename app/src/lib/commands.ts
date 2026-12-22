@@ -2,6 +2,7 @@
 // keys and what it does. Shortcuts and the toolbar read it, and menus will, so a
 // command behaves the same from every place.
 
+import type { ZoomChange } from "./settings";
 import type { Align, BlockKind, Coverage, MarkName, SelectionState } from "./engine";
 
 /** What the commands need from the editor view. */
@@ -35,6 +36,7 @@ export interface CommandContext {
   readonly selection: SelectionState | null;
   /** The open file, once the engine has loaded. */
   readonly file: CommandFile | undefined;
+  zoom(change: ZoomChange): void;
   focusToolbar(): void;
   toggleDebugPanel(): void;
 }
@@ -44,8 +46,11 @@ export interface Command {
   readonly label: string;
   /** Keys as shown to the user, for example "Ctrl+Shift+Z". The first is the main one. */
   readonly keys: readonly string[];
-  /** Where the keys work: only with the focus in the page, or anywhere in the window. */
-  readonly scope: "page" | "window";
+  /**
+   * Where the keys work: only with the focus in the page, anywhere but in a field with
+   * something typed in it (which has its own undo), or anywhere in the window.
+   */
+  readonly scope: "page" | "document" | "window";
   run(context: CommandContext): void;
   /** Whether the command can run now. Left out when it always can. */
   isAvailable?(context: CommandContext): boolean;
@@ -111,6 +116,10 @@ function fileCommand(name: keyof CommandFile, label: string, key: string): Comma
   };
 }
 
+function zoom(change: ZoomChange, name: string, label: string, key: string): Command {
+  return { name, label, keys: [key], scope: "window", run: (context) => context.zoom(change) };
+}
+
 /** The buttons in the window's header. */
 export const FILE_COMMANDS: readonly Command[] = [
   fileCommand("newFile", "New", "Ctrl+N"),
@@ -126,7 +135,7 @@ export const HISTORY_COMMANDS: readonly Command[] = [
     name: "undo",
     label: "Undo",
     keys: ["Ctrl+Z"],
-    scope: "page",
+    scope: "document",
     run: ({ view }) => view?.undo(),
     isAvailable: ({ selection }) => selection?.canUndo ?? false,
   },
@@ -134,7 +143,7 @@ export const HISTORY_COMMANDS: readonly Command[] = [
     name: "redo",
     label: "Redo",
     keys: ["Ctrl+Y", "Ctrl+Shift+Z"],
-    scope: "page",
+    scope: "document",
     run: ({ view }) => view?.redo(),
     isAvailable: ({ selection }) => selection?.canRedo ?? false,
   },
@@ -172,6 +181,10 @@ export const INSERT_COMMANDS: readonly Command[] = [
   },
 ];
 
+export const ZOOM_OUT = zoom("out", "zoomOut", "Zoom out", "Ctrl+Minus");
+export const ZOOM_RESET = zoom("reset", "zoomReset", "Actual size", "Ctrl+0");
+export const ZOOM_IN = zoom("in", "zoomIn", "Zoom in", "Ctrl+Plus");
+
 export const COMMANDS: readonly Command[] = [
   ...FILE_COMMANDS,
   ...HISTORY_COMMANDS,
@@ -179,6 +192,9 @@ export const COMMANDS: readonly Command[] = [
   ...MARK_COMMANDS,
   ...ALIGN_COMMANDS,
   ...INSERT_COMMANDS,
+  ZOOM_OUT,
+  ZOOM_RESET,
+  ZOOM_IN,
   {
     // Tab does nothing in the page, so the keyboard needs another way to the toolbar.
     name: "toolbar",

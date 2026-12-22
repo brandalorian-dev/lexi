@@ -3,15 +3,25 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { flushSync, onMount, untrack } from "svelte";
   import AskDialog from "./lib/AskDialog.svelte";
-  import { COMMANDS, FILE_COMMANDS, isAvailable, type CommandContext } from "./lib/commands";
+  import {
+    COMMANDS,
+    FILE_COMMANDS,
+    isAvailable,
+    ZOOM_IN,
+    ZOOM_OUT,
+    ZOOM_RESET,
+    type CommandContext,
+  } from "./lib/commands";
   import { engineVersion, loadEngine } from "./lib/engine";
   import DebugPanel from "./lib/editor/DebugPanel.svelte";
   import Editor from "./lib/editor/Editor.svelte";
   import { NO_STATS, type EditorView, type ViewStats } from "./lib/editor/view";
   import { tauriFiles } from "./lib/fileBackend";
   import { DocumentFile, NO_FILE, windowTitle, type FileState } from "./lib/files";
-  import { handleKey, keepsContextMenu } from "./lib/shortcuts";
+  import { handleKey, keepsContextMenu, placeOf } from "./lib/shortcuts";
   import PickingNotice from "./lib/PickingNotice.svelte";
+  import { settings } from "./lib/settingsState.svelte";
+  import StylePanel from "./lib/StylePanel.svelte";
   import { THEME_PREFERENCES, type ThemePreference } from "./lib/theme";
   import { themeState } from "./lib/themeState.svelte";
   import Toolbar from "./lib/Toolbar.svelte";
@@ -25,7 +35,10 @@
   /** The WebAssembly engine version once it has loaded, or the load error. */
   let engine = $state("loading");
   let view: EditorView | undefined = $state();
-  let stats: ViewStats = $state(NO_STATS);
+  // Raw, and the style on its own, so that the style panel hears of a change of style
+  // and not of every key press: it drops its message then.
+  let stats: ViewStats = $state.raw(NO_STATS);
+  const style = $derived(stats.style);
   let file: DocumentFile | undefined = $state();
   let fileState: FileState = $state(NO_FILE);
   let askDialog: AskDialog;
@@ -42,6 +55,7 @@
     get selection() {
       return stats.selection;
     },
+    zoom: (change) => settings.changeZoom(change),
     focusToolbar: () => toolbar.focus(),
     toggleDebugPanel: () => (debugShown = !debugShown),
   };
@@ -71,6 +85,8 @@
     untrack(() => file?.documentChanged());
   });
 
+  $effect(() => view?.setZoom(settings.zoom / 100));
+
   const title = $derived(windowTitle(fileState));
   $effect(() => {
     document.title = title;
@@ -78,8 +94,7 @@
   });
 
   function onKeyDown(e: KeyboardEvent): void {
-    const inPage = e.target instanceof Node && (view?.element.contains(e.target) ?? false);
-    if (handleKey(e, COMMANDS, commandContext, inPage)) e.preventDefault();
+    if (handleKey(e, COMMANDS, commandContext, placeOf(e.target, view?.element))) e.preventDefault();
   }
 
   function onContextMenu(e: MouseEvent): void {
@@ -188,6 +203,7 @@
 
   <aside class="pane information" aria-label="Information">
     <h2>Information</h2>
+    <StylePanel {view} {style} />
     <p class="muted">Metadata and vocabulary appear here.</p>
   </aside>
 
@@ -197,6 +213,19 @@
     </span>
     <span>Words: 0</span>
     <span class="muted">Engine {engine}</span>
+    <span class="zoom" role="group" aria-label="Zoom">
+      {#each [ZOOM_OUT, ZOOM_RESET, ZOOM_IN] as command (command.name)}
+        <button
+          type="button"
+          aria-label={command === ZOOM_RESET ? `${command.label}, now ${settings.zoom}%` : command.label}
+          title={`${command.label} (${command.keys[0]})`}
+          onmousedown={(e) => e.preventDefault()}
+          onclick={() => command.run(commandContext)}
+        >
+          {command === ZOOM_OUT ? "−" : command === ZOOM_IN ? "+" : `${settings.zoom}%`}
+        </button>
+      {/each}
+    </span>
   </footer>
 </div>
 
@@ -351,6 +380,24 @@
 
   .muted {
     color: var(--muted);
+  }
+
+  .zoom {
+    display: flex;
+  }
+
+  .zoom button {
+    font: inherit;
+    padding: 0 0.4rem;
+    border: none;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .zoom button:hover {
+    color: var(--text);
   }
 
   .status-bar {

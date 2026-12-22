@@ -4,7 +4,9 @@
 
 use std::fmt::Write;
 
-use lexi_core::{Align, Block, BlockKind, Coverage, Marks, SelectionState};
+use lexi_core::markdown::{HeaderProblem, HeaderStyle};
+use lexi_core::style::Setting;
+use lexi_core::{Align, Block, BlockKind, Coverage, Marks, SelectionState, Style};
 
 use crate::convert::to_utf16;
 
@@ -94,6 +96,47 @@ pub fn selection_state(out: &mut String, state: &SelectionState, can_undo: bool,
         let _ = write!(out, "{comma}\"{}\"", align_name(*align));
     }
     let _ = write!(out, "],\"canUndo\":{can_undo},\"canRedo\":{can_redo}}}");
+}
+
+/// Appends the style of a file as a JSON object: `{"font","size","indent":{"value",
+/// "unit","points"},"lineSpacing","paragraphSpacing","isDefault","unusable":[names],
+/// "problem":"invalid"|"notEntries"|null}`. Size and paragraph spacing are in points.
+/// `unusable` names settings whose value in the header Lexi cannot use; `problem` is
+/// set when the header's style can be neither read nor changed.
+pub fn style(out: &mut String, style: &Style, header: &HeaderStyle) {
+    let indent = style.indent();
+    // A setting that was changed since no longer has the value in the header.
+    let unusable: Vec<String> = header
+        .unusable
+        .iter()
+        .filter(|s| style.text(**s).is_none())
+        .map(|s| format!("\"{}\"", s.key()))
+        .collect();
+    let is_default = unusable.is_empty() && Setting::ALL.iter().all(|s| style.is_default(*s));
+    let problem = match header.problem {
+        None => "null",
+        Some(HeaderProblem::Invalid) => "\"invalid\"",
+        Some(HeaderProblem::NotEntries | HeaderProblem::NotWritable) => "\"notEntries\"",
+    };
+    out.push_str("{\"font\":");
+    string(out, style.font());
+    let _ = write!(
+        out,
+        concat!(
+            ",\"size\":{},\"indent\":{{\"value\":{},\"unit\":\"{}\",\"points\":{}}},",
+            "\"lineSpacing\":{},\"paragraphSpacing\":{},\"isDefault\":{},",
+            "\"unusable\":[{}],\"problem\":{}}}"
+        ),
+        style.size().points(),
+        indent.value,
+        indent.unit.name(),
+        indent.points(),
+        style.line_spacing(),
+        style.paragraph_spacing().points(),
+        is_default,
+        unusable.join(","),
+        problem
+    );
 }
 
 /// Appends a block as a JSON object:

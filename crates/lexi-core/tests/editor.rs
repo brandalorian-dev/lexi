@@ -1,5 +1,6 @@
 //! Tests for the editing commands and the undo history (M1_PLAN section 3.2).
 
+use lexi_core::style::Setting;
 use lexi_core::{
     Align, BlockContent, BlockKind, Coverage, Document, Editor, GROUP_PAUSE_MS, MarkKind, Marks,
     Position, Run, Selection, SelectionState,
@@ -817,6 +818,7 @@ enum Cmd {
     Mark(u8),
     Kind(u8),
     Align(u8),
+    Style(u8),
     Undo,
     Redo,
 }
@@ -837,6 +839,7 @@ fn cmd() -> impl Strategy<Value = Cmd> {
         1 => any::<u8>().prop_map(Cmd::Mark),
         1 => any::<u8>().prop_map(Cmd::Kind),
         1 => any::<u8>().prop_map(Cmd::Align),
+        1 => any::<u8>().prop_map(Cmd::Style),
         1 => Just(Cmd::Undo),
         1 => Just(Cmd::Redo),
     ]
@@ -869,6 +872,11 @@ fn run(ed: &mut Editor, cmd: &Cmd, now: f64) {
         Cmd::Enter => ed.split_block(now),
         Cmd::LineBreak => ed.insert_line_break(now),
         Cmd::SceneBreak => ed.insert_scene_break(now),
+        Cmd::Style(n) => {
+            let mut style = ed.document().style().clone();
+            assert!(style.set(Setting::Size, &format!("{}pt", 6 + n % 60)));
+            ed.set_style(style, now)
+        }
         Cmd::Backspace => ed.delete_backward(now),
         Cmd::Delete => ed.delete_forward(now),
         Cmd::DeleteSelection => ed.delete_selection(now),
@@ -980,10 +988,13 @@ proptest! {
         // Redo first, so that the final state is the one with nothing left to redo.
         while ed.redo().unwrap() {}
         let fin = ed.document().blocks().to_vec();
+        let fin_style = ed.document().style().clone();
         undo_all(&mut ed);
         prop_assert_eq!(ed.document().blocks(), original.blocks());
+        prop_assert_eq!(ed.document().style(), original.style());
         while ed.redo().unwrap() {}
         prop_assert_eq!(ed.document().blocks(), &fin[..]);
+        prop_assert_eq!(ed.document().style(), &fin_style);
         // Redo restores the selection as it was right after the last edit (not
         // where the caret was moved later), the same way every time.
         let redone_sel = ed.selection();

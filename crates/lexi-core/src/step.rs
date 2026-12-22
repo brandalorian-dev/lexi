@@ -11,6 +11,7 @@ use crate::document::Document;
 use crate::error::ModelError;
 use crate::marks::{Run, normalize_runs};
 use crate::position::Position;
+use crate::style::Style;
 
 /// One invertible change to a document.
 ///
@@ -63,6 +64,8 @@ pub enum Step {
     },
     /// Removes a block. The last remaining block cannot be removed.
     RemoveBlock { block: BlockId },
+    /// Sets the style of the file.
+    SetStyle { style: Style },
 }
 
 /// Which way a position goes when text is inserted, or a block split, exactly
@@ -179,6 +182,10 @@ impl Document {
                 self.insert_block(*index, *id, content.clone())
             }
             Step::RemoveBlock { block } => self.remove_block(*block),
+            Step::SetStyle { style } => {
+                let style = std::mem::replace(&mut self.style, style.clone());
+                Ok((Step::SetStyle { style }, StepMap::Identity))
+            }
         }
     }
 

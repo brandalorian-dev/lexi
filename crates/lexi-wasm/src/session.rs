@@ -2,7 +2,8 @@
 //! names instead of enums, and JSON out. Plain Rust, so it is tested natively;
 //! `lib.rs` only wraps it for WebAssembly.
 
-use lexi_core::markdown::{self, Source};
+use lexi_core::markdown::{self, HeaderProblem, Source};
+use lexi_core::style::Setting;
 use lexi_core::{
     Align, BlockContent, BlockId, BlockKind, Document, Editor, MarkKind, Position, Selection,
 };
@@ -69,7 +70,7 @@ impl Session {
     }
 
     /// What changed since the last call, as JSON:
-    /// `{"updated":[blocks],"removed":[ids],"order":[ids] or null}`. `order` lists
+    /// `{"updated":[blocks],"removed":[ids],"order":[ids] or null,"style":bool}`. `order` lists
     /// every block id in order, and is only sent when blocks were added, removed or
     /// moved.
     pub fn take_changes_json(&mut self) -> String {
@@ -94,8 +95,55 @@ impl Session {
         } else {
             out.push_str("null");
         }
-        out.push('}');
+        out.push_str(",\"style\":");
+        out.push_str(if changes.style { "true}" } else { "false}" });
         out
+    }
+
+    /// The style of the file, as JSON (see [`json::style`]).
+    pub fn style_json(&self) -> String {
+        let mut out = String::new();
+        let header = self.source.header_style();
+        json::style(&mut out, self.editor.document().style(), header);
+        out
+    }
+
+    /// Sets a setting of the style by its name in the header, from its text, such as
+    /// "14pt". `None` sets the default. An error leaves the style as it was.
+    pub fn set_style(&mut self, name: &str, value: Option<&str>, now: f64) -> Result<()> {
+        let setting = Setting::from_key(name).ok_or_else(|| format!("unknown setting {name:?}"))?;
+        let mut style = self.editor.document().style().clone();
+        match value {
+            Some(value) if style.set(setting, value) => {}
+            Some(value) => return Err(format!("Lexi cannot use {value:?} here.")),
+            None => style.choose_default(setting),
+        }
+        self.apply_style(style, now)
+    }
+
+    /// Sets every setting to its default, as one undo step.
+    pub fn reset_style(&mut self, now: f64) -> Result<()> {
+        let mut style = self.editor.document().style().clone();
+        for setting in Setting::ALL {
+            // One that is not in the file needs no change.
+            let unusable = self.source.header_style().unusable.contains(&setting);
+            if style.text(setting).is_some() || unusable {
+                style.choose_default(setting);
+            }
+        }
+        self.apply_style(style, now)
+    }
+
+    fn apply_style(&mut self, style: lexi_core::Style, now: f64) -> Result<()> {
+        self.source.check_style(&style).map_err(|e| match e {
+            HeaderProblem::Invalid | HeaderProblem::NotEntries => {
+                "The style cannot be changed, because the file's header cannot be read.".to_owned()
+            }
+            HeaderProblem::NotWritable => {
+                "The style cannot be changed without damaging the file's header.".to_owned()
+            }
+        })?;
+        self.editor.set_style(style, now).map_err(|e| e.to_string())
     }
 
     /// The selection as `[anchorBlock, anchorOffset, headBlock, headOffset]`.
@@ -339,19 +387,19 @@ mod tests {
             s.take_changes_json(),
             concat!(
                 r#"{"updated":[{"id":1,"kind":"paragraph","level":0,"align":"left","#,
-                r#""text":"ab🙂","runs":[]}],"removed":[],"order":null}"#
+                r#""text":"ab🙂","runs":[]}],"removed":[],"order":null,"style":false}"#
             )
         );
         s.split_block(100.0).unwrap();
         let changes = s.take_changes_json();
         assert!(
-            changes.ends_with(r#""removed":[],"order":[1,2]}"#),
+            changes.ends_with(r#""removed":[],"order":[1,2],"style":false}"#),
             "{changes}"
         );
         assert!(s.undo().unwrap());
         assert!(
             s.take_changes_json()
-                .ends_with(r#""removed":[2],"order":[1]}"#)
+                .ends_with(r#""removed":[2],"order":[1],"style":false}"#)
         );
     }
 
@@ -368,6 +416,40 @@ mod tests {
                 r#""aligns":["left","center"],"canUndo":true,"canRedo":false}"#
             )
         );
+    }
+
+    #[test]
+    fn changes_the_style() {
+        let text = "---\ntitle: x\nstyle:\n  size: big\n---\n\nOne\n";
+        let mut s = Session::from_markdown(text);
+        assert_eq!(
+            s.style_json(),
+            concat!(
+                r#"{"font":"Georgia","size":12,"indent":{"value":0.2,"unit":"in","points":14.4},"#,
+                r#""lineSpacing":1.25,"paragraphSpacing":0,"isDefault":false,"unusable":["size"],"problem":null}"#
+            )
+        );
+        s.set_style("indent", Some("1cm"), 0.0).unwrap();
+        assert!(s.take_changes_json().contains(r#""style":true"#));
+        assert!(
+            s.style_json()
+                .contains(r#""value":1,"unit":"cm","points":28.346"#)
+        );
+        assert!(s.set_style("size", Some("1000"), 0.0).is_err());
+        assert!(s.set_style("shape", None, 0.0).is_err());
+        s.set_style("size", Some("14"), 0.0).unwrap();
+        assert!(s.style_json().contains(r#""size":14"#));
+        assert!(s.style_json().contains(r#""unusable":[]"#));
+        s.reset_style(0.0).unwrap();
+        assert_eq!(s.markdown(), "---\ntitle: x\n---\n\nOne\n");
+        assert!(s.style_json().contains(r#""isDefault":true"#));
+        assert!(s.undo().unwrap() && s.undo().unwrap() && s.undo().unwrap());
+        assert_eq!(s.markdown(), text);
+
+        let mut locked = Session::from_markdown("---\na: b: c\n---\n");
+        assert!(locked.style_json().ends_with(r#""problem":"invalid"}"#));
+        assert!(locked.set_style("size", Some("14pt"), 0.0).is_err());
+        assert!(!locked.can_undo());
     }
 
     #[test]

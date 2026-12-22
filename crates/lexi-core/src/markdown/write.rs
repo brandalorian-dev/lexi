@@ -1,5 +1,6 @@
 //! Writing Markdown (ADR-0010, "Writing").
 
+use super::header::with_style;
 use super::{Group, Source, read, saved_form};
 use crate::block::{Align, Block, BlockContent, BlockKind};
 use crate::document::Document;
@@ -17,9 +18,14 @@ enum Last {
 }
 
 pub(super) fn write(doc: &Document, source: &Source) -> String {
+    // A style that cannot be written leaves the header as read; `Source::check_style`
+    // tells beforehand.
+    let header = with_style(source.header(), &source.header_style, doc.style())
+        .unwrap_or_else(|_| source.header.clone());
     let mut w = Writer {
         source,
-        out: source.header.clone().unwrap_or_default(),
+        out: header.clone().unwrap_or_default(),
+        header: header.clone(),
         last: None,
         open_raw: None,
     };
@@ -65,7 +71,20 @@ pub(super) fn write(doc: &Document, source: &Source) -> String {
         }
         i += 1;
     }
-    w.finish()
+    let mut out = w.finish();
+    if let (None, Some(header)) = (source.header(), header)
+        && out.len() > header.len()
+    {
+        // A new header is followed by a blank line.
+        out.insert(header.len(), '\n');
+    }
+    if source.crlf {
+        out = out.replace('\n', "\r\n");
+    }
+    if source.bom {
+        out.insert(0, '\u{feff}');
+    }
+    out
 }
 
 /// Writes the units of a file (groups as read, or blocks in Lexi's form) and
@@ -73,6 +92,8 @@ pub(super) fn write(doc: &Document, source: &Source) -> String {
 struct Writer<'a> {
     source: &'a Source,
     out: String,
+    /// The header written, if any.
+    header: Option<String>,
     last: Option<Last>,
     /// The text of the last unit if it was a raw block: it may need closing
     /// before anything comes after it.
@@ -202,18 +223,16 @@ impl Writer<'_> {
             None => {}
         }
         let mut out = self.out;
-        if source.header.is_none() && read::split_header(&out).0.is_some() {
+        if source.header.is_some() && self.header.is_none() {
+            // The blank line after a header goes with it.
+            out = out.trim_start_matches('\n').to_owned();
+        }
+        if self.header.is_none() && read::split_header(&out).0.is_some() {
             // The file now starts with a `---` scene break (the blocks before it
             // were deleted), and a later `---` or `...` line would make it read
             // as a header. `***` is the same scene break.
             let end = out.find('\n').unwrap_or(out.len());
             out.replace_range(..end, "***");
-        }
-        if source.crlf {
-            out = out.replace('\n', "\r\n");
-        }
-        if source.bom {
-            out.insert(0, '\u{feff}');
         }
         out
     }
