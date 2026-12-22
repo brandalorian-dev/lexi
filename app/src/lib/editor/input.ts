@@ -156,6 +156,10 @@ export function keyDown(core: ViewCore, composition: Composition, e: KeyboardEve
     // The webview sends no `beforeinput` here, as it has nothing to delete. The
     // engine makes a heading or quote a paragraph.
     e.preventDefault();
+    // A key held down stops here: once an empty paragraph is gone, the next press would
+    // delete the scene break or raw block after it.
+    const next = core.page.element(selection(ed).head.block)?.nextElementSibling;
+    if (e.repeat && next && isAtomic(next)) return;
     const t0 = performance.now();
     core.run(t0, () => ed.deleteBackward(t0));
     return;

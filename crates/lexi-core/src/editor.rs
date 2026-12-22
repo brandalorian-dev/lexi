@@ -126,6 +126,9 @@ struct Group {
     /// The group deleted a selection for text that is still to come (an input
     /// method is composing it): that text joins however long it takes.
     awaits_text: bool,
+    /// Only on the last group, if it added an empty paragraph to write in that is not
+    /// used yet: what could be redone before it. The next edit forgets these.
+    kept_redo: Vec<Group>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -228,7 +231,7 @@ impl Editor {
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        !self.redo.is_empty() || self.unused_paragraph().is_some()
     }
 
     /// The marks that text typed now would get. Over a selection they are those of
@@ -542,7 +545,11 @@ impl Editor {
     /// Adds an empty paragraph before the block the caret is in, and puts the caret there.
     /// This is the way to write before a scene break or raw block that starts the
     /// document.
+    ///
+    /// Going there is not yet a change to the text, so what could be redone still can,
+    /// until the next edit. Redoing it takes the unused paragraph away first.
     pub fn insert_paragraph_before(&mut self, now: f64) -> Result<(), ModelError> {
+        let redo = self.redo.clone();
         self.edit(EditKind::Other, now, |d, sel| {
             let index = d.block_index(sel.head.block)?;
             let id = d.doc.new_block_id();
@@ -552,7 +559,21 @@ impl Editor {
                 content: empty_paragraph(),
             })?;
             Ok(Selection::caret(Position::new(id, 0)))
-        })
+        })?;
+        if let Some(group) = self.undo.last_mut() {
+            group.kept_redo = redo;
+        }
+        Ok(())
+    }
+
+    /// The empty paragraph that the last group added, if there is still something to redo
+    /// from before it.
+    fn unused_paragraph(&self) -> Option<BlockId> {
+        let group = self.undo.last().filter(|g| !g.kept_redo.is_empty())?;
+        match group.forward.first()?.steps.first()? {
+            Step::InsertBlock { id, .. } => Some(*id),
+            _ => None,
+        }
     }
 
     /// Inserts a scene break at the caret, replacing the selection, and puts the
@@ -585,19 +606,36 @@ impl Editor {
 
     /// Backspace: deletes the selection, or the character before the caret. At the
     /// start of a heading or block quote it makes that a paragraph; at the start of
-    /// a paragraph it joins it with the block before.
+    /// a paragraph it joins it with the block before. An empty paragraph that starts the
+    /// document before a scene break or raw block is removed.
     ///
     /// Deletes one Unicode scalar value. The editor view normally passes the exact
     /// range to delete from the webview (which knows grapheme clusters), using
     /// [`Editor::delete_selection`]; this is the fallback.
     pub fn delete_backward(&mut self, now: f64) -> Result<(), ModelError> {
+        if self.take_back_unused_paragraph()? {
+            return Ok(());
+        }
         self.edit(EditKind::Deleting, now, delete_backward)
     }
 
     /// Delete: deletes the selection, or the character after the caret, or joins
-    /// the next block into this one.
+    /// the next block into this one. An empty paragraph that starts the document before a
+    /// scene break or raw block is removed, and not that block.
     pub fn delete_forward(&mut self, now: f64) -> Result<(), ModelError> {
+        if self.take_back_unused_paragraph()? {
+            return Ok(());
+        }
         self.edit(EditKind::Deleting, now, delete_forward)
+    }
+
+    /// Deleting in the unused paragraph undoes it, so that nothing to redo is lost.
+    fn take_back_unused_paragraph(&mut self) -> Result<bool, ModelError> {
+        let here = self.selection.head.block;
+        if self.selection.is_collapsed() && self.unused_paragraph() == Some(here) {
+            return self.undo();
+        }
+        Ok(false)
     }
 
     /// Deletes the selection.
@@ -679,7 +717,12 @@ impl Editor {
         self.apply_group(&txs)?;
         if let Some(mut group) = self.undo.pop() {
             group.open = false;
-            self.redo.push(group);
+            if group.kept_redo.is_empty() {
+                self.redo.push(group);
+            } else {
+                // Nothing was written in the paragraph: what came before it is redone.
+                self.redo = group.kept_redo;
+            }
         }
         self.selection = selection;
         self.stored_marks = None;
@@ -689,6 +732,9 @@ impl Editor {
     /// Redoes the last undone group. Returns false when there is nothing to redo.
     /// Like [`Editor::undo`], all or nothing.
     pub fn redo(&mut self) -> Result<bool, ModelError> {
+        if self.unused_paragraph().is_some() {
+            self.undo()?;
+        }
         let Some(group) = self.redo.last() else {
             return Ok(false);
         };
@@ -788,6 +834,9 @@ impl Editor {
 
     fn record(&mut self, forward: Transaction, inverse: Transaction, kind: EditKind, now: f64) {
         self.redo.clear();
+        if let Some(group) = self.undo.last_mut() {
+            group.kept_redo.clear();
+        }
         if let Some(group) = self.undo.last_mut()
             && group.open
             && kind != EditKind::Other
@@ -809,6 +858,7 @@ impl Editor {
             last_time: now,
             open: kind != EditKind::Other,
             awaits_text: false,
+            kept_redo: Vec::new(),
         });
         if self.undo.len() > HISTORY_LIMIT {
             self.undo.remove(0);
@@ -1067,6 +1117,10 @@ fn delete_backward(d: &mut Draft<'_>, sel: Selection) -> Result<Selection, Model
         return Ok(sel);
     }
     if i == 0 {
+        if let Some(next) = empty_start(d, pos.block) {
+            d.apply(Step::RemoveBlock { block: pos.block })?;
+            return Ok(Selection::caret(Position::new(next, 0)));
+        }
         return Ok(sel);
     }
     let prev = &d.doc.blocks()[i - 1];
@@ -1078,6 +1132,16 @@ fn delete_backward(d: &mut Draft<'_>, sel: Selection) -> Result<Selection, Model
         remove_whole(d, prev_id)?;
         Ok(sel)
     }
+}
+
+/// If the block is an empty paragraph that starts the document before a scene break or raw
+/// block, that block. Up or Left puts such a paragraph there, so it must be easy to remove.
+fn empty_start(d: &Draft<'_>, id: BlockId) -> Option<BlockId> {
+    let [first, next, ..] = d.doc.blocks() else {
+        return None;
+    };
+    let empty = first.kind() == BlockKind::Paragraph && first.text().is_empty();
+    (first.id() == id && empty && !next.kind().is_text()).then(|| next.id())
 }
 
 fn delete_forward(d: &mut Draft<'_>, sel: Selection) -> Result<Selection, ModelError> {
@@ -1101,6 +1165,10 @@ fn delete_forward(d: &mut Draft<'_>, sel: Selection) -> Result<Selection, ModelE
     }
     if !kind.is_text() {
         return Ok(Selection::caret(remove_whole(d, pos.block)?));
+    }
+    if let Some(next) = empty_start(d, pos.block) {
+        d.apply(Step::RemoveBlock { block: pos.block })?;
+        return Ok(Selection::caret(Position::new(next, 0)));
     }
     let Some(next) = d.doc.blocks().get(i + 1) else {
         return Ok(sel);
@@ -1485,6 +1553,7 @@ mod tests {
             last_time: 0.0,
             open: false,
             awaits_text: false,
+            kept_redo: Vec::new(),
         }
     }
 

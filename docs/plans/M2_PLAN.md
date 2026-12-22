@@ -188,7 +188,7 @@ M1 keeps what Lexi cannot edit (lists, tables, code, images, HTML) as raw blocks
 - **Keys at these blocks** are handled by the view (`atomic.ts`), not left to the webview. Where two of them meet, neither webview has a place for a caret: WebKitGTK passes on no typing at all, and Chromium moves the caret to the start of the text when Lexi's window gets the focus back, which the view undoes. An input method gets an empty paragraph to write in there; if it then writes nothing, saving drops the paragraph.
 - **Deleting one** leaves the caret on what comes next, also if that is another such block. Backspace prefers the end of the text before it.
 - **Select all** is now a command of Lexi's own.
-- **Text before a raw block or scene break that starts the file** was not possible until step 8: Up or Left with the caret on it, or a click above it, now adds an empty paragraph to write in. A key held down stops at the block. Saving drops the paragraph if nothing is written in it.
+- **Text before a raw block or scene break that starts the file** was not possible until step 8: Up or Left with the caret on it, or a click above it, now adds an empty paragraph to write in. A key held down stops at the block, and dragging from above it selects. Backspace and Delete remove the empty paragraph, not the block. Until something is written in it, what was undone before can still be redone. Saving drops the paragraph if it stays empty.
 - **To check by hand in step 11:** an input method with the caret between two raw blocks, and dragging a selection onto a raw block, on both systems.
 
 ### 3.7 Clipboard with formatting (step 7)

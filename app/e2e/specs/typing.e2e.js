@@ -84,16 +84,62 @@ describe("A scene break or raw block that starts the text", () => {
     });
   }
 
-  it("gets text before it with a click above it", async () => {
-    const at = await browser.execute(() => {
+  /** A point above the scene break, and one at the end of the text below it. */
+  const places = () =>
+    browser.execute(() => {
       const el = document.querySelector(".block.sceneBreak");
       el.scrollIntoView({ block: "center" });
       const { x, y, width } = el.getBoundingClientRect();
-      return { x: Math.round(x + width / 2), y: Math.round(y - 20) };
+      const text = el.nextElementSibling.getBoundingClientRect();
+      return {
+        above: { x: Math.round(x + width / 2), y: Math.round(y - 20) },
+        end: { x: Math.round(text.right - 10), y: Math.round(text.y + text.height / 2) },
+      };
     });
-    await browser.action("pointer").move(at).down().up().perform();
+  const blocks = () => browser.execute(() => document.querySelectorAll(".block").length);
+
+  it("gets text before it with a click above it", async () => {
+    const { above } = await places();
+    await browser.action("pointer").move(above).down().up().perform();
     await type("a");
     await expectMarkdown("a\n\n***\n\nb\n");
+  });
+
+  it("is selected by dragging from above it", async () => {
+    const { above, end } = await places();
+    await browser.action("pointer").move(above).down().move({ ...end, duration: 100 }).up().perform();
+    expect(await blocks()).toBe(2);
+    await type("x");
+    await expectMarkdown("x\n");
+  });
+
+  it("stays when Backspace or Delete removes the empty paragraph before it", async () => {
+    for (const key of [Key.Backspace, Key.Delete]) {
+      await press(Key.Home, { ctrl: true });
+      await press(Key.ArrowUp);
+      expect(await blocks()).toBe(3);
+      // Backspace held down since before stops here.
+      await browser.execute(() => {
+        const e = { key: "Backspace", repeat: true, bubbles: true, cancelable: true };
+        document.querySelector('[aria-label="Document"]').dispatchEvent(new KeyboardEvent("keydown", e));
+      });
+      expect(await blocks()).toBe(3);
+      await press(key);
+      expect(await blocks()).toBe(2);
+      expect(await onBreak()).toBe("Scene break");
+      await expectMarkdown("***\n\nb\n");
+    }
+  });
+
+  it("does not lose what can be redone when a paragraph is added before it", async () => {
+    await press("z", { ctrl: true });
+    await expectMarkdown("***\n");
+    await press(Key.Home, { ctrl: true });
+    await press(Key.ArrowUp);
+    expect(await blocks()).toBe(3);
+    await press("y", { ctrl: true });
+    await expectMarkdown("***\n\nb\n");
+    expect(await blocks()).toBe(2);
   });
 
   it("adds nothing while the key is held down, or with Shift", async () => {
@@ -104,6 +150,6 @@ describe("A scene break or raw block that starts the text", () => {
     });
     await press(Key.ArrowUp, { shift: true });
     expect(await onBreak()).toBe("Scene break");
-    expect(await browser.execute(() => document.querySelectorAll(".block").length)).toBe(2);
+    expect(await blocks()).toBe(2);
   });
 });

@@ -123,6 +123,84 @@ fn a_paragraph_can_be_added_before_the_first_block() {
     assert_eq!(ed.selection(), Selection::caret(pos(&ed, 0, 0)));
 }
 
+#[test]
+fn an_empty_paragraph_before_the_first_block_is_removed_by_deleting() {
+    for forward in [false, true] {
+        let delete = |ed: &mut Editor| {
+            if forward {
+                ed.delete_forward(1.0).unwrap();
+            } else {
+                ed.delete_backward(1.0).unwrap();
+            }
+        };
+        let mut ed = editor(vec![BlockContent::raw("- a").unwrap(), para("b")]);
+        ed.insert_paragraph_before(0.0).unwrap();
+        delete(&mut ed);
+        assert_eq!(texts(&ed), ["- a", "b"]);
+        assert_eq!(ed.selection(), Selection::caret(pos(&ed, 0, 0)));
+        ed.undo().unwrap();
+        assert_eq!(texts(&ed), ["", "- a", "b"]);
+
+        // Further down, deleting there still removes the block next to it.
+        let mut ed = editor(vec![para("a"), para(""), BlockContent::scene_break()]);
+        caret_at(&mut ed, 1, 0);
+        delete(&mut ed);
+        assert_eq!(ed.document().len(), 2);
+        assert_eq!(texts(&ed)[0], "a");
+    }
+}
+
+#[test]
+fn an_unused_paragraph_keeps_what_can_be_redone() {
+    let start = || {
+        let mut ed = editor(vec![BlockContent::scene_break(), para("b")]);
+        caret_at(&mut ed, 1, 1);
+        ed.insert_text("1", 0.0).unwrap();
+        ed.split_block(1.0).unwrap();
+        ed.undo().unwrap();
+        ed.undo().unwrap();
+        caret_at(&mut ed, 0, 0);
+        ed.insert_paragraph_before(2.0).unwrap();
+        assert_eq!(texts(&ed), ["", "", "b"]);
+        assert!(ed.can_redo());
+        ed
+    };
+    let redone = |mut ed: Editor| {
+        while ed.redo().unwrap() {}
+        assert_eq!(texts(&ed), ["", "b1", ""]);
+        assert!(!ed.can_redo());
+        while ed.undo().unwrap() {}
+        assert_eq!(texts(&ed), ["", "b"]);
+    };
+    redone(start());
+    // Also after moving away, taking it back, or deleting it.
+    let mut ed = start();
+    caret_at(&mut ed, 2, 0);
+    redone(ed);
+    let mut ed = start();
+    ed.undo().unwrap();
+    assert_eq!(texts(&ed), ["", "b"]);
+    redone(ed);
+    let mut ed = start();
+    ed.delete_backward(3.0).unwrap();
+    redone(ed);
+    let mut ed = start();
+    ed.delete_forward(3.0).unwrap();
+    redone(ed);
+
+    // Writing in it is a change like any other.
+    let mut ed = start();
+    ed.insert_text("x", 3.0).unwrap();
+    assert!(!ed.can_redo());
+    ed.undo().unwrap();
+    ed.undo().unwrap();
+    assert_eq!(texts(&ed), ["", "b"]);
+    ed.redo().unwrap();
+    ed.redo().unwrap();
+    assert_eq!(texts(&ed), ["x", "", "b"]);
+    assert!(!ed.can_redo());
+}
+
 // Typing and undo groups
 
 #[test]

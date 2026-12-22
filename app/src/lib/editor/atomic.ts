@@ -8,6 +8,9 @@ import { blockElementOf, toEnginePosition, type DomPoint } from "./positions";
 import { BLOCK_ATTR, blockId, isAtomic, isLowSurrogate } from "./render";
 import { moveTo, readDomSelection, samePosition, showCaret, syncDomSelection } from "./selection";
 
+/** How far, in pixels, the mouse may move between press and release in a click. */
+const CLICK_SLACK = 3;
+
 /** Whether an end of the selection, or the caret, is on such a block. */
 export function touchesAtomic(core: ViewCore, ed: Editor): boolean {
   const { anchor, head } = selection(ed);
@@ -194,16 +197,11 @@ function addParagraphBefore(core: ViewCore, ed: Editor): void {
   showCaret(core);
 }
 
-/** A click in the margin above such a block that starts the document does the same. */
-function clickedBefore(core: ViewCore, ed: Editor, e: MouseEvent): boolean {
+/** If the mouse is in the margin above such a block that starts the document, that block. */
+function blockBelowMargin(core: ViewCore, e: MouseEvent): HTMLElement | null {
   const first = core.page.blockElements()[0];
-  if (e.target !== core.host || e.shiftKey || !first || !isAtomic(first)) return false;
-  if (e.clientY >= first.getBoundingClientRect().top) return false;
-  e.preventDefault();
-  core.host.focus({ preventScroll: true });
-  setSelection(ed, { anchor: { block: blockId(first), offset: 0 }, head: { block: blockId(first), offset: 0 } });
-  addParagraphBefore(core, ed);
-  return true;
+  if (e.target !== core.host || e.shiftKey || !first || !isAtomic(first)) return null;
+  return e.clientY < first.getBoundingClientRect().top ? first : null;
 }
 
 function lineHeight(el: HTMLElement): number {
@@ -283,15 +281,17 @@ export function selectAll(core: ViewCore): void {
  * A press of the mouse on such a block puts the caret on it. Dragging from it, or onto
  * it from text, selects it whole. The webviews do nothing, stop the selection before
  * it, or select a part of a raw block's text. Shift with a click on text keeps a
- * selection's start on such a block, which the webview would leave out. Returns whether
+ * selection's start on such a block, which the webview would leave out. In the margin
+ * above such a block that starts the document, dragging selects from that block, and a
+ * click adds an empty paragraph before it, as Up does. Returns whether
  * the view has dealt with the press, so that the webview must not.
  */
 export function atomicMouseDown(core: ViewCore, e: MouseEvent): boolean {
   if (e.button !== 0) return false;
-  const el = blockElementOf(core.host, e.target as Node);
+  const below = blockBelowMargin(core, e);
+  const el = below ?? blockElementOf(core.host, e.target as Node);
   const onAtomic = el !== null && isAtomic(el);
   const ed = core.editor;
-  if (ed && clickedBefore(core, ed, e)) return true;
   if (ed) readDomSelection(ed, core.page);
   const extending = e.shiftKey && ed !== undefined && core.page.isAtomicAt(selection(ed).anchor);
   const pressed = onAtomic ? { block: blockId(el), offset: 0 } : extending ? textAt(core, e) : null;
@@ -303,11 +303,15 @@ export function atomicMouseDown(core: ViewCore, e: MouseEvent): boolean {
     choose(core, pressed, e.shiftKey);
   }
 
+  let dragged = false;
   const drag = (move: MouseEvent): void => {
     if ((move.buttons & 1) === 0) {
       stop();
       return;
     }
+    dragged ||= Math.hypot(move.clientX - e.clientX, move.clientY - e.clientY) > CLICK_SLACK;
+    // The hand is not quite still in a click.
+    if (below && !dragged) return;
     const over = blockElementOf(core.host, document.elementFromPoint(move.clientX, move.clientY));
     if (over && isAtomic(over)) {
       if (!own && !core.heldEnd && core.editor) readDomSelection(core.editor, core.page);
@@ -323,12 +327,17 @@ export function atomicMouseDown(core: ViewCore, e: MouseEvent): boolean {
   };
   const stop = (): void => {
     document.removeEventListener("mousemove", drag);
-    document.removeEventListener("mouseup", stop);
+    document.removeEventListener("mouseup", release);
     // The webview's last change of the selection is still to be reported.
     setTimeout(() => (core.heldEnd = null), 0);
   };
   document.addEventListener("mousemove", drag);
-  document.addEventListener("mouseup", stop);
+  const release = (): void => {
+    stop();
+    // Another document may have been opened meanwhile.
+    if (below?.isConnected && !dragged && core.editor) addParagraphBefore(core, core.editor);
+  };
+  document.addEventListener("mouseup", release);
   return own;
 }
 
