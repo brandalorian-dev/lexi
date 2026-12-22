@@ -15,9 +15,19 @@ export interface CommandView {
   toggleMark(mark: MarkName): void;
 }
 
+/** What the commands need from the open file. */
+export interface CommandFile {
+  newFile(): Promise<void>;
+  open(): Promise<void>;
+  save(): Promise<void>;
+  saveAs(): Promise<void>;
+}
+
 export interface CommandContext {
   /** The editor view, once the engine has loaded. */
   readonly view: CommandView | undefined;
+  /** The open file, once the engine has loaded. */
+  readonly file: CommandFile | undefined;
   toggleDebugPanel(): void;
 }
 
@@ -46,7 +56,27 @@ function mark(name: MarkName, label: string, key: string): Command {
   };
 }
 
+function fileCommand(name: keyof CommandFile, label: string, key: string): Command {
+  return {
+    name,
+    label,
+    keys: [key],
+    scope: "window",
+    run: ({ file }) => void file?.[name](),
+    isAvailable: ({ file }) => file !== undefined,
+  };
+}
+
+/** The buttons in the window's header. */
+export const FILE_COMMANDS: readonly Command[] = [
+  fileCommand("newFile", "New", "Ctrl+N"),
+  fileCommand("open", "Open…", "Ctrl+O"),
+  fileCommand("save", "Save", "Ctrl+S"),
+  fileCommand("saveAs", "Save As…", "Ctrl+Shift+S"),
+];
+
 export const COMMANDS: readonly Command[] = [
+  ...FILE_COMMANDS,
   {
     name: "undo",
     label: "Undo",

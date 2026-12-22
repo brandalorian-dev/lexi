@@ -22,13 +22,15 @@ function press(keys: string, more: Partial<KeyPress> = {}): KeyPress {
 
 function setup(view: Partial<CommandView> = {}) {
   const calls = { undo: vi.fn(), redo: vi.fn(), toggleMark: vi.fn() };
+  const file = { newFile: vi.fn(), open: vi.fn(), save: vi.fn(), saveAs: vi.fn() };
   const toggleDebugPanel = vi.fn();
   const context: CommandContext = {
     view: { composing: false, canUndo: true, canRedo: true, ...calls, ...view },
+    file,
     toggleDebugPanel,
   };
   const send = (e: KeyPress, inPage = true): boolean => handleKey(e, COMMANDS, context, inPage);
-  return { ...calls, toggleDebugPanel, send };
+  return { ...calls, file, toggleDebugPanel, send };
 }
 
 describe("the command table", () => {
@@ -75,6 +77,15 @@ describe("shortcuts", () => {
     expect(t.toggleDebugPanel).toHaveBeenCalledOnce();
   });
 
+  it("for files work from anywhere in the window", () => {
+    const t = setup();
+    expect(t.send(press("Ctrl+s"), false)).toBe(true);
+    expect(t.file.save).toHaveBeenCalledOnce();
+    expect(t.send(press("Ctrl+Shift+S"))).toBe(true);
+    expect(t.file.saveAs).toHaveBeenCalledOnce();
+    expect(t.file.save).toHaveBeenCalledOnce();
+  });
+
   it("never fire with AltGr, even when it arrives as Ctrl+Alt", () => {
     const t = setup();
     for (const keys of ["AltGr+b", "Ctrl+Alt+AltGr+b", "Ctrl+AltGr+z", "Ctrl+Alt+AltGr+¡"]) {
@@ -97,7 +108,7 @@ describe("shortcuts", () => {
 describe("the webview's own keys", () => {
   it("are stopped", () => {
     const keys = ["F3", "Shift+F3", "F5", "Ctrl+F5", "F7", "Ctrl+r", "Ctrl+Shift+R", "Ctrl+f", "Ctrl+g", "Ctrl+p"];
-    keys.push("Ctrl+s", "Ctrl+o", "Ctrl++", "Ctrl+-", "Ctrl+=", "Ctrl+0", "Alt+ArrowLeft", "Alt+ArrowRight");
+    keys.push("Ctrl+j", "Ctrl+Shift+O", "Ctrl++", "Ctrl+-", "Ctrl+=", "Ctrl+0", "Alt+ArrowLeft", "Alt+ArrowRight");
     for (const key of keys) expect(setup().send(press(key)), key).toBe(true);
   });
 

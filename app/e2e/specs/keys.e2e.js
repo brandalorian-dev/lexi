@@ -52,7 +52,6 @@ describe("Shortcuts", () => {
       ["f", { ctrl: true }],
       ["g", { ctrl: true }],
       ["p", { ctrl: true }],
-      ["s", { ctrl: true }],
       ["-", { ctrl: true }],
       ["=", { ctrl: true }],
       ["0", { ctrl: true }],

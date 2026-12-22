@@ -1,6 +1,6 @@
 # M2 plan: Editor
 
-Status: **reviewed by the owner** on 2026-12-21, questions answered (section 7). Step 1 built, in review. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
+Status: **reviewed by the owner** on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 built, in review. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
 
 ## 1. Goal
 
@@ -56,7 +56,6 @@ Choices in this section are Claude's unless marked otherwise; the owner may over
 - **Debug panel:** Ctrl+Shift+D shows and hides it. `LEXI_DEBUG=1` shows it from the start; the input tests set it.
 - **The webview's own keys:** WebView2 has a setting that turns them all off (`browserAcceleratorKeys` in `tauri.conf.json`), and zoom keys are already off by default in Tauri. WebKitGTK has no such setting. Lexi therefore also cancels the known ones itself: F3, F5, F7, the browser keys, Alt+Left, Right and Home, and Ctrl with the keys for find, print, reload, save, open, zoom and the like.
 - **Right-click menu:** blocked everywhere except on editable text, because elsewhere it offers Reload, which would lose the document. In the page the webview's menu stays until step 7, for its Cut, Copy and Paste.
-- **At start** the sample document still opens; step 2 replaces it.
 
 ### 3.2 Open and save one file (step 2)
 
@@ -72,6 +71,25 @@ PROJECT_PLAN puts files and projects in M3. The owner cannot write a chapter wit
 - **Unsaved text:** the title bar shows the file name and a mark while there are unsaved changes. New, Open and closing the window ask first if text would be lost.
 - **Autosave:** once a file has a name, Lexi saves it a few seconds after the last change. Before each save it checks that the file on disk is still the one it read or wrote; if another program changed it, autosave stops and Lexi asks which version to keep. This is the simple part of M3's autosave. Crash recovery for text that has no file yet, and watching files for changes, stay in M3.
 - The open budget now includes reading the file from disk (5.3).
+
+**As built** (choices are Claude's):
+
+- **Where:** `crates/lexi-project/src/file.rs` reads and writes; `app/src/lib/files.ts` holds the rules (when to save, when to ask), with no Tauri or Svelte in it so they are unit tested; `fileBackend.ts` connects the two.
+- **Changed on disk** is judged by the file's contents, not its time, so cloud sync that only touches a file raises no question.
+- **A named file is saved without asking** when New, Open or closing the window replaces it, because autosave would have saved it anyway. Lexi asks only about text that has no file, or that could not be saved.
+- **Autosave** runs 3 seconds after the last change, and at the latest 30 seconds after the first while typing goes on. It writes nothing if the text is back to what is on disk.
+- **When another program changed or removed the file,** autosave stops and a bar above the page says so. It opens no window by itself, so a key pressed while writing cannot answer a question. The bar's button, or Ctrl+S, asks: keep mine, use the one on disk, or save mine as another file.
+- **Until that question is answered** the text counts as unsaved, so closing the window asks, even if nothing was typed since.
+- **Links, permissions and read-only files:** saving through a link writes the file it points to. The new file keeps the old one's permissions (on Windows its access list). A file the user may not write is not replaced.
+- **While a file dialog is open** Lexi's window is covered, because on Linux the dialog does not block it. Autosave goes on.
+- **If the engine crashes,** closing, New and Open say that the text cannot be saved and let the user go on.
+- **Known limits:** a change another program makes in the instant between the last look and the replacement can be missed. On Linux a file that belongs to someone else, but which the user may write, becomes the user's.
+- **Buttons** for New, Open, Save and Save As are in the window's header until the toolbar comes in step 4. The status bar shows the path.
+- **At start** Lexi opens the file named on the command line, or an empty document. The input tests name it with `LEXI_OPEN`, because msedgedriver turns arguments into switches.
+- **Debug panel samples** open as untitled documents, so they can never be saved over the open file. Opening one replaces untitled text without asking.
+- **Not covered by automated tests:** the system's own file dialogs.
+
+Measured in WSL with a debug build of the shell, 100,000 words: opened in 76 ms (budget 1 s), saved in 23 ms (budget 200 ms).
 
 ### 3.3 Engine formatting commands (step 3)
 

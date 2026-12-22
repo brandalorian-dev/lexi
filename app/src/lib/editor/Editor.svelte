@@ -2,16 +2,15 @@
   // The editor: the page and the caret (M2_PLAN section 3.1).
   import { onMount } from "svelte";
   import { loadEngine } from "../engine";
-  import { SAMPLE_MARKDOWN } from "./samples";
   import { EditorView, NO_STATS, type ViewStats } from "./view";
 
   interface Props {
-    /** The editor view, once the engine has loaded. */
-    view?: EditorView | undefined;
+    /** Called with the view once the engine has loaded and an empty document is open. */
+    onready: (view: EditorView) => void;
     stats?: ViewStats;
   }
 
-  let { view = $bindable(), stats = $bindable(NO_STATS) }: Props = $props();
+  let { onready, stats = $bindable(NO_STATS) }: Props = $props();
 
   let host: HTMLDivElement;
   let caret: HTMLDivElement;
@@ -22,9 +21,8 @@
     loadEngine()
       .then(() => {
         created = new EditorView(host, caret, (s) => (stats = s));
-        // Until files can be opened (step 2).
-        created.load(SAMPLE_MARKDOWN);
-        view = created;
+        created.load("");
+        onready(created);
       })
       .catch((e: unknown) => (error = String(e)));
     return () => created?.destroy();

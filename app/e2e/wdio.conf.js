@@ -12,6 +12,7 @@
 //   LEXI_APP             path to the app (default target/debug/lexi-app)
 
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,7 +64,18 @@ export const config = {
   connectionRetryTimeout: 60_000,
   connectionRetryCount: 3,
 
-  beforeSession() {
+  beforeSession(_config, _capabilities, specs) {
+    // The file tests start Lexi with a file, and find its path here too. The
+    // others start without one.
+    const wantsFile = specs.some((spec) => spec.includes("files.e2e"));
+    if (wantsFile) {
+      const folder = fs.mkdtempSync(path.join(os.tmpdir(), "lexi-e2e-"));
+      process.env.LEXI_OPEN = path.join(folder, "chapter.md");
+      // A byte order mark and Windows line endings, which saving must keep.
+      fs.writeFileSync(process.env.LEXI_OPEN, "\ufeffFirst\r\n\r\nSecond\r\n");
+    } else {
+      process.env.LEXI_OPEN = "";
+    }
     const args = process.env.LEXI_NATIVE_DRIVER
       ? ["--native-driver", process.env.LEXI_NATIVE_DRIVER]
       : [];
@@ -87,5 +99,7 @@ export const config = {
 
   afterSession() {
     closeTauriDriver();
+    // The folder made in beforeSession.
+    if (process.env.LEXI_OPEN) fs.rmSync(path.dirname(process.env.LEXI_OPEN), { recursive: true, force: true });
   },
 };

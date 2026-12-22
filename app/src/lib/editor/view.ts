@@ -51,7 +51,7 @@ export class EditorView {
   private readonly page: Page;
   private readonly caret: Caret;
   private readonly composition: Composition;
-  private revision = 0;
+  private changes = 0;
   private lastInputMs: number | null = null;
   private openMs: number | null = null;
   private readonly cleanup: Array<() => void> = [];
@@ -105,11 +105,11 @@ export class EditorView {
     const t0 = performance.now();
     const next = Editor.fromMarkdown(markdown);
     this.composition.reset();
-    this.editor?.free();
+    this.freeEditor();
     this.editor = next;
     takeChanges(next);
     this.page.renderAll(next);
-    this.revision++;
+    this.changes++;
     this.host.focus();
     syncDomSelection(next, this.page);
     this.updateCaret();
@@ -119,6 +119,15 @@ export class EditorView {
   /** The document as Markdown, as saving would write it. */
   markdown(): string {
     return this.editor?.markdown() ?? "";
+  }
+
+  /** Increases with every change to the document. */
+  get revision(): number {
+    return this.changes;
+  }
+
+  focus(): void {
+    this.host.focus();
   }
 
   /** The editable element. */
@@ -131,6 +140,16 @@ export class EditorView {
   /** Whether an input method is writing; commands wait until it is done. */
   get composing(): boolean {
     return this.composition.active;
+  }
+
+  /** Ends a composition and applies its text, before the document is saved or replaced. */
+  async finishComposition(): Promise<void> {
+    if (!this.composing) return;
+    // Losing the focus makes the webview commit; the text is applied a task later.
+    this.host.blur();
+    for (let i = 0; i < 10 && this.composing; i++) await new Promise((r) => setTimeout(r, 20));
+    // Some setups send nothing: take what the page shows.
+    if (this.composing) this.composition.finish();
   }
 
   get canUndo(): boolean {
@@ -203,8 +222,19 @@ export class EditorView {
     for (const stop of this.cleanup) stop();
     this.caret.destroy();
     this.composition.reset();
-    this.editor?.free();
+    this.freeEditor();
+  }
+
+  private freeEditor(): void {
+    const old = this.editor;
     this.editor = undefined;
+    try {
+      old?.free();
+    } catch (error) {
+      // After a crash the engine still holds the document. Leave it behind: another
+      // one must be able to open.
+      console.error("lexi: the document could not be freed", error);
+    }
   }
 
   // Applying changes
@@ -219,7 +249,7 @@ export class EditorView {
     const ed = this.editor;
     if (ed) {
       this.page.applyChanges(ed);
-      this.revision++;
+      this.changes++;
       syncDomSelection(ed, this.page);
     }
     this.updateCaret();

@@ -18,6 +18,9 @@ tauri-build = { version = "2.8.1", features = [] }
 [dependencies]
 tauri = { version = "2.13.1", features = [] }
 lexi-core.workspace = true
+lexi-project.workspace = true
+serde = { version = "1", features = ["derive"] }
+tauri-plugin-dialog = "2.9.0"
 
 [lints]
 workspace = true
