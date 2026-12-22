@@ -242,20 +242,27 @@ impl Editor {
                 ..marks.unwrap_or_default()
             };
         }
-        let start = self
-            .doc
-            .selection_range(self.selection)
-            .map_or(self.selection.head, |(start, _)| start);
-        inherited_marks(&self.doc, start)
+        // No text is replaced. The new text goes to the selection's start; if there is
+        // none before it there (an empty or atomic block), it joins the end block.
+        let at = match self.doc.selection_range(self.selection) {
+            Ok((from, to))
+                if self
+                    .doc
+                    .block(from.block)
+                    .is_none_or(|b| b.end_offset() == 0) =>
+            {
+                to
+            }
+            Ok((from, _)) => from,
+            Err(_) => self.selection.head,
+        };
+        inherited_marks(&self.doc, at)
     }
 
     /// The marks, block kinds and alignments at the selection.
     pub fn selection_state(&self) -> SelectionState {
         let mut state = SelectionState::default();
-        let Ok(blocks) = blocks_in(&self.doc, self.selection) else {
-            return state;
-        };
-        for block in blocks.iter().filter(|b| b.kind().is_text()) {
+        for block in text_blocks_in(&self.doc, self.selection).unwrap_or_default() {
             if !state.kinds.contains(&block.kind()) {
                 state.kinds.push(block.kind());
             }
@@ -515,7 +522,7 @@ impl Editor {
             return Err(ModelError::NotTextKind(kind));
         }
         self.edit(EditKind::Other, now, |d, sel| {
-            for id in text_blocks_in(d.doc, sel)? {
+            for id in text_block_ids(d.doc, sel)? {
                 if !kind.allows_line_breaks() {
                     flatten_line_breaks(d, id)?;
                 }
@@ -530,7 +537,7 @@ impl Editor {
     /// Aligns every text block the selection touches.
     pub fn set_align(&mut self, align: Align, now: f64) -> Result<(), ModelError> {
         self.edit(EditKind::Other, now, |d, sel| {
-            for id in text_blocks_in(d.doc, sel)? {
+            for id in text_block_ids(d.doc, sel)? {
                 if d.doc.block(id).map(|b| b.align()) != Some(align) {
                     d.apply(Step::SetAlign { block: id, align })?;
                 }
@@ -1084,14 +1091,20 @@ fn text_segments(
         .collect())
 }
 
-/// The text blocks the selection touches, including the ones it only starts or
-/// ends in.
-fn text_blocks_in(doc: &Document, sel: Selection) -> Result<Vec<BlockId>, ModelError> {
+/// The text blocks the selection touches. One that ends at the start of a block has
+/// not reached it: a triple click or Shift+Down selects a paragraph that way, and
+/// only that paragraph looks selected.
+fn text_blocks_in(doc: &Document, sel: Selection) -> Result<Vec<&Block>, ModelError> {
+    let (from, to) = doc.selection_range(sel)?;
     Ok(blocks_in(doc, sel)?
         .iter()
         .filter(|b| b.kind().is_text())
-        .map(|b| b.id())
+        .filter(|b| b.id() == from.block || b.id() != to.block || to.offset > 0)
         .collect())
+}
+
+fn text_block_ids(doc: &Document, sel: Selection) -> Result<Vec<BlockId>, ModelError> {
+    Ok(text_blocks_in(doc, sel)?.iter().map(|b| b.id()).collect())
 }
 
 /// All blocks from the one the selection starts in to the one it ends in.

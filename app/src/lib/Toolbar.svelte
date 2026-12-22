@@ -66,6 +66,34 @@
     list.value = style;
   }
 
+  /**
+   * A key is being handled in the style list. A key that changes the closed list (an
+   * arrow, a letter) only moves through the styles, and Enter applies the one shown:
+   * otherwise the first style on the way would be applied.
+   */
+  let listKey = false;
+
+  function onListKey(e: KeyboardEvent): void {
+    const list = e.currentTarget as HTMLSelectElement;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (e.type === "keydown" && !e.repeat) void chooseStyle(list);
+      return;
+    }
+    // The list changes before the next task. A choice from its open menu comes later.
+    listKey = true;
+    setTimeout(() => (listKey = false), 0);
+  }
+
+  function onListChange(list: HTMLSelectElement): void {
+    if (!listKey) void chooseStyle(list);
+  }
+
+  /** Pressing the mouse in the toolbar must not take the focus from the page. */
+  function onMouseDown(e: MouseEvent): void {
+    if (!(e.target instanceof Element && e.target.closest("select"))) e.preventDefault();
+  }
+
   function onKeyDown(e: KeyboardEvent): void {
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     if (e.key === "Escape") {
@@ -98,7 +126,6 @@
 </script>
 
 {#snippet button(command: Command)}
-  <!-- Pressing the mouse must not take the focus and the selection from the page. -->
   <button
     type="button"
     class={command.name}
@@ -108,7 +135,6 @@
     title={tooltip(command)}
     tabindex={stop === command.name ? 0 : -1}
     disabled={!isAvailable(command, context)}
-    onmousedown={(e) => e.preventDefault()}
     onfocus={() => (last = command.name)}
     onclick={() => choose(command)}
   >
@@ -122,7 +148,14 @@
 
 <!-- The keys are for the controls inside; the toolbar itself never has the focus. -->
 <!-- svelte-ignore a11y_interactive_supports_focus -->
-<div class="toolbar" role="toolbar" aria-label="Formatting" bind:this={element} onkeydown={onKeyDown}>
+<div
+  class="toolbar"
+  role="toolbar"
+  aria-label="Formatting"
+  bind:this={element}
+  onkeydown={onKeyDown}
+  onmousedown={onMouseDown}
+>
   <div class="group">
     {#each HISTORY_COMMANDS as command (command.name)}{@render button(command)}{/each}
   </div>
@@ -134,7 +167,10 @@
       disabled={!styleUsable}
       value={style}
       onfocus={() => (last = STYLE_LIST)}
-      onchange={(e) => chooseStyle(e.currentTarget)}
+      onkeydown={onListKey}
+      onkeypress={onListKey}
+      onchange={(e) => onListChange(e.currentTarget)}
+      onblur={(e) => (e.currentTarget.value = style)}
     >
       <option value="" hidden>{styleUsable ? "Several styles" : "No style"}</option>
       {#each STYLE_COMMANDS as command (command.name)}
@@ -221,7 +257,9 @@
   button:disabled,
   select:disabled {
     opacity: 0.4;
-    cursor: default;
+    /* The toolbar gets the mouse instead; a disabled control would take the focus
+       from the page without an event. */
+    pointer-events: none;
   }
 
   svg {

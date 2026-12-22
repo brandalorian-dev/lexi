@@ -120,6 +120,66 @@ describe("Toolbar", () => {
     await expect(button("Justify")).toBeDisabled();
   });
 
+  it("keeps the focus in the page when a disabled button or a gap is clicked", async () => {
+    await type("a");
+    const clickAt = async (label, dx) => {
+      const { x, y, width, height } = await browser.execute(
+        (label) => document.querySelector(`[aria-label="${label}"]`).getBoundingClientRect().toJSON(),
+        label,
+      );
+      await browser
+        .action("pointer")
+        .move({ x: Math.round(x + width / 2 + dx), y: Math.round(y + height / 2) })
+        .down()
+        .up()
+        .perform();
+    };
+    await expect(button("Redo")).toBeDisabled();
+    await clickAt("Redo", 0);
+    expect(await focused()).toBe("Document");
+    // The empty part of the toolbar, right of the last button.
+    await clickAt("Scene break", 60);
+    expect(await focused()).toBe("Document");
+    await type("b");
+    await expectMarkdown("ab\n");
+  });
+
+  it("changes only the paragraph that a triple click selects", async () => {
+    await type("title");
+    await press(Key.Enter);
+    await type("text");
+    const { x, y } = await browser.execute(() => {
+      const first = document.querySelector('[aria-label="Document"]').firstElementChild.getBoundingClientRect();
+      return { x: Math.round(first.x + 15), y: Math.round(first.y + first.height / 2) };
+    });
+    await browser.action("pointer").move({ x, y }).down().up().down().up().down().up().perform();
+    expect((await selectedText()).trim()).toBe("title");
+    await button("Centre").click();
+    await expectMarkdown("<!-- center -->\ntitle\n\ntext\n");
+    await chooseStyle("heading1");
+    await expectMarkdown("<!-- center -->\n# title\n\ntext\n");
+  });
+
+  it("moves through the style list with keys and applies the choice with Enter", async () => {
+    await type("a");
+    await press(Key.F10);
+    await press(Key.ArrowDown, { times: 3 });
+    await expectStyle("heading3");
+    expect(await focused()).toBe("Paragraph style");
+    await expectMarkdown("a\n");
+    await press(Key.Enter);
+    await expectMarkdown("### a\n");
+    expect(await focused()).toBe("Document");
+    // A letter finds a style, and Escape leaves the text as it was.
+    await press(Key.F10);
+    await press("b");
+    await expectStyle("quote");
+    await press(Key.Escape);
+    await expectStyle("heading3");
+    await type("b");
+    await expectMarkdown("### ab\n");
+  });
+
   it("works with the keyboard alone", async () => {
     await type("word");
     await press(Key.Home, { shift: true });

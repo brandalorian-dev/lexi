@@ -134,6 +134,8 @@ Proposed keys, settled in this step. Where Word has a key, Lexi uses it:
 - **Keys** are as in the table. Find, replace, paste as plain text and zoom come with their own steps. The digits are also found by their place on the keyboard, for layouts such as French that need Shift for them. On layouts where Ctrl+Alt (AltGr) with a digit types a character, that character wins; the style list still works there.
 - **F10** goes to the toolbar, because Tab does nothing in the page. The arrow keys, Home and End move inside it, and Escape goes back to the page.
 - **The toolbar** (`Toolbar.svelte`) is made from the command table. After a command the focus is back in the page with the same selection. A button with a dashed edge is on in part of the selection; the style list then says "Several styles". On a scene break or raw block the style and alignment are off.
+- **Style list with the keyboard:** the arrow keys or a letter move through the closed list, Enter applies the style shown, and Escape or leaving the list drops it. Without this both webviews would apply the first style passed on the way. To check by hand in step 11, on both systems: choosing from the open list, with the mouse and with keys.
+- **A selection that ends at the start of a paragraph** (a triple click, Shift+Down) does not change that paragraph's style or alignment.
 - **Pressing an alignment or style again** keeps it; it does not go back to left or Paragraph.
 - **A key that an input method has taken** (key code 229) never runs a command. To check by hand in step 11: Ctrl+Enter and the other shortcuts with Fcitx on.
 - **Headings 3 to 6** got their own sizes on screen, down to 10pt, until step 5 settles the style.
