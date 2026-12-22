@@ -53,6 +53,18 @@ export interface SelectionData {
   head: Position;
 }
 
+/** How much of the selected text has a mark. */
+export type Coverage = "all" | "some" | "none";
+
+/** What the toolbar shows about the selection. */
+export interface SelectionState extends Record<MarkName, Coverage> {
+  /** The kinds of the text blocks the selection touches, each once. */
+  kinds: Array<Pick<BlockData, "kind" | "level">>;
+  aligns: Align[];
+  canUndo: boolean;
+  canRedo: boolean;
+}
+
 let loading: Promise<void> | undefined;
 
 /** Loads the engine in the window. Safe to call more than once. */
@@ -76,6 +88,10 @@ export function takeChanges(editor: Editor): Changes {
 
 export function typingMarks(editor: Editor): Marks {
   return JSON.parse(editor.typingMarks()) as Marks;
+}
+
+export function selectionState(editor: Editor): SelectionState {
+  return JSON.parse(editor.selectionState()) as SelectionState;
 }
 
 export function selection(editor: Editor): SelectionData {

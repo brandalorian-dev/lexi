@@ -48,11 +48,12 @@ export class Composition {
     }
 
     // Delete a selection through the engine first, so that the composition only
-    // writes inside one block instead of deleting across blocks in the DOM.
+    // writes inside one block instead of deleting across blocks in the DOM. The
+    // engine keeps the undo step open for the text, however long that takes.
     const s = selection(ed);
     if (s.anchor.block !== s.head.block || s.anchor.offset !== s.head.offset) {
       const t0 = performance.now();
-      this.core.run(t0, () => ed.deleteSelection(t0));
+      this.core.run(t0, () => ed.insertText("", t0));
     }
 
     const head = selection(ed).head;
@@ -108,7 +109,10 @@ export class Composition {
         // Typing on a scene break adds a paragraph after it, as for any key.
         if (data) ed.insertText(data, t0);
       } else {
-        const change = diffText(before.text, domText(el));
+        // Text that fits at the engine's caret goes there: moving the selection
+        // would end the undo step that a replaced selection started.
+        const caret = selection(ed).head;
+        const change = diffText(before.text, domText(el), caret.block === id ? caret.offset : undefined);
         if (change) {
           setSelection(ed, {
             anchor: { block: id, offset: change.start },

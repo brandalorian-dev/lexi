@@ -22,4 +22,13 @@ describe("diffText", () => {
   it("handles repeated characters at the edit", () => {
     expect(diffText("aa", "aaa")).toEqual({ start: 2, endOld: 2, text: "a" });
   });
+
+  it("places an insertion at the caret when it fits there", () => {
+    expect(diffText("日日", "日日日", 1)).toEqual({ start: 1, endOld: 1, text: "日" });
+    expect(diffText("ab", "aXb", 1)).toEqual({ start: 1, endOld: 1, text: "X" });
+    expect(diffText("ab", "Xab", 0)).toEqual({ start: 0, endOld: 0, text: "X" });
+    // The change is somewhere else, or not only an insertion.
+    expect(diffText("ab", "abX", 1)).toEqual({ start: 2, endOld: 2, text: "X" });
+    expect(diffText("私はnihongo", "私は日本語", 9)).toEqual({ start: 2, endOld: 9, text: "日本語" });
+  });
 });

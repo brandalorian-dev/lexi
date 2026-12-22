@@ -1,11 +1,12 @@
 // Input: every `beforeinput` is cancelled and turned into an engine command, using
 // the event's target range (ADR-0011).
 
-import { setSelection, type MarkName } from "../engine";
+import { selection, setSelection, type Editor, type MarkName } from "../engine";
 import type { Composition } from "./composition";
 import type { ViewCore } from "./core";
 import { toEnginePosition } from "./positions";
-import { moveByParagraph } from "./selection";
+import { BLOCK_ATTR, blockId } from "./render";
+import { moveByParagraph, readDomSelection } from "./selection";
 
 const BACKWARD_DELETES = new Set([
   "deleteContentBackward",
@@ -15,6 +16,9 @@ const BACKWARD_DELETES = new Set([
 ]);
 
 const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock"]);
+
+/** The keyCode of a key press that an input method has taken. */
+const INPUT_METHOD_KEY = 229;
 
 const FORMAT_MARKS: Record<string, MarkName> = {
   formatBold: "bold",
@@ -65,6 +69,10 @@ export function beforeInput(core: ViewCore, composition: Composition, e: InputEv
     } else if (type === "insertFromPaste" || type === "insertFromDrop") {
       useTarget();
       ed.pasteText(e.dataTransfer?.getData("text/plain") ?? "", t0);
+    } else if (BACKWARD_DELETES.has(type) && atBlockStart(core, ed)) {
+      // The webview would join the block with the one before it. The engine first
+      // makes a heading or quote a paragraph.
+      ed.deleteBackward(t0);
     } else if (type.startsWith("delete")) {
       // The target range is what the webview would delete: a whole grapheme, a
       // word, or the selection. Without one, fall back to the engine.
@@ -83,13 +91,44 @@ export function beforeInput(core: ViewCore, composition: Composition, e: InputEv
   });
 }
 
+/** Whether the caret, with nothing selected, is at the start of a block. */
+function atBlockStart(core: ViewCore, ed: Editor): boolean {
+  // The page is asked: its last move may not have reached the engine yet.
+  readDomSelection(ed, core.host);
+  const { anchor, head } = selection(ed);
+  return head.offset === 0 && anchor.offset === 0 && anchor.block === head.block;
+}
+
+/** Whether the caret is at the very start of the document. */
+function atPageStart(core: ViewCore, ed: Editor): boolean {
+  const first = core.host.querySelector(`[${BLOCK_ATTR}]`);
+  return atBlockStart(core, ed) && first !== null && blockId(first) === selection(ed).head.block;
+}
+
 /**
- * Keys that only move the caret. Shortcuts are in the command table (commands.ts),
+ * Keys that `beforeinput` does not cover: those that only move the caret, Backspace
+ * at the start of the document, and Tab, which does nothing, as indent comes from
+ * the file's style (M2_PLAN section 3.3). Shortcuts are in the command table (commands.ts),
  * which the window handles after this.
  */
 export function keyDown(core: ViewCore, composition: Composition, e: KeyboardEvent): void {
-  if (!core.editor || composition.active || e.isComposing) return;
+  const ed = core.editor;
+  if (!ed || composition.active || e.isComposing) return;
   const ctrl = e.ctrlKey || e.metaKey;
+  // WebKitGTK names the key "Unidentified" with Shift. An input method may use Tab
+  // to choose a candidate.
+  if ((e.key === "Tab" || e.code === "Tab") && e.keyCode !== INPUT_METHOD_KEY) {
+    e.preventDefault();
+    return;
+  }
+  if (e.key === "Backspace" && !e.altKey && e.keyCode !== INPUT_METHOD_KEY && atPageStart(core, ed)) {
+    // The webview sends no `beforeinput` here, as it has nothing to delete. The
+    // engine makes a heading or quote a paragraph.
+    e.preventDefault();
+    const t0 = performance.now();
+    core.run(t0, () => ed.deleteBackward(t0));
+    return;
+  }
   if (e.key === "End" && !ctrl) core.caret.hint = { upstream: true };
   else if (!MODIFIER_KEYS.has(e.key) && !(ctrl && e.key.length === 1)) core.caret.hint = null;
   if (!ctrl || e.altKey) return;

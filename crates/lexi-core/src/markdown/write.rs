@@ -84,6 +84,8 @@ impl Writer<'_> {
     /// read). The blank text before it is the group's own when the unit follows
     /// the previous group of the source and that blank text is safe: both
     /// sides as read, or it holds a blank line. Otherwise it is one blank line.
+    /// The first unit keeps the blank lines that open the file or follow its
+    /// header, whichever block it is.
     fn begin(&mut self, group: Option<usize>, exact: bool) {
         if let Some(raw) = self.open_raw.take()
             && let Some(closing) = closing_line(&raw)
@@ -101,6 +103,10 @@ impl Writer<'_> {
             let gap = &self.source.groups[g].gap;
             (adjacent && ((exact && previous_exact) || gap.matches('\n').count() >= 2))
                 .then_some(gap)
+        });
+        let gap = gap.or_else(|| {
+            let opening = &self.source.groups.first()?.gap;
+            (self.last.is_none() && opening.ends_with('\n')).then_some(opening)
         });
         match (gap, self.last) {
             (Some(gap), _) => self.out.push_str(gap),

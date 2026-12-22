@@ -372,6 +372,31 @@ fn editing_one_quote_paragraph_keeps_the_others() {
 }
 
 #[test]
+fn the_blank_line_after_the_header_stays_when_the_first_block_changes() {
+    let text = "---\ntitle: x\n---\n\n# One\n\nTwo\n";
+    let edited = |edit: fn(&mut Editor)| {
+        let file = read(text);
+        let mut ed = Editor::new(file.document);
+        edit(&mut ed);
+        write(ed.document(), &file.source)
+    };
+    let header = "---\ntitle: x\n---\n\n";
+    let typed = edited(|ed| ed.insert_text("A", 0.0).unwrap());
+    assert_eq!(typed, format!("{header}# AOne\n\nTwo\n"));
+    // A new first block, and a first block that is gone.
+    let added = edited(|ed| ed.insert_scene_break(0.0).unwrap());
+    assert_eq!(added, format!("{header}***\n\n# One\n\nTwo\n"));
+    let removed = edited(|ed| {
+        let start = ed.document().start();
+        let second = Position::new(ed.document().blocks()[1].id(), 0);
+        ed.set_selection(Selection::new(start, second)).unwrap();
+        ed.delete_selection(0.0).unwrap();
+        ed.set_block_kind(BlockKind::Paragraph, 0.0).unwrap();
+    });
+    assert_eq!(removed, format!("{header}Two\n"));
+}
+
+#[test]
 fn a_scene_break_at_the_top_does_not_become_a_header() {
     // From the review of step 6: deleting "Intro" leaves `---` on the first line.
     let text = "Intro\n\n---\n\nText\n\n---\n";

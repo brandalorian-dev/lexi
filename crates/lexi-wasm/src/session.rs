@@ -134,6 +134,12 @@ impl Session {
             .map_err(|e| e.to_string())
     }
 
+    pub fn insert_scene_break(&mut self, now: f64) -> Result<()> {
+        self.editor
+            .insert_scene_break(now)
+            .map_err(|e| e.to_string())
+    }
+
     pub fn delete_backward(&mut self, now: f64) -> Result<()> {
         self.editor.delete_backward(now).map_err(|e| e.to_string())
     }
@@ -205,6 +211,18 @@ impl Session {
     pub fn typing_marks_json(&self) -> String {
         let mut out = String::new();
         json::marks(&mut out, &self.editor.typing_marks());
+        out
+    }
+
+    /// What the toolbar shows, as JSON (see [`json::selection_state`]).
+    pub fn selection_state_json(&self) -> String {
+        let mut out = String::new();
+        json::selection_state(
+            &mut out,
+            &self.editor.selection_state(),
+            self.can_undo(),
+            self.can_redo(),
+        );
         out
     }
 
@@ -334,6 +352,21 @@ mod tests {
         assert!(
             s.take_changes_json()
                 .ends_with(r#""removed":[2],"order":[1]}"#)
+        );
+    }
+
+    #[test]
+    fn reports_the_state_of_the_selection() {
+        let mut s = Session::from_markdown("# **Ti**tle\n\n<!-- center -->\nText\n");
+        s.set_selection(1.0, 0.0, 2.0, 4.0).unwrap();
+        s.toggle_mark("italic", 0.0).unwrap();
+        assert_eq!(
+            s.selection_state_json(),
+            concat!(
+                r#"{"bold":"some","italic":"all","underline":"none","strikethrough":"none","#,
+                r#""kinds":[{"kind":"heading","level":1},{"kind":"paragraph","level":0}],"#,
+                r#""aligns":["left","center"],"canUndo":true,"canRedo":false}"#
+            )
         );
     }
 

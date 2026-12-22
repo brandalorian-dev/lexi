@@ -142,7 +142,6 @@ Unless a row says otherwise, start from **Empty** in the debug panel above the p
 **If a row fails:** tick **Log input events** in the debug panel, click **Clear**, repeat the row, then select the log under the page, copy it and send it with the result. It shows what the webview and the input method sent, and where Lexi's engine put the caret after each event.
 
 Known, not failures:
-- Typing over a selection undoes in two steps: the typed text, then the replacement. That is the engine's grouping from step 3.
 - Empty paragraphs are not written to the Markdown.
 - Double-clicking a word selects the space after it on Windows but not on Linux: each system keeps its own convention (row 3, owner's choice).
 - In WSL, the Japanese being composed shows in Fcitx's own small box near the caret, not in the page (row 5, accepted).

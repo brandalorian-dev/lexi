@@ -19,9 +19,20 @@ function isLow(code: number): boolean {
   return code >= 0xdc00 && code <= 0xdfff;
 }
 
-/** The smallest single replacement that turns `before` into `after`, or null if equal. */
-export function diffText(before: string, after: string): TextChange | null {
+/**
+ * The smallest single replacement that turns `before` into `after`, or null if equal.
+ *
+ * Text inserted next to the same text could have gone in at several places ("aa" to
+ * "aaa"). It is placed at `caret`, a UTF-16 offset in `before`, if that is one of them.
+ */
+export function diffText(before: string, after: string, caret?: number): TextChange | null {
   if (before === after) return null;
+  if (caret !== undefined && after.length > before.length) {
+    const rest = before.slice(caret);
+    if (after.startsWith(before.slice(0, caret)) && after.endsWith(rest)) {
+      return { start: caret, endOld: caret, text: after.slice(caret, after.length - rest.length) };
+    }
+  }
   const max = Math.min(before.length, after.length);
   let start = 0;
   while (start < max && before.charCodeAt(start) === after.charCodeAt(start)) start++;

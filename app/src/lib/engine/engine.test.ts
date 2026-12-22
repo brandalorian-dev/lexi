@@ -10,6 +10,7 @@ import {
   engineVersion,
   loadEngineFromBytes,
   selection,
+  selectionState,
   setSelection,
   takeChanges,
   typingMarks,
@@ -83,6 +84,26 @@ describe("engine", () => {
     setSelection(ed, { anchor: { block: title, offset: 5 }, head: { block: title, offset: 5 } });
     ed.insertText("!", 0);
     expect(ed.markdown()).toBe(text.replace("# Title", "# Title!"));
+  });
+
+  it("inserts a scene break and reports the state of the selection", () => {
+    const ed = Editor.fromMarkdown("## One**two**\n");
+    const id = blocks(ed)[0]!.id;
+    setSelection(ed, { anchor: { block: id, offset: 3 }, head: { block: id, offset: 6 } });
+    expect(selectionState(ed)).toEqual({
+      bold: "all",
+      italic: "none",
+      underline: "none",
+      strikethrough: "none",
+      kinds: [{ kind: "heading", level: 2 }],
+      aligns: ["left"],
+      canUndo: false,
+      canRedo: false,
+    });
+    setSelection(ed, { anchor: { block: id, offset: 3 }, head: { block: id, offset: 3 } });
+    ed.insertSceneBreak(0);
+    expect(blocks(ed).map((b) => b.kind)).toEqual(["heading", "sceneBreak", "heading"]);
+    expect(selectionState(ed).canUndo).toBe(true);
   });
 
   it("copies the selection as one line per block", () => {

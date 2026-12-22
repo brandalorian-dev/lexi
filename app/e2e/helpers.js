@@ -86,18 +86,21 @@ async function shownMarkdown() {
   });
 }
 
-/** Waits until the document's Markdown is `expected`, and fails with the last one seen. */
+/**
+ * Waits until the document's Markdown is `expected`, or matches it if it is a
+ * regular expression, and fails with the last one seen.
+ */
 export async function expectMarkdown(expected) {
   let last = null;
+  const matches = (text) => (expected instanceof RegExp ? text !== null && expected.test(text) : text === expected);
   try {
-    await browser.waitUntil(async () => (last = await shownMarkdown()) === expected, {
+    await browser.waitUntil(async () => matches((last = await shownMarkdown())), {
       timeout: 3_000,
       interval: 100,
     });
   } catch {
-    throw new Error(
-      `Markdown was ${JSON.stringify(last)}, expected ${JSON.stringify(expected)}`,
-    );
+    const wanted = expected instanceof RegExp ? String(expected) : JSON.stringify(expected);
+    throw new Error(`Markdown was ${JSON.stringify(last)}, expected ${wanted}`);
   }
 }
 
