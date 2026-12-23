@@ -425,7 +425,7 @@ impl Editor {
     /// needs the selection gone before it has text to put there. That text joins
     /// the group whenever it comes, unless the caret moves first.
     pub fn insert_text(&mut self, text: &str, now: f64) -> Result<(), ModelError> {
-        let text = normalize_newlines(text);
+        let text = clean_text(text);
         let kind = if text.contains('\n') {
             EditKind::Other
         } else {
@@ -487,7 +487,7 @@ impl Editor {
     /// Pastes plain text over the selection. Each line becomes a paragraph. A paste
     /// is always its own undo group.
     pub fn paste_text(&mut self, text: &str, now: f64) -> Result<(), ModelError> {
-        let text = normalize_newlines(text);
+        let text = clean_text(text);
         let marks = self.typing_marks();
         self.edit(EditKind::Other, now, |d, sel| insert(d, sel, &text, marks))
     }
@@ -519,7 +519,7 @@ impl Editor {
         now: f64,
     ) -> Result<usize, ModelError> {
         // A match is in one paragraph, and so is what replaces it.
-        let with = normalize_newlines(with).replace('\n', " ");
+        let with = clean_text(with).replace('\n', " ");
         let one = matches.len() == 1;
         let mut replaced = 0;
         self.edit(EditKind::Other, now, |d, mut sel| {
@@ -1681,8 +1681,20 @@ fn inherited_marks(doc: &Document, pos: Position) -> Marks {
     marks
 }
 
-fn normalize_newlines(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n")
+/// Text from outside, such as the clipboard, as the model takes it: every kind of line
+/// break is `\n` (Word has a vertical tab for the one inside a paragraph), and control
+/// characters and byte order marks, which nobody sees, are gone.
+pub fn clean_text(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .chars()
+        .filter_map(|c| match c {
+            '\n' | '\t' => Some(c),
+            '\r' | '\u{b}' | '\u{2028}' | '\u{2029}' => Some('\n'),
+            '\u{feff}' => None,
+            _ if c.is_control() => None,
+            _ => Some(c),
+        })
+        .collect()
 }
 
 fn empty_paragraph() -> BlockContent {

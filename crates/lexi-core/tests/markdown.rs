@@ -569,6 +569,95 @@ fn saving_reduces_to_the_saved_form() {
     assert_eq!(fresh(&doc(vec![para(" ")])), "");
 }
 
+/// Found by fuzzing (fuzz/).
+#[test]
+fn formatting_stays_after_a_byte_order_mark_in_the_text() {
+    let block = marked("\u{feff}one two", vec![Run::new(7, 10, Marks::bold())]);
+    let written = fresh(&doc(vec![para("x"), block.clone()]));
+    assert_eq!(written, "x\n\n\u{feff}one **two**\n");
+    assert_eq!(read(&written).document.blocks()[1].content(), &block);
+    // At the start of the file, it is not taken for the file's own.
+    let written = fresh(&doc(vec![block.clone()]));
+    assert_eq!(read(&written).document.contents(), [block]);
+}
+
+/// Found by fuzzing (fuzz/).
+#[test]
+fn a_vertical_tab_or_form_feed_is_a_space_at_the_ends() {
+    assert_eq!(fresh(&doc(vec![para("\u{b}"), para("\u{c}a\u{b}")])), "a\n");
+    assert_eq!(fresh(&doc(vec![para("a\u{b}\n\u{c}b")])), "a\\\nb\n");
+}
+
+/// Found by fuzzing (fuzz/).
+#[test]
+fn backticks_in_link_targets_make_no_code_span() {
+    let block = marked("a` b`", vec![Run::new(0, 2, link("Tom`s"))]);
+    let written = fresh(&doc(vec![block.clone()]));
+    assert_eq!(written, "[[Tom`s|a&#96;]] b&#96;\n");
+    assert_eq!(read(&written).document.contents(), [block]);
+    // Two targets with one cannot be written next to each other: the text stays.
+    let runs = vec![
+        Run::new(0, 1, link("x`")),
+        Run::new(2, 3, link("Mira")),
+        Run::new(4, 5, link("y`")),
+    ];
+    let written = fresh(&doc(vec![marked("a b c", runs)]));
+    assert_eq!(written, "a [[Mira|b]] c\n");
+}
+
+/// Found by fuzzing (fuzz/).
+#[test]
+fn a_quote_does_not_become_a_callout() {
+    let file = read("> one\n>\n> [!two\n");
+    let mut ed = Editor::new(file.document);
+    let id = ed.document().blocks()[0].id();
+    ed.set_selection(Selection::new(Position::new(id, 0), Position::new(id, 3)))
+        .unwrap();
+    ed.delete_selection(0.0).unwrap();
+    let written = write(ed.document(), &file.source);
+    assert_eq!(
+        shape(&written),
+        [(BlockKind::BlockQuote, Align::Left, "[!two".into())]
+    );
+}
+
+/// Found by fuzzing (fuzz/).
+#[test]
+fn a_quote_does_not_take_in_the_paragraph_after_it() {
+    let text = "> one\n>\n> two\n>\nafter\n";
+    let file = read(text);
+    let mut ed = Editor::new(file.document);
+    let id = ed.document().blocks()[0].id();
+    ed.set_selection(Selection::caret(Position::new(id, 3)))
+        .unwrap();
+    ed.insert_text("!", 0.0).unwrap();
+    let written = write(ed.document(), &file.source);
+    assert_eq!(written, text.replace("one", "one!"));
+    assert_eq!(read(&written).document.len(), 3);
+}
+
+#[test]
+fn closing_a_long_raw_block_is_quick() {
+    // A fence of four that is never closed, with thousands of shorter ones in it.
+    let text = format!("~~~~\n{}", "```\nx\n".repeat(20_000));
+    let file = read(&text);
+    let mut ed = Editor::new(file.document);
+    let id = ed.document().blocks()[0].id();
+    ed.set_selection(Selection::caret(Position::new(id, 0)))
+        .unwrap();
+    ed.split_block(0.0).unwrap();
+    ed.insert_text("after", 0.0).unwrap();
+    // Trying each of them took minutes in a debug build.
+    let started = std::time::Instant::now();
+    let written = write(ed.document(), &file.source);
+    assert!(started.elapsed().as_secs() < 10);
+    assert!(
+        written.ends_with("x\n~~~~\n\nafter\n"),
+        "{:?}",
+        &written[written.len() - 30..]
+    );
+}
+
 // Property tests: the guarantees of ADR-0010
 
 /// Characters that exercise escaping, emphasis rules and line starts.

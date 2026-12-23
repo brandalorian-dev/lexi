@@ -1,6 +1,6 @@
 # M2 plan: Editor
 
-Status: **reviewed by the owner** on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 done (#18), checked by hand on Linux; its file dialogs are not yet checked on Windows (section 4). Step 3 done (#19). Step 4 done (#20). Step 5 done (#21). Step 6 done (#22). Step 7 done (#23). Step 8 done (#24). Step 9 built, in review. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
+Status: **reviewed by the owner** on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 done (#18), checked by hand on Linux; its file dialogs are not yet checked on Windows (section 4). Step 3 done (#19). Step 4 done (#20). Step 5 done (#21). Step 6 done (#22). Step 7 done (#23). Step 8 done (#24). Step 9 done (#25). Step 10 built, in review. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
 
 ## 1. Goal
 
@@ -258,6 +258,32 @@ Measured in WSL with a release build of the engine: finding and marking "the" in
 - **Fuzzing**, left to M2 by ADR-0010: `cargo-fuzz` targets for reading Markdown, for read–write–read settling, for the paste description from step 7, and for the header's style edit from step 5. Fuzzing needs a nightly compiler and Linux, so it runs in WSL and as a scheduled CI job, not on every pull request. The project itself stays on stable Rust (ADR-0009).
 - **Budgets** measured again with the toolbar, the style and the marking layer all active, on both systems.
 - Fixes for what the owner has reported while writing since step 2.
+
+**As built** (choices are Claude's):
+
+- **Four fuzz targets** in `fuzz/`: `read` (any text is read and written back exactly), `settle` (every block rewritten in Lexi's form keeps its content and does not change again), `paste` (any description pasted anywhere, saved, read again and undone) and `style` (any header with any style change). They check the guarantees of ADR-0010 and ADR-0012, not only that nothing crashes. `fuzz/` is a workspace of its own, so the project stays on the stable compiler.
+- **When it runs:** the Fuzz workflow, weekly and by hand, 20 minutes per target; one minute per target on pull requests that change the fuzzing. The normal CI only checks that the targets compile.
+- **Found by fuzzing and fixed,** each with a unit test:
+  - An edited paragraph that starts with a byte order mark of its own (joined files can have one in the middle) lost its bold, italics and links on saving.
+  - Editing part of a quote that ends with an empty `>` line dropped that line, and a paragraph right after it became part of the quote.
+  - A later paragraph of a quote that starts with `[!` turned the quote into a callout, which Lexi cannot edit, once the paragraphs before it were removed.
+  - A link with a backtick in its target was lost on saving if the paragraph had another backtick. Two such targets in one paragraph still cannot be written; those links go and their text stays (ADR-0010).
+  - A paragraph with only a vertical tab or form feed was not stored as the saved form says.
+- **Found by timing large awkward files and fixed:** saving took 28 seconds when text followed a 200 KB code block that was never closed. It takes 3 ms now. All other cases tried (200 KB of brackets, nested quotes, tables, entities and so on) are read and written within 100 ms.
+- **Pasted plain text** loses control characters and byte order marks, as formatted text did already. Word's vertical tab becomes a line break, which starts a new paragraph as every line of plain text does.
+- **Fixes for the owner's reports:** none were open.
+
+Fuzz result: with all fixes in, 3.7 million inputs to `paste` and `settle` in 7 minutes without a failure, and before the last two fixes 11 million to `read` and `style` without one (WSL, 2026-12-22).
+
+| Budget (100,000 words, keystroke in 50,000) | Limit | WSL, owner's machine | CI, Windows | CI, Ubuntu |
+|---|---|---|---|---|
+| Keystroke, 95th percentile without the frame wait | 16 ms | 4 ms | 2.2 ms | 6 ms |
+| Open, including reading from disk | 1 s | 101 ms | 174 ms | 211 ms |
+| Save | 200 ms | 25 ms | 49 ms | 35 ms |
+| Find and mark a common word | 100 ms | 17 ms | 19 ms | 48 ms |
+| Replace all, 4,597 matches | 1 s | 84 ms | 129 ms | 201 ms |
+
+Measured with a release build of the engine, the toolbar, the file's style and the marks of the find bar on. The CI columns are the slowest of the last three runs of step 9. On the owner's machine Windows is not measured, because Smart App Control blocks Lexi there (section 4); that is left for step 11.
 
 ## 4. Testing
 

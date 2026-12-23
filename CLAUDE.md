@@ -34,6 +34,7 @@ crates/lexi-cli      `lexi` command-line tool (pack authoring, checks)
 app/src-tauri        Tauri 2 shell and commands
 app/src              Svelte 5 + TypeScript interface; app/src/lib/editor is the editor view
 scripts/             development scripts (Node)
+fuzz/                fuzz targets for the engine; a workspace of its own (nightly compiler, Linux)
 ```
 
 `lexi-core` must stay free of I/O so it builds for both native and `wasm32-unknown-unknown`.
@@ -59,6 +60,8 @@ pnpm --dir app tauri build --debug --no-bundle    # build with the interface emb
 cargo clippy -p lexi-app --all-targets -- -D warnings
 pnpm --dir app e2e                                # input tests and timing in the built app (below)
 ```
+
+Fuzzing (Linux or WSL) needs the nightly toolchain named in `.github/workflows/fuzz.yml` and `cargo install cargo-fuzz --locked`. Targets: `read`, `settle`, `paste` (with `markdown.dict`) and `style` (with `yaml.dict`). From `fuzz/`: `cargo +nightly-2026-12-15 fuzz run settle -- -dict=markdown.dict -max_total_time=60`. In WSL its clock can jump and end the run early: use `timeout -s INT 60 …` instead of `-max_total_time`. CI runs them weekly. Write a unit test for whatever they find.
 
 Input tests (`app/e2e/`, WebdriverIO through `tauri-driver`) drive the debug build in `target/debug/` with real key presses, then run the timing harness and log its numbers. They need `cargo install tauri-driver --version 2.2.0 --locked` and the webview's driver: `WebKitWebDriver` on PATH on Linux (package `webkit2gtk-driver`), or `msedgedriver.exe` matching the WebView2 runtime on Windows, named by `LEXI_NATIVE_DRIVER`. `LEXI_APP` overrides the app's path. `LEXI_OPEN` names the file the app opens at start (by hand: `lexi-app path/to/file.md`). In WSL without sudo, `apt-get download webkit2gtk-driver` and `dpkg -x` it into a folder put on PATH; run on the WSLg display (xvfb is not installed). Once Fcitx is installed it becomes every GTK app's input method, and with the owner's shared input state a running Fcitx in Japanese mode swallows the tests' key presses: run them with `GTK_IM_MODULE=gtk-im-context-simple`. On Windows a paste event carries no data until the driver has clicked in the window once: a test that pastes clicks in the page first.
 

@@ -2,7 +2,7 @@
 //! interface, so that the package needs no JSON parser.
 
 use lexi_core::markdown;
-use lexi_core::{BlockContent, BlockKind, Marks, Run};
+use lexi_core::{BlockContent, BlockKind, Marks, Run, clean_text};
 
 use crate::session::{Result, align_named};
 
@@ -38,7 +38,7 @@ impl Fragment {
             .blocks
             .pop_if(|b| b.kind().is_text())
             .ok_or("no block to add text to")?;
-        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let text = clean_text(text);
         let text = if last.kind().allows_line_breaks() {
             text
         } else {

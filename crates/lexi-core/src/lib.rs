@@ -43,7 +43,7 @@ mod typing;
 pub use block::{Align, Block, BlockContent, BlockId, BlockKind};
 pub use document::Document;
 pub use editor::{
-    Changes, Coverage, Editor, GROUP_PAUSE_MS, HISTORY_LIMIT, MarkKind, SelectionState,
+    Changes, Coverage, Editor, GROUP_PAUSE_MS, HISTORY_LIMIT, MarkKind, SelectionState, clean_text,
 };
 pub use error::ModelError;
 pub use marks::{Marks, Run, normalize_runs};

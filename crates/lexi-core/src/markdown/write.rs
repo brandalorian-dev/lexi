@@ -1,5 +1,7 @@
 //! Writing Markdown (ADR-0010, "Writing").
 
+use std::collections::HashSet;
+
 use super::header::with_style;
 use super::{Group, Source, read, saved_form};
 use crate::block::{Align, Block, BlockContent, BlockKind};
@@ -81,7 +83,8 @@ pub(super) fn write(doc: &Document, source: &Source) -> String {
     if source.crlf {
         out = out.replace('\n', "\r\n");
     }
-    if source.bom {
+    // Without one before it, a mark that is part of the text would be taken for the file's.
+    if source.bom || out.starts_with('\u{feff}') {
         out.insert(0, '\u{feff}');
     }
     out
@@ -168,7 +171,9 @@ impl Writer<'_> {
         for block in &blocks[i..j] {
             let part = source.parts.get(&block.id()).copied().filter(|&(g, k)| {
                 let (id, content) = &source.groups[g].blocks[k];
-                *id == block.id() && content == block.content()
+                // At the start of a quote "[!" would make it a callout.
+                let callout = !written && k > 0 && content.text().starts_with("[!");
+                *id == block.id() && content == block.content() && !callout
             });
             if let Some((g, k)) = part {
                 let (before, text) = &source.groups[g].parts[k];
@@ -201,10 +206,17 @@ impl Writer<'_> {
         }
         if written {
             let last = match previous {
-                Some((g, k)) if k + 1 == source.groups[g].parts.len() => Last::Group {
-                    index: g,
-                    exact: true,
-                },
+                Some((g, k)) if k + 1 == source.groups[g].parts.len() => {
+                    // An empty `>` line at the end can be all that keeps what follows out
+                    // of the quote.
+                    let group = &source.groups[g];
+                    let parts: usize = group.parts.iter().map(|(b, t)| b.len() + t.len()).sum();
+                    self.out.push_str(group.text.get(parts..).unwrap_or(""));
+                    Last::Group {
+                        index: g,
+                        exact: true,
+                    }
+                }
                 _ => Last::Fresh,
             };
             self.end(last, None);
@@ -242,7 +254,14 @@ impl Writer<'_> {
 /// the file (an unclosed code fence, or an HTML block such as an unclosed
 /// comment), or `None` if it closes itself.
 fn closing_line(raw: &str) -> Option<String> {
-    let candidates: Vec<String> = raw.lines().rev().filter_map(closing_for).collect();
+    // Each one is tried only once: a long block can have thousands of lines like it.
+    let mut seen = HashSet::new();
+    let candidates: Vec<String> = raw
+        .lines()
+        .rev()
+        .filter_map(closing_for)
+        .filter(|closing| seen.insert(closing.clone()))
+        .collect();
     if candidates.is_empty() || !runs_on(raw) {
         return None;
     }
@@ -353,7 +372,8 @@ fn expected(content: &BlockContent, style: Style) -> BlockContent {
 }
 
 fn reads_back(written: &str, expected: &BlockContent) -> bool {
-    let doc = read::read(written).document;
+    // A block can start with a byte order mark of its own, which is only text there.
+    let doc = read::read(&format!("\u{feff}{written}")).document;
     doc.len() == 1 && doc.blocks()[0].content() == expected
 }
 
@@ -413,6 +433,15 @@ fn render(content: &BlockContent, style: Style) -> String {
 fn inline(content: &BlockContent, style: Style, heading: bool) -> String {
     let text = content.text();
     let escape = escapes(text, heading);
+    // A backtick in a link's target and one in the text would make a code span, in which
+    // a backslash does not help.
+    let entity_backticks = content
+        .runs()
+        .iter()
+        .any(|r| r.marks.link.as_deref().is_some_and(|t| t.contains('`')));
+    let entity = |at: usize, first: Option<usize>| {
+        first == Some(at) || (entity_backticks && text.as_bytes()[at] == b'`')
+    };
     let mut pieces = pieces(text, content.runs());
     if matches!(style, Style::HtmlNoLinks | Style::Plain) {
         for (_, marks) in &mut pieces {
@@ -435,7 +464,7 @@ fn inline(content: &BlockContent, style: Style, heading: bool) -> String {
         }
         let group = &pieces[i..j];
         match target {
-            None => write_marked(&mut out, text, group, &escape, style, None),
+            None => write_marked(&mut out, text, group, &escape, style, |at| entity(at, None)),
             Some(target) => {
                 let start = group[0].0.start;
                 let end = group[group.len() - 1].0.end;
@@ -457,7 +486,9 @@ fn inline(content: &BlockContent, style: Style, heading: bool) -> String {
                     out.push('|');
                     // The parser ignores a backslash escape right after the `|`,
                     // so an escaped first character is written as an entity.
-                    write_marked(&mut out, text, group, &escape, style, Some(start));
+                    write_marked(&mut out, text, group, &escape, style, |at| {
+                        entity(at, Some(start))
+                    });
                 }
                 out.push_str("]]");
             }
@@ -537,7 +568,7 @@ fn write_marked(
     pieces: &[(std::ops::Range<usize>, Marks)],
     escape: &[bool],
     style: Style,
-    entity_at: Option<usize>,
+    entity: impl Fn(usize) -> bool,
 ) {
     let mut open: Vec<Mark> = Vec::new();
     for (range, marks) in pieces {
@@ -559,7 +590,7 @@ fn write_marked(
                 out.push_str("\\\n");
                 continue;
             }
-            if escape[at] && entity_at == Some(at) {
+            if escape[at] && entity(at) {
                 out.push_str(&format!("&#{};", u32::from(c)));
                 continue;
             }

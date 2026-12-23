@@ -60,6 +60,7 @@ Markdown is read with the `pulldown-cmark` crate, which follows CommonMark as Ob
   - Empty paragraphs and empty block quotes are dropped; an empty heading is kept (`#` alone is a valid heading). A document with nothing left is written as an empty file, after its YAML header if it has one.
   - A link whose target cannot be written in a wikilink (empty, or containing `[`, `]`, `|`, `\` or a line break, or starting or ending with a space) is dropped, keeping its text.
   - Runs are shortened to match.
+  - Added in M2 step 10, from fuzzing (Claude's choice): a vertical tab and a form feed count as spaces here, as Markdown takes them for spaces. If the link targets in one block have more than one backtick between them, those links are dropped, keeping their text, because two backticks would make a code span.
 
 ### Guarantees
 
