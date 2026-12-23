@@ -55,7 +55,8 @@ pub fn link_target_is_writable(target: &str) -> bool {
 fn squeeze(text: &str) -> (String, Vec<usize>) {
     let mut out = String::with_capacity(text.len());
     let mut map = vec![0; text.len() + 1];
-    let is_space = |c: char| matches!(c, ' ' | '\t' | '\n');
+    // Markdown takes a vertical tab and a form feed for spaces too.
+    let is_space = |c: char| matches!(c, ' ' | '\t' | '\n' | '\u{b}' | '\u{c}');
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let mut i = 0;
     while i < chars.len() {

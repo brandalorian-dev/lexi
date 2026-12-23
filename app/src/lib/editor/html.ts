@@ -246,7 +246,11 @@ class Reader {
   }
 
   private text(source: string, context: Context): void {
-    let text = source.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b-\u001f\u007f\ufeff]/g, "");
+    // As clean_text in lexi-core does for plain text.
+    let text = source
+      .replace(/\r\n?|[\u000b\u000c]/g, "\n")
+      .replace(/\u001e/g, "-")
+      .replace(/[\u0000-\u0008\u000e-\u001f\u007f\ufeff]/g, "");
     if (context.space === "keep") {
       const lines = text.split("\n");
       lines.forEach((line, i) => {

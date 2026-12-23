@@ -200,6 +200,19 @@ fn replacing_uses_the_typing_aids() {
     assert_eq!(texts(&ed), ["a--"]);
 }
 
+#[test]
+fn pasted_plain_text_loses_what_nobody_sees() {
+    let mut ed = editor(vec![para("")]);
+    // Word gives a line break inside a paragraph as a vertical tab.
+    ed.paste_text("\u{feff}one\u{b}two\u{0}\r\nthr\u{1f}ee\tx\u{2029}y", 0.0)
+        .unwrap();
+    assert_eq!(texts(&ed), ["one", "two", "three\tx", "y"]);
+    let mut ed = editor(vec![para("")]);
+    ed.paste_text("end.\u{c}Chapter 2\u{85}well\u{1e}known", 0.0)
+        .unwrap();
+    assert_eq!(texts(&ed), ["end.", "Chapter 2", "well-known"]);
+}
+
 // Typing aids
 
 #[test]

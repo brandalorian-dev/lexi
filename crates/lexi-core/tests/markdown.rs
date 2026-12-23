@@ -569,6 +569,133 @@ fn saving_reduces_to_the_saved_form() {
     assert_eq!(fresh(&doc(vec![para(" ")])), "");
 }
 
+/// Found by fuzzing (fuzz/).
+#[test]
+fn formatting_stays_after_a_byte_order_mark_in_the_text() {
+    let block = marked("\u{feff}one two", vec![Run::new(7, 10, Marks::bold())]);
+    let written = fresh(&doc(vec![para("x"), block.clone()]));
+    assert_eq!(written, "x\n\n\u{feff}one **two**\n");
+    assert_eq!(read(&written).document.blocks()[1].content(), &block);
+    // At the start of the file, it is not taken for the file's own.
+    let written = fresh(&doc(vec![block.clone()]));
+    assert_eq!(read(&written).document.contents(), [block]);
+}
+
+/// Found by fuzzing (fuzz/).
+#[test]
+fn a_vertical_tab_or_form_feed_is_a_space_at_the_ends() {
+    assert_eq!(fresh(&doc(vec![para("\u{b}"), para("\u{c}a\u{b}")])), "a\n");
+    assert_eq!(fresh(&doc(vec![para("a\u{b}\n\u{c}b")])), "a\\\nb\n");
+}
+
+/// Found by fuzzing (fuzz/).
+#[test]
+fn backticks_in_link_targets_make_no_code_span() {
+    let block = marked("a` b`", vec![Run::new(0, 2, link("Tom`s"))]);
+    let written = fresh(&doc(vec![block.clone()]));
+    assert_eq!(written, "[[Tom`s|a&#96;]] b&#96;\n");
+    assert_eq!(read(&written).document.contents(), [block]);
+    // Edited, links stay whose backticks make no code span with another link's.
+    for text in [
+        "[[a``b|z]] x",
+        "[[a`b`c|z]] x",
+        "[[x`|a]] and [[y``|b]]",
+        "[[a`b`c|z]] [[d`|x]]",
+        "[[a`b``c`|z]] [[d``|x]]",
+        "[[a<b|z]] [[c>d|x]]",
+    ] {
+        let file = read(text);
+        let links = |doc: &Document| {
+            let runs = doc.blocks()[0].runs().iter();
+            runs.filter(|r| r.marks.link.is_some()).count()
+        };
+        let before = links(&file.document);
+        assert!(before > 0, "{text}");
+        let mut ed = Editor::new(file.document);
+        let block = &ed.document().blocks()[0];
+        let end = Position::new(block.id(), block.end_offset());
+        ed.set_selection(Selection::caret(end)).unwrap();
+        ed.insert_text(" y", 0.0).unwrap();
+        let written = write(ed.document(), &file.source);
+        assert_eq!(links(&read(&written).document), before, "{written}");
+    }
+    // Nor HTML with the text after it.
+    let block = marked("a ?> b", vec![Run::new(0, 1, link("x <?"))]);
+    let written = fresh(&doc(vec![block.clone()]));
+    assert_eq!(written, "[[x <?|a]] ?&#62; b\n");
+    assert_eq!(read(&written).document.contents(), [block]);
+    // Two targets that make one cannot be in one block: the later link's text stays.
+    let runs = vec![
+        Run::new(0, 1, link("x`")),
+        Run::new(2, 3, link("Mira")),
+        Run::new(4, 5, link("y`")),
+    ];
+    let written = fresh(&doc(vec![marked("a b c", runs)]));
+    assert_eq!(written, "[[x`|a]] [[Mira|b]] c\n");
+}
+
+/// Found by fuzzing (fuzz/).
+#[test]
+fn a_quote_does_not_become_a_callout() {
+    let file = read("> one\n>\n> [!two\n");
+    let mut ed = Editor::new(file.document);
+    let id = ed.document().blocks()[0].id();
+    ed.set_selection(Selection::new(Position::new(id, 0), Position::new(id, 3)))
+        .unwrap();
+    ed.delete_selection(0.0).unwrap();
+    let written = write(ed.document(), &file.source);
+    assert_eq!(
+        shape(&written),
+        [(BlockKind::BlockQuote, Align::Left, "[!two".into())]
+    );
+}
+
+/// Found by fuzzing (fuzz/).
+#[test]
+fn a_quote_does_not_take_in_the_paragraph_after_it() {
+    let text = "> one\n>\n> two\n>\nafter\n";
+    let file = read(text);
+    let mut ed = Editor::new(file.document);
+    let id = ed.document().blocks()[0].id();
+    ed.set_selection(Selection::caret(Position::new(id, 3)))
+        .unwrap();
+    ed.insert_text("!", 0.0).unwrap();
+    let written = write(ed.document(), &file.source);
+    assert_eq!(written, text.replace("one", "one!"));
+    assert_eq!(read(&written).document.len(), 3);
+}
+
+/// Found by fuzzing (fuzz/).
+#[test]
+fn an_open_tag_with_a_vertical_tab_is_closed() {
+    let blocks = vec![BlockContent::raw("<script\u{b}>a").unwrap(), para("b")];
+    let written = fresh(&doc(blocks.clone()));
+    assert_eq!(written, "<script\u{b}>a\n</script>\n\nb\n");
+    assert_eq!(read(&written).document.contents()[1], blocks[1]);
+}
+
+#[test]
+fn closing_a_long_raw_block_is_quick() {
+    // A fence of four that is never closed, with thousands of shorter ones in it.
+    let text = format!("~~~~\n{}", "```\nx\n".repeat(20_000));
+    let file = read(&text);
+    let mut ed = Editor::new(file.document);
+    let id = ed.document().blocks()[0].id();
+    ed.set_selection(Selection::caret(Position::new(id, 0)))
+        .unwrap();
+    ed.split_block(0.0).unwrap();
+    ed.insert_text("after", 0.0).unwrap();
+    // Trying each of them took minutes in a debug build.
+    let started = std::time::Instant::now();
+    let written = write(ed.document(), &file.source);
+    assert!(started.elapsed().as_secs() < 10);
+    assert!(
+        written.ends_with("x\n~~~~\n\nafter\n"),
+        "{:?}",
+        &written[written.len() - 30..]
+    );
+}
+
 // Property tests: the guarantees of ADR-0010
 
 /// Characters that exercise escaping, emphasis rules and line starts.

@@ -7,7 +7,9 @@
 //! clock (`performance.now()`), used to group typing into undo steps.
 
 mod convert;
-mod fragment;
+// Public for the fuzz targets only (fuzz/).
+#[doc(hidden)]
+pub mod fragment;
 mod json;
 mod session;
 

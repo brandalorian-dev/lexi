@@ -1,0 +1,86 @@
+# Fuzzing (M2_PLAN section 3.10): random input for the engine, to find what no test
+# thought of. Weekly, by hand, and for pull requests that change the fuzzing itself.
+name: Fuzz
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds for each target
+        default: "1200"
+  pull_request:
+    paths:
+      - "fuzz/**"
+      - ".github/workflows/fuzz.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Fuzzing needs a nightly compiler. Pinned, so that a new one cannot break the job.
+  NIGHTLY: nightly-2026-12-15
+  SECONDS_EACH: ${{ inputs.seconds || (github.event_name == 'pull_request' && '60') || '1200' }}
+
+jobs:
+  fuzz:
+    name: Fuzz ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: read, dict: markdown, seeds: ../crates/lexi-core/tests/fixtures/markdown }
+          - { target: settle, dict: markdown, seeds: ../crates/lexi-core/tests/fixtures/markdown }
+          - { target: paste, dict: markdown }
+          - { target: style, dict: yaml }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: fuzz
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the nightly toolchain
+        run: rustup toolchain install "$NIGHTLY" --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: fuzz
+          workspaces: fuzz
+
+      - name: Install cargo-fuzz
+        run: cargo "+$NIGHTLY" install cargo-fuzz --version 0.13.2 --locked
+
+      # What earlier runs found worth keeping, so that each one goes on from there.
+      - uses: actions/cache@v5
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: corpus-${{ matrix.target }}-
+
+      - name: Fuzz
+        env:
+          TARGET: ${{ matrix.target }}
+          DICT: ${{ matrix.dict }}
+          SEEDS: ${{ matrix.seeds }}
+        run: |
+          mkdir -p "corpus/$TARGET"
+          cargo "+$NIGHTLY" fuzz run "$TARGET" "corpus/$TARGET" $SEEDS -- \
+            -dict="$DICT.dict" -max_total_time="$SECONDS_EACH" -max_len=1500 -timeout=10 -print_final_stats=1
+
+      # Run it again with `cargo fuzz run <target> <file>`.
+      - name: Keep the input that failed
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: fuzz/artifacts
+          retention-days: 30
+          if-no-files-found: ignore

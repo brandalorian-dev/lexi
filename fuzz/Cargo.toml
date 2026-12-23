@@ -1,0 +1,49 @@
+[package]
+name = "lexi-fuzz"
+description = "Fuzz targets for Lexi's engine (M2_PLAN section 3.10)."
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# A workspace of its own: fuzzing needs a nightly compiler, the rest of Lexi does not.
+[workspace]
+
+[dependencies]
+lexi-core = { path = "../crates/lexi-core" }
+lexi-wasm = { path = "../crates/lexi-wasm" }
+libfuzzer-sys = { version = "0.4.10", features = ["arbitrary-derive"] }
+
+[lib]
+doctest = false
+
+[[bin]]
+name = "read"
+path = "fuzz_targets/read.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "settle"
+path = "fuzz_targets/settle.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "paste"
+path = "fuzz_targets/paste.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "style"
+path = "fuzz_targets/style.rs"
+test = false
+doc = false
+bench = false

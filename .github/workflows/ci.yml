@@ -43,6 +43,13 @@ jobs:
       - name: Test
         run: cargo test
 
+      # Only that they compile; fuzz.yml runs them.
+      - name: Check the fuzz targets
+        if: runner.os == 'Linux'
+        run: |
+          cargo fmt --manifest-path fuzz/Cargo.toml --check
+          cargo clippy --manifest-path fuzz/Cargo.toml --locked -- -D warnings
+
       - name: Build the engine for WebAssembly
         run: cargo build -p lexi-core -p lexi-wasm --target wasm32-unknown-unknown
 
