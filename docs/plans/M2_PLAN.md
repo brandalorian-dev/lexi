@@ -1,6 +1,6 @@
 # M2 plan: Editor
 
-Status: **reviewed by the owner** on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 done (#18), checked by hand on Linux; its file dialogs are not yet checked on Windows (section 4). Step 3 done (#19). Step 4 done (#20). Step 5 done (#21). Step 6 done (#22). Step 7 done (#23). Step 8 done (#24). Step 9 done (#25). Step 10 built, in review. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
+Status: **reviewed by the owner** on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 done (#18), checked by hand on Linux; its file dialogs are not yet checked on Windows (section 4). Step 3 done (#19). Step 4 done (#20). Step 5 done (#21). Step 6 done (#22). Step 7 done (#23). Step 8 done (#24). Step 9 done (#25). Step 10 done (#26). Step 11 started: [M2_GATE.md](M2_GATE.md) is the guide for its checks. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
 
 ## 1. Goal
 
@@ -298,7 +298,7 @@ Measured with a release build of the engine, the toolbar, the file's style and t
 
 Playwright with a stand-in backend (PROJECT_PLAN section 7) is not added in M2: the `tauri-driver` tests already run in both real webviews.
 
-**Checks by hand on Windows wait until they are required** (owner's decision, 2026-12-21): Smart App Control blocked the CI-built app twice after step 2. Until then the steps are checked by hand in WSL only, and the input tests in CI cover Windows. Open since step 2: the system's Open and Save As dialogs and the close button on Windows. Step 11 needs a way to run Lexi on Windows for the chapter and the checklists: a signed build (PROJECT_PLAN open question 1) or, for the checklists only, Windows Sandbox.
+**Checks by hand on Windows wait until they are required** (owner's decision, 2026-12-21): Smart App Control blocked the CI-built app twice after step 2. Until then the steps are checked by hand in WSL only, and the input tests in CI cover Windows. Open since step 2: the system's Open and Save As dialogs and the close button on Windows. Step 11 checks Windows in Windows Sandbox, and the rows for input methods in Edge ([M2_GATE.md](M2_GATE.md)). Installers and signing wait until close to M10 (owner's decision, 2026-12-22).
 
 Known limit, from M1: the Windows input tests run on the `windows-2022` runner, whose WebView2 is older than version 150 (ADR-0011). If that runner's WebView2 is updated, the tests need the self-test mode or a fixed-version runtime; that work would be added to the step in progress.
 
@@ -306,12 +306,12 @@ Known limit, from M1: the Windows input tests run on the `windows-2022` runner, 
 
 ### 5.1 The chapter
 
-The owner writes a full chapter in Lexi over real writing sessions: typing new text, revising, formatting, pasting from other programs, finding and replacing, saving and reopening. At least one session is on each system. Problems are reported as they come up; step 10 fixes them, and step 11 lists any that remain, each fixed or deferred by the owner's decision.
+The owner writes a full chapter in Lexi over real writing sessions: typing new text, revising, formatting, pasting from other programs, finding and replacing, saving and reopening. The chapter is written in WSL only: without a signed app Windows has only the Sandbox, which keeps nothing (follows from the owner's decision to defer signing, 2026-12-22; until then the plan asked for a session on each system). Problems are reported as they come up; step 10 fixes them, and step 11 lists any that remain, each fixed or deferred by the owner's decision.
 
 ### 5.2 Checklists by hand
 
 - The M1 checklist ([M1_GATE.md](M1_GATE.md), rows 1–9 and 5b) on both systems, to show that nothing in input broke.
-- An M2 checklist, written in step 11 in the same form, with a row for each of: toolbar and shortcuts, style, raw blocks, the clipboard to and from Word or LibreOffice, typing aids, find and replace, open and save.
+- The M2 checklist ([M2_GATE.md](M2_GATE.md) section 1), in the same form, with rows for each of: toolbar and shortcuts, style, raw blocks, the clipboard to and from Word or LibreOffice, typing aids, find and replace, open and save.
 
 ### 5.3 Budgets
 
@@ -335,6 +335,16 @@ Earlier plans left these until the owner had written in the editor:
 ### 5.5 Passing
 
 M2 is done when the chapter is written, every checklist row passes or has an exception the owner accepts, and the budgets are met. Step 11 records the results here.
+
+### 5.6 Results
+
+Checked in WSL from 2026-12-22, at `1725d65`; from the second try of M1 row 2, with the fix named there as well. Rows not listed are not reported yet.
+
+| Row | WSL |
+|---|---|
+| M1, 1 | Pass |
+| M1, 2 | Failed: Home on a wrapped line drew the caret at the end of the line above. The place in the text was right. WebKitGTK also gives the first character of a line a box without width on the line above, and Lexi took that one. Fixed, with an input test. Pass when checked again on 2026-12-23 |
+| M1, 3 to 9 and 5b | Pass |
 
 ## 6. Risks in this milestone
 

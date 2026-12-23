@@ -15,3 +15,4 @@ Lexi 1.0 supports Windows and Linux, both tested in CI and released from the fir
 - The two webviews are WebView2 (Chromium) on Windows and WebKitGTK on Linux. Everything must work in both, so Chromium-only APIs are not used.
 - Code stays portable where a portable way exists, so macOS can be added later without rework.
 - Windows code signing is decided at M10; until then installers are unsigned and Windows shows a warning when they run.
+- **Changed on 2026-12-22** (owner): installers wait until close to M10 too. Pre-releases before that are the plain, unsigned app.
