@@ -76,6 +76,31 @@ describe("Files", () => {
     await expectMarkdown("\ufeffThe First\r\n\r\nSecond\r\n");
   });
 
+  it("keeps blank paragraphs when the file is opened again", async () => {
+    const before = onDisk();
+    const blocks = () => browser.execute(() => document.querySelectorAll("[data-block-id]").length);
+    await editor().click();
+    await press(Key.Home, { ctrl: true });
+    await press(Key.End);
+    await press(Key.Enter, { times: 2 });
+    await press("s", { ctrl: true });
+    const saved = "\ufeffThe First\r\n\r\n&nbsp;\r\n\r\n&nbsp;\r\n\r\nSecond\r\n";
+    await waitForDisk(saved, 2_000);
+    await reopen();
+    await expectMarkdown(saved);
+    expect(await blocks()).toBe(4);
+    // They are empty: typing in one leaves nothing of what stood for it.
+    await editor().click();
+    await press(Key.Home, { ctrl: true });
+    await press(Key.ArrowDown);
+    await type("x");
+    await expectMarkdown(saved.replace("&nbsp;", "x"));
+    await press("s", { ctrl: true });
+    await waitForDisk(saved.replace("&nbsp;", "x"), 2_000);
+    fs.writeFileSync(file(), before);
+    await reopen();
+  });
+
   it("locks the style when the header cannot be read", async () => {
     const before = onDisk();
     const text = "---\ntitle: a: b\n---\n\nFirst\n";

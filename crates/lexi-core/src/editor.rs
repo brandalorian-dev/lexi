@@ -11,11 +11,12 @@
 //! replaced text back. The engine has no
 //! clock, so every command takes the time from the caller, in milliseconds.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
 use crate::block::{Align, Block, BlockContent, BlockId, BlockKind};
-use crate::document::Document;
+use crate::document::{Document, empty_paragraph};
 use crate::error::ModelError;
 use crate::find::Match;
 use crate::marks::{Marks, Run};
@@ -131,6 +132,10 @@ struct Group {
     /// Only on the last group, if it added an empty paragraph to write in that is not
     /// used yet: what could be redone before it. The next edit forgets these.
     kept_redo: Vec<Group>,
+    /// The placeholder (see [`Editor`]) that the group made.
+    placeholder: Option<BlockId>,
+    /// The placeholders that the group started to use.
+    used: Vec<BlockId>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -200,6 +205,9 @@ pub struct Editor {
     undo: Vec<Group>,
     redo: Vec<Group>,
     changes: Tracker,
+    /// Empty paragraphs that the editor added by itself to have a place to write in, and
+    /// that no edit has used yet. They are not saved.
+    placeholders: BTreeSet<BlockId>,
 }
 
 impl Editor {
@@ -213,11 +221,25 @@ impl Editor {
             undo: Vec::new(),
             redo: Vec::new(),
             changes: Tracker::default(),
+            placeholders: BTreeSet::new(),
         }
     }
 
     pub fn document(&self) -> &Document {
         &self.doc
+    }
+
+    /// The document without the empty paragraphs that the user did not ask for: those that
+    /// were added before a scene break or raw block that starts the document, or after one,
+    /// only to have a place to write in, as long as they are unused.
+    pub fn document_to_save(&self) -> Cow<'_, Document> {
+        let unused = |id: &&BlockId| self.doc.block(**id).is_some_and(|b| b.text().is_empty());
+        let mut doc = Cow::Borrowed(&self.doc);
+        for id in self.placeholders.iter().filter(unused) {
+            // Refused only for the last block there is, which can stay.
+            let _ = doc.to_mut().apply_step(&Step::RemoveBlock { block: *id });
+        }
+        doc
     }
 
     pub fn into_document(self) -> Document {
@@ -436,7 +458,11 @@ impl Editor {
             self.close_group();
         }
         let marks = self.typing_marks();
+        let first_new = BlockId(self.doc.next_id);
         self.edit(kind, now, |d, sel| insert(d, sel, &text, marks.clone()))?;
+        if text.is_empty() {
+            self.note_placeholder(first_new);
+        }
         if replaces && text.is_empty() {
             // For the text to come, which can no longer see what it replaces.
             self.stored_marks = Some(marks);
@@ -502,7 +528,13 @@ impl Editor {
         if blocks.is_empty() {
             return Ok(());
         }
-        self.edit(EditKind::Other, now, |d, sel| paste_blocks(d, sel, blocks))
+        let adds_place = blocks.last().is_some_and(|b| !b.kind.is_text());
+        let first_new = BlockId(self.doc.next_id);
+        self.edit(EditKind::Other, now, |d, sel| paste_blocks(d, sel, blocks))?;
+        if adds_place {
+            self.note_placeholder(first_new);
+        }
+        Ok(())
     }
 
     /// Replaces matches, which must be in document order and up to date, with `with`, as
@@ -615,6 +647,7 @@ impl Editor {
     /// until the next edit. Redoing it takes the unused paragraph away first.
     pub fn insert_paragraph_before(&mut self, now: f64) -> Result<(), ModelError> {
         let redo = self.redo.clone();
+        let first_new = BlockId(self.doc.next_id);
         self.edit(EditKind::Other, now, |d, sel| {
             let index = d.block_index(sel.head.block)?;
             let id = d.doc.new_block_id();
@@ -628,7 +661,23 @@ impl Editor {
         if let Some(group) = self.undo.last_mut() {
             group.kept_redo = redo;
         }
+        self.note_placeholder(first_new);
         Ok(())
+    }
+
+    /// If the last edit left the caret in an empty paragraph whose id is not before
+    /// `first_new`, that is only a place to write in.
+    fn note_placeholder(&mut self, first_new: BlockId) {
+        let id = self.selection.head.block;
+        let empty = self.doc.block(id).is_some_and(|b| b.text().is_empty());
+        // One that was a placeholder already stays one when this edit is undone.
+        if id >= first_new
+            && empty
+            && self.placeholders.insert(id)
+            && let Some(group) = self.undo.last_mut()
+        {
+            group.placeholder = Some(id);
+        }
     }
 
     /// The empty paragraph that the last group added, if there is still something to redo
@@ -666,7 +715,10 @@ impl Editor {
                 content: BlockContent::scene_break(),
             })?;
             Ok(Selection::caret(caret))
-        })
+        })?;
+        // Also if the paragraph was there: the break takes its place.
+        self.note_placeholder(BlockId(0));
+        Ok(())
     }
 
     /// Backspace: deletes the selection, or the character before the caret. At the
@@ -782,6 +834,10 @@ impl Editor {
         self.apply_group(&txs)?;
         if let Some(mut group) = self.undo.pop() {
             group.open = false;
+            self.placeholders.extend(&group.used);
+            if let Some(id) = group.placeholder {
+                self.placeholders.remove(&id);
+            }
             if group.kept_redo.is_empty() {
                 self.redo.push(group);
             } else {
@@ -807,6 +863,10 @@ impl Editor {
         let selection = group.forward.last().map(|tx| tx.selection_after);
         self.apply_group(&txs)?;
         if let Some(group) = self.redo.pop() {
+            self.placeholders.extend(group.placeholder);
+            for id in &group.used {
+                self.placeholders.remove(id);
+            }
             self.undo.push(group);
         }
         if let Some(selection) = selection {
@@ -879,8 +939,18 @@ impl Editor {
         if steps.is_empty() {
             return Ok(());
         }
+        let mut touched = Tracker::default();
         for (step, map) in steps.iter().zip(&maps) {
             self.changes.note(step, map);
+            touched.note(step, map);
+        }
+        let used: Vec<BlockId> = self
+            .placeholders
+            .intersection(&touched.updated)
+            .copied()
+            .collect();
+        for id in &used {
+            self.placeholders.remove(id);
         }
         inverses.reverse();
         let forward = Transaction {
@@ -894,6 +964,9 @@ impl Editor {
             selection_after: before,
         };
         self.record(forward, inverse, kind, now);
+        if let Some(group) = self.undo.last_mut() {
+            group.used.extend(used);
+        }
         Ok(())
     }
 
@@ -924,6 +997,8 @@ impl Editor {
             open: kind != EditKind::Other,
             awaits_text: false,
             kept_redo: Vec::new(),
+            placeholder: None,
+            used: Vec::new(),
         });
         if self.undo.len() > HISTORY_LIMIT {
             self.undo.remove(0);
@@ -1699,10 +1774,6 @@ pub fn clean_text(text: &str) -> String {
         .collect()
 }
 
-fn empty_paragraph() -> BlockContent {
-    BlockContent::paragraph("").unwrap_or_else(|_| unreachable!("empty text is valid"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1736,6 +1807,8 @@ mod tests {
             open: false,
             awaits_text: false,
             kept_redo: Vec::new(),
+            placeholder: None,
+            used: Vec::new(),
         }
     }
 

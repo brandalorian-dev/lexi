@@ -48,19 +48,14 @@ fn is_subsequence(part: &str, whole: &str) -> bool {
 pub fn assert_reads_back(doc: &Document, source: &Source, original: Option<&Document>) -> String {
     let saved = write(doc, source);
     let back = read(&saved).document;
-    let mut expected: Vec<BlockContent> = doc
+    let expected: Vec<BlockContent> = doc
         .blocks()
         .iter()
-        .filter_map(|b| match original.and_then(|o| o.block(b.id())) {
-            Some(o) if o.content() == b.content() && !b.text().is_empty() => {
-                Some(b.content().clone())
-            }
+        .map(|b| match original.and_then(|o| o.block(b.id())) {
+            Some(o) if o.content() == b.content() => b.content().clone(),
             _ => saved_form(b.content()),
         })
         .collect();
-    if expected.is_empty() {
-        expected.push(BlockContent::paragraph("").unwrap());
-    }
     let (got, expected) = (units(&back.contents()), units(&expected));
     let same = |g: &Unit, e: &Unit| match (g, e) {
         (Unit::Raw(g), Unit::Raw(e)) => is_subsequence(e, g),

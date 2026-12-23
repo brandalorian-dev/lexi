@@ -20,3 +20,4 @@ Each record states one decision, why it was made and what follows from it. Recor
 | [0010](0010-markdown-dialect.md) | The Lexi Markdown dialect | Accepted |
 | [0011](0011-input-approach.md) | Text input through an editable host, with the engine as the source of truth | Accepted |
 | [0012](0012-style-per-file.md) | The style of a file | Accepted |
+| [0013](0013-blank-paragraphs.md) | Blank paragraphs are saved | Accepted |

@@ -118,6 +118,8 @@ describe("A scene break or raw block that starts the text", () => {
       await press(Key.Home, { ctrl: true });
       await press(Key.ArrowUp);
       expect(await blocks()).toBe(3);
+      // Not saved while nothing is written in it.
+      await expectMarkdown("***\n\nb\n");
       // Backspace held down since before stops here.
       await browser.execute(() => {
         const e = { key: "Backspace", repeat: true, bubbles: true, cancelable: true };

@@ -6,6 +6,7 @@ use std::ops::Range;
 use pulldown_cmark::{Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 
 use super::header::read_style;
+use super::saved::is_blank;
 use super::{Group, MarkdownFile, Source};
 use crate::block::{Align, BlockContent, BlockKind};
 use crate::document::Document;
@@ -394,10 +395,14 @@ fn inline(events: &[(Event<'_>, Range<usize>)], kind: BlockKind) -> Option<Block
     if bold + italic + underline + strike > 0 || link.is_some() {
         return None;
     }
-    // A paragraph with no text (`<b></b>`, say) would be dropped on saving: keep it
-    // as written instead. An empty heading is a heading (`#`).
+    // A paragraph with no text (`<b></b>`, say) is kept as written. An empty heading is a
+    // heading (`#`).
     if text.is_empty() && !matches!(kind, BlockKind::Heading(_)) {
         return None;
+    }
+    if is_blank(kind, &text) {
+        text.clear();
+        runs.clear();
     }
     BlockContent::new(kind, text)
         .and_then(|c| c.with_runs(runs))

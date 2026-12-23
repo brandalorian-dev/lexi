@@ -2,7 +2,7 @@
 
 use lexi_core::markdown::{Source, read, saved_form, write};
 use lexi_core::{
-    Align, BlockContent, BlockKind, Document, Editor, Marks, Position, Run, Selection,
+    Align, BlockContent, BlockKind, Document, Editor, Marks, Position, Run, Selection, Step,
 };
 use proptest::prelude::*;
 
@@ -442,6 +442,8 @@ fn a_scene_break_at_the_top_does_not_become_a_header() {
         ed.set_selection(Selection::new(Position::new(id, 0), Position::new(id, 5)))
             .unwrap();
         ed.delete_selection(0.0).unwrap();
+        // The empty paragraph too.
+        ed.delete_forward(0.0).unwrap();
     });
     assert_eq!(out, "***\n\nText\n\n---\n");
     let back = read(&out);
@@ -565,8 +567,159 @@ fn saving_reduces_to_the_saved_form() {
         BlockContent::quote(" ").unwrap(),
         para("\u{3000}字下げ"),
     ]);
-    assert_eq!(fresh(&d), "spaced\\\nout\n\n\u{3000}字下げ\n");
+    assert_eq!(
+        fresh(&d),
+        "&nbsp;\n\nspaced\\\nout\n\n> &nbsp;\n\n\u{3000}字下げ\n"
+    );
     assert_eq!(fresh(&doc(vec![para(" ")])), "");
+}
+
+/// ADR-0013 (the owner's decision).
+#[test]
+fn blank_paragraphs_are_kept() {
+    let centred = para("").with_align(Align::Center).unwrap();
+    let quote = |text| BlockContent::quote(text).unwrap();
+    for (blocks, text) in [
+        // At the start, in a row, before other blocks and at the end.
+        (
+            vec![
+                para(""),
+                para("a"),
+                para(""),
+                para(""),
+                BlockContent::scene_break(),
+                para(""),
+            ],
+            "&nbsp;\n\na\n\n&nbsp;\n\n&nbsp;\n\n***\n\n&nbsp;\n",
+        ),
+        (vec![para(""), para("")], "&nbsp;\n\n&nbsp;\n"),
+        (vec![centred], "<!-- center -->\n&nbsp;\n"),
+        // In a quote, and between two.
+        (
+            vec![quote("a"), quote(""), quote("b"), para(""), quote("c")],
+            "> a\n>\n> &nbsp;\n>\n> b\n\n&nbsp;\n\n> c\n",
+        ),
+        // Typed, it is only text.
+        (vec![para("&nbsp;")], "\\&nbsp;\n"),
+    ] {
+        assert_eq!(fresh(&doc(blocks.clone())), text);
+        let file = read(text);
+        assert_eq!(file.document.contents(), blocks, "{text:?}");
+        assert_eq!(write(&file.document, &file.source), text);
+    }
+    // The character itself is read like its name, and stays as written.
+    let text = "a\n\n\u{a0}\n\nb\n";
+    assert_eq!(shape(text)[1].2, "");
+    assert_eq!(
+        edited(text, |ed| ed.insert_text("x", 0.0).unwrap()),
+        format!("x{text}")
+    );
+    // More blank lines between paragraphs are not blank paragraphs.
+    assert_eq!(shape("a\n\n\n\n\nb\n").len(), 2);
+}
+
+#[test]
+fn enter_and_deleting_leave_blank_paragraphs() {
+    let out = edited("One\n\nTwo\n", |ed| {
+        caret_at(ed, 0, 3);
+        ed.split_block(0.0).unwrap();
+        ed.split_block(0.0).unwrap();
+    });
+    assert_eq!(out, "One\n\n&nbsp;\n\n&nbsp;\n\nTwo\n");
+    // The blank lines around a paragraph stay when its text goes.
+    let out = edited("One\n\n\nTwo\n\nThree\n", |ed| {
+        let id = ed.document().blocks()[1].id();
+        ed.set_selection(Selection::new(Position::new(id, 0), Position::new(id, 3)))
+            .unwrap();
+        ed.delete_selection(0.0).unwrap();
+    });
+    assert_eq!(out, "One\n\n\n&nbsp;\n\nThree\n");
+}
+
+#[test]
+fn a_paragraph_lexi_added_is_saved_once_it_is_used() {
+    let text = "- list\n\n***\n";
+    let file = read(text);
+    let saved = |ed: &Editor| write(&ed.document_to_save(), &file.source);
+    // Up at the top of the document.
+    let above = || {
+        let mut ed = Editor::new(file.document.clone());
+        ed.insert_paragraph_before(0.0).unwrap();
+        ed
+    };
+    let mut ed = above();
+    assert_eq!(ed.document().len(), 3);
+    assert_eq!(saved(&ed), text);
+    // Also after an edit somewhere else.
+    caret_at(&mut ed, 2, 0);
+    ed.split_block(0.0).unwrap();
+    assert_eq!(saved(&ed), format!("{text}\n&nbsp;\n"));
+    let mut ed = above();
+    ed.split_block(0.0).unwrap();
+    assert_eq!(saved(&ed), format!("&nbsp;\n\n&nbsp;\n\n{text}"));
+    let mut ed = above();
+    ed.insert_text("a", 0.0).unwrap();
+    assert_eq!(saved(&ed), format!("a\n\n{text}"));
+
+    // An input method that is about to write.
+    let mut ed = Editor::new(file.document.clone());
+    ed.insert_text("", 0.0).unwrap();
+    assert_eq!(ed.document().len(), 3);
+    assert_eq!(saved(&ed), text);
+    ed.insert_text("日", 0.0).unwrap();
+    assert_eq!(saved(&ed), "- list\n\n日\n\n***\n");
+
+    // After a scene break, or something pasted that cannot hold text.
+    let file = read("a\n\nb\n");
+    let saved = |ed: &Editor| write(&ed.document_to_save(), &file.source);
+    let with_break = "a\n\n***\n\nb\n";
+    let after_break = |paste: bool| {
+        let mut ed = Editor::new(file.document.clone());
+        caret_at(&mut ed, 0, 1);
+        if paste {
+            ed.paste_blocks(vec![BlockContent::scene_break()], 0.0)
+                .unwrap();
+        } else {
+            ed.insert_scene_break(0.0).unwrap();
+        }
+        assert_eq!(ed.document().len(), 4);
+        assert_eq!(saved(&ed), with_break);
+        ed
+    };
+    for paste in [false, true] {
+        let mut ed = after_break(paste);
+        ed.insert_text("x", 1.0).unwrap();
+        assert_eq!(saved(&ed), "a\n\n***\n\nx\n\nb\n");
+        // Undo makes it unused again, and redo used.
+        ed.undo().unwrap();
+        assert_eq!(saved(&ed), with_break);
+        ed.redo().unwrap();
+        ed.delete_backward(2.0).unwrap();
+        assert_eq!(saved(&ed), "a\n\n***\n\n&nbsp;\n\nb\n");
+    }
+    // The break takes the place of a blank paragraph, which undo gives back.
+    let mut ed = Editor::new(file.document.clone());
+    caret_at(&mut ed, 0, 1);
+    ed.split_block(0.0).unwrap();
+    let with_blank = "a\n\n&nbsp;\n\nb\n";
+    assert_eq!(saved(&ed), with_blank);
+    ed.insert_scene_break(0.0).unwrap();
+    assert_eq!(saved(&ed), with_break);
+    ed.undo().unwrap();
+    assert_eq!(saved(&ed), with_blank);
+    ed.redo().unwrap();
+    assert_eq!(saved(&ed), with_break);
+    // A second break leaves the caret in the same paragraph.
+    ed.insert_scene_break(0.0).unwrap();
+    assert_eq!(saved(&ed), "a\n\n***\n\n***\n\nb\n");
+    ed.undo().unwrap();
+    assert_eq!(saved(&ed), with_break);
+
+    // In a blank paragraph that was there, nothing is added.
+    let file = read("&nbsp;\n\na\n");
+    let mut ed = Editor::new(file.document.clone());
+    ed.insert_text("", 0.0).unwrap();
+    assert_eq!(write(&ed.document_to_save(), &file.source), "&nbsp;\n\na\n");
 }
 
 /// Found by fuzzing (fuzz/).
@@ -584,7 +737,10 @@ fn formatting_stays_after_a_byte_order_mark_in_the_text() {
 /// Found by fuzzing (fuzz/).
 #[test]
 fn a_vertical_tab_or_form_feed_is_a_space_at_the_ends() {
-    assert_eq!(fresh(&doc(vec![para("\u{b}"), para("\u{c}a\u{b}")])), "a\n");
+    assert_eq!(
+        fresh(&doc(vec![para("\u{b}"), para("\u{c}a\u{b}")])),
+        "&nbsp;\n\na\n"
+    );
     assert_eq!(fresh(&doc(vec![para("a\u{b}\n\u{c}b")])), "a\\\nb\n");
 }
 
@@ -638,12 +794,10 @@ fn backticks_in_link_targets_make_no_code_span() {
 #[test]
 fn a_quote_does_not_become_a_callout() {
     let file = read("> one\n>\n> [!two\n");
-    let mut ed = Editor::new(file.document);
-    let id = ed.document().blocks()[0].id();
-    ed.set_selection(Selection::new(Position::new(id, 0), Position::new(id, 3)))
-        .unwrap();
-    ed.delete_selection(0.0).unwrap();
-    let written = write(ed.document(), &file.source);
+    let mut document = file.document;
+    let block = document.blocks()[0].id();
+    document.apply_step(&Step::RemoveBlock { block }).unwrap();
+    let written = write(&document, &file.source);
     assert_eq!(
         shape(&written),
         [(BlockKind::BlockQuote, Align::Left, "[!two".into())]
@@ -820,6 +974,8 @@ const TOKENS: &[&str] = &[
     "2)",
     "\\",
     "&amp;",
+    "&nbsp;",
+    "\n\n&nbsp;\n\n",
     "&",
     "[",
     "]",
@@ -960,11 +1116,8 @@ proptest! {
         let d = doc(blocks);
         let written = fresh(&d);
         let back = read(&written).document;
-        let mut expected: Vec<BlockContent> =
-            d.blocks().iter().filter_map(|b| saved_form(b.content())).collect();
-        if expected.is_empty() {
-            expected.push(para(""));
-        }
+        let expected: Vec<BlockContent> =
+            d.blocks().iter().map(|b| saved_form(b.content())).collect();
         prop_assert_eq!(back.contents(), expected, "written: {:?}", written);
         prop_assert_eq!(fresh(&back), written);
     }
@@ -997,25 +1150,17 @@ proptest! {
         let saved = write(ed.document(), &file.source);
         let back = read(&saved).document;
 
-        let mut expected: Vec<BlockContent> = ed
+        let expected: Vec<BlockContent> = ed
             .document()
             .blocks()
             .iter()
-            .filter_map(|b| match original.block(b.id()) {
-                // Unedited, and not the empty paragraph an empty file reads as. One with
-                // only spaces (`<u>  </u>`) stays, though Lexi would not write it itself.
-                Some(o)
-                    if o.content() == b.content()
-                        && (!o.text().is_empty() || saved_form(o.content()).is_some()) =>
-                {
-                    Some(b.content().clone())
-                }
+            .map(|b| match original.block(b.id()) {
+                // Unedited. One with only spaces (`<u>  </u>`) stays, though Lexi would
+                // not write it itself.
+                Some(o) if o.content() == b.content() => b.content().clone(),
                 _ => saved_form(b.content()),
             })
             .collect();
-        if expected.is_empty() {
-            expected.push(para(""));
-        }
         let got = raw_runs(&back.contents());
         let expected = raw_runs(&expected);
         prop_assert_eq!(got.len(), expected.len(), "saved: {:?}\nfrom: {:?}", saved, text);

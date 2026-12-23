@@ -17,8 +17,8 @@
 //! undo history.
 //!
 //! The model holds every state the editor passes through while the user types,
-//! including some that Markdown cannot store: an empty paragraph, a trailing
-//! space before the next word, a line break at the end of a paragraph. Saving
+//! including some that Markdown cannot store: a trailing space before the next
+//! word, a line break at the end of a paragraph. Saving
 //! reduces a document to its *saved form* first (M1_PLAN section 3.5), and the
 //! Markdown round-trip guarantees are stated against that form.
 //!

@@ -44,9 +44,9 @@ describe("Typing in the editor", () => {
     await press(Key.ArrowLeft, { times: 5 });
     await press(Key.Enter);
     await expectMarkdown("one\n\ntwo\n\nthree\n");
-    // An empty paragraph is not saved, so fill it to see it.
     await press(Key.Home);
     await press(Key.Enter);
+    await expectMarkdown("one\n\ntwo\n\n&nbsp;\n\nthree\n");
     await press(Key.ArrowUp);
     await type("gap");
     await expectMarkdown("one\n\ntwo\n\ngap\n\nthree\n");

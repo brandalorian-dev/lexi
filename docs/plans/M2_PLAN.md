@@ -185,10 +185,10 @@ M1 keeps what Lexi cannot edit (lists, tables, code, images, HTML) as raw blocks
 - **Labels** read "List · kept as it is", and the same for Table, Code, Image and Other. The first construct in the source decides. A paragraph is an Image only if it holds nothing but pictures; a paragraph kept because of a link, code or a footnote is Other, as are callouts and HTML.
 - **A selection that starts or ends on a raw block or scene break includes it whole.** Until this step one that ended there left it out, so nothing could select a raw block at the end of a file. The view tells a selection that stops just before such a block (a triple click on the paragraph above) from one that reaches it.
 - **A caret on such a block** stands for all of it: Copy and Cut take it, Delete and Backspace remove it, and typing, Enter or pasting starts a paragraph after it. Clicking puts the caret on it, scene breaks included. Up and Down keep the caret's column when they pass it.
-- **Keys at these blocks** are handled by the view (`atomic.ts`), not left to the webview. Where two of them meet, neither webview has a place for a caret: WebKitGTK passes on no typing at all, and Chromium moves the caret to the start of the text when Lexi's window gets the focus back, which the view undoes. An input method gets an empty paragraph to write in there; if it then writes nothing, saving drops the paragraph.
+- **Keys at these blocks** are handled by the view (`atomic.ts`), not left to the webview. Where two of them meet, neither webview has a place for a caret: WebKitGTK passes on no typing at all, and Chromium moves the caret to the start of the text when Lexi's window gets the focus back, which the view undoes. An input method gets an empty paragraph to write in there; if it then writes nothing, the paragraph is not saved.
 - **Deleting one** leaves the caret on what comes next, also if that is another such block. Backspace prefers the end of the text before it.
 - **Select all** is now a command of Lexi's own.
-- **Text before a raw block or scene break that starts the file** was not possible until step 8: Up or Left with the caret on it, or a click above it, now adds an empty paragraph to write in. A key held down stops at the block, and dragging from above it selects. Backspace and Delete remove the empty paragraph, not the block. Until something is written in it, what was undone before can still be redone. Saving drops the paragraph if it stays empty.
+- **Text before a raw block or scene break that starts the file** was not possible until step 8: Up or Left with the caret on it, or a click above it, now adds an empty paragraph to write in. A key held down stops at the block, and dragging from above it selects. Backspace and Delete remove the empty paragraph, not the block. Until something is written in it, what was undone before can still be redone. The paragraph is not saved until it is used (ADR-0013).
 - **To check by hand in step 11:** an input method with the caret between two raw blocks, and dragging a selection onto a raw block, on both systems.
 
 ### 3.7 Clipboard with formatting (step 7)
@@ -329,7 +329,7 @@ Measured on the owner's machine with a release build of the engine, as in M1. Th
 
 Earlier plans left these until the owner had written in the editor:
 
-1. **Blank paragraphs:** whether a deliberately empty paragraph should survive saving (ADR-0010, M1_PLAN 3.5).
+1. **Blank paragraphs:** whether a deliberately empty paragraph should survive saving (ADR-0010, M1_PLAN 3.5). **Decided** by the owner on 2026-12-23: it should. [ADR-0013](../adr/0013-blank-paragraphs.md) says how.
 2. **Indent and line spacing per paragraph,** or per file only as now (PROJECT_PLAN section 10, ADR-0007).
 
 ### 5.5 Passing
@@ -345,6 +345,7 @@ Checked in WSL from 2026-12-22, at `1725d65`; from the second try of M1 row 2, w
 | M1, 1 | Pass |
 | M1, 2 | Failed: Home on a wrapped line drew the caret at the end of the line above. The place in the text was right. WebKitGTK also gives the first character of a line a box without width on the line above, and Lexi took that one. Fixed, with an input test. Pass when checked again on 2026-12-23 |
 | M1, 3 to 9 and 5b | Pass |
+| F1 to F5 | Pass |
 
 ## 6. Risks in this milestone
 

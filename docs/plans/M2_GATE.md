@@ -77,7 +77,7 @@ Go through rows 1 to 9 and 5b of [M1_GATE.md](M1_GATE.md) section 3. They show t
 - **Row 4:** text copied inside Lexi, or to a program that knows formatting, now keeps its formatting.
 - **Row 6:** click **Curly quotes: on** in the status bar to turn it off first, or `'` then Space gives a curly quote. Turn it on again afterwards.
 - **Row 8:** typing over a selection is now undone in one step, not two.
-- **All rows:** the grey blocks now have a label, such as "List · kept as it is".
+- **All rows:** the grey blocks now have a label, such as "List · kept as it is". In Show Markdown, an empty paragraph is a line with `&nbsp;`.
 
 ### A3. The M2 checklist
 
@@ -95,11 +95,10 @@ Write a full chapter over several real sessions: new text, revising, formatting,
 - Crash recovery comes in M3. Give a new file its name (Ctrl+S) before writing much: autosave only works once the file has one. Copy the folder somewhere else after each session.
 - Report problems as they come up, with what you did just before. The input event log helps when a key did something wrong (M1_GATE, "If a row fails").
 
-Two decisions are due once the chapter is written. Note while writing whether you missed either:
+One decision is due once the chapter is written. The other, whether blank paragraphs are saved, was made on 2026-12-23: they are (ADR-0013, row F6).
 
 | Decision | Today | Note while writing |
 |---|---|---|
-| **Blank paragraphs** | An empty paragraph is dropped on saving. Space comes from "Space after paragraphs" and scene breaks | Did you press Enter twice for a gap, and miss it after reopening? |
 | **Indent and line spacing per paragraph** | One setting for the whole file; only alignment is set per paragraph | Was there a passage, such as a letter or a poem, that needed its own? |
 
 ## C. Windows Sandbox
@@ -233,6 +232,7 @@ Do every row in WSL and in the Sandbox, except where the row says otherwise. **D
 | F3 | Save As `Café – 2.md`, then New, then open that file with Ctrl+O | The dialogs start and end normally, and the text comes back as it was |
 | F4 | New, type a word, then close the window with its close button. Answer Cancel; close again and answer **Save**, then cancel the dialog; close again and answer **Don't save** | Lexi closes only after the last answer |
 | F5 | Open `first.md` in Lexi. Change it in another program (Notepad, or `echo more >> first.md`) and save. Then type in Lexi and wait. Click **Choose what to do…**. Do it three times, once for each answer | A bar says that another program changed the file, and nothing is overwritten until you answer. Each answer does what it says |
+| F6 | Type two paragraphs with three blank ones between them, and press Enter twice after the last. Save, close Lexi and open the file again. Then open `raw.md`, press Up at the very top, add a word to "More text after them." and save | All blank paragraphs are still there, and a word can be typed in each. `raw.md` has the new word and no blank paragraph at the top |
 
 ### Toolbar and shortcuts
 
@@ -312,7 +312,7 @@ The Sandbox is a virtual machine and may be slower than your PC. If it misses a 
 
 Reply in the chat with the commit, then for example "WSL: F1 pass, F2 fail (…)", and the budget lines. Claude writes the results into M2_PLAN section 5 and fixes or lists what failed. A fix needs only its own rows again, on both systems.
 
-M2 is done when the chapter is written, every row passes or has an exception you accept, the budgets are met, and the two decisions in part B are made.
+M2 is done when the chapter is written, every row passes or has an exception you accept, the budgets are met, and the decision in part B is made.
 
 Left out on purpose:
 

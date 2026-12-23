@@ -57,7 +57,7 @@ Markdown is read with the `pulldown-cmark` crate, which follows CommonMark as Ob
   - On reading, a paragraph with no text (such as `<b></b>`) is a raw block, so that it is kept as written rather than dropped.
 - **Saved form** (from M1_PLAN 3.5). The model holds states that Markdown cannot store, because the editor passes through them while the user types. Before an edited block is written:
   - spaces and tabs at the start and end of a text block, and on either side of a line break, are removed, and several line breaks in a row become one. Other spaces, such as the ideographic space that starts a Japanese paragraph, are kept.
-  - Empty paragraphs and empty block quotes are dropped; an empty heading is kept (`#` alone is a valid heading). A document with nothing left is written as an empty file, after its YAML header if it has one.
+  - Empty paragraphs and empty block quotes are dropped (replaced by [ADR-0013](0013-blank-paragraphs.md): they are kept, written `&nbsp;`); an empty heading is kept (`#` alone is a valid heading). A document with nothing left is written as an empty file, after its YAML header if it has one.
   - A link whose target cannot be written in a wikilink (empty, or containing `[`, `]`, `|`, `\` or a line break, or starting or ending with a space) is dropped, keeping its text.
   - Runs are shortened to match.
   - Added in M2 step 10, from fuzzing (Claude's choice): a vertical tab and a form feed count as spaces here, as Markdown takes them for spaces. A link whose target has a backtick or `<` that would start a code span or HTML together with what follows it in the block is dropped, keeping its text; such a link stays wherever the block reads back with it.
@@ -79,6 +79,6 @@ A fifth property test covers files that were read, edited and saved: reading the
 - Files from elsewhere keep every construct Lexi cannot edit; M2 shows such raw blocks in the editor and moves the caret around them.
 - A paragraph with one code span or ordinary link cannot be edited in Lexi until M4. This is rare in fiction, and it is the price of never damaging such content.
 - A soft-wrapped paragraph is rewritten as one line once edited. In Chinese or Japanese text, a soft break read as a space adds a space where none was meant; this is re-examined if the owner writes in those languages.
-- Whether a deliberately blank paragraph should survive saving is re-examined when the owner writes in the editor (M2).
+- Whether a deliberately blank paragraph should survive saving is re-examined when the owner writes in the editor (M2). Decided on 2026-12-23: it does ([ADR-0013](0013-blank-paragraphs.md)).
 - Two raw blocks that meet when the text between them is deleted can read back as one (two lists become one list), as in any Markdown editor. No text is lost.
 - Fuzzing with `cargo-fuzz` (nightly, Linux) is left to M2; guarantee 4 covers arbitrary input on the stable compiler in CI.
