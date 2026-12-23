@@ -306,7 +306,11 @@ fn closing_for(line: &str) -> Option<String> {
                 lower
                     .strip_prefix('<')
                     .and_then(|rest| rest.strip_prefix(name))
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '\t', '>']))
+                    .is_some_and(|rest| {
+                        // The parser takes these for spaces.
+                        let ends = [' ', '\t', '\u{b}', '\u{c}', '>'];
+                        rest.is_empty() || rest.starts_with(ends)
+                    })
             })?;
         format!("</{name}>")
     };
@@ -341,13 +345,65 @@ enum Style {
 /// Writes one block (already in its saved form) in Lexi's form, checking that it
 /// reads back as the same block.
 fn write_block(content: &BlockContent) -> String {
-    for style in [Style::Markdown, Style::Html, Style::HtmlNoLinks] {
-        let written = render(content, style);
-        if reads_back(&written, &expected(content, style)) {
-            return written;
+    write_in(content, &[Style::Markdown, Style::Html])
+        .or_else(|| write_without_some_links(content))
+        .or_else(|| write_in(content, &[Style::HtmlNoLinks]))
+        .unwrap_or_else(|| render(content, Style::Plain))
+}
+
+/// The block in the first of `styles` that reads back as it.
+fn write_in(content: &BlockContent, styles: &[Style]) -> Option<String> {
+    styles.iter().find_map(|style| {
+        let written = render(content, *style);
+        reads_back(&written, &expected(content, *style)).then_some(written)
+    })
+}
+
+/// How many links are tried one by one.
+const LINKS_TRIED: usize = 50;
+
+/// Whether a link's target can start a code span or HTML, which would go on until
+/// something after it ends it. Nothing in a target can be escaped.
+fn is_risky(run: &Run) -> bool {
+    let target = run.marks.link.as_deref();
+    target.is_some_and(|t| t.contains(['`', '<']))
+}
+
+/// The block without those of its risky links that keep it from reading back. Their text
+/// stays.
+fn write_without_some_links(content: &BlockContent) -> Option<String> {
+    let runs = content.runs();
+    let mut kept: Vec<bool> = runs.iter().map(|r| !is_risky(r)).collect();
+    if kept.iter().all(|k| *k) {
+        return None;
+    }
+    let write = |kept: &[bool]| {
+        let runs = runs.iter().zip(kept).map(|(run, kept)| {
+            let mut run = run.clone();
+            run.marks.link.take_if(|_| !kept);
+            run
+        });
+        let content = content.clone().with_runs(runs.collect()).ok()?;
+        write_in(&content, &[Style::Markdown, Style::Html])
+    };
+    let mut written = write(&kept);
+    // Runs next to each other with the same target are one link.
+    let links = (0..runs.len())
+        .collect::<Vec<_>>()
+        .chunk_by(|a, b| {
+            runs[*a].end == runs[*b].start && runs[*a].marks.link == runs[*b].marks.link
+        })
+        .map(|link| link[0]..link[link.len() - 1] + 1)
+        .collect::<Vec<_>>();
+    let risky = links.into_iter().filter(|link| is_risky(&runs[link.start]));
+    for link in risky.take(LINKS_TRIED) {
+        kept[link.clone()].fill(true);
+        match write(&kept) {
+            Some(with_it) => written = Some(with_it),
+            None => kept[link].fill(false),
         }
     }
-    render(content, Style::Plain)
+    written
 }
 
 /// What a block written in `style` reads back as.
@@ -433,15 +489,10 @@ fn render(content: &BlockContent, style: Style) -> String {
 fn inline(content: &BlockContent, style: Style, heading: bool) -> String {
     let text = content.text();
     let escape = escapes(text, heading);
-    // A backtick in a link's target and one in the text would make a code span, in which
-    // a backslash does not help.
-    let entity_backticks = content
-        .runs()
-        .iter()
-        .any(|r| r.marks.link.as_deref().is_some_and(|t| t.contains('`')));
-    let entity = |at: usize, first: Option<usize>| {
-        first == Some(at) || (entity_backticks && text.as_bytes()[at] == b'`')
-    };
+    // They would end a code span or HTML that a link's target starts, where a backslash
+    // does not help.
+    let risky = content.runs().iter().any(is_risky);
+    let ends_risky = |at: usize| risky && matches!(text.as_bytes()[at], b'`' | b'>');
     let mut pieces = pieces(text, content.runs());
     if matches!(style, Style::HtmlNoLinks | Style::Plain) {
         for (_, marks) in &mut pieces {
@@ -464,7 +515,7 @@ fn inline(content: &BlockContent, style: Style, heading: bool) -> String {
         }
         let group = &pieces[i..j];
         match target {
-            None => write_marked(&mut out, text, group, &escape, style, |at| entity(at, None)),
+            None => write_marked(&mut out, text, group, &escape, style, ends_risky),
             Some(target) => {
                 let start = group[0].0.start;
                 let end = group[group.len() - 1].0.end;
@@ -487,7 +538,7 @@ fn inline(content: &BlockContent, style: Style, heading: bool) -> String {
                     // The parser ignores a backslash escape right after the `|`,
                     // so an escaped first character is written as an entity.
                     write_marked(&mut out, text, group, &escape, style, |at| {
-                        entity(at, Some(start))
+                        (escape[at] && at == start) || ends_risky(at)
                     });
                 }
                 out.push_str("]]");
@@ -590,7 +641,7 @@ fn write_marked(
                 out.push_str("\\\n");
                 continue;
             }
-            if escape[at] && entity(at) {
+            if entity(at) {
                 out.push_str(&format!("&#{};", u32::from(c)));
                 continue;
             }

@@ -595,14 +595,43 @@ fn backticks_in_link_targets_make_no_code_span() {
     let written = fresh(&doc(vec![block.clone()]));
     assert_eq!(written, "[[Tom`s|a&#96;]] b&#96;\n");
     assert_eq!(read(&written).document.contents(), [block]);
-    // Two targets with one cannot be written next to each other: the text stays.
+    // Edited, links stay whose backticks make no code span with another link's.
+    for text in [
+        "[[a``b|z]] x",
+        "[[a`b`c|z]] x",
+        "[[x`|a]] and [[y``|b]]",
+        "[[a`b`c|z]] [[d`|x]]",
+        "[[a`b``c`|z]] [[d``|x]]",
+        "[[a<b|z]] [[c>d|x]]",
+    ] {
+        let file = read(text);
+        let links = |doc: &Document| {
+            let runs = doc.blocks()[0].runs().iter();
+            runs.filter(|r| r.marks.link.is_some()).count()
+        };
+        let before = links(&file.document);
+        assert!(before > 0, "{text}");
+        let mut ed = Editor::new(file.document);
+        let block = &ed.document().blocks()[0];
+        let end = Position::new(block.id(), block.end_offset());
+        ed.set_selection(Selection::caret(end)).unwrap();
+        ed.insert_text(" y", 0.0).unwrap();
+        let written = write(ed.document(), &file.source);
+        assert_eq!(links(&read(&written).document), before, "{written}");
+    }
+    // Nor HTML with the text after it.
+    let block = marked("a ?> b", vec![Run::new(0, 1, link("x <?"))]);
+    let written = fresh(&doc(vec![block.clone()]));
+    assert_eq!(written, "[[x <?|a]] ?&#62; b\n");
+    assert_eq!(read(&written).document.contents(), [block]);
+    // Two targets that make one cannot be in one block: the later link's text stays.
     let runs = vec![
         Run::new(0, 1, link("x`")),
         Run::new(2, 3, link("Mira")),
         Run::new(4, 5, link("y`")),
     ];
     let written = fresh(&doc(vec![marked("a b c", runs)]));
-    assert_eq!(written, "a [[Mira|b]] c\n");
+    assert_eq!(written, "[[x`|a]] [[Mira|b]] c\n");
 }
 
 /// Found by fuzzing (fuzz/).
@@ -634,6 +663,15 @@ fn a_quote_does_not_take_in_the_paragraph_after_it() {
     let written = write(ed.document(), &file.source);
     assert_eq!(written, text.replace("one", "one!"));
     assert_eq!(read(&written).document.len(), 3);
+}
+
+/// Found by fuzzing (fuzz/).
+#[test]
+fn an_open_tag_with_a_vertical_tab_is_closed() {
+    let blocks = vec![BlockContent::raw("<script\u{b}>a").unwrap(), para("b")];
+    let written = fresh(&doc(blocks.clone()));
+    assert_eq!(written, "<script\u{b}>a\n</script>\n\nb\n");
+    assert_eq!(read(&written).document.contents()[1], blocks[1]);
 }
 
 #[test]

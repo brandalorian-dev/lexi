@@ -85,11 +85,11 @@ fuzz_target!(|input: Input| {
     ed.document().check_invariants().unwrap();
     ed.document().check_selection(ed.selection()).unwrap();
     // A link definition (`[r]: /u`) changes how `[r]` reads anywhere in the file, and a
-    // reference pasted without its definition is text. So with those only the saved text
+    // reference without its definition, pasted or left behind, is text. So with those only the saved text
     // must settle.
     let saved = write(ed.document(), &file.source);
     let refers = |p: &Piece| matches!(p, Piece::Raw(source) if source.contains('['));
-    if saved.contains("]:") || input.pieces.iter().any(refers) {
+    if saved.contains("]:") || input.text.contains("]:") || input.pieces.iter().any(refers) {
         let again = read(&saved);
         assert_eq!(write(&again.document, &again.source), saved);
     } else {

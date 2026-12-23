@@ -51,6 +51,12 @@ function throughClipboard(markdown: string): string {
   return to.markdown();
 }
 
+describe("characters nobody sees", () => {
+  it("go, but page breaks and the like keep the words apart", () => {
+    expect(read("<p>end.\fChapter\u000btwo well\u001eknown a\u0001b</p>")).toEqual(["end. Chapter two well-known ab"]);
+  });
+});
+
 describe("copied text", () => {
   it("comes back from Lexi's HTML as it was", () => {
     const text = [

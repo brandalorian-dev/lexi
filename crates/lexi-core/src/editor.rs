@@ -1682,14 +1682,16 @@ fn inherited_marks(doc: &Document, pos: Position) -> Marks {
 }
 
 /// Text from outside, such as the clipboard, as the model takes it: every kind of line
-/// break is `\n` (Word has a vertical tab for the one inside a paragraph), and control
+/// break is `\n`, also a page break and Word's vertical tab inside a paragraph, and control
 /// characters and byte order marks, which nobody sees, are gone.
 pub fn clean_text(text: &str) -> String {
     text.replace("\r\n", "\n")
         .chars()
         .filter_map(|c| match c {
             '\n' | '\t' => Some(c),
-            '\r' | '\u{b}' | '\u{2028}' | '\u{2029}' => Some('\n'),
+            '\r' | '\u{b}' | '\u{c}' | '\u{85}' | '\u{2028}' | '\u{2029}' => Some('\n'),
+            // Word's hyphen that keeps a word on one line.
+            '\u{1e}' => Some('-'),
             '\u{feff}' => None,
             _ if c.is_control() => None,
             _ => Some(c),

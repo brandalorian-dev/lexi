@@ -267,13 +267,14 @@ Measured in WSL with a release build of the engine: finding and marking "the" in
   - An edited paragraph that starts with a byte order mark of its own (joined files can have one in the middle) lost its bold, italics and links on saving.
   - Editing part of a quote that ends with an empty `>` line dropped that line, and a paragraph right after it became part of the quote.
   - A later paragraph of a quote that starts with `[!` turned the quote into a callout, which Lexi cannot edit, once the paragraphs before it were removed.
-  - A link with a backtick in its target was lost on saving if the paragraph had another backtick. Two such targets in one paragraph still cannot be written; those links go and their text stays (ADR-0010).
+  - A link with a backtick or `<` in its target was lost on saving if something later in the paragraph made a code span or HTML with it. Now only a link that cannot be written at all goes, and its text stays (ADR-0010).
+  - An open HTML block such as `<script` followed by a vertical tab was not closed, so the text after it joined it.
   - A paragraph with only a vertical tab or form feed was not stored as the saved form says.
 - **Found by timing large awkward files and fixed:** saving took 28 seconds when text followed a 200 KB code block that was never closed. It takes 3 ms now. All other cases tried (200 KB of brackets, nested quotes, tables, entities and so on) are read and written within 100 ms.
-- **Pasted plain text** loses control characters and byte order marks, as formatted text did already. Word's vertical tab becomes a line break, which starts a new paragraph as every line of plain text does.
+- **Pasted plain text** loses control characters and byte order marks, as formatted text did already. Page breaks and Word's vertical tab become line breaks, and a line break starts a new paragraph as every line of plain text does.
 - **Fixes for the owner's reports:** none were open.
 
-Fuzz result: with all fixes in, 3.7 million inputs to `paste` and `settle` in 7 minutes without a failure, and before the last two fixes 11 million to `read` and `style` without one (WSL, 2026-12-22).
+Fuzz result: with all fixes in, 2 million inputs to the four targets without a failure, after about 30 million during the step (WSL, 2026-12-22).
 
 | Budget (100,000 words, keystroke in 50,000) | Limit | WSL, owner's machine | CI, Windows | CI, Ubuntu |
 |---|---|---|---|---|

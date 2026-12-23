@@ -9,8 +9,7 @@ use crate::marks::Run;
 /// In text blocks, spaces and tabs at the start and end, and on either side of a
 /// line break, are removed, and several line breaks in a row become one. Links
 /// whose target cannot be written in a wikilink lose the link but keep their
-/// text; so do links with a backtick in the target if the block has more than one
-/// such backtick, as two of them make a code span. Scene breaks and raw blocks are returned unchanged.
+/// text. Scene breaks and raw blocks are returned unchanged.
 pub fn saved_form(content: &BlockContent) -> Option<BlockContent> {
     if !content.kind().is_text() {
         return Some(content.clone());
@@ -20,7 +19,7 @@ pub fn saved_form(content: &BlockContent) -> Option<BlockContent> {
     if out.is_empty() && !matches!(content.kind(), BlockKind::Heading(_)) {
         return None;
     }
-    let runs: Vec<Run> = content
+    let runs = content
         .runs()
         .iter()
         .map(|r| {
@@ -34,36 +33,13 @@ pub fn saved_form(content: &BlockContent) -> Option<BlockContent> {
             }
             Run::new(map[r.start], map[r.end], marks)
         })
-        .filter(|r| r.start < r.end)
         .collect();
-    let runs = without_code_spans(runs);
     let saved = BlockContent::new(content.kind(), out)
         .and_then(|c| c.with_runs(runs))
         .and_then(|c| c.with_align(content.align()));
     // The reduced block is always valid; keep the original rather than lose text
     // if that ever turns out wrong.
     Some(saved.unwrap_or_else(|_| content.clone()))
-}
-
-/// The runs without the links whose targets, written in one block, would make a code span.
-fn without_code_spans(mut runs: Vec<Run>) -> Vec<Run> {
-    let mut backticks = 0;
-    let mut before: Option<&Run> = None;
-    for run in &runs {
-        // Runs next to each other with the same target are one link.
-        let same = before.is_some_and(|b| b.end == run.start && b.marks.link == run.marks.link);
-        if !same {
-            let target = run.marks.link.as_deref().unwrap_or_default();
-            backticks += target.matches('`').count();
-        }
-        before = Some(run);
-    }
-    if backticks > 1 {
-        for run in &mut runs {
-            run.marks.link.take_if(|t| t.contains('`'));
-        }
-    }
-    runs
 }
 
 /// True when `target` can be written inside `[[…]]`: not empty, no `[`, `]`,

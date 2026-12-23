@@ -16,7 +16,7 @@ fn units(blocks: &[BlockContent]) -> Vec<Unit> {
     let mut units: Vec<Unit> = Vec::new();
     for b in blocks {
         if b.kind() != BlockKind::Raw {
-            units.push(Unit::Block(b.clone()));
+            units.push(Unit::Block(without_risky_links(b)));
             continue;
         }
         let text: String = b.text().chars().filter(|c| !c.is_whitespace()).collect();
@@ -26,6 +26,16 @@ fn units(blocks: &[BlockContent]) -> Vec<Unit> {
         }
     }
     units
+}
+
+/// A link whose target can start a code span or HTML is dropped where it would, so it is
+/// left out of the comparison.
+fn without_risky_links(block: &BlockContent) -> BlockContent {
+    let mut runs = block.runs().to_vec();
+    for run in &mut runs {
+        run.marks.link.take_if(|t| t.contains(['`', '<']));
+    }
+    block.clone().with_runs(runs).unwrap()
 }
 
 fn is_subsequence(part: &str, whole: &str) -> bool {
