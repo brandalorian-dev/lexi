@@ -7,4 +7,5 @@ pub mod file;
 pub mod names;
 pub mod operations;
 pub mod project;
+mod recycle_bin;
 pub mod settings;

@@ -23,6 +23,7 @@ use crate::project::{
     ARCHIVE, FIXED, FOLDER_FILE, Fixed, Folder, FolderProblem, PROJECT_FILE, PUBLICATIONS, Project,
     inside, read_folder, read_title, taken, text_stem, title_for,
 };
+use crate::recycle_bin;
 use crate::settings::Settings;
 
 /// How often a `folder.yaml` that another program changes meanwhile is read again.
@@ -152,12 +153,16 @@ impl Project {
         make: impl FnOnce(&Path) -> Result<()>,
     ) -> Result<Done> {
         let parent = self.folder(folder)?;
-        if taken(&parent, disk)? {
+        if self.is_taken(folder, disk)? {
             return Err(OperationError::Exists);
         }
         let mut done = Done::default();
-        let place = place.unwrap_or(&Place::Last);
-        let ordered = self.edit_order(folder, false, |list| put(list, &[disk], place));
+        if self.is_archive(folder) {
+            // Of an item with this name that was deleted.
+            let _ = self.edit_archive(|list| list.retain(|r| !is_called(r, disk)));
+        }
+        let place = self.place(folder, place).unwrap_or(Place::Last);
+        let ordered = self.edit_order(folder, false, |list| put(list, &[disk], &place));
         done.note(ordered, Notice::Order(folder.to_owned()));
         before_change();
         make(&parent.join(disk))?;
@@ -180,12 +185,19 @@ impl Project {
             None => name,
         };
         let stem = disk_name(name);
-        let new = format!("{stem}{}", ending.unwrap_or(""));
+        let has_title = is_folder || ending.is_some();
+        let new = if has_title {
+            format!("{stem}{}", ending.unwrap_or(""))
+        } else {
+            other_name(name)
+        };
+        let was = &old[..old.len() - ending.map_or(0, str::len)];
+        let title = full_name(name, &stem);
         let to_path = inside(folder, &new);
         let mut done = Done::default();
         if new != old {
             let parent = self.folder(folder)?;
-            if !same_name(&new, old) && taken(&parent, &new)? {
+            if !same_name(&new, old) && self.is_taken(folder, &new)? {
                 return Err(OperationError::Exists);
             }
             let ordered = self.edit_order(folder, false, |list| {
@@ -200,10 +212,13 @@ impl Project {
             self.follow(path, &to_path);
             let ordered = self.leave_order(folder, &[old]);
             done.note(ordered, Notice::Order(folder.to_owned()));
+        } else if has_title && title_for(self.title(path), was).as_deref() != title {
+            self.follow(path, path);
         }
-        if is_folder || ending.is_some() {
-            let was = &old[..old.len() - ending.map_or(0, str::len)];
-            self.put_title(&to_path, full_name(name, &stem), was, &mut done);
+        if has_title {
+            self.put_title(&to_path, title, was, &mut done);
+        } else if new != name.trim() {
+            done.notices.push(Notice::Title(to_path.clone()));
         }
         done.moved.push((path.to_owned(), to_path));
         Ok(done)
@@ -216,6 +231,17 @@ impl Project {
     /// # Errors
     /// Nothing was moved. What fails later is in [`Done::failed`].
     pub fn move_items(&self, paths: &[&str], folder: &str, place: Option<&Place>) -> Result<Done> {
+        self.move_as(paths, folder, place, None)
+    }
+
+    /// Moves items. If there is only one, it can get another name on the way.
+    fn move_as(
+        &self,
+        paths: &[&str],
+        folder: &str,
+        place: Option<&Place>,
+        mut wanted: Option<Target>,
+    ) -> Result<Done> {
         let paths = outermost(paths);
         for path in &paths {
             self.item(path)?;
@@ -226,39 +252,42 @@ impl Project {
         let parent = self.folder(folder)?;
 
         // The names there, before anything is changed.
-        let mut names: Vec<(String, Option<String>)> = Vec::new();
+        let mut names: Vec<Target> = Vec::new();
         for path in &paths {
             let (from, name) = split(path);
+            let target = wanted.take().unwrap_or_else(|| Target::new(name));
             names.push(if from == folder {
-                (name.to_owned(), None)
+                target
             } else {
-                self.free_name(path, &parent, &names)?
+                self.free_name(path, target, folder, &names)?
             });
         }
         let stays = |i: usize| split(paths[i]).0 == folder;
 
         let mut done = Done::default();
-        let into_archive = is_archive(folder);
+        let into_archive = self.is_archive(folder);
         if into_archive {
             let records = (0..paths.len()).filter(|i| !stays(*i));
             let records: Vec<Record> = records
-                .map(|i| self.origin(paths[i], &names[i].0))
+                .map(|i| self.origin(paths[i], &names[i].name))
                 .collect();
             self.edit_archive(|list| {
                 for record in &records {
-                    list.retain(|r| field(r, "name") != field(record, "name"));
+                    list.retain(|r| !field(record, "name").is_some_and(|n| is_called(r, n)));
                     list.push(record.clone());
                 }
             })?;
         }
 
-        let on_disk: Vec<&str> = names.iter().map(|(n, _)| n.as_str()).collect();
-        let last = Place::Last;
+        let on_disk: Vec<&str> = names.iter().map(|n| n.name.as_str()).collect();
+        // Without a place, what is there already stays where it is.
+        let placed: Vec<&str> = (0..paths.len())
+            .filter(|i| place.is_some() || !stays(*i))
+            .map(|i| on_disk[i])
+            .collect();
+        let to = self.place(folder, place).unwrap_or(Place::Last);
         let ordered = self.edit_order(folder, place.is_some(), |list| {
-            // Without a place, what is there already stays where it is.
-            if place.is_some() || !(0..paths.len()).all(stays) {
-                put(list, &on_disk, place.unwrap_or(&last));
-            }
+            put(list, &placed, &to);
         });
         if (0..paths.len()).all(stays) {
             ordered?;
@@ -267,7 +296,7 @@ impl Project {
         }
 
         for (i, path) in paths.iter().enumerate() {
-            let (name, title) = &names[i];
+            let Target { name, title, lost } = &names[i];
             let to_path = inside(folder, name);
             if !stays(i) {
                 before_change();
@@ -279,8 +308,13 @@ impl Project {
                     break;
                 }
                 self.follow(path, &to_path);
-                if title.is_some() {
-                    self.put_title(&to_path, title.as_deref(), "", &mut done);
+                if let Some(title) = title {
+                    let old = split(path).1;
+                    let was = parts(old, is_folder(&parent.join(name))).0;
+                    self.put_title(&to_path, title.as_deref(), was, &mut done);
+                }
+                if *lost {
+                    done.notices.push(Notice::Title(to_path.clone()));
                 }
             }
             done.moved.push(((*path).to_owned(), to_path));
@@ -309,7 +343,7 @@ impl Project {
         for (from, names) in left {
             let ordered = self.leave_order(from, &names);
             done.note(ordered, Notice::Order(from.to_owned()));
-            if is_archive(from) {
+            if self.is_archive(from) {
                 let _ = self.leave_archive(&names);
             }
         }
@@ -350,13 +384,17 @@ impl Project {
 
     fn restore_one(&self, path: &str) -> Result<Done> {
         let (archive, name) = split(path);
-        if !is_archive(archive) {
+        if !self.is_archive(archive) {
             return Err(OperationError::NoOrigin);
         }
         let records = self.records()?;
         let record_of = |name: &str| records.iter().find(|r| field(r, "name") == Some(name));
         let record = record_of(name).ok_or(OperationError::NoOrigin)?;
         let from = field(record, "from").ok_or(OperationError::NoOrigin)?;
+        // The folder may have been moved into the item since.
+        if same_or_in(from, path) {
+            return Err(OperationError::NoOrigin);
+        }
         self.folder(from).map_err(|_| OperationError::NoOrigin)?;
 
         let list = self.list(from);
@@ -380,7 +418,30 @@ impl Project {
             after = field(neighbour, "after");
         }
         let place = list.own_order.then_some(place);
-        self.move_items(&[path], from, place.as_ref())
+        let was = field(record, "was").filter(|was| is_plain(was) && !is_own(from, was));
+        let wanted = was.map(|was| self.without_number(path, was));
+        self.move_as(&[path], from, place.as_ref(), wanted)
+    }
+
+    /// The name `was` for an item that has got a number, and its full name without it.
+    fn without_number(&self, path: &str, was: &str) -> Target {
+        let mut target = Target::new(was);
+        let is_folder = is_folder(&self.root().join(path));
+        let stem = parts(split(path).1, is_folder).0;
+        let was = parts(was, is_folder).0;
+        let title = self.title(path);
+        // Too long for a number, so it was left as it is, and counts again.
+        if title_for(title.clone(), was).is_some() {
+            return target;
+        }
+        let shown = title_for(title, stem).unwrap_or_else(|| stem.to_owned());
+        if let Some((full, number)) = shown.rsplit_once(' ')
+            && number.bytes().all(|b| b.is_ascii_digit())
+            && disk_name(full) == was
+        {
+            target.title = Some(full_name(full, was).map(str::to_owned));
+        }
+        target
     }
 
     /// Sends items to the system's recycle bin. They keep their place in the order, so
@@ -390,7 +451,7 @@ impl Project {
     /// Nothing was deleted. What fails later is in [`Done::failed`].
     pub fn delete(&self, paths: &[&str]) -> Result<Done> {
         self.delete_with(paths, |path| {
-            trash::delete(path).map_err(|e| OperationError::NoRecycleBin(e.to_string()))
+            recycle_bin::put(path).map_err(OperationError::NoRecycleBin)
         })
     }
 
@@ -422,7 +483,7 @@ impl Project {
     /// Why `folder.yaml` could not be written.
     pub fn sort_by_name(&self, folder: &str) -> Result<()> {
         self.folder(folder)?;
-        if in_publications(folder) {
+        if self.in_publications(folder) {
             return self.edit_order(folder, true, |list| {
                 let items = self.list(folder).items;
                 let shown = |name: &String| items.iter().find(|i| i.name == *name);
@@ -452,12 +513,7 @@ impl Project {
         }
         let names: Vec<&str> = path.split('/').collect();
         for (i, name) in names.iter().enumerate() {
-            let mut parts = Path::new(name).components();
-            let is_name = matches!(
-                (parts.next(), parts.next()),
-                (Some(std::path::Component::Normal(part)), None) if part == *name
-            );
-            if !is_name || name.starts_with('.') {
+            if !is_plain(name) {
                 return Err(OperationError::NotInProject);
             }
             // A link could lead anywhere.
@@ -471,15 +527,13 @@ impl Project {
 
     /// An item that may be renamed, moved or deleted.
     fn item(&self, path: &str) -> Result<PathBuf> {
-        if path.is_empty() || fixed_in(path).is_some() {
+        let disk = self.on_disk(path)?;
+        if path.is_empty() || self.fixed_in(path).is_some() {
             return Err(OperationError::Fixed);
         }
-        let disk = self.on_disk(path)?;
         let meta = fs::symlink_metadata(&disk)?;
         let (folder, name) = split(path);
-        let own =
-            same_name(name, FOLDER_FILE) || (folder.is_empty() && same_name(name, PROJECT_FILE));
-        if own && !meta.is_dir() {
+        if is_own(folder, name) && !meta.is_dir() {
             return Err(OperationError::NotInProject);
         }
         Ok(disk)
@@ -491,7 +545,7 @@ impl Project {
         match fs::symlink_metadata(&disk) {
             Ok(meta) if meta.is_dir() => Ok(disk),
             Ok(_) => Err(OperationError::NotAFolder),
-            Err(e) if e.kind() == io::ErrorKind::NotFound && fixed_in(path).is_some() => {
+            Err(e) if e.kind() == io::ErrorKind::NotFound && self.fixed_in(path).is_some() => {
                 self.folder(split(path).0)?;
                 before_change();
                 fs::create_dir(&disk)?;
@@ -501,63 +555,135 @@ impl Project {
         }
     }
 
+    /// The fixed folders in the fixed folder at `path`; `None` for any other path. It
+    /// goes by what is on disk, as the tree does: a file can have taken the name of a
+    /// fixed folder, or a second folder can differ from it only in case.
+    fn fixed_in(&self, path: &str) -> Option<&'static [Fixed]> {
+        let mut fixed = FIXED;
+        if path.is_empty() {
+            return Some(fixed);
+        }
+        let mut disk = self.root().to_owned();
+        for name in path.split('/') {
+            let Fixed(usual, within) = fixed.iter().find(|f| same_name(f.0, name))?;
+            let mut there: Vec<String> = fs::read_dir(&disk)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|e| e.file_name().into_string().ok())
+                .filter(|n| same_name(n, name))
+                .collect();
+            there.sort();
+            let chosen = there.iter().find(|n| n == usual).or(there.first());
+            if let Some(chosen) = chosen {
+                let is_other = chosen != name && there.iter().any(|n| n == name);
+                if is_other || !disk.join(chosen).is_dir() {
+                    return None;
+                }
+            }
+            disk.push(chosen.map_or(name, String::as_str));
+            fixed = within;
+        }
+        Some(fixed)
+    }
+
+    /// Whether the user always decides the order at `path`.
+    fn in_publications(&self, path: &str) -> bool {
+        let first = path.split('/').next().unwrap_or(path);
+        same_name(first, PUBLICATIONS) && self.fixed_in(first).is_some()
+    }
+
+    fn is_archive(&self, path: &str) -> bool {
+        same_name(path, ARCHIVE) && self.fixed_in(path).is_some()
+    }
+
     fn archive_folder(&self) -> String {
         let root = self.list("");
-        let archive = root.items.iter().find(|i| i.fixed && is_archive(&i.name));
+        let archive = root
+            .items
+            .iter()
+            .find(|i| i.fixed && same_name(&i.name, ARCHIVE));
         archive.map_or(ARCHIVE, |i| i.name.as_str()).to_owned()
     }
 
     /// The contents of one folder, without those of the folders in it.
     fn list(&self, path: &str) -> Folder {
-        let fixed = if path.is_empty() {
-            FIXED
-        } else {
-            fixed_in(path).unwrap_or(&[])
-        };
+        let fixed = self.fixed_in(path).unwrap_or(&[]);
         let disk = self.root().join(path);
-        read_folder(&disk, path, fixed, in_publications(path), false).0
+        read_folder(&disk, path, fixed, self.in_publications(path), false).0
+    }
+
+    /// The fixed folders are in front, so behind one of them is first.
+    fn place(&self, folder: &str, place: Option<&Place>) -> Option<Place> {
+        match place? {
+            Place::After(name)
+                if self
+                    .list(folder)
+                    .items
+                    .iter()
+                    .any(|i| i.fixed && i.name == *name) =>
+            {
+                Some(Place::First)
+            }
+            place => Some(place.clone()),
+        }
     }
 
     // Names
 
-    /// A name on disk that is free in the folder `parent` and not in `also`, for an item
-    /// that is moved there, and the title it needs if that has changed.
+    /// Whether a name is taken in a folder, also by a fixed folder that is missing.
+    fn is_taken(&self, folder: &str, name: &str) -> Result<bool> {
+        let fixed = self.fixed_in(folder).unwrap_or(&[]);
+        Ok(fixed.iter().any(|f| same_name(f.0, name)) || taken(&self.root().join(folder), name)?)
+    }
+
+    /// The name an item gets in `folder`: the one it wants, or that with a number if it
+    /// is taken there or in `also`.
     fn free_name(
         &self,
         path: &str,
-        parent: &Path,
-        also: &[(String, Option<String>)],
-    ) -> Result<(String, Option<String>)> {
-        let (_, name) = split(path);
+        wanted: Target,
+        folder: &str,
+        also: &[Target],
+    ) -> Result<Target> {
         let is_free = |name: &str| -> Result<bool> {
-            Ok(!taken(parent, name)? && !also.iter().any(|(n, _)| same_name(n, name)))
+            Ok(!self.is_taken(folder, name)? && !also.iter().any(|t| same_name(&t.name, name)))
         };
-        if is_free(name)? {
-            return Ok((name.to_owned(), None));
+        if is_free(&wanted.name)? {
+            return Ok(wanted);
         }
-        let disk = self.on_disk(path)?;
-        let (stem, ending) = if is_folder(&disk) {
-            (name, "")
-        } else {
-            match name.rfind('.').filter(|i| *i > 0) {
-                Some(dot) => name.split_at(dot),
-                None => (name, ""),
-            }
+        let (stem, ending) = parts(&wanted.name, is_folder(&self.on_disk(path)?));
+        let title = match wanted.title {
+            Some(title) => title,
+            None => title_for(self.title(path), stem),
         };
-        let title = title_for(self.title(path), stem);
         // Room for the number: names can be 255 bytes long.
-        let mut end = stem.len().min(200);
+        let mut end = stem.len().min(240 - ending.len());
         while !stem.is_char_boundary(end) {
             end -= 1;
         }
         let short = stem[..end].trim_end();
         let mut n = 2u32;
         loop {
-            let numbered = format!("{short} {n}");
-            let new = format!("{numbered}{ending}");
-            if is_free(&new)? {
-                let title = title.map(|t| format!("{t} {n}"));
-                return Ok((new, title.filter(|t| disk_name(t) == numbered)));
+            let number = format!(" {n}");
+            // The full name decides: "Wait..." is "Wait", but then "Wait... 2".
+            let full = title.as_ref().map(|t| format!("{t}{number}"));
+            let full = full.map(|t| (disk_name(&t), t));
+            let target = match full.filter(|(disk, _)| disk.ends_with(&number)) {
+                Some((disk, full)) => Target {
+                    title: Some((full != disk).then_some(full)),
+                    name: format!("{disk}{ending}"),
+                    lost: false,
+                },
+                // The full name is too long to get a number.
+                None => Target {
+                    name: format!("{short}{number}{ending}"),
+                    title: None,
+                    lost: title.is_some() || short.len() < stem.len(),
+                },
+            };
+            if is_free(&target.name)? {
+                return Ok(target);
             }
             n += 1;
         }
@@ -590,6 +716,13 @@ impl Project {
         };
         let old = self.title(path);
         let counts = |stem| title_for(old.clone(), stem).is_some();
+        if disk.is_symlink() {
+            // The title is in the file it leads to, which is not this item's.
+            if title.is_some() && old.as_deref() != title {
+                done.notices.push(Notice::Title(path.to_owned()));
+            }
+            return;
+        }
         if old.as_deref() == title || (title.is_none() && !counts(was) && !counts(stem)) {
             return;
         }
@@ -673,7 +806,9 @@ impl Project {
             let mut list: Vec<String> = Vec::new();
             for name in &written {
                 let exact = names.iter().find(|n| *n == name);
-                let there = exact.or_else(|| names.iter().find(|n| same_name(n, name)));
+                // A file that is listed itself is not the one meant here.
+                let is_other = |n: &&&str| same_name(n, name) && !written.iter().any(|w| w == **n);
+                let there = exact.or_else(|| names.iter().find(is_other));
                 let name = there.map_or(name.as_str(), |n| *n);
                 if !list.iter().any(|n| n == name) {
                     list.push(name.to_owned());
@@ -765,17 +900,35 @@ impl Project {
             return;
         }
         let ((old_folder, old_name), (new_folder, new_name)) = (split(old), split(new));
+        let was_archived = old_folder == archive;
+        let renamed_here = old_folder == new_folder;
         let _ = self.edit_archive(|list| {
+            let is_item = |r: &Record| was_archived && field(r, "name") == Some(old_name);
+            let item = list.iter().find(|r| is_item(r)).cloned();
+            if was_archived && renamed_here {
+                // Of an item with this name that was deleted.
+                list.retain(|r| is_item(r) || !is_called(r, new_name));
+                // The user chose this name, so the item keeps it when it is restored.
+                for record in list.iter_mut().filter(|r| is_item(r)) {
+                    set_field(record, "name", new_name);
+                    record.retain(|(key, _)| key != "was");
+                }
+            }
+            // Those that were behind it find it under its new name.
+            let from = item.as_ref().and_then(|r| field(r, "from"));
+            if let Some(item) = &item
+                && (renamed_here || from == Some(new_folder))
+            {
+                let origin = field(item, "was").or(field(item, "name"));
+                for record in list.iter_mut() {
+                    if field(record, "from") == from && field(record, "after") == origin {
+                        set_field(record, "after", new_name);
+                    }
+                }
+            }
             for record in list {
                 let from = field(record, "from").unwrap_or_default().to_owned();
-                let renamed_here = old_folder == new_folder;
-                if renamed_here && old_folder == archive && field(record, "name") == Some(old_name)
-                {
-                    if field(record, "was").is_none() {
-                        record.push(("was".to_owned(), old_name.to_owned()));
-                    }
-                    set_field(record, "name", new_name);
-                } else if same_or_in(&from, old) {
+                if same_or_in(&from, old) {
                     set_field(record, "from", &format!("{new}{}", &from[old.len()..]));
                 } else if renamed_here
                     && from == old_folder
@@ -785,6 +938,25 @@ impl Project {
                 }
             }
         });
+    }
+}
+
+/// The name an item gets where it goes.
+struct Target {
+    name: String,
+    /// The full name to write, or that it has none any more. `None` leaves it alone.
+    title: Option<Option<String>>,
+    /// Whether part of its name could not be kept.
+    lost: bool,
+}
+
+impl Target {
+    fn new(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            title: None,
+            lost: false,
+        }
     }
 }
 
@@ -819,19 +991,54 @@ fn outermost<'a>(paths: &[&'a str]) -> Vec<&'a str> {
     out
 }
 
-/// The fixed folders in the fixed folder at `path`; `None` for any other path.
-fn fixed_in(path: &str) -> Option<&'static [Fixed]> {
-    path.split('/').try_fold(FIXED, |fixed, name| {
-        fixed.iter().find(|f| same_name(f.0, name)).map(|f| f.1)
-    })
+/// Whether this can be the name of an item: no path, and not hidden.
+fn is_plain(name: &str) -> bool {
+    let mut parts = Path::new(name).components();
+    let is_name = matches!(
+        (parts.next(), parts.next()),
+        (Some(std::path::Component::Normal(part)), None) if part == name
+    );
+    is_name && !name.starts_with('.')
 }
 
-fn in_publications(path: &str) -> bool {
-    same_name(path.split('/').next().unwrap_or(path), PUBLICATIONS)
+/// Whether a file with this name in `folder` is Lexi's own.
+fn is_own(folder: &str, name: &str) -> bool {
+    same_name(name, FOLDER_FILE) || (folder.is_empty() && same_name(name, PROJECT_FILE))
 }
 
-fn is_archive(path: &str) -> bool {
-    same_name(path, ARCHIVE)
+/// A name without its ending, and the ending with its dot. A folder has none.
+fn parts(name: &str, is_folder: bool) -> (&str, &str) {
+    if is_folder {
+        return (name, "");
+    }
+    if let Some(stem) = text_stem(name) {
+        return name.split_at(stem.len());
+    }
+    match name.rfind('.') {
+        Some(dot) if dot > 0 && is_ending(&name[dot + 1..]) => name.split_at(dot),
+        _ => (name, ""),
+    }
+}
+
+fn is_ending(text: &str) -> bool {
+    (1..=16).contains(&text.len()) && text.chars().all(char::is_alphanumeric)
+}
+
+/// The name on disk of a file that is not Markdown. A long one keeps its ending.
+fn other_name(name: &str) -> String {
+    let name = name.trim();
+    let disk = disk_name(name);
+    let (stem, ending) = parts(name, false);
+    if disk.ends_with(ending) {
+        disk
+    } else {
+        format!("{}{ending}", disk_name(stem))
+    }
+}
+
+/// Whether a record is about an item with this name in the Archive.
+fn is_called(record: &Record, name: &str) -> bool {
+    field(record, "name").is_some_and(|n| same_name(n, name))
 }
 
 /// Whether there is a real folder, not a link to one.

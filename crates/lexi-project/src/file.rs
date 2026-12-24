@@ -279,9 +279,39 @@ pub fn rename(from: &Path, to: &Path) -> Result<(), FileError> {
             sync_folder(from);
             Ok(())
         }
-        Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(FileError::Exists),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+            if is_itself(from, to) {
+                retry(|| fs::rename(from, to))?;
+                sync_folder(to);
+                return Ok(());
+            }
+            Err(FileError::Exists)
+        }
         Err(e) => Err(e.into()),
     }
+}
+
+/// Whether what is at `to` is the file at `from`, on a drive that ignores case. Then
+/// only the case of its name is to change.
+#[cfg(unix)]
+fn is_itself(from: &Path, to: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let id = |path: &Path| fs::symlink_metadata(path).map(|m| (m.dev(), m.ino())).ok();
+    let folder = |path: &Path| path.parent().map(Path::to_owned);
+    if from == to || folder(from) != folder(to) || id(from).is_none() || id(from) != id(to) {
+        return false;
+    }
+    // Two names of one file would both be listed.
+    let entries = to.parent().map(fs::read_dir);
+    entries.is_some_and(|e| {
+        e.is_ok_and(|mut e| !e.any(|e| e.is_ok_and(|e| Some(&*e.file_name()) == to.file_name())))
+    })
+}
+
+/// Windows changes the case without help.
+#[cfg(not(unix))]
+fn is_itself(_from: &Path, _to: &Path) -> bool {
+    false
 }
 
 #[cfg(target_os = "linux")]
@@ -373,8 +403,26 @@ mod access {
         UNPROTECTED_DACL_SECURITY_INFORMATION,
     };
 
+    /// The path for a system call, ending in 0. A long one gets the form without a limit
+    /// of 260 characters, as the standard library does for its own calls.
     pub fn wide(path: &Path) -> Vec<u16> {
-        path.as_os_str().encode_wide().chain([0]).collect()
+        let units = |path: &Path| path.as_os_str().encode_wide().collect::<Vec<u16>>();
+        let mut out = units(path);
+        let text = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+        let is_special = |p: &[u16]| p.starts_with(&text(r"\\?\")) || p.starts_with(&text(r"\\.\"));
+        // Folders have 12 characters less.
+        if out.len() >= 240
+            && !is_special(&out)
+            && let Ok(absolute) = std::path::absolute(path)
+        {
+            let absolute = units(&absolute);
+            out = match absolute.strip_prefix(&text(r"\\")[..]) {
+                Some(share) => [&text(r"\\?\UNC\")[..], share].concat(),
+                None => [text(r"\\?\"), absolute].concat(),
+            };
+        }
+        out.push(0);
+        out
     }
 
     /// Copies the access list, and whether it takes on the folder's rules.

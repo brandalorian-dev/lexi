@@ -67,7 +67,7 @@ archived:
     after: Chapter 1.md
 ```
 
-  `after` is missing for an item that was first, and where names decide the order. `was` is the old name of an item that has another one in the Archive (added in M3 step 2).
+  `after` is missing for an item that was first, and where names decide the order. `was` is the old name of an item that Lexi gave a number in the Archive, because its name was taken there (added in M3 step 2). Restore gives it back. A name that the user chooses in the Archive replaces it.
 
 ### Names
 

@@ -55,7 +55,7 @@ impl Temp {
             put_file(&project, file, &format!("text of {file}\n"));
             let mut path = String::new();
             for name in file.split('/') {
-                if in_publications(&path) {
+                if project.in_publications(&path) {
                     let edit = |list: &mut Vec<String>| {
                         if !list.iter().any(|n| n == name) || path.is_empty() {
                             put(list, &[name], &Place::Last);
@@ -416,6 +416,218 @@ fn does_not_go_through_links() {
     assert!(project.root().join(BOOK).join("link").is_symlink());
 }
 
+// Found by the code review of step 2
+
+fn titled(title: &str) -> String {
+    format!("---\ntitle: \"{title}\"\n---\n")
+}
+
+#[test]
+fn restores_the_name_and_place_from_before_the_number() {
+    let temp = Temp::new();
+    let project = temp.project(&[
+        "Publications/A/1.md",
+        "Publications/A/Who.md",
+        "Publications/A/Wait.md",
+        "Publications/B/1.md",
+        "Publications/B/Who.md",
+        "Publications/B/Wait.md",
+        "Publications/B/4.md",
+    ]);
+    for book in ["A", "B"] {
+        for (file, title) in [("Who", "Who?"), ("Wait", "Wait...")] {
+            let path = format!("Publications/{book}/{file}.md");
+            put_file(&project, &path, &titled(title));
+        }
+    }
+    let b = "Publications/B";
+    let all = |book: &str| ["1", "Who", "Wait"].map(|n| format!("Publications/{book}/{n}.md"));
+    for book in ["A", "B"] {
+        let paths = all(book);
+        let paths = paths.each_ref().map(String::as_str);
+        new_paths(project.archive(&paths).unwrap());
+    }
+    // A full name gets the number too, also where its last dots were not on disk.
+    assert_eq!(
+        shown(&project, "Archive"),
+        ["1", "1 2", "Wait...", "Wait... 2", "Who?", "Who? 2"]
+    );
+    let numbered = ["Archive/1 2.md", "Archive/Who 2.md", "Archive/Wait... 2.md"];
+    assert_eq!(new_paths(project.restore(&numbered)), all("B"));
+    assert_eq!(shown(&project, b), ["1", "Who?", "Wait...", "4"]);
+    assert_eq!(text(&project, "Publications/B/Who.md"), titled("Who?"));
+
+    // The name is taken there by now, and those behind it still find it.
+    let paths = all("B");
+    new_paths(
+        project
+            .archive(&paths.each_ref().map(String::as_str))
+            .unwrap(),
+    );
+    new_paths(project.create_file(b, "1", Some(&Place::Last)).unwrap());
+    new_paths(project.restore(&["Archive/1 2.md"]));
+    new_paths(project.restore(&["Archive/Who 2.md"]));
+    new_paths(project.rename("Archive/Wait... 2.md", "Hush 7").unwrap());
+    new_paths(project.restore(&["Archive/Hush 7.md"]));
+    assert_eq!(shown(&project, b), ["1 2", "Who?", "Hush 7", "4", "1"]);
+}
+
+#[test]
+fn the_archive_does_not_mix_up_items() {
+    let temp = Temp::new();
+    let project = book(&temp);
+    let (a, b) = ("Publications/Book/a.md", "Research/1.md");
+    new_paths(project.archive(&[a, b]).unwrap());
+    fs::remove_file(project.root().join("Archive/a.md")).unwrap();
+    new_paths(project.rename("Archive/1.md", "A").unwrap());
+    let done = project.restore(&["Archive/A.md"]);
+    assert_eq!(new_paths(done), ["Research/A.md"]);
+
+    new_paths(project.archive(&["Publications/Book/b.md"]).unwrap());
+    fs::remove_file(project.root().join("Archive/b.md")).unwrap();
+    new_paths(project.create_file("Archive", "b", None).unwrap());
+    let failed = project.restore(&["Archive/b.md"]).failed.unwrap();
+    assert!(matches!(failed.1, OperationError::NoOrigin));
+
+    // The folder it came from is in the item itself by now.
+    let part = "Publications/Book/Part";
+    new_paths(project.archive(&[part]).unwrap());
+    let moved = project.move_items(&[BOOK], "Archive/Part", None);
+    new_paths(moved.unwrap());
+    let failed = project.restore(&["Archive/Part"]).failed.unwrap();
+    assert!(matches!(failed.1, OperationError::NoOrigin));
+
+    // A record that was changed by hand leads nowhere else.
+    put_file(&project, "Archive/x.md", "x");
+    let record = "archived:\n  - name: x.md\n    from: Research\n    was: ../../x.md\n";
+    put_file(&project, "Archive/folder.yaml", record);
+    assert_eq!(
+        new_paths(project.restore(&["Archive/x.md"])),
+        ["Research/x.md"]
+    );
+}
+
+#[test]
+fn works_with_long_paths() {
+    let temp = Temp::new();
+    let part = "A part with a name that is quite long, as some are ".repeat(3);
+    let folder = format!("Publications/{0}/{0}", part.trim());
+    let path = format!("{folder}/a.md");
+    let project = temp.project(&[&path]);
+    assert!(project.root().join(&path).as_os_str().len() > 300);
+    let new = new_paths(project.rename(&path, "b").unwrap());
+    let new = new_paths(project.archive(&[&new[0]]).unwrap());
+    let new = new_paths(project.restore(&[&new[0]]));
+    assert_eq!(new, [format!("{folder}/b.md")]);
+    assert_eq!(text(&project, &new[0]), format!("text of {path}\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_does_not_change_what_it_leads_to() {
+    let temp = Temp::new();
+    let project = temp.project(&["Research/x/y.md", "Publications/Book/Who.md"]);
+    let chapter = "Publications/Book/Who.md";
+    put_file(&project, chapter, &titled("Who?"));
+    let link = project.root().join("Research/x/Who.md");
+    std::os::unix::fs::symlink(project.root().join(chapter), &link).unwrap();
+    put_file(&project, "Research/Who.md", "");
+    let done = project.move_items(&["Research/x/Who.md"], "Research", None);
+    let done = done.unwrap();
+    assert_eq!(done.moved[0].1, "Research/Who 2.md");
+    let notice = |path: &str| [Notice::Title(path.to_owned())];
+    assert_eq!(done.notices, notice("Research/Who 2.md"));
+    let done = project.rename("Research/Who 2.md", "What?").unwrap();
+    assert_eq!(done.notices, notice("Research/What.md"));
+    new_paths(project.rename("Research/What.md", "Plain").unwrap());
+    assert_eq!(text(&project, chapter), titled("Who?"));
+}
+
+#[test]
+fn a_deleted_name_in_other_case_moves_nothing() {
+    let temp = Temp::new();
+    let files = ["Storm.md", "b.md", "c.md"].map(|n| format!("Publications/Book/{n}"));
+    let project = temp.project(&files.each_ref().map(String::as_str));
+    fs::remove_file(project.root().join(&files[0])).unwrap();
+    new_paths(project.create_file(BOOK, "storm", None).unwrap());
+    new_paths(project.create_file(BOOK, "d", None).unwrap());
+    assert_eq!(shown(&project, BOOK), ["b", "c", "storm", "d"]);
+}
+
+#[test]
+fn places_next_to_fixed_folders_and_what_is_there() {
+    let temp = Temp::new();
+    let project = temp.project(&["a.md", "b.md", "c.md", "Research/x/1.md"]);
+    let behind = Place::After("Archive".to_owned());
+    new_paths(project.move_items(&["c.md"], "", Some(&behind)).unwrap());
+    assert_eq!(shown(&project, "")[4..], ["c", "a", "b"]);
+    // Without a place, only what comes from elsewhere is put last.
+    let moved = project.move_items(&["c.md", "Research/x/1.md"], "", None);
+    new_paths(moved.unwrap());
+    assert_eq!(shown(&project, "")[4..], ["c", "a", "b", "1"]);
+}
+
+#[test]
+fn only_the_fixed_folders_are_fixed() {
+    let temp = Temp::new();
+    let project = temp.project(&["Old/a.md"]);
+    let root = project.root().to_owned();
+    // Missing on disk, but shown.
+    fs::remove_dir(root.join("Archive")).unwrap();
+    for name in ["Archive", "archive"] {
+        let renamed = project.rename("Old", name);
+        assert!(matches!(renamed, Err(OperationError::Exists)));
+        let made = project.create_folder("", name, None);
+        assert!(matches!(made, Err(OperationError::Exists)));
+    }
+    put_file(&project, "Old/Archive", "");
+    let moved = project.move_items(&["Old/Archive"], "", None);
+    assert_eq!(new_paths(moved.unwrap()), ["Archive 2"]);
+    // A file has taken the name.
+    fs::remove_dir_all(root.join("Research")).unwrap();
+    put_file(&project, "Research", "");
+    new_paths(project.rename("Research", "Old notes").unwrap());
+    assert!(matches!(
+        project.item("Research"),
+        Err(OperationError::Fixed)
+    ));
+    // A second folder, where the drive tells them apart.
+    if fs::create_dir(root.join("compendium")).is_ok() {
+        new_paths(project.rename("compendium", "Mine").unwrap());
+        assert!(root.join("Compendium").is_dir());
+    }
+}
+
+#[test]
+fn a_long_name_keeps_its_ending() {
+    let temp = Temp::new();
+    let project = temp.project(&["Research/map.png", "Research/x/y.md"]);
+    let caption = "\u{5d50}".repeat(70);
+    let done = project.rename("Research/map.png", &format!("{caption}.png"));
+    let done = done.unwrap();
+    let new = &done.moved[0].1;
+    assert_eq!(*new, format!("Research/{}.png", "\u{5d50}".repeat(66)));
+    assert_eq!(done.notices, [Notice::Title(new.clone())]);
+    let new = new_paths(project.rename(new, "Mr. Smith's map.jpg").unwrap());
+    assert_eq!(new, ["Research/Mr. Smith's map.jpg"]);
+    // Lexi's own name is not given away, and the user hears that it is another.
+    let done = project.rename(&new[0], "folder.yaml").unwrap();
+    let new = "Research/_folder.yaml".to_owned();
+    assert_eq!(done.moved[0].1, new);
+    assert_eq!(done.notices, [Notice::Title(new)]);
+
+    // A full name that is too long for a number.
+    let long = format!("{}?", "word ".repeat(50));
+    for folder in ["Research", "Research/x"] {
+        project.create_file(folder, &long, None).unwrap();
+    }
+    let name = disk_name(&long);
+    let moved = project.move_items(&[&format!("Research/x/{name}.md")], "Research", None);
+    let moved = moved.unwrap();
+    assert_eq!(moved.moved[0].1, format!("Research/{name} 2.md"));
+    assert_eq!(moved.notices, [Notice::Title(moved.moved[0].1.clone())]);
+}
+
 /// The real recycle bin. The test takes its file out again.
 #[test]
 fn deletes_into_the_recycle_bin() {
@@ -461,6 +673,8 @@ fn op() -> impl Strategy<Value = Op> {
             "n: 1",
             "x.md",
             "folder.yaml",
+            "Archive",
+            "Wait...",
         ])
     };
     let some = || prop::collection::vec(any::<usize>(), 1..4);

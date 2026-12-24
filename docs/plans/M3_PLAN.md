@@ -97,12 +97,15 @@ All in `lexi-project`, tested without the interface.
 - **Nothing is overwritten** also holds if another program makes the file at the last moment: the system itself refuses the rename. Only on drives where Linux cannot do that, such as Windows folders in WSL, Lexi looks first, which leaves an instant in between.
 - **New files:** a taken name is refused, as for a rename. Without a place, a new item comes last.
 - **Dragging to a place** in a folder sorted by name makes its order the user's own. "Sort by name" takes the order away again; in Publications it sorts the list once.
-- **A numbered item** is "The storm 2.md", and a full name gets the number too: "Who is there? 2".
-- **The Archive's records** follow when the folder an item came from, its old neighbour or the archived item itself is renamed or moved in Lexi. If the old neighbour is archived too, the item goes behind the neighbour's neighbour. An item whose old folder is gone, or that Lexi did not archive, is not restored: it has to be moved by hand. A record has one entry more than in the first version of ADR-0014: `was`, the old name of an item that got another one in the Archive.
+- **A numbered item** is "The storm 2.md", and a full name gets the number too: "Who is there? 2". Only where a full name is too long for that is it left out, with a notice.
+- **Files that are not Markdown** have no title, so a name that cannot be on disk as typed is changed with a notice. A long one keeps its ending.
+- **Links to files:** a rename or move touches only the link. A full name is not written, because it would go into the file the link leads to; Lexi gives a notice.
+- **The Archive's records** follow when the folder an item came from, its old neighbour or the archived item itself is renamed or moved in Lexi. If the old neighbour is archived too, the item goes behind the neighbour's neighbour. An item whose old folder is gone, or that Lexi did not archive, is not restored: it has to be moved by hand. A record has one entry more than in the first version of ADR-0014: `was`, the old name of an item that got a number in the Archive. Restore gives that name back if it is free.
 - **A deleted item keeps its place in the order**, so it is back there if the system restores it from the recycle bin.
 - **A damaged `folder.yaml`** is not written to. Files can still be renamed and moved, and Lexi reports that the order was not kept. Reordering in that folder is refused, and so is archiving if the damaged file is the Archive's.
-- **The recycle bin:** the `trash` library only recycles. Where it cannot, it fails and the file stays, on Windows too.
+- **The recycle bin:** the `trash` library only recycles. Where it cannot, it fails and the file stays, on Windows too. On Linux it would copy a folder from another drive to the bin and then delete it piece by piece; Lexi looks first, and refuses if the folder cannot simply be moved.
 - **Tests:** 300 random series of operations on each run, each operation stopped at a random change to the disk or not at all. After each one, every file is there exactly once, is shown, and the untouched ones are in their old order. One test uses the real recycle bin and takes its file out again.
+- **Found by the code review:** fourteen cases, among them restored items in the wrong place or folder, long paths on Windows, a change of case on drives that ignore it, and files that had taken the name of a fixed folder. All fixed, with tests.
 - **For later steps:** a rename can change the title in the file's header, so step 5 has to do the same in a document that is open.
 
 ### 3.3 Several open documents, in tabs (step 3)
