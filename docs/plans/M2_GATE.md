@@ -318,7 +318,7 @@ The Sandbox is a virtual machine and may be slower than your PC. If it misses a 
 
 Reply in the chat with the commit, then for example "WSL: F1 pass, F2 fail (…)", and the budget lines. Claude writes the results into M2_PLAN section 5 and fixes or lists what failed. A fix needs only its own rows again.
 
-M2 is done when the chapter is written, every WSL row passes or has an exception you accept, the budgets are met, and the decision in part B is made.
+The owner closed M2 on 2026-12-24, with every WSL row and the budgets passed. The chapter and the decision in part B are carried over (M2_PLAN 5.6): part B still applies, and problems found while writing are reported in the same way.
 
 Left out on purpose:
 

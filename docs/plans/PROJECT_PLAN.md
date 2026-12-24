@@ -127,7 +127,7 @@ lexi/
 
 Each milestone starts with its own `docs/plans/M<n>_PLAN.md` and ends with a tagged pre-release for Windows and Linux from M3 onward. Until the installers of M10, a pre-release is the plain, unsigned app as CI builds it (Claude's choice, following the owner's decision to defer installers and signing).
 
-**Progress:** M0 done on 2026-12-19 ([M0_PLAN](M0_PLAN.md), pull requests #1–#6). M1 done on 2026-12-21 ([M1_PLAN](M1_PLAN.md), pull requests #7–#15): the input gate passed on both systems and [ADR-0011](../adr/0011-input-approach.md) fixes the input approach. M2 planned on 2026-12-21 ([M2_PLAN](M2_PLAN.md)).
+**Progress:** M0 done on 2026-12-19 ([M0_PLAN](M0_PLAN.md), pull requests #1–#6). M1 done on 2026-12-21 ([M1_PLAN](M1_PLAN.md), pull requests #7–#15): the input gate passed on both systems and [ADR-0011](../adr/0011-input-approach.md) fixes the input approach. M2 closed by the owner on 2026-12-24 ([M2_PLAN](M2_PLAN.md), pull requests #16–#27): the checks by hand in WSL and the budgets passed. The owner's chapter was still to come and is carried over (M2_PLAN 5.6).
 
 | # | Milestone | Delivers | Done when |
 |---|---|---|---|
@@ -197,7 +197,7 @@ The owner answered the plan's six open questions on 2026-12-19.
 
 Still to decide, each at its own step:
 
-1. **Per-paragraph indent and line spacing:** after the owner has written in the editor (M2).
+1. **Per-paragraph indent and line spacing:** after the owner has written a chapter in the editor. Still open when M2 was closed; per file until then.
 2. **Dictionary source:** Open English WordNet (smaller, plain definitions) or a Wiktionary extract (richer, much larger, share-alike license on the data), in M8.
 3. **Installers and Windows code signing:** deferred until the features are more mature, close to M10 (owner's decision, 2026-12-22). Installers were planned for M3. How to sign is chosen then.
 4. **Checks by hand on Windows:** deferred to a later milestone, not chosen yet (owner's decision, 2026-12-24). Until then the owner checks in WSL and CI covers Windows. They must be done before 1.0, which is released for both systems (Claude's reading). [M2_PLAN](M2_PLAN.md) section 4 lists what is waiting.

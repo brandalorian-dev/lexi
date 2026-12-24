@@ -1,6 +1,6 @@
 # M2 plan: Editor
 
-Status: **reviewed by the owner** on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 done (#18), checked by hand on Linux; its file dialogs are not yet checked on Windows (deferred, section 4). Step 3 done (#19). Step 4 done (#20). Step 5 done (#21). Step 6 done (#22). Step 7 done (#23). Step 8 done (#24). Step 9 done (#25). Step 10 done (#26). Step 11 started: [M2_GATE.md](M2_GATE.md) is the guide for its checks. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
+Status: **closed** by the owner on 2026-12-24. The checks by hand in WSL and the budgets passed; the chapter had not been reported by then and is carried over (section 5.6). Reviewed by the owner on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 done (#18), checked by hand on Linux; its file dialogs are not yet checked on Windows (deferred, section 4). Step 3 done (#19). Step 4 done (#20). Step 5 done (#21). Step 6 done (#22). Step 7 done (#23). Step 8 done (#24). Step 9 done (#25). Step 10 done (#26). Step 11 done (#27): [M2_GATE.md](M2_GATE.md) is the guide for its checks. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
 
 ## 1. Goal
 
@@ -345,7 +345,7 @@ Measured on the owner's machine with a release build of the engine, as in M1. Th
 Earlier plans left these until the owner had written in the editor:
 
 1. **Blank paragraphs:** whether a deliberately empty paragraph should survive saving (ADR-0010, M1_PLAN 3.5). **Decided** by the owner on 2026-12-23: it should. [ADR-0013](../adr/0013-blank-paragraphs.md) says how.
-2. **Indent and line spacing per paragraph,** or per file only as now (PROJECT_PLAN section 10, ADR-0007).
+2. **Indent and line spacing per paragraph,** or per file only as now (PROJECT_PLAN section 10, ADR-0007). **Not decided** when M2 was closed: it stays per file until the owner has written the chapter.
 
 ### 5.5 Passing
 
@@ -353,7 +353,13 @@ M2 is done when the chapter is written, every checklist row passes in WSL or has
 
 ### 5.6 Results
 
-Checked in WSL from 2026-12-22, at `1725d65`; from the second try of M1 row 2, with the fix named there as well. Only the chapter is not reported yet. I1 to I3 and S5 wait until M5 (section 4).
+Checked in WSL from 2026-12-22, at `1725d65`; from the second try of M1 row 2, with the fix named there as well. I1 to I3 and S5 wait until M5 (section 4).
+
+**Closed by the owner on 2026-12-24.** Carried over, as they were open then:
+
+- the chapter (5.1), with fixes for what the owner finds while writing it;
+- the decision on indent and line spacing per paragraph (5.4), which needs the chapter;
+- the checks by hand on Windows, and those in other languages (section 4).
 
 | Row | WSL |
 |---|---|
