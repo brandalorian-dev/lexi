@@ -1,8 +1,11 @@
 //! Lexi project folders: the on-disk format, ordering, the index, the file watcher,
 //! snapshots and project-wide search (PROJECT_PLAN 4.4, ADR-0014). So far it creates,
-//! opens and reads projects ([`project`]) and reads and writes single files ([`file`]).
+//! opens and reads projects ([`project`]), creates, renames, moves, archives and deletes
+//! what is in them ([`operations`]), and reads and writes single files ([`file`]).
 
 pub mod file;
 pub mod names;
+pub mod operations;
 pub mod project;
+mod recycle_bin;
 pub mod settings;

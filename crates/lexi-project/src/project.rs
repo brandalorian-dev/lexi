@@ -24,7 +24,7 @@ pub const ARCHIVE: &str = "Archive";
 
 /// The folders every project has, in the order they are shown, each with the fixed
 /// folders in it.
-const FIXED: &[Fixed] = &[
+pub(crate) const FIXED: &[Fixed] = &[
     Fixed(PUBLICATIONS, &[]),
     Fixed(
         "Compendium",
@@ -40,7 +40,7 @@ const FIXED: &[Fixed] = &[
     Fixed(ARCHIVE, &[]),
 ];
 
-struct Fixed(&'static str, &'static [Fixed]);
+pub(crate) struct Fixed(pub(crate) &'static str, pub(crate) &'static [Fixed]);
 
 /// How much of a file is searched for its title.
 const MAX_HEADER: usize = 1 << 20;
@@ -251,7 +251,7 @@ impl Project {
     /// folder does not hide the others.
     #[must_use]
     pub fn tree(&self) -> Folder {
-        read_folder(&self.root, "", FIXED, false).0
+        read_folder(&self.root, "", FIXED, false, true).0
     }
 }
 
@@ -328,7 +328,7 @@ fn yaml_text(entries: &[(&str, Value)]) -> String {
 }
 
 /// Whether `folder` has something that is called `name` on Windows or Linux.
-fn taken(folder: &Path, name: &str) -> io::Result<bool> {
+pub(crate) fn taken(folder: &Path, name: &str) -> io::Result<bool> {
     let name = folded(name);
     for entry in fs::read_dir(folder)? {
         if folded(&entry?.file_name().to_string_lossy()) == name {
@@ -339,7 +339,7 @@ fn taken(folder: &Path, name: &str) -> io::Result<bool> {
 }
 
 /// The name of a Markdown file without its ending; `None` for other files.
-fn text_stem(name: &str) -> Option<&str> {
+pub(crate) fn text_stem(name: &str) -> Option<&str> {
     let (stem, ending) = name.rsplit_once('.')?;
     let is_text = ["md", "markdown"]
         .iter()
@@ -349,17 +349,18 @@ fn text_stem(name: &str) -> Option<&str> {
 
 /// `title`, if it is the full form of the name on disk. Any other title was written by
 /// another program for its own use, or is out of date: then the name on disk counts.
-fn title_for(title: Option<String>, disk: &str) -> Option<String> {
+pub(crate) fn title_for(title: Option<String>, disk: &str) -> Option<String> {
     title.filter(|t| !t.trim().is_empty() && t != disk && disk_name(t) == disk)
 }
 
 /// Reads the folder at `path`, whose place in the project is `place`, and the full
-/// name in its `folder.yaml`.
-fn read_folder(
+/// name in its `folder.yaml`. Without `deep`, the folders in it are left empty.
+pub(crate) fn read_folder(
     path: &Path,
     place: &str,
     fixed: &[Fixed],
     own_order: bool,
+    deep: bool,
 ) -> (Folder, Option<String>) {
     let mut folder = Folder {
         own_order,
@@ -404,7 +405,8 @@ fn read_folder(
             continue;
         }
         let is_fixed = fixed_at.iter().position(|at| *at == Some(i));
-        match read_item(name, entry, place, is_fixed.map(|f| &fixed[f]), own_order) {
+        let is_fixed = is_fixed.map(|f| &fixed[f]);
+        match read_item(name, entry, place, is_fixed, own_order, deep) {
             Ok(item) => items.extend(item),
             Err(problem) => folder.add_problem(problem),
         }
@@ -445,6 +447,7 @@ fn read_item(
     place: &str,
     fixed: Option<&Fixed>,
     own_order: bool,
+    deep: bool,
 ) -> Result<Option<Item>, FolderProblem> {
     if name.starts_with('.') || is_hidden(entry) {
         return Ok(None);
@@ -457,7 +460,12 @@ fn read_item(
     let content = if kind.is_dir() {
         let own_order = own_order || is_publications;
         let within = fixed.map_or(&[][..], |f| f.1);
-        let (folder, full) = read_folder(&path, &place, within, own_order);
+        let (folder, full) = if deep {
+            read_folder(&path, &place, within, own_order, true)
+        } else {
+            let file = read_folder_file(&path.join(FOLDER_FILE));
+            (Folder::default(), file.ok().and_then(|(_, title)| title))
+        };
         title = title_for(full, name);
         Content::Folder(folder)
     } else if kind.is_symlink() && path.is_dir() {
@@ -483,7 +491,7 @@ fn read_item(
 }
 
 /// The place of `name` in the folder at `place`.
-fn inside(place: &str, name: &str) -> String {
+pub(crate) fn inside(place: &str, name: &str) -> String {
     if place.is_empty() {
         name.to_owned()
     } else {
@@ -507,7 +515,7 @@ fn is_hidden(_entry: &DirEntry) -> bool {
 
 /// The `title` in a file's YAML header. Only the header is read. A header that cannot
 /// be read has none.
-fn read_title(path: &Path) -> Option<String> {
+pub(crate) fn read_title(path: &Path) -> Option<String> {
     let mut lines = BufReader::new(File::open(path).ok()?);
     let mut line = String::new();
     lines.read_line(&mut line).ok()?;

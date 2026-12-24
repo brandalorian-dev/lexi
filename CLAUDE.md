@@ -18,6 +18,7 @@ Lexi is a free, open-source, single-user desktop word processor for large creati
 - Text input follows ADR-0011: the engine is the only source of truth, and the editor view must not rely on any one order of composition events (WebKitGTK with Fcitx sends no `compositionstart`). Add an input test for each new event sequence found; the debug panel's (Ctrl+Shift+D, or `LEXI_DEBUG=1`) "Log input events" shows what a webview sends. `docs/plans/M1_GATE.md` is the checklist by hand for input changes; the owner has deferred checks by hand in other languages (input methods, other keyboards) until M5, so do not ask for those rows before then.
 - Shortcuts, toolbar buttons and menu items come from the command table, `app/src/lib/commands.ts`; do not handle a command's key anywhere else.
 - Files are written only through `lexi_project::file::write` (safe replace, changed-on-disk check). Anything that replaces the open document goes through `DocumentFile` in `app/src/lib/files.ts`, never straight to `view.load`, or autosave could write it over the user's file.
+- Files and folders in a project are created, renamed, moved, archived and deleted only through the operations in `crates/lexi-project/src/operations.rs`. Each change to the disk there has `before_change()` in front of it, so the tests can stop at it.
 - Text files use LF line endings (`.gitattributes`). Files written by Windows tools must be converted back to LF before committing.
 - No network access from the app, except opening a saved web page in Research. No telemetry.
 

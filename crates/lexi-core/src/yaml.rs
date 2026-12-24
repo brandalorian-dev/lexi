@@ -212,6 +212,26 @@ impl<'a> Yaml<'a> {
         }
     }
 
+    /// The value of an entry as records, if it is a list of nothing else.
+    fn records(&self, entry: Entry) -> Option<Vec<Record>> {
+        let text = |i: usize| match &self.events[i].0 {
+            Event::Scalar(text, _, _, None) => Some(text.to_string()),
+            _ => None,
+        };
+        let mut records = Vec::new();
+        let mut at = entry.value + 1;
+        while at + 1 < entry.end {
+            if !matches!(self.events[at].0, Event::MappingStart(..)) {
+                return None;
+            }
+            let entries = self.entries(at);
+            let record = entries.iter().map(|e| Some((text(e.key)?, text(e.value)?)));
+            records.push(record.collect::<Option<Record>>()?);
+            at = self.end_of(at);
+        }
+        Some(records)
+    }
+
     /// Everything but the entry named `except`, for comparing two texts.
     fn others(&self, except: &str) -> Vec<String> {
         self.root()
@@ -296,9 +316,14 @@ pub enum Value {
     Text(String),
     /// A list of texts.
     List(Vec<String>),
+    /// A list of records, each with names and texts.
+    Records(Vec<Record>),
     /// Something else.
     Other,
 }
+
+/// The names and texts of one record, in their order.
+pub type Record = Vec<(String, String)>;
 
 /// Reads one entry of a YAML text that is a list of named entries. `None` if it is not
 /// there or has no value.
@@ -327,7 +352,9 @@ pub fn get(text: &str, key: &str) -> Result<Option<Value>, YamlProblem> {
                 _ => None,
             })
             .collect::<Option<_>>()
-            .map_or(Value::Other, Value::List),
+            .map(Value::List)
+            .or_else(|| yaml.records(entry).map(Value::Records))
+            .unwrap_or(Value::Other),
         _ => Value::Other,
     }))
 }
@@ -347,6 +374,21 @@ pub fn set(text: &str, key: &str, value: Option<&Value>) -> Result<String, YamlP
         None => (String::new(), String::new()),
         Some(Value::Text(value)) => (format!(" {}", scalar(value)), String::new()),
         Some(Value::List(items)) if items.is_empty() => (" []".to_owned(), String::new()),
+        Some(Value::Records(records)) => {
+            // An empty list, or an empty record, would read back as something else.
+            if records.is_empty() || records.iter().any(Vec::is_empty) {
+                return Err(YamlProblem::NotWritable);
+            }
+            let mut lines = String::new();
+            for record in records {
+                for (i, (name, value)) in record.iter().enumerate() {
+                    let mark = if i == 0 { "-" } else { " " };
+                    let (name, value) = (scalar(name), scalar(value));
+                    lines.push_str(&format!("{indent}  {mark} {name}: {value}\n"));
+                }
+            }
+            (String::new(), lines)
+        }
         Some(Value::List(items)) => {
             let line = |item: &String| format!("{indent}  - {}\n", scalar(item));
             (String::new(), items.iter().map(line).collect())
