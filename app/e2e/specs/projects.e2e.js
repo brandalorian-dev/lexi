@@ -120,6 +120,27 @@ describe("Projects", () => {
     await become(row, "Chapter 1 [Who is there?]");
   });
 
+  it("does not take a shortcut for the end of the name", async () => {
+    await press("n", { ctrl: true });
+    await expect($(".naming input")).toBeFocused();
+    await type("Cha");
+    await press("s", { ctrl: true });
+    await browser.pause(500);
+    expect(fs.existsSync(path.join(book, "Cha.md"))).toBe(false);
+    await expect($(".naming input")).toBeFocused();
+    // Another document takes the focus, and Ctrl+N gives it back.
+    await press(Key.Tab, { ctrl: true });
+    await become(row, "[Chapter 1] Who is there?");
+    await expect(editor()).toBeFocused();
+    await press("n", { ctrl: true });
+    await expect($(".naming input")).toBeFocused();
+    await expect($(".naming input")).toHaveValue("Cha");
+    // Closing its folder gives the name up.
+    await press(Key.Escape);
+    await press(Key.Tab, { ctrl: true });
+    await become(row, "Chapter 1 [Who is there?]");
+  });
+
   it("opens files with a click, in one temporary tab", async () => {
     await press("w", { ctrl: true });
     await become(row, "[Chapter 1]");

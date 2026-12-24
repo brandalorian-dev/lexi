@@ -74,15 +74,20 @@
     get file() {
       if (!tabs || !projects) return undefined;
       const [t, p] = [tabs, projects];
+      /** The user goes on, so what went wrong with a project before is read. */
+      const goOn = (run: () => Promise<void>) => (): Promise<void> => {
+        p.dismissMessage();
+        return run();
+      };
       return {
         // In a project it asks for the name in the tree.
         newFile: () => p.newFile(),
-        open: () => t.open(),
-        save: () => t.save(),
-        saveAs: () => t.saveAs(),
-        closeTab: () => t.closeTab(),
-        nextTab: () => t.nextTab(),
-        previousTab: () => t.previousTab(),
+        open: goOn(() => t.open()),
+        save: goOn(() => t.save()),
+        saveAs: goOn(() => t.saveAs()),
+        closeTab: goOn(() => t.closeTab()),
+        nextTab: goOn(() => t.nextTab()),
+        previousTab: goOn(() => t.previousTab()),
       };
     },
     get projects() {
@@ -143,12 +148,13 @@
     if (view) view.typingAids = settings.typingAids;
   });
 
-  const message = $derived(tabsState.message ?? projectsState.message ?? shownFile?.message);
-
-  function dismissMessage(): void {
-    if (tabsState.message === null && projectsState.message !== null) projects?.dismissMessage();
-    else tabs?.dismissMessage();
-  }
+  /** Each on its own, so that none hides that a file is not being saved. */
+  const messages = $derived(
+    [
+      { from: "project", text: projectsState.message, dismiss: () => projects?.dismissMessage() },
+      { from: "file", text: tabsState.message ?? shownFile?.message, dismiss: () => tabs?.dismissMessage() },
+    ].filter((m) => m.text),
+  );
 
   /** What a file is called: in a project as the Explorer shows it. */
   function nameOf({ path, name }: FileState): string {
@@ -213,8 +219,7 @@
       const win = getCurrentWindow();
       win
         .onCloseRequested(async (e) => {
-          if (tabs && !(await tabs.mayClose())) e.preventDefault();
-          else await projects?.keep();
+          if (tabs && !(await tabs.mayClose(async () => projects?.keep()))) e.preventDefault();
         })
         .then((s) => (stopClose = s), console.error);
     }
@@ -287,7 +292,10 @@
       tabs={tabsState.tabs}
       active={tabsState.active}
       {nameOf}
-      onshow={(id) => void tabs?.show(id)}
+      onshow={(id) => {
+        projects?.dismissMessage();
+        void tabs?.show(id);
+      }}
       onclose={(id) => void tabs?.closeTab(id)}
       onkeep={(id) => tabs?.keep(id)}
       onmove={(id, index) => tabs?.move(id, index)}
@@ -309,12 +317,12 @@
             <button type="button" onclick={() => tabs?.resolve()}>Choose what to do…</button>
           </div>
         {/if}
-        {#if message}
+        {#each messages as { from, text, dismiss } (from)}
           <div class="notice" role="alert">
-            <span>{message}</span>
-            <button type="button" onclick={dismissMessage}>Close</button>
+            <span>{text}</span>
+            <button type="button" onclick={dismiss}>Close</button>
           </div>
-        {/if}
+        {/each}
         <DebugPanel {view} {stats} file={tabs} fileState={shownFile ?? NO_FILE} shown={debugShown} />
         {#if started && !projectsState.project && tabsState.tabs.length === 0}
           <StartScreen

@@ -80,7 +80,7 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
 
 describe("the keys for tabs", () => {
   it("close one tab and open one text, however long they are held", () => {
-    const { file, send } = setup();
+    const { file, send, context } = setup();
     for (const keys of ["Ctrl+w", "Ctrl+n"]) {
       send(press(keys));
       // Still not for the webview, which would close its window.
@@ -91,6 +91,9 @@ describe("the keys for tabs", () => {
     send(press("Ctrl+Tab"));
     send(press("Ctrl+Tab", { repeat: true }));
     expect(file.nextTab).toHaveBeenCalledTimes(2);
+    // Also when no tab shows, as after a file that could not be read.
+    handleKey(press("Ctrl+Tab"), COMMANDS, { ...context, view: undefined }, "elsewhere");
+    expect(file.nextTab).toHaveBeenCalledTimes(3);
   });
 
   it("work as WebKitGTK sends them", () => {
@@ -102,12 +105,12 @@ describe("the keys for tabs", () => {
     expect(t.send(press("Tab", { code: "Tab" }))).toBe(false);
   });
 
-  it("leave only New and Open without a tab", () => {
+  it("leave New, Open and the way to other tabs when none shows", () => {
     const t = setup();
     const context = { ...t.context, view: undefined };
     const usable = COMMANDS.filter((c) => c.scope === "window" && isAvailable(c, context)).map((c) => c.name);
-    expect(usable).toEqual(expect.arrayContaining(["newFile", "open"]));
-    for (const name of ["save", "saveAs", "closeTab", "nextTab", "find"]) expect(usable).not.toContain(name);
+    expect(usable).toEqual(expect.arrayContaining(["newFile", "open", "nextTab"]));
+    for (const name of ["save", "saveAs", "closeTab", "find"]) expect(usable).not.toContain(name);
   });
 });
 

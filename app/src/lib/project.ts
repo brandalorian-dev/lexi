@@ -28,8 +28,7 @@ export interface ProjectData {
   readonly problems: readonly Problem[];
 }
 
-const PUBLICATIONS = "Publications";
-const ARCHIVE = "Archive";
+type FixedName = "Publications" | "Archive";
 
 // Paths
 
@@ -79,14 +78,24 @@ export function canOpen(item: ProjectItem): boolean {
   return item.kind === "text" || (item.kind === "other" && /\.txt$/i.test(item.path));
 }
 
+/**
+ * One of the project's folders. On disk its name can be in other upper or lower case, it
+ * can be a link that Lexi does not follow, and a file can have taken its name.
+ */
+function fixedFolder(items: readonly ProjectItem[], name: FixedName): ProjectItem | undefined {
+  return items.find((i) => i.fixed && i.kind === "folder" && i.path.toLowerCase() === name.toLowerCase());
+}
+
+/** Where a new file goes that has no other place: the first manuscript, or Publications. */
 function firstManuscript(items: readonly ProjectItem[]): ProjectItem | undefined {
-  return findItem(items, PUBLICATIONS)?.items.find((i) => i.kind === "folder");
+  const publications = fixedFolder(items, "Publications");
+  return publications?.items.find((i) => i.kind === "folder") ?? publications;
 }
 
 /** The folders that are open in a project that was never opened before. */
 export function foldersOpenAtFirst(items: readonly ProjectItem[]): string[] {
   const manuscript = firstManuscript(items);
-  return manuscript ? [PUBLICATIONS, manuscript.path] : [PUBLICATIONS];
+  return manuscript ? [...foldersAbove(manuscript.path), manuscript.path] : [];
 }
 
 export interface NewPlace {
@@ -97,15 +106,17 @@ export interface NewPlace {
 
 /**
  * Where a new file goes: into the selected folder, or behind the selected file. Without a
- * selection, and from the Archive, it goes into the first manuscript.
+ * selection, and from the Archive, it goes into the first manuscript. Null if there is none.
  */
-export function placeForNew(items: readonly ProjectItem[], selected: string | null): NewPlace {
+export function placeForNew(items: readonly ProjectItem[], selected: string | null): NewPlace | null {
   const item = selected === null ? null : findItem(items, selected);
-  if (item && item.path !== ARCHIVE && !item.path.startsWith(`${ARCHIVE}/`)) {
+  const archive = fixedFolder(items, "Archive");
+  if (item && !(archive && findItem([archive], item.path))) {
     if (item.kind === "folder") return { folder: item.path, after: null };
     return { folder: parentOf(item.path), after: item.path };
   }
-  return { folder: firstManuscript(items)?.path ?? PUBLICATIONS, after: null };
+  const manuscript = firstManuscript(items);
+  return manuscript ? { folder: manuscript.path, after: null } : null;
 }
 
 // The rows

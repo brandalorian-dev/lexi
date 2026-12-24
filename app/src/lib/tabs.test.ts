@@ -325,6 +325,20 @@ describe("tabs of an earlier time", () => {
     expect(t.view().text).toBe("text of a");
   });
 
+  it("are passed over if they cannot be read, when the one beside them closes", async () => {
+    const t = setup();
+    const { read } = t.disk;
+    t.disk.read = async (path) => {
+      if (path === "/b.md") throw new FileError("notText", "not text");
+      return read.call(t.disk, path);
+    };
+    await t.tabs.restore({ tabs: [record("a"), record("b"), record("c")], active: 0 });
+    await t.tabs.closeTab();
+    expect(t.row()).toBe("b.md [c.md]");
+    await t.tabs.closeTab();
+    expect(t.row()).toBe("b.md");
+  });
+
   it("close without being read, all together", async () => {
     const t = setup();
     await t.tabs.restore({ tabs: [record("a"), record("b")], active: 0 });
@@ -400,6 +414,27 @@ describe("closing the window", () => {
     expect(await t.tabs.mayClose()).toBe(false);
     expect(t.asked).toHaveLength(2);
     expect(t.view().text).toBe("draft語");
+  });
+
+  it("saves what is typed during the last thing before it closes", async () => {
+    const t = setup();
+    await t.tabs.newFile();
+    t.view().type("draft");
+    await t.open("a");
+    t.answers.push("discard");
+    let runs = 0;
+    const last = async (): Promise<void> => {
+      runs++;
+      // The document of a.md. The page shows the text that was asked about.
+      t.made[1]?.type("!");
+    };
+    expect(await t.tabs.mayClose(last)).toBe(true);
+    expect(t.disk.files.get("/a.md")).toBe("text of a!");
+    // The text that was given up is not asked about again.
+    expect([runs, t.asked.length]).toEqual([1, 1]);
+    t.answers.push(null);
+    expect(await t.tabs.mayClose(last)).toBe(false);
+    expect(runs).toBe(1);
   });
 
   it("may close without any tab", async () => {

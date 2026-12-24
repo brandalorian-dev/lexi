@@ -150,12 +150,19 @@ pub fn open_project(app: AppHandle, root: &Path) -> Result<OpenedProject, Comman
         return Err(FileError::Missing.into());
     }
     let project = Project::open(Project::root_of(root).unwrap_or(root))?;
-    let opened = memory(&app).and_then(|m| Ok(m.opened(project.root(), project.name())?));
-    // The project itself is fine: only the list of recent ones misses it.
-    let session = opened.unwrap_or_else(|e| {
-        eprintln!("lexi: the project could not be remembered: {e:?}");
-        Value::Null
-    });
+    // Without a record the project itself is fine: only the list of recent ones misses it.
+    let log = |e: CommandError| eprintln!("lexi: the project could not be remembered: {e:?}");
+    let session = match memory(&app) {
+        Ok(memory) => {
+            let (session, written) = memory.opened(project.root(), project.name());
+            let _ = written.map_err(|e| log(e.into()));
+            session
+        }
+        Err(e) => {
+            log(e);
+            Value::Null
+        }
+    };
     Ok(OpenedProject {
         project: ProjectData::from(&project),
         session,
@@ -223,9 +230,15 @@ pub fn recent_projects(app: AppHandle) -> Result<Vec<RecentProject>, CommandErro
     Ok(memory(&app)?.recent().into_iter().map(of).collect())
 }
 
-/// Whether a project is still there. One at a time, as a lost network drive takes long.
-#[tauri::command(async)]
-pub fn project_is_there(root: &Path) -> bool {
+/// Whether a project is still there. On a thread of its own: a network drive that is away
+/// can take minutes to say so, and the other commands must not wait for that.
+#[tauri::command]
+pub async fn project_is_there(root: PathBuf) -> bool {
+    let look = tauri::async_runtime::spawn_blocking(move || is_there(&root));
+    look.await.unwrap_or(false)
+}
+
+fn is_there(root: &Path) -> bool {
     Project::root_of(root) == Some(root)
 }
 
@@ -293,7 +306,7 @@ mod tests {
         assert_eq!(named(&root).project, Some(root.clone()));
         assert_eq!(named(&root).file, None);
         assert_eq!(named(&base.join("a.md")).project, None);
-        assert!(project_is_there(&root) && !project_is_there(&root.join("Research")));
+        assert!(is_there(&root) && !is_there(&root.join("Research")));
         std::fs::remove_dir_all(&base).unwrap();
     }
 }

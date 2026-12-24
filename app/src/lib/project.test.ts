@@ -8,9 +8,10 @@ import {
   placeIn,
   rowsOf,
   treeStep,
+  type ProjectItem,
 } from "./project";
 import { folder, sampleItems, text } from "./project.fakes";
-import { readSession } from "./session";
+import { readSession, storedSession } from "./session";
 
 const items = sampleItems();
 const names = (open: string[], naming: Parameters<typeof rowsOf>[2] = null): string[] =>
@@ -69,7 +70,23 @@ describe("the tree", () => {
       "      In",
       "    …",
     ]);
-    expect(placeForNew([folder("Publications", [text("Publications/a.md")])], null).folder).toBe("Publications");
+    expect(placeForNew([folder("Publications", [text("Publications/a.md")], true)], null)?.folder).toBe("Publications");
+  });
+
+  it("knows the project's folders in any case, and when they are not there", () => {
+    const items = [
+      folder("publications", [folder("publications/One")], true),
+      folder("archive", [text("archive/Old.md")], true),
+    ];
+    expect(foldersOpenAtFirst(items)).toEqual(["publications", "publications/One"]);
+    for (const selected of [null, "archive", "archive/Old.md"]) {
+      expect(placeForNew(items, selected)).toEqual({ folder: "publications/One", after: null });
+    }
+    // A link in place of the folder, and a file that has its name.
+    const link: ProjectItem = { ...folder("Publications", [], true), kind: "folderLink" };
+    expect(placeForNew([link], null)).toBeNull();
+    expect(placeForNew([{ ...text("Publications"), kind: "other" }], null)).toBeNull();
+    expect(foldersOpenAtFirst([link])).toEqual([]);
   });
 
   it("is walked through with the arrow keys", () => {
@@ -93,17 +110,27 @@ describe("the tree", () => {
 describe("a kept session", () => {
   it("is read back as it was", () => {
     const spot = { caret: { block: 3, offset: 4 }, top: { block: 1, part: 0.5, gap: -8 } };
-    const session = { tabs: [{ path: "/a.md", temporary: true, spot }], active: 0, folders: ["Research"] };
-    expect(readSession(JSON.parse(JSON.stringify(session)))).toEqual(session);
+    const session = {
+      tabs: [
+        { path: "/Saga/Research/a.md", temporary: true, spot },
+        { path: "/b.md", temporary: false, spot: null },
+      ],
+      active: 0, folders: ["Research"],
+    };
+    const kept = JSON.stringify(storedSession(session, "/Saga"));
+    expect(readSession(JSON.parse(kept), "/Saga")).toEqual(session);
+    // The project was opened by another path.
+    const moved = readSession(JSON.parse(kept), "\\\\server\\Saga");
+    expect(moved?.tabs.map((t) => t.path)).toEqual(["\\\\server\\Saga\\Research\\a.md", "/b.md"]);
   });
 
   it("is no danger if it is damaged", () => {
-    for (const value of [null, undefined, 1, "x", [], {}, { tabs: [] }]) expect(readSession(value)).toBeNull();
+    for (const value of [null, undefined, 1, "x", [], {}, { tabs: [] }]) expect(readSession(value, "/")).toBeNull();
     const read = readSession({
       tabs: [null, { path: 1 }, { path: "/a", spot: { caret: { block: -1, offset: "x" }, top: 5 } }],
       active: "0",
       folders: [1, "a"],
-    });
+    }, "/");
     expect(read).toEqual({
       tabs: [
         { path: "/a", temporary: false, spot: { caret: { block: 0, offset: 0 }, top: { block: 0, part: 0, gap: 0 } } },

@@ -4,14 +4,14 @@ import { FakeDisk, FakeView } from "./files.fakes";
 import type { ProjectData, ProjectItem } from "./project";
 import { folder, sampleItems, text } from "./project.fakes";
 import { KEEP_AFTER_MS, NO_PROJECTS, Projects, type ProjectBackend, type ProjectsState } from "./projects";
-import type { Session } from "./session";
+import type { StoredSession } from "./session";
 import { NO_TABS, Tabs, type TabsState } from "./tabs";
 
 /** Projects in memory, with real tabs. */
 function setup() {
   const disk = new FakeDisk();
   const projects = new Map<string, ProjectData>();
-  const sessions = new Map<string, Session>();
+  const sessions = new Map<string, StoredSession>();
   const opened: string[] = [];
   const add = (root: string, items: ProjectItem[] = sampleItems()): void => {
     projects.set(root, { root, name: root.slice(1), readable: true, items, problems: [] });
@@ -181,7 +181,7 @@ describe("what is kept", () => {
     await t.p.openItem(t.item(START), true);
     expect(t.sessions.size).toBe(0);
     await vi.advanceTimersByTimeAsync(KEEP_AFTER_MS);
-    expect(t.sessions.get("/Saga")).toMatchObject({ tabs: [{ path: `/Saga/${START}` }], active: 0 });
+    expect(t.sessions.get("/Saga")).toMatchObject({ tabs: [{ place: START }], active: 0 });
     await t.p.openItem(t.item(END), true);
     await t.p.close();
     await vi.advanceTimersByTimeAsync(KEEP_AFTER_MS * 2);
@@ -221,7 +221,7 @@ describe("a new file", () => {
     await t.p.open("/Saga");
     t.p.select("Research");
     await t.p.newFile();
-    expect(t.state().naming).toEqual({ place: { folder: "Research", after: null }, error: null });
+    expect(t.state().naming).toMatchObject({ place: { folder: "Research", after: null }, error: null });
     expect(t.state().open.has("Research")).toBe(true);
     await t.p.finishNaming(" Notes ");
     expect(t.state().naming).toBeNull();
@@ -233,6 +233,35 @@ describe("a new file", () => {
     await t.p.finishNaming("  ");
     expect(t.state().naming).toBeNull();
     expect(t.row()).toBe("[Notes.md]");
+  });
+
+  it("can be asked for again while its name is still missing", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    await t.p.newFile();
+    await t.p.finishNaming("Start");
+    const first = t.state().naming;
+    expect(first?.error).toContain("already");
+    t.p.select("Research");
+    await t.p.newFile();
+    // The same field, which takes the focus again.
+    expect(t.state().naming).toEqual({ ...first, asked: 2 });
+    // Its folder closes, and the field with it.
+    t.p.toggle("Research");
+    expect(t.state().naming).not.toBeNull();
+    t.p.toggle("Publications");
+    expect(t.state().naming).toBeNull();
+    await t.p.newFile();
+    expect(t.state().naming?.place.folder).toBe("Research");
+  });
+
+  it("says so if there is no place for it", async () => {
+    const t = setup();
+    t.projects.set("/Bare", { root: "/Bare", name: "Bare", readable: true, items: [], problems: [] });
+    await t.p.open("/Bare");
+    await t.p.newFile();
+    expect(t.state().naming).toBeNull();
+    expect(t.state().message).toContain("no manuscript");
   });
 
   it("is an untitled text without a project", async () => {

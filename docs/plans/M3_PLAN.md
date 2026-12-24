@@ -155,12 +155,12 @@ This is the step with the most risk for what already works. Apart from the tabs 
 - **Close project** goes back to the start screen, which shows whenever neither a project nor a file is open. The menu button next to the project's name has New project (Ctrl+Shift+N), Open project (Ctrl+Shift+O) and Close project.
 - **New project** suggests the folder of the last project, or else the documents, and "Book One" as the first manuscript. Without a name for it, no manuscript is made.
 - **Open project** also takes a folder inside a project.
-- **A new file** goes into the selected folder or behind the selected file. If nothing is selected, or something in the Archive, it goes into the first manuscript. Escape or an empty name makes none; a click elsewhere finishes the name.
+- **A new file** goes into the selected folder or behind the selected file. If nothing is selected, or something in the Archive, it goes into the first manuscript. Escape or an empty name makes none, and so does closing the folder; a click elsewhere finishes the name. A shortcut such as Ctrl+S leaves the field as it is.
 - **Names:** in a project, the tabs and the window title show a file's name as the Explorer does, without ".md".
 - **Keys in the tree:** the arrows, Home and End walk, Enter opens. They are the usual keys of a tree and stay in the Explorer. Step 5 brings the commands, through the command table.
 - **The Explorer follows the shown file:** it opens the folders above it and selects it. Text files (`.txt`) can be opened too, other files not yet.
 - **What Lexi remembers** is one small file per project in Lexi's data folder, written one second after a change of the tabs or folders, and when the window closes or loses the focus. After a crash the tabs come back, but the caret may be where it was a little earlier.
-- **A tab whose file is gone** is left out when the project opens, with a message. If the drive is only away, the tab stays and can be tried again.
+- **A tab whose file is gone** is left out when the project opens, with a message. If the drive is only away, the tab stays and can be tried again, and the nearest tab that can be read shows.
 - **The large sample project** opens in 67 ms in WSL, with a debug build.
 
 ### 3.5 Explorer (steps 5 and 6)

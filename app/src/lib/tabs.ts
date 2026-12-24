@@ -222,11 +222,14 @@ export class Tabs<D extends TabDocument> {
     return this.command(async () => this.active?.file.undisturbed(work));
   }
 
-  /** Whether the window may close. Saves everything, or asks about it. */
-  async mayClose(): Promise<boolean> {
+  /**
+   * Whether the window may close. Saves everything, or asks about it. `last` runs when all
+   * is saved; what is written in meanwhile is saved after it.
+   */
+  async mayClose(last?: () => Promise<void>): Promise<boolean> {
     let may = false;
     await this.command(async () => {
-      may = await this.settleOrResume();
+      may = await this.settleOrResume(last);
     });
     return may;
   }
@@ -382,12 +385,13 @@ export class Tabs<D extends TabDocument> {
 
   /** Shows the tab at a place in the row, or the nearest one whose file can be read. */
   private async showNear(index: number): Promise<void> {
-    const tab = this.tabs[Math.min(index, this.tabs.length - 1)] ?? null;
-    if (!tab?.asleep) return this.display(tab);
-    // Nothing may be typed into the old document while the file is read.
+    for (const tab of [...this.tabs.slice(index), ...this.tabs.slice(0, index).reverse()]) {
+      if (!tab.asleep) return this.display(tab);
+      // Nothing may be typed into the old document while the file is read.
+      this.display(null);
+      if (await this.activate(tab)) return;
+    }
     this.display(null);
-    if ((await this.activate(tab)) || this.tabs.includes(tab)) return;
-    await this.showNear(index);
   }
 
   private display(tab: Tab<D> | null): void {
@@ -417,24 +421,30 @@ export class Tabs<D extends TabDocument> {
     tab.document.destroy();
   }
 
-  private async settleOrResume(): Promise<boolean> {
-    const may = await this.settleAll();
+  private async settleOrResume(last?: () => Promise<void>): Promise<boolean> {
+    const may = await this.settleAll(last);
     if (!may) for (const tab of this.tabs) tab.file.resume();
     return may;
   }
 
-  private async settleAll(): Promise<boolean> {
+  private async settleAll(last?: () => Promise<void>): Promise<boolean> {
     /** The user gave these up, as they were then. */
     const givenUp = new Map<Tab<D>, number>();
     const isDone = (tab: Tab<D>): boolean => tab.file.isSafe || givenUp.get(tab) === tab.document.revision;
-    // Again if one was written in while another was saved.
-    for (let tab = this.tabs[0]; tab; tab = this.tabs.find((t) => !isDone(t))) {
-      if (!(await tab.file.mayClose())) return false;
-      if (!tab.file.isSafe) givenUp.set(tab, tab.document.revision);
+    let tab = this.tabs[0];
+    for (;;) {
+      if (tab) {
+        if (!(await tab.file.mayClose())) return false;
+        if (!tab.file.isSafe) givenUp.set(tab, tab.document.revision);
+      } else if (last) {
+        await last();
+        last = undefined;
+      } else return true;
       // What was started in the shown document meanwhile counts as a change to it.
       await this.endInput();
+      // Again if one was written in while another was saved.
+      tab = this.tabs.find((t) => !isDone(t));
     }
-    return true;
   }
 
   private async command(run: () => Promise<void>): Promise<void> {

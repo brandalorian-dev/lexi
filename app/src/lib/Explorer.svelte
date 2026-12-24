@@ -100,18 +100,31 @@
     }
   }
 
-  /** A click elsewhere finishes the name, or gives it up if it was refused already. */
+  /** The mouse was pressed just now, which is about to take the focus from a field. */
+  let pressed = false;
+
+  function onMouseDown(): void {
+    pressed = true;
+    setTimeout(() => (pressed = false), 0);
+  }
+
+  /**
+   * A click elsewhere finishes the name, or gives it up if it was refused already. Any other
+   * way to lose the focus (a shortcut, another program) leaves the field as it is.
+   */
   function onNameBlur(e: FocusEvent & { currentTarget: HTMLInputElement }): void {
-    // The user went to another program and comes back to the field.
-    if (!document.hasFocus()) return;
+    if (!pressed) return;
     if (projects.naming?.error) oncancelname();
     else onname(e.currentTarget.value);
   }
 
-  function takeFocus(field: HTMLInputElement): void {
-    field.focus();
-    field.scrollIntoView({ block: "nearest" });
-  }
+  let nameField: HTMLInputElement | undefined = $state();
+  const asked = $derived(projects.naming?.asked);
+  $effect(() => {
+    if (!asked || !nameField) return;
+    nameField.focus();
+    nameField.scrollIntoView({ block: "nearest" });
+  });
 
   function tooltip(item: ProjectItem): string | undefined {
     if (item.problems.length > 0) return problemText(item.problems);
@@ -119,6 +132,8 @@
     return item.kind === "folder" || canOpen(item) ? undefined : "Lexi cannot open this kind of file yet.";
   }
 </script>
+
+<svelte:window onmousedowncapture={onMouseDown} />
 
 {#snippet itemRow(row: ItemRow, item: ProjectItem)}
   <div
@@ -172,14 +187,14 @@
       {#if row.item}
         {@render itemRow(row, row.item)}
       {:else}
-        <div class="naming" style:--level={row.level} role="none">
+        <div class="naming" style:--level={row.level} role="none" data-keeps-focus>
           <input
             aria-label="Name of the new file"
             aria-invalid={projects.naming?.error != null}
             aria-describedby="naming-error"
             placeholder="Name"
             spellcheck="false"
-            {@attach takeFocus}
+            bind:this={nameField}
             onkeydown={onNameKey}
             onblur={onNameBlur}
           />

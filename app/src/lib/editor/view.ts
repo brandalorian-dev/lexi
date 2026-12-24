@@ -78,7 +78,7 @@ function scrollPane(el: HTMLElement): HTMLElement | null {
   return pane;
 }
 
-/** The find bar, whose fields keep the focus while the page changes and selects. */
+/** The find bar and the field for a new name, which keep the focus while the page changes. */
 const KEEPS_FOCUS = "[data-keeps-focus]";
 
 function focusIsKept(): boolean {

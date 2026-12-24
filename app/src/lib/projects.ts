@@ -18,7 +18,7 @@ import {
   type ProjectData,
   type ProjectItem,
 } from "./project";
-import { readSession, type Session, type TabRecords } from "./session";
+import { readSession, storedSession, type Session, type StoredSession, type TabRecords } from "./session";
 import type { TabsState } from "./tabs";
 
 export interface RecentProject {
@@ -38,7 +38,7 @@ export interface ProjectBackend {
   recent(): Promise<RecentProject[]>;
   isThere(root: string): Promise<boolean>;
   forget(root: string): Promise<void>;
-  leave(root: string, session: Session): Promise<void>;
+  leave(root: string, session: StoredSession): Promise<void>;
   /** Where a new project is likely to go. */
   likelyFolder(): Promise<string | null>;
   /** The folder the user picked, or null. */
@@ -58,6 +58,8 @@ export interface ProjectTabs {
 export interface Naming {
   readonly place: NewPlace;
   readonly error: string | null;
+  /** Goes up each time the user asks for a new file, so that the field takes the focus. */
+  readonly asked: number;
 }
 
 export interface ProjectsState {
@@ -204,7 +206,7 @@ export class Projects {
     if (project.root === this.state.project?.root) this.set({ project });
     else {
       if (!(await this.leave())) return;
-      const session = readSession(opened.session);
+      const session = readSession(opened.session, project.root);
       this.set({
         project,
         open: new Set(session?.folders ?? foldersOpenAtFirst(project.items)),
@@ -257,7 +259,11 @@ export class Projects {
   toggle(path: string): void {
     const open = new Set(this.state.open);
     if (!open.delete(path)) open.add(path);
-    this.set({ open });
+    const { naming } = this.state;
+    const folder = naming?.place.folder ?? "";
+    // The field would go on waiting for a name where nobody sees it.
+    const hides = naming && !open.has(path) && (folder === path || folder.startsWith(`${path}/`));
+    this.set({ open, ...(hides && { naming: null }) });
     this.keepSoon();
   }
 
@@ -268,6 +274,7 @@ export class Projects {
   /** Shows a file of the tree, in the temporary tab unless it is to stay. */
   openItem(item: ProjectItem, stays: boolean): Promise<void> {
     this.select(item.path);
+    this.dismissMessage();
     const { project } = this.state;
     if (!project || !canOpen(item)) return Promise.resolve();
     const path = fullPath(project.root, item.path);
@@ -327,10 +334,14 @@ export class Projects {
       this.set({ message: null });
       return this.tabs.newFile();
     }
-    if (naming || this.busy) return;
-    const place = placeForNew(project.items, selected);
+    if (this.busy) return;
+    const place = naming?.place ?? placeForNew(project.items, selected);
+    if (!place) {
+      this.set({ message: "There is no manuscript to put a new file in. Select a folder in the project first." });
+      return;
+    }
     this.set({
-      naming: { place, error: null },
+      naming: { place, error: naming?.error ?? null, asked: (naming?.asked ?? 0) + 1 },
       open: this.withOpen([...foldersAbove(place.folder), place.folder]),
       message: null,
     });
@@ -367,6 +378,7 @@ export class Projects {
     });
   }
 
+  /** To call when the user goes on with something else, too. */
   dismissMessage(): void {
     this.set({ message: null });
   }
@@ -384,7 +396,7 @@ export class Projects {
 
   private async keepSession(project: ProjectData, session: Session): Promise<void> {
     try {
-      await this.backend.leave(project.root, session);
+      await this.backend.leave(project.root, storedSession(session, project.root));
     } catch (error) {
       console.error("lexi: the open tabs could not be kept", error);
     }

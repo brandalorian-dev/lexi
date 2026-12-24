@@ -170,8 +170,8 @@ export const CLOSE_TAB = fileCommand("closeTab", "Close tab", "Ctrl+W");
 
 export const TAB_COMMANDS: readonly Command[] = [
   CLOSE_TAB,
-  fileCommand("nextTab", "Next tab", "Ctrl+Tab"),
-  fileCommand("previousTab", "Previous tab", "Ctrl+Shift+Tab"),
+  fileCommand("nextTab", "Next tab", "Ctrl+Tab", false),
+  fileCommand("previousTab", "Previous tab", "Ctrl+Shift+Tab", false),
 ];
 
 function projectCommand(

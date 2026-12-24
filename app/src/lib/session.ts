@@ -1,6 +1,8 @@
 // How a project was left: its tabs, each with the caret and the place, and the open
 // folders. Kept by the backend (memory.rs), so anything read back is checked here.
 
+import { fullPath, placeIn } from "./project";
+
 /** Where the user was in a document. Blocks are counted from the start. */
 export interface Spot {
   /** The block with the caret, and the caret's place in its text. */
@@ -26,6 +28,27 @@ export interface Session extends TabRecords {
   readonly folders: readonly string[];
 }
 
+/**
+ * A session as the backend keeps it. A file of the project is kept by its place in it, as
+ * the project can be opened by another path the next time.
+ */
+export interface StoredSession {
+  readonly tabs: ReadonlyArray<Omit<TabRecord, "path"> & ({ place: string } | { path: string })>;
+  readonly active: number;
+  readonly folders: readonly string[];
+}
+
+export function storedSession({ tabs, active, folders }: Session, root: string): StoredSession {
+  return {
+    tabs: tabs.map(({ path, ...rest }) => {
+      const place = placeIn(root, path);
+      return { ...rest, ...(place === null ? { path } : { place }) };
+    }),
+    active,
+    folders,
+  };
+}
+
 type Fields = Record<string, unknown>;
 
 const fieldsOf = (value: unknown): Fields => (typeof value === "object" && value !== null ? (value as Fields) : {});
@@ -43,11 +66,12 @@ function readSpot(value: unknown): Spot | null {
   };
 }
 
-/** A session as it was kept, or null if there is none. */
-export function readSession(value: unknown): Session | null {
+/** The session of the project in `root` as it was kept, or null if there is none. */
+export function readSession(value: unknown, root: string): Session | null {
   const { tabs, active, folders } = fieldsOf(value);
   if (!Array.isArray(folders)) return null;
-  const read = listOf(tabs).map(fieldsOf);
+  const pathOf = ({ place, path }: Fields): unknown => (typeof place === "string" ? fullPath(root, place) : path);
+  const read = listOf(tabs).map(fieldsOf).map((t): Fields => ({ ...t, path: pathOf(t) }));
   return {
     tabs: read
       .filter((t): t is Fields & { path: string } => typeof t.path === "string")
