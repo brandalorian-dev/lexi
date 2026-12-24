@@ -67,6 +67,8 @@ archived:
     after: Chapter 1.md
 ```
 
+  `after` is missing for an item that was first, and where names decide the order. `was` is the old name of an item that has another one in the Archive (added in M3 step 2).
+
 ### Names
 
 A file or folder has one name (owner's decision). On disk it is the file name; Markdown files are shown without `.md`.

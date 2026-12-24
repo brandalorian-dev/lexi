@@ -43,6 +43,12 @@ impl Settings {
         self.version.is_some()
     }
 
+    /// Whether nothing is written in the file.
+    #[must_use]
+    pub fn is_blank(&self) -> bool {
+        self.text.trim().is_empty()
+    }
+
     /// The value of an entry (see [`yaml::get`]).
     ///
     /// # Errors

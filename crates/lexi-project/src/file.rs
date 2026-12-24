@@ -243,7 +243,7 @@ fn create_temp(target: &Path, private: bool) -> io::Result<(PathBuf, File)> {
 
 /// Runs a file operation. On Windows a virus scanner or sync program may hold the
 /// file for a moment, so a refusal is tried again a few times.
-fn retry<T>(mut operation: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+pub(crate) fn retry<T>(mut operation: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     let mut tries = if cfg!(windows) { 5 } else { 0 };
     loop {
         match operation() {
@@ -266,6 +266,59 @@ fn is_held(e: &io::Error) -> bool {
             e.raw_os_error(),
             Some(ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)
         )
+}
+
+/// Renames or moves a file or folder, and never replaces anything.
+///
+/// # Errors
+/// [`FileError::Exists`] if there is something at `to`, or the system's error.
+pub fn rename(from: &Path, to: &Path) -> Result<(), FileError> {
+    match retry(|| rename_new(from, to)) {
+        Ok(()) => {
+            sync_folder(to);
+            sync_folder(from);
+            Ok(())
+        }
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(FileError::Exists),
+        Err(e) => Err(e.into()),
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    use rustix::io::Errno;
+    match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        // Some drives cannot do it in one step, among them Windows folders in WSL.
+        Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => rename_checked(from, to),
+        result => Ok(result?),
+    }
+}
+
+/// Looks before it renames: something put there in the instant between is replaced.
+#[cfg(not(windows))]
+fn rename_checked(from: &Path, to: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(to) {
+        Ok(_) => Err(ErrorKind::AlreadyExists.into()),
+        Err(e) if e.kind() == ErrorKind::NotFound => fs::rename(from, to),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+use rename_checked as rename_new;
+
+#[cfg(windows)]
+#[allow(unsafe_code)] // The standard library's rename replaces a file that is there.
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+    let (from, to) = (access::wide(from), access::wide(to));
+    // SAFETY: both names end in 0 and outlive the call.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
 }
 
 /// Makes the rename itself survive a power cut. Best effort: the text is already
@@ -320,7 +373,7 @@ mod access {
         UNPROTECTED_DACL_SECURITY_INFORMATION,
     };
 
-    fn wide(path: &Path) -> Vec<u16> {
+    pub fn wide(path: &Path) -> Vec<u16> {
         path.as_os_str().encode_wide().chain([0]).collect()
     }
 
@@ -432,6 +485,25 @@ mod tests {
         write(&path, "mine", &Expect::Any).unwrap();
         assert_eq!(read(&path).unwrap().0, "mine");
         assert_eq!(folder.names(), ["a.md"]);
+    }
+
+    #[test]
+    fn a_rename_never_replaces() {
+        let folder = Folder::new("rename");
+        let (a, b) = (folder.0.join("a.md"), folder.0.join("b.md"));
+        fs::write(&a, "a").unwrap();
+        fs::write(&b, "b").unwrap();
+        assert!(matches!(rename(&a, &b), Err(FileError::Exists)));
+        assert_eq!(read(&b).unwrap().0, "b");
+        fs::create_dir(folder.0.join("empty")).unwrap();
+        let onto_folder = rename(&a, &folder.0.join("empty"));
+        assert!(matches!(onto_folder, Err(FileError::Exists)));
+        fs::remove_file(&b).unwrap();
+        rename(&a, &b).unwrap();
+        // Only the case changes.
+        rename(&b, &folder.0.join("B.md")).unwrap();
+        assert_eq!(folder.names(), ["B.md", "empty"]);
+        assert!(matches!(rename(&a, &b), Err(FileError::Missing)));
     }
 
     #[test]
