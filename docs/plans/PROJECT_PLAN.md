@@ -127,7 +127,7 @@ lexi/
 
 Each milestone starts with its own `docs/plans/M<n>_PLAN.md` and ends with a tagged pre-release for Windows and Linux from M3 onward. The first, 0.1, is for Linux only (owner's decision, 2026-12-24). Until the installers of M10, a pre-release is the plain, unsigned app as CI builds it (Claude's choice, following the owner's decision to defer installers and signing).
 
-**Progress:** M0 done on 2026-12-19 ([M0_PLAN](M0_PLAN.md), pull requests #1–#6). M1 done on 2026-12-21 ([M1_PLAN](M1_PLAN.md), pull requests #7–#15): the input gate passed on both systems and [ADR-0011](../adr/0011-input-approach.md) fixes the input approach. M2 closed by the owner on 2026-12-24 ([M2_PLAN](M2_PLAN.md), pull requests #16–#27): the checks by hand in WSL and the budgets passed. The owner's chapter was still to come and is carried over to M3. M3 planned on 2026-12-24 ([M3_PLAN](M3_PLAN.md)).
+**Progress:** M0 done on 2026-12-19 ([M0_PLAN](M0_PLAN.md), pull requests #1–#6). M1 done on 2026-12-21 ([M1_PLAN](M1_PLAN.md), pull requests #7–#15): the input gate passed on both systems and [ADR-0011](../adr/0011-input-approach.md) fixes the input approach. M2 closed by the owner on 2026-12-24 ([M2_PLAN](M2_PLAN.md), pull requests #16–#27): the checks by hand in WSL and the budgets passed. The owner's chapter was still to come and is carried over to M3. M3 planned on 2026-12-24 ([M3_PLAN](M3_PLAN.md)); its steps 1 to 4 are done (#29–#32). Then the pack format and `lexi pack` of M8 were pulled ahead (owner's decision, 2026-12-24; [M8_PLAN](M8_PLAN.md)), and M3 goes on afterwards.
 
 | # | Milestone | Delivers | Done when |
 |---|---|---|---|
@@ -143,7 +143,7 @@ Each milestone starts with its own `docs/plans/M<n>_PLAN.md` and ends with a tag
 | M9 | Graph view → 0.7 | Relationship graph with kind labels, type filters, click to open | The graph stays responsive on the large sample project |
 | M10 | 1.0 | Accessibility pass, performance pass, installers for both systems, Windows signing decision carried out, user guide | Release 1.0 |
 
-The first step of M8 (pack format and `lexi pack`) depends only on M0. It can be pulled forward, for example right after 0.1, so the owner can start writing libraries while the rest is built.
+The first step of M8 (pack format and `lexi pack`) depends only on M0. The owner pulled it forward on 2026-12-24, into M3 after its step 4, to start writing libraries while the rest is built.
 
 ## 6. M1 gate: input on both webviews
 
