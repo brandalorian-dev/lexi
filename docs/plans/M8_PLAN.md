@@ -91,6 +91,21 @@ groups:
 
 One file, `nature-words.lexipack`: JSON text with the whole tree, checked and in its final order. Lexi reads only this file and never the folder. It holds nothing about the computer it was built on, and building the same folder twice gives the same bytes, so a pack can be kept under version control.
 
+### 3.5 As built (step 1)
+
+In `crates/lexi-vocab`:
+
+| File | What it does |
+|---|---|
+| `yaml.rs` | YAML as a tree with line numbers, and the search for the slip behind an error of the parser, which often names a later line |
+| `source.rs` | `pack.yaml` and the topics as text: `read_pack_file`, `read_topic_file` |
+| `folder.rs` | A whole folder: `folder::read` gives the pack, or all problems with file and line |
+| `pack.rs` | The pack itself, and its file: `Pack::to_file`, `Pack::from_file` |
+
+- Nothing here writes to disk. Saving the built pack is part of the tool.
+- A pack with 1,000 topics and 100,000 words is checked and built in 0.06 s, and the built file is read in 0.007 s (release build in WSL, 2026-12-24).
+- Fuzzing (target `pack`) found two wrong line numbers, both fixed.
+
 ## 4. The tool (step 2)
 
 | Command | What it does |

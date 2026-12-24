@@ -1710,7 +1710,11 @@ dependencies = [
 name = "lexi-vocab"
 version = "0.0.0"
 dependencies = [
- "lexi-core",
+ "lexi-project",
+ "proptest",
+ "saphyr-parser",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

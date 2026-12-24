@@ -39,6 +39,7 @@ jobs:
           - { target: settle, dict: markdown, seeds: ../crates/lexi-core/tests/fixtures/markdown }
           - { target: paste, dict: markdown }
           - { target: style, dict: yaml }
+          - { target: pack, dict: yaml }
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
