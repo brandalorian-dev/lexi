@@ -7,6 +7,7 @@
 
 import {
   DocumentFile,
+  FileError,
   fileName,
   NO_FILE,
   reason,
@@ -15,11 +16,16 @@ import {
   type FileBackend,
   type FileState,
 } from "./files";
+import type { Spot, TabRecord, TabRecords } from "./session";
 
 /** What is needed from an open document. */
 export interface TabDocument extends DocumentView {
   /** Called after every change made in the page. */
   onChange: (() => void) | null;
+  /** Where the user is in it, or was when it showed last. */
+  readonly spot: Spot | null;
+  /** Goes there when it shows next. */
+  comeBackTo(spot: Spot): void;
   destroy(): void;
 }
 
@@ -53,6 +59,8 @@ interface Tab<D> {
   readonly file: DocumentFile;
   state: FileState;
   temporary: boolean;
+  /** Its file is read when it shows for the first time. This is how it was left. */
+  asleep: { spot: Spot | null } | null;
 }
 
 export class Tabs<D extends TabDocument> {
@@ -108,6 +116,40 @@ export class Tabs<D extends TabDocument> {
     return this.command(() => this.openPath(path, temporary));
   }
 
+  /**
+   * Opens the tabs of a project as they were left. Only the file that shows is read; the
+   * others are when they show.
+   */
+  restore({ tabs, active }: TabRecords): Promise<void> {
+    return this.command(async () => {
+      const identities = await Promise.all(tabs.map((t) => this.backend.identity(t.path)));
+      const made = tabs.map((record, i) => {
+        const identity = identities[i] ?? record.path;
+        if (this.tabs.some((t) => t.file.has(identity))) return undefined;
+        const tab = this.make();
+        tab.file.expect(record.path, identity);
+        tab.asleep = { spot: record.spot };
+        tab.temporary = record.temporary;
+        this.tabs.push(tab);
+        return tab;
+      });
+      this.emit();
+      const first = made[active] ?? this.tabs[0];
+      if (first) await this.showNear(this.tabs.indexOf(first));
+    });
+  }
+
+  /** The tabs with a file, to restore them later. */
+  records(): TabRecords {
+    const named = this.tabs.filter((t) => t.state.path !== null);
+    const record = (tab: Tab<D>): TabRecord => ({
+      path: tab.state.path ?? "",
+      temporary: tab.temporary,
+      spot: tab.asleep ? tab.asleep.spot : tab.document.spot,
+    });
+    return { tabs: named.map(record), active: named.indexOf(this.active as Tab<D>) };
+  }
+
   /** Opens text that has no file, in place of the shown text if that has none either. */
   openText(text: string): Promise<void> {
     return this.command(async () => {
@@ -136,8 +178,26 @@ export class Tabs<D extends TabDocument> {
     return this.command(async () => {
       const tab = this.find(id);
       if (!tab || !(await tab.file.mayClose())) return;
-      this.remove(tab);
+      await this.remove(tab);
     });
+  }
+
+  /**
+   * Closes all tabs, after saving or asking. False if the user cancelled, or while another
+   * command runs. `before` is called when nothing can stop it any more.
+   */
+  async closeAll(before: () => void): Promise<boolean> {
+    let closed = false;
+    await this.command(async () => {
+      if (!(await this.settleOrResume())) return;
+      closed = true;
+      before();
+      const { tabs } = this;
+      this.tabs = [];
+      this.display(null);
+      for (const tab of tabs) this.discard(tab);
+    });
+    return closed;
   }
 
   save(): Promise<void> {
@@ -166,8 +226,7 @@ export class Tabs<D extends TabDocument> {
   async mayClose(): Promise<boolean> {
     let may = false;
     await this.command(async () => {
-      may = await this.settleAll();
-      if (!may) for (const tab of this.tabs) tab.file.resume();
+      may = await this.settleOrResume();
     });
     return may;
   }
@@ -211,7 +270,8 @@ export class Tabs<D extends TabDocument> {
     const open = this.tabs.find((t) => t.file.has(identity));
     if (open) {
       if (!temporary) this.keep(open.id);
-      return this.activate(open);
+      await this.activate(open);
+      return;
     }
     const tab = this.make();
     tab.temporary = temporary;
@@ -245,7 +305,7 @@ export class Tabs<D extends TabDocument> {
       (identity) => this.tabs.some((t) => t !== tab && t.file.has(identity)),
     );
     const state = { ...NO_FILE, ...(name !== undefined && { name }) };
-    const tab: Tab<D> = { id: ++this.lastId, document, file, state, temporary: false };
+    const tab: Tab<D> = { id: ++this.lastId, document, file, state, temporary: false, asleep: null };
     document.onChange = () => file.documentChanged();
     return tab;
   }
@@ -261,7 +321,8 @@ export class Tabs<D extends TabDocument> {
     const old = tab.temporary ? this.tabs.find((t) => t.temporary) : undefined;
     const unused = active && tab.state.path !== null && this.isUnused(active) ? active : undefined;
     const replaced = old ?? unused;
-    const index = this.tabs.indexOf((replaced ?? active) as Tab<D>);
+    const beside = replaced ?? active ?? this.tabs.at(-1);
+    const index = this.tabs.indexOf(beside as Tab<D>);
     this.tabs.splice(replaced ? index : index + 1, replaced ? 1 : 0, tab);
     this.display(tab);
     if (replaced) this.discard(replaced);
@@ -279,17 +340,54 @@ export class Tabs<D extends TabDocument> {
 
   private step(by: number): Promise<void> {
     return this.command(async () => {
-      if (!this.active) return;
       const count = this.tabs.length;
-      const tab = this.tabs[(this.tabs.indexOf(this.active) + by + count) % count];
+      // Without a shown one, the next is the first and the previous the last.
+      const at = this.active ? this.tabs.indexOf(this.active) : by > 0 ? -1 : count;
+      const tab = this.tabs[(at + by + count) % count];
       if (tab) await this.activate(tab);
     });
   }
 
-  private async activate(tab: Tab<D>): Promise<void> {
-    if (tab === this.active) return;
+  /** Shows a tab. False if its file had to be read and could not be. */
+  private async activate(tab: Tab<D>): Promise<boolean> {
+    if (tab === this.active) return true;
+    if (tab.asleep) return this.wake(tab, tab.asleep.spot);
     await this.endInput();
     this.display(tab);
+    return true;
+  }
+
+  private async wake(tab: Tab<D>, spot: Spot | null): Promise<boolean> {
+    const path = tab.state.path ?? "";
+    try {
+      await tab.file.read(path, async () => {
+        if (spot) tab.document.comeBackTo(spot);
+        await this.endInput();
+        tab.asleep = null;
+        this.display(tab);
+      });
+      return true;
+    } catch (error) {
+      if (!tab.asleep) throw error;
+      this.message = `${fileName(path)} could not be opened: ${reason(error)}`;
+      // A drive that is away may come back; a deleted file does not.
+      if (error instanceof FileError && error.kind === "missing") {
+        this.tabs = this.tabs.filter((t) => t !== tab);
+        this.discard(tab);
+      }
+      this.emit();
+      return false;
+    }
+  }
+
+  /** Shows the tab at a place in the row, or the nearest one whose file can be read. */
+  private async showNear(index: number): Promise<void> {
+    const tab = this.tabs[Math.min(index, this.tabs.length - 1)] ?? null;
+    if (!tab?.asleep) return this.display(tab);
+    // Nothing may be typed into the old document while the file is read.
+    this.display(null);
+    if ((await this.activate(tab)) || this.tabs.includes(tab)) return;
+    await this.showNear(index);
   }
 
   private display(tab: Tab<D> | null): void {
@@ -306,10 +404,10 @@ export class Tabs<D extends TabDocument> {
 
   // Closing
 
-  private remove(tab: Tab<D>): void {
+  private async remove(tab: Tab<D>): Promise<void> {
     const index = this.tabs.indexOf(tab);
     this.tabs.splice(index, 1);
-    if (tab === this.active) this.display(this.tabs[index] ?? this.tabs[index - 1] ?? null);
+    if (tab === this.active) await this.showNear(index);
     else this.emit();
     this.discard(tab);
   }
@@ -317,6 +415,12 @@ export class Tabs<D extends TabDocument> {
   private discard(tab: Tab<D>): void {
     tab.file.destroy();
     tab.document.destroy();
+  }
+
+  private async settleOrResume(): Promise<boolean> {
+    const may = await this.settleAll();
+    if (!may) for (const tab of this.tabs) tab.file.resume();
+    return may;
   }
 
   private async settleAll(): Promise<boolean> {

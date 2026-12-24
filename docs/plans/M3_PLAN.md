@@ -1,6 +1,6 @@
 # M3 plan: Projects and Explorer (0.1)
 
-Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 and 2 done, step 3 built. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 3 done, step 4 built. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -92,7 +92,7 @@ All in `lexi-project`, tested without the interface.
 
 **As built** (choices are Claude's):
 
-- **Where:** `operations.rs` in `lexi-project`. Changing a file's title is `with_title` in `lexi-core`. Nothing in the interface uses the operations yet; that starts in step 5.
+- **Where:** `operations.rs` in `lexi-project`. Changing a file's title is `with_title` in `lexi-core`. The interface uses `create_file` from step 4 on, the others from step 5.
 - **Checked before anything changes:** every path, the target and the free names. Hidden files, `lexi.yaml`, `folder.yaml` and the fixed folders are refused, and so is a path through a link to another folder. The link itself can be moved.
 - **Nothing is overwritten** also holds if another program makes the file at the last moment: the system itself refuses the rename. Only on drives where Linux cannot do that, such as Windows folders in WSL, Lexi looks first, which leaves an instant in between.
 - **New files:** a taken name is refused, as for a rename. Without a place, a new item comes last.
@@ -147,6 +147,21 @@ This is the step with the most risk for what already works. Apart from the tabs 
 - **Single files still work** as in M2, also from the command line. If the file named there belongs to a project, that project opens with the file.
 - **New (Ctrl+N)** makes a file in the project, after the selected one, and asks for its name in the tree. Such a file has a place on disk from the start, so autosave covers it from the first word. Without a project it is an untitled document as now.
 - **What Lexi remembers** (recent projects, tabs, open folders, pane widths) stays in the app's own storage on this computer, not in the project.
+
+**As built** (choices are Claude's):
+
+- **Where:** `projects.ts` has the rules for opening, leaving and naming, without the interface, and `project.ts` those of the tree. `Explorer.svelte`, `StartScreen.svelte` and `NewProjectDialog.svelte` show them. In the backend, `projects.rs` holds the commands and `memory.rs` what Lexi remembers.
+- **One project at a time.** Opening one saves and closes what is open, single files too, and asks as when closing the window. If the user cancels, everything stays.
+- **Close project** goes back to the start screen, which shows whenever neither a project nor a file is open. The menu button next to the project's name has New project (Ctrl+Shift+N), Open project (Ctrl+Shift+O) and Close project.
+- **New project** suggests the folder of the last project, or else the documents, and "Book One" as the first manuscript. Without a name for it, no manuscript is made.
+- **Open project** also takes a folder inside a project.
+- **A new file** goes into the selected folder or behind the selected file. If nothing is selected, or something in the Archive, it goes into the first manuscript. Escape or an empty name makes none; a click elsewhere finishes the name.
+- **Names:** in a project, the tabs and the window title show a file's name as the Explorer does, without ".md".
+- **Keys in the tree:** the arrows, Home and End walk, Enter opens. They are the usual keys of a tree and stay in the Explorer. Step 5 brings the commands, through the command table.
+- **The Explorer follows the shown file:** it opens the folders above it and selects it. Text files (`.txt`) can be opened too, other files not yet.
+- **What Lexi remembers** is one small file per project in Lexi's data folder, written one second after a change of the tabs or folders, and when the window closes or loses the focus. After a crash the tabs come back, but the caret may be where it was a little earlier.
+- **A tab whose file is gone** is left out when the project opens, with a message. If the drive is only away, the tab stays and can be tried again.
+- **The large sample project** opens in 67 ms in WSL, with a debug build.
 
 ### 3.5 Explorer (steps 5 and 6)
 

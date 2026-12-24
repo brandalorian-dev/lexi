@@ -62,6 +62,7 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
   const context: CommandContext = {
     view: { composing: false, finishComposition: vi.fn(), focus: vi.fn(), canCopy: false, element: document.createElement("div"), ...calls, ...view },
     file,
+    projects: { isOpen: true, create: vi.fn(), pick: vi.fn(), close: vi.fn() },
     selection: { ...PLAIN, ...selection },
     focusToolbar,
     paste,

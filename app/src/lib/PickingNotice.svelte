@@ -22,7 +22,7 @@
   onkeydown={(e) => e.key === "Escape" && keepOpen(e)}
   aria-labelledby="picking-text"
 >
-  <p id="picking-text">Choose a file in the file dialog, or cancel it to go on writing.</p>
+  <p id="picking-text">Choose in the system's dialog, or cancel it to go on.</p>
 </dialog>
 
 <style>

@@ -251,6 +251,7 @@ export class EditorView implements DocumentPage {
       if (next.drawing) this.page.attach(next.drawing);
       else if (next.editor) this.page.renderAll(next.editor);
       next.drawing = null;
+      this.comeBack(next);
       this.showStyle(next);
       this.goTo(next.place);
       this.finder.searchAll();
@@ -259,6 +260,31 @@ export class EditorView implements DocumentPage {
       console.error("lexi: the document could not be shown", error);
     }
     this.afterFrame(started, (ms) => (this.openMs = ms));
+  }
+
+  /** Puts the caret and the place where a document was left before Lexi was closed. */
+  private comeBack(doc: OpenDocument): void {
+    const spot = doc.comingBack;
+    doc.comingBack = null;
+    if (!spot || !doc.editor) return;
+    // The text may have changed since, so both can be out of it.
+    const elements = this.page.blockElements();
+    const at = (block: number): HTMLElement | undefined => elements[Math.min(block, elements.length - 1)];
+    const top = spot.top && at(spot.top.block);
+    if (spot.top && top) doc.place = { block: top, part: Math.min(spot.top.part, 1), gap: spot.top.gap };
+    const caret = at(spot.caret.block);
+    if (!caret) return;
+    const end = this.page.endOf(blockId(caret));
+    let offset = Math.min(spot.caret.offset, end.offset);
+    const text = this.page.block(end.block)?.text ?? "";
+    if (isLowSurrogate(text, offset)) offset--;
+    const head = { block: end.block, offset };
+    setSelection(doc.editor, { anchor: head, head });
+  }
+
+  /** The blocks as they show, in order. */
+  blockElements(): HTMLElement[] {
+    return this.page.blockElements();
   }
 
   /** Scrolls to where the document was left, once more after `show` if things above the page changed. */
@@ -560,7 +586,7 @@ export class EditorView implements DocumentPage {
   }
 
   /** Where the reader is, or null at the very start. */
-  private placeNow(): Place | null {
+  placeNow(): Place | null {
     const pane = scrollPane(this.host);
     if (!pane || pane.scrollTop === 0) return null;
     const { top } = pane.getBoundingClientRect();

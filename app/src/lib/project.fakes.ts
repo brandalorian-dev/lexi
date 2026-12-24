@@ -1,0 +1,24 @@
+// A small project for the tests of project.ts and projects.ts.
+
+import type { ProjectItem } from "./project";
+
+export function text(path: string, name = path.replace(/^.*\/|\.md$/g, "")): ProjectItem {
+  return { name, path, kind: "text", fixed: false, items: [], problems: [] };
+}
+
+export function folder(path: string, items: readonly ProjectItem[] = [], fixed = false): ProjectItem {
+  return { name: path.replace(/^.*\//, ""), path, kind: "folder", fixed, items, problems: [] };
+}
+
+export function sampleItems(): ProjectItem[] {
+  const one = folder("Publications/One", [
+    text("Publications/One/Start.md"),
+    folder("Publications/One/Part", [text("Publications/One/Part/In.md")]),
+    text("Publications/One/End.md", "End?"),
+  ]);
+  return [
+    folder("Publications", [one], true),
+    folder("Research", [], true),
+    folder("Archive", [text("Archive/Old.md")], true),
+  ];
+}

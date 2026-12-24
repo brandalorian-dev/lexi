@@ -1,0 +1,58 @@
+// How a project was left: its tabs, each with the caret and the place, and the open
+// folders. Kept by the backend (memory.rs), so anything read back is checked here.
+
+/** Where the user was in a document. Blocks are counted from the start. */
+export interface Spot {
+  /** The block with the caret, and the caret's place in its text. */
+  readonly caret: { readonly block: number; readonly offset: number };
+  /** The block at the top of the window (`Place` in editor/document.ts); null at the start. */
+  readonly top: { readonly block: number; readonly part: number; readonly gap: number } | null;
+}
+
+export interface TabRecord {
+  /** The file on disk. */
+  readonly path: string;
+  readonly temporary: boolean;
+  readonly spot: Spot | null;
+}
+
+export interface TabRecords {
+  readonly tabs: readonly TabRecord[];
+  /** The tab that was shown, or -1. */
+  readonly active: number;
+}
+
+export interface Session extends TabRecords {
+  readonly folders: readonly string[];
+}
+
+type Fields = Record<string, unknown>;
+
+const fieldsOf = (value: unknown): Fields => (typeof value === "object" && value !== null ? (value as Fields) : {});
+const count = (value: unknown): number => (typeof value === "number" && value >= 0 ? Math.floor(value) : 0);
+const size = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
+const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
+function readSpot(value: unknown): Spot | null {
+  const { caret, top } = fieldsOf(value);
+  if (typeof caret !== "object" || caret === null) return null;
+  const [at, above] = [fieldsOf(caret), fieldsOf(top)];
+  return {
+    caret: { block: count(at.block), offset: count(at.offset) },
+    top: top ? { block: count(above.block), part: size(above.part), gap: size(above.gap) } : null,
+  };
+}
+
+/** A session as it was kept, or null if there is none. */
+export function readSession(value: unknown): Session | null {
+  const { tabs, active, folders } = fieldsOf(value);
+  if (!Array.isArray(folders)) return null;
+  const read = listOf(tabs).map(fieldsOf);
+  return {
+    tabs: read
+      .filter((t): t is Fields & { path: string } => typeof t.path === "string")
+      .map((t) => ({ path: t.path, temporary: t.temporary === true, spot: readSpot(t.spot) })),
+    active: typeof active === "number" ? active : -1,
+    folders: folders.filter((f): f is string => typeof f === "string"),
+  };
+}
