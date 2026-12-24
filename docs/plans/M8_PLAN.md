@@ -113,7 +113,7 @@ In `crates/lexi-vocab`:
 | `lexi pack new FOLDER` | Makes a folder with a `pack.yaml` and one topic to start from. Never writes over anything |
 | `lexi pack check FOLDER` | Lists all problems, not only the first, each with file and line |
 | `lexi pack show FOLDER` | Prints the tree with the number of words. Also takes a built pack |
-| `lexi pack build FOLDER` | Checks, then writes the `.lexipack` file |
+| `lexi pack build FOLDER` | Checks, then writes the `.lexipack` file into the pack's folder |
 
 - **Code:** `lexi-vocab` reads, checks and builds packs, and the viewer will use the same code. `lexi-cli` holds only the commands, and saves through `lexi_project::file::write`.
 - **The author's files are never changed.** A failed build leaves the earlier `.lexipack` as it was.
@@ -122,6 +122,15 @@ In `crates/lexi-vocab`:
 - **Where it runs:** in WSL, as Smart App Control may block a freshly built program on the owner's Windows. The packs can be in a Windows folder and be written with any text editor.
 - **Sample pack:** `packs/sample/`, small, and with every feature of the format once. The tests build it.
 - **Guide:** `docs/packs.md`, for people who write packs and do not program.
+
+**As built** (choices by Claude):
+
+- **The built file is in the pack's folder,** named after the `id`, so it is always in the same place. Building again replaces it, but never a file that is not a pack.
+- **`new`** takes a new or an empty folder. The name of the pack is that of the folder, and the `id` is made from it.
+- **`show`** counts the words of each topic without those of the topics below it. It says if there are warnings, and lists the mistakes if the pack cannot be built.
+- **Exit codes:** 0 if it worked, also with warnings; 1 if the pack has errors or a file cannot be read or written; 2 if the command was not written correctly.
+- **Characters that would control the terminal** are replaced when names are printed, as a built pack can come from anywhere.
+- **The examples in the guide** are checked by a test, like the sample pack.
 
 ## 5. Testing
 

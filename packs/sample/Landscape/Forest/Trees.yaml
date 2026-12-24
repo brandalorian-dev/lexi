@@ -1,0 +1,9 @@
+groups:
+  Parts:
+    - bark
+    - bough
+    - canopy
+  Kinds:
+    - alder
+    - birch
+    - yew

@@ -4,6 +4,9 @@
 # Rust
 /target/
 
+# Built vocabulary packs
+*.lexipack
+
 # Frontend
 node_modules/
 /app/dist/

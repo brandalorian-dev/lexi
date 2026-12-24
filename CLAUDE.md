@@ -34,6 +34,7 @@ crates/lexi-vocab    vocabulary datapacks and the bundled dictionary
 crates/lexi-cli      `lexi` command-line tool (pack authoring, checks)
 app/src-tauri        Tauri 2 shell and commands
 app/src              Svelte 5 + TypeScript interface; app/src/lib/editor is the editor view
+packs/sample         a vocabulary pack with every feature of the format; the guide is docs/packs.md
 scripts/             development scripts (Node)
 fuzz/                fuzz targets for the engine; a workspace of its own (nightly compiler, Linux)
 ```
@@ -50,6 +51,8 @@ cargo fmt --all --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 cargo build -p lexi-core -p lexi-wasm --target wasm32-unknown-unknown
+
+cargo run -q -p lexi-cli -- pack check packs/sample   # the pack tool: new, check, show, build
 
 # Interface and app shell
 pnpm --dir app install

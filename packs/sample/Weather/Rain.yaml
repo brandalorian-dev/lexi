@@ -1,0 +1,26 @@
+# The name of the topic is "Rain", unless a title says otherwise.
+title: Rain & drizzle
+description: >
+  From a light mist
+  to a cloudburst.
+words:
+  - petrichor:
+      note: the smell of rain on dry earth
+  # Quotation marks, as the word starts with an apostrophe.
+  - "'tis pouring"
+groups:
+  Light:
+    - drizzle
+    - mizzle:
+        tags: [dialect, British]
+        definition: fine rain, between mist and drizzle
+  Heavy:
+    - cloudburst
+    - downpour
+  # A word can be in several groups and topics.
+  Nouns:
+    - rain
+  Verbs:
+    - rain
+    - patter
+    - lash down

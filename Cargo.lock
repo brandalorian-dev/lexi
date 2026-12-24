@@ -1670,6 +1670,8 @@ name = "lexi-cli"
 version = "0.0.0"
 dependencies = [
  "lexi-core",
+ "lexi-project",
+ "lexi-vocab",
 ]
 
 [[package]]

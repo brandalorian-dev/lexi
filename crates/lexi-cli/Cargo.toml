@@ -14,6 +14,8 @@ path = "src/main.rs"
 
 [dependencies]
 lexi-core.workspace = true
+lexi-project.workspace = true
+lexi-vocab.workspace = true
 
 [lints]
 workspace = true

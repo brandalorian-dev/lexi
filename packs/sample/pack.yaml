@@ -1,0 +1,12 @@
+# A small pack that shows everything the format can do. The guide is docs/packs.md.
+format: 1
+id: sample
+name: Sample pack
+version: 1
+language: en
+author: The Lexi project
+license: Apache-2.0
+description: A few words for weather and landscape, to show how a pack is written.
+# Without this, topics are sorted by name.
+order:
+  - Weather
