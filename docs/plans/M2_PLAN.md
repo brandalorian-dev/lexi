@@ -356,6 +356,7 @@ Checked in WSL from 2026-12-22, at `1725d65`; from the second try of M1 row 2, w
 | C3 | Pass, with cells from Excel on Windows. Copying in LibreOffice Calc crashed WSL's display server (WSLg 1.0.79), not Lexi. On an invisible display Calc's cells pasted the same with Ctrl+V and from the menu (checked by Claude) |
 | C4, C5 | Pass |
 | A1 to A5 | Pass. In A2 the switch was called "Curly quotes", though it covers dashes and ellipses too; renamed "Smart punctuation" |
+| Budgets | Pass, in the release build of `fcbd5db`. A keystroke in 50,000 words with the find bar open: median 3 ms, 95th percentile 3 ms, longest 8 ms (limit 16 ms). In 100,000 words: find 7 ms (100 ms), replace all of 4,597 matches 71 ms (1 s), save 20 ms (200 ms), open a file 73 ms (1 s) |
 
 ## 6. Risks in this milestone
 
