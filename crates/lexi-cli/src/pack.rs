@@ -13,7 +13,7 @@ use lexi_vocab::folder::{self, PACK_FILE};
 use lexi_vocab::pack::ENDING;
 use lexi_vocab::{Pack, PackError, Problem, Severity, Topic};
 
-use crate::Outcome;
+use crate::{Outcome, on_one_line};
 
 const USAGE: &str = "\
 Usage: lexi pack <command> <folder>
@@ -90,15 +90,16 @@ groups:
 
 fn new(path: &Path) -> Outcome {
     match make(path) {
-        Ok(()) => Outcome::said(format!(
-            "Made a new pack in {0}\n\nWrite your topics there, then look for mistakes with:\n  lexi pack check \"{0}\"\n",
-            path.display()
+        Ok(id) => Outcome::said(format!(
+            "Made a new pack in {0}\n\nIts id is \"{id}\". A pack with the same id replaces it in Lexi. If you want\nanother one, change it in {PACK_FILE} now, and then keep it.\n\nWrite your topics there, then look for mistakes with:\n  lexi pack check \"{0}\"\n",
+            on_one_line(&path.display().to_string())
         )),
         Err(why) => Outcome::failed(&why),
     }
 }
 
-fn make(path: &Path) -> Result<(), String> {
+/// Makes the files of a new pack and returns its id.
+fn make(path: &Path) -> Result<String, String> {
     let shown = path.display();
     match fs::read_dir(path).map(Iterator::count) {
         Ok(0) => {}
@@ -111,7 +112,8 @@ fn make(path: &Path) -> Result<(), String> {
     let name = full.file_name().map(|n| n.to_string_lossy());
     let name = name.as_deref().unwrap_or("My pack");
     let mut text = NEW_PACK.to_owned();
-    for (entry, value) in [("name", name), ("id", &id_from(name))] {
+    let id = id_from(name);
+    for (entry, value) in [("name", name), ("id", &id)] {
         text = yaml::set(&text, entry, Some(&Value::Text(value.into())))
             .map_err(|_| format!("\"{name}\" cannot be the name of a pack"))?;
     }
@@ -120,21 +122,29 @@ fn make(path: &Path) -> Result<(), String> {
         file::write(&file, text, &Expect::New)
             .map_err(|e| format!("{} cannot be written: {e}", file.display()))?;
     }
-    Ok(())
+    Ok(id)
 }
 
-/// The nearest id to a name: "Nature words" gives `nature-words`.
+/// The nearest id to a name: "Nature words" gives `nature-words`. If letters are lost, as
+/// in "Café" or "日本", a number made from the name keeps the id apart from others.
 fn id_from(name: &str) -> String {
-    let words: Vec<String> = name
+    let mut parts: Vec<String> = name
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty())
         .map(str::to_ascii_lowercase)
         .collect();
-    if words.is_empty() {
-        "my-pack".into()
-    } else {
-        words.join("-")
+    let lost = name.chars().any(|c| c.is_alphanumeric() && !c.is_ascii());
+    if parts.is_empty() {
+        parts.push("pack".into());
     }
+    if lost || parts == ["pack"] {
+        // FNV-1a, which gives the same number everywhere and always.
+        let hash = name.bytes().fold(0x811c_9dc5_u32, |hash, b| {
+            (hash ^ u32::from(b)).wrapping_mul(0x0100_0193)
+        });
+        parts.push(format!("{hash:08x}"));
+    }
+    parts.join("-")
 }
 
 // check, show and build
@@ -193,7 +203,7 @@ fn show(path: &Path) -> Outcome {
             .insert_str(0, "There are mistakes in the pack:\n\n");
         return outcome;
     };
-    let mut out = format!("{} ({})\n", pack.name, pack.id);
+    let mut out = format!("{} ({})\n", on_one_line(&pack.name), pack.id);
     for (what, value) in [
         ("Version", &pack.version),
         ("Language", &pack.language),
@@ -201,11 +211,13 @@ fn show(path: &Path) -> Outcome {
         ("License", &pack.license),
     ] {
         if let Some(value) = value {
-            let _ = writeln!(out, "{what}: {value}");
+            let _ = writeln!(out, "{what}: {}", on_one_line(value));
         }
     }
     if let Some(description) = &pack.description {
-        let _ = writeln!(out, "{description}");
+        // It may have several lines, which could be taken for others here.
+        let description: Vec<_> = description.split_whitespace().collect();
+        let _ = writeln!(out, "{}", on_one_line(&description.join(" ")));
     }
     out.push('\n');
     let mut lines = Vec::new();
@@ -231,11 +243,12 @@ fn build(path: &Path) -> Outcome {
         return check(path);
     };
     let target = path.join(format!("{}.{ENDING}", disk_name(&pack.id)));
-    let shown = target.display();
-    if let Err(why) = may_replace(&target) {
-        return Outcome::failed(&why);
-    }
-    if let Err(e) = file::write(&target, &pack.to_file(), &Expect::Any) {
+    let shown = on_one_line(&target.display().to_string());
+    let expect = match may_replace(&target) {
+        Ok(expect) => expect,
+        Err(why) => return Outcome::failed(&why),
+    };
+    if let Err(e) = file::write(&target, &pack.to_file(), &expect) {
         return Outcome::failed(&format!("{shown} cannot be written: {e}"));
     }
     let mut out = list(&problems);
@@ -243,21 +256,20 @@ fn build(path: &Path) -> Outcome {
     Outcome::said(out)
 }
 
-/// Whether the built pack may take the place of what has its name now.
-fn may_replace(target: &Path) -> Result<(), String> {
-    let is_pack = match file::read(target) {
-        Ok((text, _)) => Pack::from_file(&text) != Err(PackError::NotAPack),
-        Err(FileError::Missing) => true,
-        Err(FileError::NotText) => false,
-        Err(e) => return Err(format!("{} cannot be read: {e}", target.display())),
-    };
-    if is_pack {
-        return Ok(());
+/// What the built pack takes the place of: an earlier one or nothing. The file is written
+/// only if that is still so then.
+fn may_replace(target: &Path) -> Result<Expect, String> {
+    match file::read(target) {
+        Ok((text, version)) if Pack::from_file(&text) != Err(PackError::NotAPack) => {
+            Ok(Expect::Same(version))
+        }
+        Err(FileError::Missing) => Ok(Expect::New),
+        Ok(_) | Err(FileError::NotText) => Err(format!(
+            "{} is not a vocabulary pack, so it was not replaced; move it away",
+            target.display()
+        )),
+        Err(e) => Err(format!("{} cannot be read: {e}", target.display())),
     }
-    Err(format!(
-        "{} is not a vocabulary pack, so it was not replaced; move it away",
-        target.display()
-    ))
 }
 
 /// Opens a built pack.
@@ -286,7 +298,12 @@ fn list(problems: &[Problem]) -> String {
             Severity::Error => "error",
             Severity::Warning => "warning",
         };
-        let _ = writeln!(out, "{}{line}: {kind}: {}", problem.file, problem.message);
+        let _ = writeln!(
+            out,
+            "{}{line}: {kind}: {}",
+            on_one_line(&problem.file),
+            on_one_line(&problem.message)
+        );
     }
     if !problems.is_empty() {
         let _ = writeln!(out, "\n{}.", count(problems));
@@ -342,14 +359,19 @@ fn tree(topics: &[Topic], depth: usize, lines: &mut Vec<(String, String)>) {
             0 => "-".into(),
             n => number(n, "word"),
         };
-        lines.push((format!("{}{}", "  ".repeat(depth), topic.name), words));
+        lines.push((
+            format!("{}{}", "  ".repeat(depth), on_one_line(&topic.name)),
+            words,
+        ));
         tree(&topic.topics, depth + 1, lines);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::id_from;
+    use std::fs;
+
+    use super::{Expect, file, id_from, may_replace};
     use lexi_vocab::pack::is_id;
 
     #[test]
@@ -357,11 +379,36 @@ mod tests {
         for (name, id) in [
             ("Nature words", "nature-words"),
             ("  Sea & Sky (2) ", "sea-sky-2"),
-            ("日本", "my-pack"),
-            ("", "my-pack"),
         ] {
             assert_eq!(id_from(name), id);
-            assert!(is_id(id));
         }
+        // Names that lose letters still get different ids, and always the same ones.
+        let names = [
+            "日本", "中文", "日本 1", "中文 1", "Café", "Caf", "Cafè", "", "!",
+        ];
+        let ids: Vec<String> = names.iter().map(|n| id_from(n)).collect();
+        assert!(ids.iter().all(|id| is_id(id)), "{ids:?}");
+        for (i, id) in ids.iter().enumerate() {
+            assert!(!ids[..i].contains(id), "{ids:?}");
+        }
+        assert_eq!(id_from("日本"), ids[0]);
+    }
+
+    #[test]
+    fn a_file_that_comes_while_building_is_not_replaced() {
+        let folder = std::env::temp_dir().join(format!("lexi-replace-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let target = folder.join("a.lexipack");
+        let new = may_replace(&target).unwrap();
+        assert!(matches!(new, Expect::New));
+        let pack = "{\"lexipack\":1,\"id\":\"a\",\"name\":\"A\"}";
+        fs::write(&target, pack).unwrap();
+        assert!(file::write(&target, "x", &new).is_err());
+        let same = may_replace(&target).unwrap();
+        fs::write(&target, "my notes").unwrap();
+        assert!(file::write(&target, "x", &same).is_err());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "my notes");
+        assert!(may_replace(&target).is_err());
+        fs::remove_dir_all(&folder).unwrap();
     }
 }

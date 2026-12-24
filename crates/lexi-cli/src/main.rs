@@ -35,7 +35,7 @@ impl Outcome {
 
     fn failed(why: &str) -> Self {
         Self {
-            err: format!("lexi: {why}\n"),
+            err: format!("lexi: {}\n", on_one_line(why)),
             code: 1,
             ..Self::default()
         }
@@ -44,7 +44,7 @@ impl Outcome {
     /// The command was not written as it has to be.
     fn misused(why: &str, usage: &str) -> Self {
         Self {
-            err: format!("lexi: {why}\n\n{usage}"),
+            err: format!("lexi: {}\n\n{usage}", on_one_line(why)),
             code: 2,
             ..Self::default()
         }
@@ -79,18 +79,31 @@ fn run(args: &[OsString]) -> Outcome {
     }
 }
 
-/// Prints `text`, which may hold names from files that others made: a terminal would
-/// obey some of the characters that cannot be seen.
-fn print(to: &mut impl Write, text: &str) -> std::io::Result<()> {
-    let safe: String = text
-        .chars()
+/// `text` as part of a line of output. It may come from a file that others made, so it
+/// can neither start a line, which would look like Lexi's own, nor control the terminal.
+fn on_one_line(text: &str) -> String {
+    text.chars()
         .map(|c| {
-            if c.is_control() && c != '\n' {
+            if c == '\n' || is_order(c) {
                 '\u{fffd}'
             } else {
                 c
             }
         })
+        .collect()
+}
+
+/// Whether a terminal obeys this character instead of showing it: control characters,
+/// and those that begin a new line or turn the direction of the text around.
+fn is_order(c: char) -> bool {
+    (c.is_control() && c != '\n') || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Prints `text`. Whatever got into it, the terminal is given no orders.
+fn print(to: &mut impl Write, text: &str) -> std::io::Result<()> {
+    let safe: String = text
+        .chars()
+        .map(|c| if is_order(c) { '\u{fffd}' } else { c })
         .collect();
     to.write_all(safe.as_bytes())?;
     to.flush()
@@ -101,7 +114,8 @@ mod tests {
     #[test]
     fn a_terminal_is_not_given_orders() {
         let mut out = Vec::new();
-        super::print(&mut out, "a\u{1b}[2J\u{9b}\nb").unwrap();
-        assert_eq!(out, "a\u{fffd}[2J\u{fffd}\nb".as_bytes());
+        super::print(&mut out, "a\u{1b}[2J\u{9b}\nb\u{202e}").unwrap();
+        assert_eq!(out, "a\u{fffd}[2J\u{fffd}\nb\u{fffd}".as_bytes());
+        assert_eq!(super::on_one_line("a\nb\u{2028}é"), "a\u{fffd}b\u{fffd}é");
     }
 }

@@ -150,7 +150,7 @@ description: Weather, landscape and seasons.
 Only the first three are required.
 
 - **`format`** is always 1 for now.
-- **`id`** is how Lexi knows your pack. A pack with the same `id` replaces the earlier one, so choose it once and keep it. It can have small letters from a to z, digits and hyphens.
+- **`id`** is how Lexi knows your pack. A pack with the same `id` replaces the earlier one, so choose it once and keep it. `lexi pack new` makes one from the name of the folder. It can have small letters from a to z, digits and hyphens.
 - **`name`** is what Lexi shows. You can change it at any time.
 
 ## Rules that are easy to forget

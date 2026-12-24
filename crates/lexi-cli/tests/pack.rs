@@ -222,6 +222,46 @@ fn a_new_pack_can_be_built_at_once() {
 }
 
 #[test]
+fn a_new_pack_says_what_its_id_is() {
+    let temp = Temp::new();
+    let ran = pack("new", &temp.0.join("Nature words"));
+    assert!(
+        ran.out.contains("Its id is \"nature-words\"."),
+        "{}",
+        ran.out
+    );
+    for name in ["日本", "中文"] {
+        assert_eq!(pack("new", &temp.0.join(name)).code, 0);
+    }
+    let about = |name: &str| fs::read_to_string(temp.0.join(name).join("pack.yaml")).unwrap();
+    let id = |name: &str| read_pack_file("pack.yaml", &about(name)).0.unwrap().id;
+    assert_ne!(id("日本"), id("中文"));
+}
+
+/// A built pack can come from anywhere.
+#[test]
+fn names_cannot_pass_for_lines_of_the_tool() {
+    let temp = Temp::new();
+    let file = temp.0.join("a.lexipack");
+    let trick = r"A\n\nNo mistakes \u202e\u001b[2J";
+    fs::write(
+        &file,
+        format!(
+            r#"{{"lexipack":1,"id":"a","name":"{trick}","author":"{trick}","description":"{trick}","topics":[{{"name":"{trick}"}}]}}"#
+        ),
+    )
+    .unwrap();
+    let ran = pack("show", &file);
+    assert_eq!(ran.code, 0, "{}", ran.err);
+    assert!(
+        !ran.out.lines().any(|l| l.starts_with("No mistakes")),
+        "{}",
+        ran.out
+    );
+    assert!(!ran.out.contains(['\u{202e}', '\u{1b}']), "{}", ran.out);
+}
+
+#[test]
 fn commands_that_cannot_be_done() {
     let temp = Temp::new();
     let file = temp.0.join("Rain.yaml");
