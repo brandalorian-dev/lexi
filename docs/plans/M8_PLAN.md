@@ -24,7 +24,7 @@ Each step is one pull request. Steps 3 to 6 get their details when M8 comes up a
 
 ## 3. The pack format (step 1)
 
-Choices in this section are Claude's unless marked otherwise; the owner may overrule them.
+[ADR-0015](../adr/0015-vocabulary-packs.md) has the exact rules and goes before this section. Choices in this section are Claude's unless marked otherwise; the owner may overrule them.
 
 ### 3.1 Files
 
@@ -84,8 +84,8 @@ groups:
 - **A word** can be a single word or a phrase. A plain word is enough; `note`, `tags` and `definition` are optional (owner's decision). An own definition goes before the dictionary's.
 - **Groups** have names of your choice, or are left out (owner's decision). Words and groups keep the order in which they are written.
 - **Everything is text.** YAML reads `no`, `on` or `1984` as something else; Lexi does not.
-- **The same word** may be in several topics. Twice in one topic is reported as a likely mistake.
-- **Entries that Lexi does not know** are reported when checking, as they are mostly typing mistakes. A Lexi that opens a newer pack ignores them, so the format can grow.
+- **The same word** may be in several topics. It may also be in several groups, such as a noun and a verb. Twice in the same group is reported as a likely mistake.
+- **Entries that Lexi does not know** are errors when checking, as they are mostly typing mistakes and would lose words. A Lexi that opens a newer built pack ignores them, so the format can grow.
 
 ### 3.4 The built pack
 
@@ -102,7 +102,7 @@ One file, `nature-words.lexipack`: JSON text with the whole tree, checked and in
 
 - **Code:** `lexi-vocab` reads, checks and builds packs, and the viewer will use the same code. `lexi-cli` holds only the commands, and saves through `lexi_project::file::write`.
 - **The author's files are never changed.** A failed build leaves the earlier `.lexipack` as it was.
-- **Errors** stop a build: YAML that cannot be read, a missing `name`, a word without text. **Warnings** do not: a word twice in one topic, an unknown entry, an empty topic.
+- **Errors** stop a build: YAML that cannot be read, a missing `name`, a word without text, an unknown entry. **Warnings** do not: a word twice in one group, an empty topic. ADR-0015 lists them all.
 - **Messages say what to do.** The mistakes that are easy to make by hand get their own: a tab in the indentation, a missing space after `-` or `:`, and a note that is not indented far enough below its word.
 - **Where it runs:** in WSL, as Smart App Control may block a freshly built program on the owner's Windows. The packs can be in a Windows folder and be written with any text editor.
 - **Sample pack:** `packs/sample/`, small, and with every feature of the format once. The tests build it.
