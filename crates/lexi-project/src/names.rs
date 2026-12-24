@@ -85,7 +85,9 @@ pub fn same_name(a: &str, b: &str) -> bool {
     folded(a) == folded(b)
 }
 
-pub(crate) fn folded(name: &str) -> String {
+/// A name for comparing: two names that Windows would take for one give the same.
+#[must_use]
+pub fn folded(name: &str) -> String {
     name.to_lowercase()
 }
 
