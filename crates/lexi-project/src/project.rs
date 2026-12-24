@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use lexi_core::yaml::{self, Value};
 
 use crate::file::{self, Expect, FileError};
-use crate::names::{compare, disk_name, folded};
+use crate::names::{compare, disk_name, folded, same_name};
 use crate::settings::Settings;
 
 /// Marks a folder as a project.
@@ -136,7 +136,7 @@ impl Item {
     }
 }
 
-/// Why part of a folder could not be read.
+/// What about a folder could not be read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FolderProblem {
     /// The system does not let Lexi read the folder, or part of it.
@@ -154,7 +154,16 @@ pub struct Folder {
     pub items: Vec<Item>,
     /// The user decides the order, not the names.
     pub own_order: bool,
-    pub problem: Option<FolderProblem>,
+    /// What could not be read, each kind once.
+    pub problems: Vec<FolderProblem>,
+}
+
+impl Folder {
+    fn add_problem(&mut self, problem: FolderProblem) {
+        if !self.problems.contains(&problem) {
+            self.problems.push(problem);
+        }
+    }
 }
 
 impl Project {
@@ -178,12 +187,8 @@ impl Project {
         if first.is_err() {
             made.undo();
         }
-        let project = Self {
-            root,
-            name: name.to_owned(),
-            readable: true,
-        };
-        Ok((project, first?))
+        let first = first?;
+        Ok((Self::open(&root)?, first))
     }
 
     /// Opens the project in the folder `root`. One whose `lexi.yaml` cannot be
@@ -192,17 +197,21 @@ impl Project {
     /// # Errors
     /// [`ProjectError::NotAProject`], [`ProjectError::Newer`] or the system's error.
     pub fn open(root: &Path) -> Result<Self, ProjectError> {
-        let settings = Settings::read(&root.join(PROJECT_FILE))?;
-        if !settings.exists() {
-            return Err(ProjectError::NotAProject);
-        }
+        let (settings, is_text) = match Settings::read(&root.join(PROJECT_FILE)) {
+            Ok(settings) if !settings.exists() => return Err(ProjectError::NotAProject),
+            Ok(settings) => (settings, true),
+            Err(FileError::NotText) => (Settings::default(), false),
+            Err(e) => return Err(e.into()),
+        };
         let format = settings.get("format");
         if let Ok(Some(Value::Text(format))) = &format
             && format.parse::<f64>().is_ok_and(|n| n > f64::from(FORMAT))
         {
             return Err(ProjectError::Newer);
         }
-        let name = match settings.get("name") {
+        let name = settings.get("name");
+        let readable = is_text && format.is_ok() && name.is_ok();
+        let name = match name {
             Ok(Some(Value::Text(name))) if !name.trim().is_empty() => Some(name),
             _ => None,
         };
@@ -212,7 +221,7 @@ impl Project {
                 folder.to_string_lossy().into_owned()
             }),
             root: root.to_owned(),
-            readable: format.is_ok(),
+            readable,
         })
     }
 
@@ -296,7 +305,7 @@ fn make_project(
         made.folder(path.clone())?;
         made.file(path.join(FILE), "")?;
         let mut entries = Vec::new();
-        if folder != manuscript {
+        if folder != manuscript && !manuscript.trim().is_empty() {
             entries.push(("title", Value::Text(manuscript.to_owned())));
         }
         entries.push(("order", Value::List(vec![FILE.to_owned()])));
@@ -304,10 +313,10 @@ fn make_project(
         first = Some(format!("{PUBLICATIONS}/{folder}/{FILE}"));
     }
     // Last, because it makes the folder a project.
-    let entries = [
-        ("format", Value::Text(FORMAT.to_string())),
-        ("name", Value::Text(name.to_owned())),
-    ];
+    let mut entries = vec![("format", Value::Text(FORMAT.to_string()))];
+    if !name.trim().is_empty() {
+        entries.push(("name", Value::Text(name.to_owned())));
+    }
     made.file(root.join(PROJECT_FILE), &yaml_text(&entries))?;
     Ok(first)
 }
@@ -341,7 +350,7 @@ fn text_stem(name: &str) -> Option<&str> {
 /// `title`, if it is the full form of the name on disk. Any other title was written by
 /// another program for its own use, or is out of date: then the name on disk counts.
 fn title_for(title: Option<String>, disk: &str) -> Option<String> {
-    title.filter(|t| t != disk && disk_name(t) == disk)
+    title.filter(|t| !t.trim().is_empty() && t != disk && disk_name(t) == disk)
 }
 
 /// Reads the folder at `path`, whose place in the project is `place`, and the full
@@ -356,31 +365,60 @@ fn read_folder(
         own_order,
         ..Folder::default()
     };
-    let mut items: Vec<Item> = Vec::new();
+    let mut entries: Vec<(String, DirEntry)> = Vec::new();
     match fs::read_dir(path) {
-        Ok(entries) => {
-            for entry in entries {
-                match entry.map(|e| read_item(&e, place, fixed, own_order)) {
-                    Ok(Ok(item)) => items.extend(item),
-                    Ok(Err(problem)) => folder.problem = Some(problem),
-                    Err(_) => folder.problem = Some(FolderProblem::Unreadable),
+        Ok(found) => {
+            for entry in found {
+                match entry.map(|e| (e.file_name().into_string(), e)) {
+                    Ok((Ok(name), entry)) => entries.push((name, entry)),
+                    Ok((Err(_), _)) => folder.add_problem(FolderProblem::Names),
+                    Err(_) => folder.add_problem(FolderProblem::Unreadable),
                 }
             }
         }
-        Err(_) => folder.problem = Some(FolderProblem::Unreadable),
+        Err(_) => folder.add_problem(FolderProblem::Unreadable),
     }
-
-    let (order, title) = match read_folder_file(&path.join(FOLDER_FILE)) {
-        Ok(read) => read,
-        Err(problem) => {
-            folder.problem.get_or_insert(problem);
-            (None, None)
-        }
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    // Lexi's own file, unless a folder has taken its name.
+    let own_file = |wanted: &str| {
+        let at = called(&entries, wanted)?;
+        (!entries[at].1.path().is_dir()).then_some(at)
     };
+    let folder_file = own_file(FOLDER_FILE);
+    let project_file = own_file(PROJECT_FILE).filter(|_| place.is_empty());
+    let fixed_at: Vec<Option<usize>> = fixed.iter().map(|f| called(&entries, f.0)).collect();
+
+    let mut order = None;
+    let mut title = None;
+    if let Some(at) = folder_file {
+        match read_folder_file(&entries[at].1.path()) {
+            Ok(read) => (order, title) = read,
+            Err(problem) => folder.add_problem(problem),
+        }
+    }
     folder.own_order |= order.is_some();
+
+    let mut items: Vec<Item> = Vec::new();
+    for (i, (name, entry)) in entries.iter().enumerate() {
+        if Some(i) == folder_file || Some(i) == project_file {
+            continue;
+        }
+        let is_fixed = fixed_at.iter().position(|at| *at == Some(i));
+        match read_item(name, entry, place, is_fixed.map(|f| &fixed[f]), own_order) {
+            Ok(item) => items.extend(item),
+            Err(problem) => folder.add_problem(problem),
+        }
+    }
     folder.items = sorted(items, &order.unwrap_or_default());
     place_fixed(&mut folder.items, place, fixed);
     (folder, title)
+}
+
+/// The entry with this name. Without regard to case, as names that differ only in case
+/// count as the same, but an exact one goes first.
+fn called(entries: &[(String, DirEntry)], name: &str) -> Option<usize> {
+    let exact = entries.iter().position(|(n, _)| n == name);
+    exact.or_else(|| entries.iter().position(|(n, _)| same_name(n, name)))
 }
 
 /// The `order` and `title` in a `folder.yaml`.
@@ -399,39 +437,32 @@ fn read_folder_file(path: &Path) -> Result<(Option<Vec<String>>, Option<String>)
     Ok((order, title))
 }
 
-/// One entry of a folder, or `None` if the Explorer does not show it.
+/// One entry of a folder, or `None` if the Explorer does not show it. `fixed` is the
+/// fixed folder that has this name.
 fn read_item(
+    name: &str,
     entry: &DirEntry,
     place: &str,
-    fixed: &[Fixed],
+    fixed: Option<&Fixed>,
     own_order: bool,
 ) -> Result<Option<Item>, FolderProblem> {
-    let name = entry
-        .file_name()
-        .into_string()
-        .map_err(|_| FolderProblem::Names)?;
-    let is_own_file = name == FOLDER_FILE || (place.is_empty() && name == PROJECT_FILE);
-    if name.starts_with('.') || is_own_file || is_hidden(entry) {
+    if name.starts_with('.') || is_hidden(entry) {
         return Ok(None);
     }
     let kind = entry.file_type().map_err(|_| FolderProblem::Unreadable)?;
     let path = entry.path();
-    let place = if place.is_empty() {
-        name.clone()
-    } else {
-        format!("{place}/{name}")
-    };
-    let fixed = fixed.iter().find(|f| f.0 == name);
+    let is_publications = place.is_empty() && fixed.is_some_and(|f| f.0 == PUBLICATIONS);
+    let place = inside(place, name);
     let mut title = None;
     let content = if kind.is_dir() {
-        let inside = fixed.map_or(&[][..], |f| f.1);
-        let own_order = own_order || place == PUBLICATIONS;
-        let (folder, full) = read_folder(&path, &place, inside, own_order);
-        title = title_for(full, &name);
+        let own_order = own_order || is_publications;
+        let within = fixed.map_or(&[][..], |f| f.1);
+        let (folder, full) = read_folder(&path, &place, within, own_order);
+        title = title_for(full, name);
         Content::Folder(folder)
     } else if kind.is_symlink() && path.is_dir() {
         Content::FolderLink
-    } else if let Some(stem) = text_stem(&name)
+    } else if let Some(stem) = text_stem(name)
         && path.is_file()
     {
         title = title_for(read_title(&path), stem);
@@ -439,15 +470,25 @@ fn read_item(
     } else {
         Content::Other
     };
-    let is_folder = matches!(content, Content::Folder(_));
+    let is_folder = matches!(content, Content::Folder(_) | Content::FolderLink);
+    let fixed = is_folder && fixed.is_some();
     Ok(Some(Item {
-        fixed: is_folder && fixed.is_some(),
+        fixed,
         missing: false,
-        title: title.filter(|_| !(is_folder && fixed.is_some())),
-        name,
+        title: title.filter(|_| !fixed),
+        name: name.to_owned(),
         path: place,
         content,
     }))
+}
+
+/// The place of `name` in the folder at `place`.
+fn inside(place: &str, name: &str) -> String {
+    if place.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{place}/{name}")
+    }
 }
 
 #[cfg(windows)]
@@ -519,27 +560,27 @@ fn sorted(mut items: Vec<Item>, order: &[String]) -> Vec<Item> {
 }
 
 /// Puts the fixed folders first, in their own order, and adds those that are not there.
+/// One whose name a file has taken is left out, as it could not be made.
 fn place_fixed(items: &mut Vec<Item>, place: &str, fixed: &[Fixed]) {
-    for (i, Fixed(name, inside)) in fixed.iter().enumerate() {
-        let item = match items
-            .iter()
-            .position(|item| item.fixed && item.name == *name)
-        {
-            Some(at) => items.remove(at),
-            None => missing_folder(place, name, inside),
+    let mut next = 0;
+    for Fixed(name, within) in fixed {
+        let has_name = |item: &Item| same_name(&item.name, name);
+        let item = if let Some(at) = items.iter().position(|i| i.fixed && has_name(i)) {
+            items.remove(at)
+        } else if items.iter().any(has_name) {
+            continue;
+        } else {
+            missing_folder(place, name, within)
         };
-        items.insert(i, item);
+        items.insert(next, item);
+        next += 1;
     }
 }
 
-fn missing_folder(place: &str, name: &str, inside: &[Fixed]) -> Item {
-    let path = if place.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{place}/{name}")
-    };
+fn missing_folder(place: &str, name: &str, within: &[Fixed]) -> Item {
+    let path = inside(place, name);
     let mut items = Vec::new();
-    place_fixed(&mut items, &path, inside);
+    place_fixed(&mut items, &path, within);
     Item {
         name: name.to_owned(),
         title: None,
@@ -548,7 +589,7 @@ fn missing_folder(place: &str, name: &str, inside: &[Fixed]) -> Item {
         content: Content::Folder(Folder {
             items,
             own_order: path == PUBLICATIONS,
-            problem: None,
+            problems: Vec::new(),
         }),
         path,
     }

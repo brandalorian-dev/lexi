@@ -2,6 +2,8 @@
 
 use std::cmp::Ordering;
 
+use crate::project::{FOLDER_FILE, PROJECT_FILE};
+
 /// The longest name Lexi gives a file, in bytes. File systems allow 255; the rest is
 /// for the ending and for a number.
 const MAX_BYTES: usize = 200;
@@ -54,8 +56,12 @@ fn trimmed(name: &str) -> &str {
     name.trim_matches([' ', '.', '-'])
 }
 
-/// Whether Windows keeps the name for a device, with any ending.
+/// Whether the name has a meaning: Windows keeps some for devices, with any ending, and
+/// Lexi has its own two files.
 fn is_reserved(name: &str) -> bool {
+    if same_name(name, FOLDER_FILE) || same_name(name, PROJECT_FILE) {
+        return true;
+    }
     let stem = name.split('.').next().unwrap_or(name).trim_end();
     let upper = stem.to_uppercase();
     let numbered = |prefix: &str| {
@@ -141,6 +147,8 @@ mod tests {
             ("Aux.old", "_Aux.old"),
             ("COM1", "_COM1"),
             ("Console", "Console"),
+            ("Folder.yaml", "_Folder.yaml"),
+            ("lexi.yaml", "_lexi.yaml"),
             ("???", "Untitled"),
             (":", "Untitled"),
             ("", "Untitled"),

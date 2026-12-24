@@ -210,7 +210,7 @@ fn a_damaged_file_does_not_stop_the_project() {
         put(&project, "Publications/Book One/folder.yaml", bad);
         let tree = project.tree();
         let book = at(&tree, "Publications/Book One");
-        assert_eq!(book.problem, Some(FolderProblem::Order), "{bad}");
+        assert_eq!(book.problems, [FolderProblem::Order], "{bad}");
         assert_eq!(shown(book), ["b", "Chapter 1"], "{bad}");
     }
     put(&project, "lexi.yaml", "name: a: b");
@@ -262,6 +262,102 @@ fn shows_fixed_folders_that_are_gone() {
     assert!(major.fixed && major.missing);
 }
 
+#[test]
+fn opens_a_project_whose_file_is_damaged() {
+    let temp = Temp::new();
+    let project = temp.project();
+    let file = project.root().join("lexi.yaml");
+    for bad in [&b"name: Caf\xe9\n"[..], b"format: 1\nname: A\nname: B\n"] {
+        fs::write(&file, bad).unwrap();
+        let opened = Project::open(project.root()).unwrap();
+        assert!(!opened.is_readable(), "{bad:?}");
+        assert_eq!(opened.name(), "My Series");
+        assert_eq!(opened.tree(), project.tree());
+    }
+    fs::write(&file, "format: 1\nname: null\n").unwrap();
+    let opened = Project::open(project.root()).unwrap();
+    assert!(opened.is_readable());
+    assert_eq!(opened.name(), "My Series");
+}
+
+#[test]
+fn nothing_is_shown_without_a_name() {
+    let temp = Temp::new();
+    let (project, first) = Project::create(&temp.0, " ", Some("")).unwrap();
+    assert_eq!(project.name(), "Untitled");
+    assert_eq!(first.as_deref(), Some("Publications/Untitled/Chapter 1.md"));
+    put(&project, "Research/Untitled.md", "---\ntitle: \"\"\n---\n");
+    let tree = project.tree();
+    assert_eq!(shown(at(&tree, "Publications")), ["Untitled"]);
+    assert_eq!(shown(at(&tree, "Research")), ["Untitled"]);
+}
+
+#[test]
+fn a_folder_may_have_the_name_of_lexis_files() {
+    let temp = Temp::new();
+    let (project, _) = Project::create(&temp.0, "x", Some("folder.yaml")).unwrap();
+    // Made by another program.
+    put(&project, "Research/folder.yaml/a.md", "");
+    let tree = project.tree();
+    let publications = at(&tree, "Publications");
+    assert_eq!(names(publications), ["_folder.yaml"]);
+    assert_eq!(shown(publications), ["folder.yaml"]);
+    assert_eq!(names(at(&tree, "Research")), ["folder.yaml"]);
+    assert_eq!(at(&tree, "Research").problems, []);
+}
+
+#[test]
+fn fixed_folders_are_known_in_any_case() {
+    let temp = Temp::new();
+    let project = temp.project();
+    let root = project.root();
+    // In two steps, as Windows takes both names for the same.
+    for (from, to) in [("Publications", "publications"), ("Research", "RESEARCH")] {
+        fs::rename(root.join(from), root.join("x")).unwrap();
+        fs::rename(root.join("x"), root.join(to)).unwrap();
+    }
+    let tree = project.tree();
+    assert_eq!(
+        names(&tree),
+        ["publications", "Compendium", "RESEARCH", "Archive"]
+    );
+    assert!(tree.items.iter().all(|i| i.fixed && !i.missing));
+    assert!(at(&tree, "publications").own_order);
+    let book = at(&tree, "publications/Book One");
+    assert_eq!(book.items[0].path, "publications/Book One/Chapter 1.md");
+}
+
+#[test]
+fn a_file_with_the_name_of_a_fixed_folder_is_shown_once() {
+    let temp = Temp::new();
+    let project = temp.project();
+    fs::remove_dir(project.root().join("Research")).unwrap();
+    put(&project, "research", "");
+    assert_eq!(
+        names(&project.tree()),
+        ["Publications", "Compendium", "Archive", "research"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fixed_folder_can_be_a_link() {
+    let temp = Temp::new();
+    let project = temp.project();
+    let elsewhere = temp.0.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    fs::remove_dir(project.root().join("Research")).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, project.root().join("Research")).unwrap();
+    let tree = project.tree();
+    assert_eq!(
+        names(&tree),
+        ["Publications", "Compendium", "Research", "Archive"]
+    );
+    let research = &tree.items[2];
+    assert!(research.fixed && !research.missing);
+    assert_eq!(research.content, Content::FolderLink);
+}
+
 #[cfg(unix)]
 #[test]
 fn does_not_follow_links_to_folders() {
@@ -273,12 +369,16 @@ fn does_not_follow_links_to_folders() {
     symlink(project.root(), research.join("loop")).unwrap();
     symlink(research.join("gone.md"), research.join("dead.md")).unwrap();
     fs::write(research.join(OsStr::from_bytes(b"caf\xe9.md")), "").unwrap();
+    fs::write(research.join("folder.yaml"), "order: storm.md").unwrap();
     let tree = project.tree();
     let research = at(&tree, "Research");
     assert_eq!(names(research), ["loop", "dead.md"]);
     assert_eq!(research.items[0].content, Content::FolderLink);
     assert_eq!(research.items[1].content, Content::Other);
-    assert_eq!(research.problem, Some(FolderProblem::Names));
+    assert_eq!(
+        research.problems,
+        [FolderProblem::Names, FolderProblem::Order]
+    );
 }
 
 #[test]

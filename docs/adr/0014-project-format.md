@@ -28,7 +28,8 @@ My Series/
 - **Fixed folders:** `Publications`, `Compendium`, `Research`, `Archive` and the named folders of the Compendium. They are always shown, first and in this order, and Lexi does not rename, move or delete them. One that is missing on disk is shown as empty and made when something is put in it.
 - **Everything else is free:** other files and folders may stand anywhere, also next to the four at the top.
 - **Not shown:** names that start with a dot, files marked hidden on Windows, `lexi.yaml` at the top and `folder.yaml` everywhere.
-- **Links** to files are shown as files. Links to folders are shown but not followed, so a link cannot make an endless tree.
+- **Links** to files are shown as files. Links to folders are shown but not followed, so a link cannot make an endless tree. This holds for a fixed folder that is a link too.
+- **A fixed folder** is also known in other upper or lower case, such as `publications`. If a file has taken its name, the folder is left out.
 
 ### `lexi.yaml`
 
@@ -71,7 +72,7 @@ archived:
 A file or folder has one name (owner's decision). On disk it is the file name; Markdown files are shown without `.md`.
 
 - **Names that cannot be on disk:** Lexi uses the nearest name that can, and keeps the full one as `title`, in the file's YAML header or the folder's `folder.yaml`. So "Who is there?" becomes `Who is there.md` with `title: "Who is there?"`.
-- **When a title counts:** only if it leads to exactly the name on disk by the rules below. A title that does not was written by another program for its own use, or the file was renamed outside Lexi. Then the name on disk is shown, and Lexi leaves the title alone.
+- **When a title counts:** only if it is not blank and leads to exactly the name on disk by the rules below. A title that does not was written by another program for its own use, or the file was renamed outside Lexi. Then the name on disk is shown, and Lexi leaves the title alone.
 - **Changed characters,** on both systems, so that a project can move between them:
 
 | In the name | On disk |
@@ -83,7 +84,7 @@ A file or folder has one name (owner's decision). On disk it is the file name; M
 | `?` `*` `#` `^` | left out |
 | Line breaks, tabs, several spaces | one space |
 | Dots, spaces and hyphens at either end | left out |
-| Names Windows keeps for devices, such as `CON` | `_CON` |
+| Names Windows keeps for devices, such as `CON`, and Lexi's own `lexi.yaml` and `folder.yaml` | `_CON` |
 | Longer than 200 bytes | cut |
 
 - `#`, `^`, `[`, `]` and `|` are allowed on disk, but have a meaning in a link (`[[File#Heading]]`), so a file with one could not be linked to in M4. Obsidian does not allow them either.
@@ -92,8 +93,9 @@ A file or folder has one name (owner's decision). On disk it is the file name; M
 
 ### Reading and writing
 
-- **Lexi changes only its own entries** in the two files. Other entries, comments outside its lists, the line ends and the byte order mark stay, by the same code and the same check of the result as for the style (ADR-0012).
+- **Lexi changes only its own entries** in the two files. Other entries, comments (except between the lines of a list it writes), the line ends and the byte order mark stay, by the same code and the same check of the result as for the style (ADR-0012).
 - **A file that cannot be read** never stops the project. With a damaged `lexi.yaml` it opens under the name of its folder; with a damaged `folder.yaml` that folder is sorted by name. Lexi says so and does not write to that file.
+- **An entry with the value `null` or `~`** counts as one without a value.
 - **All writes** go through the safe replacement and the check for changes by other programs (M2_PLAN 3.2).
 - **A new project** gets its `lexi.yaml` last. If making it fails, what was made is taken away again.
 

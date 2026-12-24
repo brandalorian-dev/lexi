@@ -59,6 +59,55 @@ fn changes_only_the_entry() {
 }
 
 #[test]
+fn keeps_comments_on_the_line() {
+    let (x, l) = (text("x"), list(&["a"]));
+    for (before, value, after) in [
+        ("k: # why\nb: 1\n", &x, "k: x # why\nb: 1\n"),
+        ("k: # why\nb: 1\n", &l, "k: # why\n  - a\nb: 1\n"),
+        ("k: # why\n- b\n- c\n", &l, "k: # why\n  - a\n"),
+        ("k: # why\n  - b # x\n", &x, "k: x # why\n"),
+        ("k: [b,\n  c] # why\nb: 1\n", &l, "k: # why\n  - a\nb: 1\n"),
+        ("k: null # why\n", &l, "k: # why\n  - a\n"),
+        ("k: 'b' # why", &x, "k: x # why\n"),
+        ("k: b\n\n# below\n", &x, "k: x\n\n# below\n"),
+    ] {
+        assert_eq!(
+            set(before, "k", Some(value)).as_deref(),
+            Ok(after),
+            "{before}"
+        );
+    }
+}
+
+#[test]
+fn replaces_block_values() {
+    for block in [">-\n  Long\n  text", "|\n  Long\n  # text", ">\n  Long\n"] {
+        for value in [text("x"), list(&["b"])] {
+            let after = set(&format!("k: {block}\nb: 1\n"), "k", Some(&value)).unwrap();
+            assert_eq!(get(&after, "k"), Ok(Some(value)));
+            assert!(after.ends_with("\nb: 1\n"), "{after}");
+            assert!(!after.contains("text"), "{after}");
+        }
+    }
+}
+
+#[test]
+fn null_is_no_value_unless_quoted() {
+    for null in ["null", "Null", "NULL", "~"] {
+        assert_eq!(get(&format!("k: {null}\n"), "k"), Ok(None));
+        assert_eq!(get(&format!("k: '{null}'\n"), "k"), Ok(Some(text(null))));
+    }
+}
+
+#[test]
+fn a_document_start_is_no_entry() {
+    assert_eq!(get("---\n", "k"), Ok(None));
+    let with = "---\nk:\n  - a\n";
+    assert_eq!(set("---\n", "k", Some(&list(&["a"]))).as_deref(), Ok(with));
+    assert_eq!(set(with, "k", None).as_deref(), Ok("---\n"));
+}
+
+#[test]
 fn refuses_what_it_cannot_write() {
     let x = text("x");
     assert_eq!(

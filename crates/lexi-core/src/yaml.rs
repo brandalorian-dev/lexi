@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use saphyr_parser::{Event, Parser};
+use saphyr_parser::{Event, Parser, ScalarStyle};
 
 /// Why a YAML text, or an entry in it, cannot be read or changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +107,11 @@ impl<'a> Yaml<'a> {
                 events.push((event, byte(span.start.index())..byte(span.end.index())));
             }
         }
+        // The parser reports a document without contents, such as a lone `---`, as one
+        // empty value.
+        if matches!(events.as_slice(), [(Event::Scalar(..), at)] if at.is_empty()) {
+            events.clear();
+        }
         let yaml = Self { text, events };
         // One mapping, written as lines, and nothing after it.
         let is_lines =
@@ -176,7 +181,18 @@ impl<'a> Yaml<'a> {
         let end = if closes {
             at.start + 1
         } else {
-            quoted_end(&self.text[at.clone()]).map_or(at.end, |len| at.start + len)
+            let value = &self.text[at.clone()];
+            // The range of a block value (`|`, `>`) goes on to the next entry.
+            let block = matches!(
+                last,
+                Event::Scalar(_, ScalarStyle::Literal | ScalarStyle::Folded, ..)
+            );
+            let len = if block {
+                Some(value.trim_end().len())
+            } else {
+                quoted_end(value)
+            };
+            len.map_or(at.end, |len| at.start + len)
         };
         start..end
     }
@@ -239,6 +255,28 @@ impl<'a> Yaml<'a> {
         start..end
     }
 
+    /// The comment on the line of an entry's key, or behind a value that starts on that
+    /// line, with the spaces before it. `colon` is the offset after the colon.
+    fn comment_after(&self, entry: Entry, colon: usize) -> &'a str {
+        let line_end = |at: usize| {
+            self.text[at..]
+                .find('\n')
+                .map_or(self.text.len(), |i| at + i)
+        };
+        let value = self.events[entry.value].1.start;
+        let from = if self.has_no_value(entry) || value > line_end(colon) {
+            colon
+        } else {
+            self.value_range(entry).end
+        };
+        let rest = self.text[from..line_end(from)].trim_end();
+        if rest.trim_start().starts_with('#') {
+            rest
+        } else {
+            ""
+        }
+    }
+
     /// The byte offset after the colon of an entry.
     pub(crate) fn after_colon(&self, entry: Entry) -> Result<usize, YamlProblem> {
         let key_end = self.events[entry.key].1.end;
@@ -276,6 +314,11 @@ pub fn get(text: &str, key: &str) -> Result<Option<Value>, YamlProblem> {
         return Ok(None);
     }
     Ok(Some(match &yaml.events[entry.value].0 {
+        Event::Scalar(value, ScalarStyle::Plain, _, None)
+            if matches!(&**value, "null" | "Null" | "NULL" | "~") =>
+        {
+            return Ok(None);
+        }
         Event::Scalar(value, _, _, None) => Value::Text(value.to_string()),
         Event::SequenceStart(..) => yaml.events[entry.value + 1..entry.end - 1]
             .iter()
@@ -299,40 +342,45 @@ pub fn set(text: &str, key: &str, value: Option<&Value>) -> Result<String, YamlP
     let root = yaml.root();
     let entry = yaml.find(&root, key)?;
     let indent = root.first().map_or(Ok(""), |e| yaml.indent(*e))?;
-    let written = match value {
-        None => String::new(),
-        Some(Value::Text(value)) => format!("{indent}{key}: {}\n", scalar(value)),
-        Some(Value::List(items)) if items.is_empty() => format!("{indent}{key}: []\n"),
+    // What goes on the line of the key, and the lines below it.
+    let (inline, below) = match value {
+        None => (String::new(), String::new()),
+        Some(Value::Text(value)) => (format!(" {}", scalar(value)), String::new()),
+        Some(Value::List(items)) if items.is_empty() => (" []".to_owned(), String::new()),
         Some(Value::List(items)) => {
-            let mut lines = format!("{indent}{key}:\n");
-            for item in items {
-                lines.push_str(&format!("{indent}  - {}\n", scalar(item)));
-            }
-            lines
+            let line = |item: &String| format!("{indent}  - {}\n", scalar(item));
+            (String::new(), items.iter().map(line).collect())
         }
         Some(Value::Other) => return Err(YamlProblem::NotWritable),
     };
 
     let mut out = text.to_owned();
     match (entry, value) {
-        // Only the value, so that a comment after it stays.
-        (Some(entry), Some(Value::Text(value)))
-            if !yaml.has_no_value(entry)
-                && matches!(yaml.events[entry.value].0, Event::Scalar(..)) =>
-        {
-            out.replace_range(yaml.value_range(entry), &scalar(value));
-        }
         (Some(entry), _) => {
             yaml.indent(entry)?;
             let k = root.iter().position(|e| e.key == entry.key).unwrap_or(0);
-            out.replace_range(yaml.lines(&root, k, text.len()), &written);
+            let lines = yaml.lines(&root, k, text.len());
+            if value.is_none() {
+                out.replace_range(lines, "");
+            } else {
+                let colon = yaml.after_colon(entry)?;
+                let comment = yaml.comment_after(entry, colon);
+                // The last lines of a block value can look like comments.
+                let mut end = lines.end.max(colon);
+                if matches!(yaml.events[entry.value].0, Event::Scalar(..)) {
+                    let value_end = yaml.value_range(entry).end;
+                    let line_end = text[value_end..].find('\n').map(|i| value_end + i + 1);
+                    end = end.max(line_end.unwrap_or(text.len()));
+                }
+                out.replace_range(colon..end, &format!("{inline}{comment}\n{below}"));
+            }
         }
         (None, None) => {}
         (None, Some(_)) => {
             if !out.is_empty() && !out.ends_with('\n') {
                 out.push('\n');
             }
-            out.push_str(&written);
+            out.push_str(&format!("{indent}{key}:{inline}\n{below}"));
         }
     }
 

@@ -75,6 +75,7 @@ My Series/
 - **More characters are replaced** than Windows requires: also `#`, `^`, `[`, `]` and `|`, because they have a meaning in links (M4).
 - **The first manuscript** of a new project holds an empty "Chapter 1".
 - **Found on the way:** a comment after a quoted value in the header (`font: "Times" # for the agent`) was lost when that setting was changed. Fixed, with a test.
+- **Found by the code review:** eleven cases in which a folder was shown twice, without a name or not at all, a damaged `lexi.yaml` kept a project from opening or went unreported, or a YAML entry could not be changed or lost its comment. All fixed, with tests.
 - **The sample project:** `cargo run --release -p lexi-project --example sample_project -- FOLDER`. It has 2,000 files and 1.03 million words. Reading its tree, with all titles, takes 14 ms in WSL once the files are in the system's cache.
 
 ### 3.2 File operations (step 2)
@@ -172,7 +173,7 @@ This is the step with the most risk for what already works. Apart from the tabs 
 
 Not covered by automatic tests: the system's folder dialog, and the recycle bin beyond "the file is gone from the project and in the bin".
 
-CI takes longer with each suite. If the app job goes beyond its 15 minutes, the suites are split over two jobs.
+CI takes longer with each suite. In step 1 the app job on Linux went beyond its 15 minutes, so two jobs share its suites since then.
 
 ## 5. Acceptance (step 12)
 
