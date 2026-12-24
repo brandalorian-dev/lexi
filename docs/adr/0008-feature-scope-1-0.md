@@ -15,7 +15,7 @@ The project summary lists the core features. The owner answered further question
 - **Vocabulary:** the owner writes the topical word libraries; Lexi provides the datapack format, a sample pack and an authoring tool. Definitions come from a bundled offline dictionary, whose source is decided in M8.
 - **Import:** Markdown and plain text, ODT, DOCX. **Export:** EPUB, ODT, TXT and PDF through built-in presets with options.
 - **Writing tools:** spellcheck, project-wide find and replace, snapshots, and a plain word count for the current file in the status bar.
-- **Editor:** split view and focus mode.
+- **Editor:** split view and focus mode; tabs (added by the owner on 2026-12-24).
 - **Research viewers:** images, PDFs, and web pages (address plus optional offline snapshot).
 - **Information viewer:** anything the Information pane shows can also open full-size in the main pane.
 

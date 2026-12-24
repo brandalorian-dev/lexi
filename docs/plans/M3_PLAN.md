@@ -1,0 +1,229 @@
+# M3 plan: Projects and Explorer (0.1)
+
+Status: **questions answered by the owner** on 2026-12-24 (section 7). No step is started. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+
+## 1. Goal
+
+Turn the editor for one file into a program for a whole book project: a folder of files shown in the Explorer, where scenes and chapters are created, renamed, reordered, moved, archived and deleted, and where text is safe without thinking about saving.
+
+**Done when:** the owner can write in a project day to day in WSL, the budgets in 5.3 are met, and version 0.1 is published for Linux. On Windows the same is shown by the tests in CI, because checks by hand there wait for a later milestone (owner's decision, 2026-12-24).
+
+**Not in M3:**
+
+- Abstract, keywords, links, template fields, the index, the Outline viewer (M4). M3 only reads and writes a file's title.
+- Project-wide find, snapshots (M5). Combining a manuscript into one text (M6). Importing a folder or an Obsidian vault, and viewers for images and PDFs (M7).
+- Word counts of a manuscript, targets and statistics (after 1.0).
+- The same file in both halves of the split view, and extras in focus mode (owner's decisions, section 7).
+- Installers and signing (close to M10). A published Windows app.
+
+## 2. Steps
+
+The owner can write in a project from step 6 on.
+
+| Step | Delivers | Checked by |
+|---|---|---|
+| 0 | This plan, and the owner's answers in section 7 | Owner review |
+| 1 | **Project format:** decision record ADR-0014; reading and creating a project, reading its tree and order; a script that makes the large sample project | Owner accepts the record; unit and property tests |
+| 2 | **File operations in the backend:** create, rename, move, reorder, archive, restore, delete, each for one or several items | Property tests: after any series of operations, also when stopped halfway, no file is lost |
+| 3 | **Several open documents, in tabs:** a document is separated from the page that shows it, so that switching files keeps undo and caret | All existing tests pass; input tests for tabs |
+| 4 | **Open a project:** New Project, Open Project; the start screen with the recent projects; the Explorer shows the tree and opens files | Input tests on both systems |
+| 5 | **Work in the Explorer:** selecting one or several items; create, rename, archive, restore, delete, by menu and keys | Input tests |
+| 6 | **Reorder and move:** by dragging and with the keyboard, with undo of the last operation | Input tests with a real mouse drag |
+| 7 | **File watcher:** changes made by other programs appear in the Explorer and in open files | Tests that change files behind Lexi's back |
+| 8 | **Crash recovery:** text that is not on disk yet survives a crash; one project cannot be open twice | A test that kills the app while there is unsaved text |
+| 9 | **Layout:** panes that can be resized and hidden, focus mode, the word count in the status bar | Unit tests for counting; input tests |
+| 10 | **Split view:** two files next to each other | The input tests run in both halves |
+| 11 | **Hardening:** budgets with the large sample project, fuzzing of the project files, fixes | Budgets logged; fuzz job clean |
+| 12 | **Acceptance and 0.1:** the checklist by hand in WSL, the owner's chapter, a short check on a real Linux desktop, license notices, the published Linux app | Owner decision |
+
+Each step is one pull request. Claude asks before committing, pushing or opening one.
+
+## 3. Details
+
+Choices in this section are Claude's unless marked otherwise; the owner may overrule them.
+
+### 3.1 Project format (step 1)
+
+ADR-0014 fixes this. The outline comes from PROJECT_PLAN 4.4:
+
+```
+My Series/
+  lexi.yaml                      format: 1, name: My Series
+  Publications/
+    Book One/                    a manuscript: any folder directly in Publications
+      folder.yaml                the order
+      Part One/                  folders inside a manuscript, as deep as wanted
+      The storm.md
+  Compendium/ Settings, Characters/Major, Characters/Minor, Organizations, Systems, Themes
+  Research/
+  Archive/
+```
+
+- **Fixed folders:** the four at the top and those of the Compendium cannot be renamed, moved or deleted in Lexi. If one is missing, for example because a sync program dropped an empty folder, the Explorer still shows it and Lexi makes it when something is put in it.
+- **Order:** `folder.yaml` lists the names in a folder in order. Names that are listed but not there are skipped; files that are there but not listed come last, by name. So a file added by another program always shows, and a damaged list never hides one. Folders in Publications have their own order from the start. Elsewhere files are sorted by name until something is dragged to a new place; "Sort by name" goes back (owner's decision).
+- **Unknown content is kept:** Lexi changes only its own lines in `lexi.yaml` and `folder.yaml`, as ADR-0012 does for the style. If one cannot be read, the project still opens, Lexi says so and does not write to that file.
+- **A project made by a newer Lexi** (`format` above 1) is not opened, with a message.
+- **Names** (owner's decision): a file has one name, and the Explorer shows it. It is the file name without `.md`. If the name has characters a file name cannot have, such as "Who is there?", the file gets the nearest possible name and the full one is kept as `title` in its header.
+- **Names that work on both systems:** Lexi refuses or replaces what Windows does not allow, also on Linux, and treats "Storm" and "storm" as the same name. Otherwise a project could not be moved between the two.
+- **What the Explorer shows:** all files except hidden ones, `lexi.yaml` and `folder.yaml`. Files that are not Markdown can be moved, archived and deleted, but opening them waits for M7. Links to folders are shown but not followed.
+- **Large sample project:** about 5 novels, 2,000 files and 1 million words of made-up text, generated by a script and not committed.
+
+### 3.2 File operations (step 2)
+
+All in `lexi-project`, tested without the interface.
+
+- **Inside the project only:** every operation takes paths relative to the project and refuses anything that leads outside it.
+- **Nothing is overwritten.** If the name is taken, a move adds a number and a rename is refused with a message.
+- **Several items:** they are moved, archived or deleted together and keep their order. An item inside a selected folder goes with the folder. If one fails, for example because another program holds it, the rest is left alone and Lexi says what was done and what was not.
+- **Order of work:** a rename touches the file and `folder.yaml`. The list first gets the new name next to the old one, then the file is renamed, then the old name goes. Stopping at any point leaves every file in place and in order.
+- **Archive** moves a file or folder into `Archive/`, and records in `Archive/folder.yaml` where it came from. **Restore** puts it back there, next to its old neighbour if that still exists.
+- **Delete** sends it to the system's recycle bin (the `trash` crate, MIT) after one question that names what goes (owner's decision). Where there is no recycle bin, as on some network drives, Lexi says so and offers the Archive instead; it never deletes for good.
+- **Links between files** do not exist until M4. Rewriting them on a rename is added to these operations then.
+
+### 3.3 Several open documents, in tabs (step 3)
+
+Today the page holds the one document, and `DocumentFile` holds the one file. Both are split:
+
+- **A document** is the engine's editor with its undo history, the file it belongs to, its autosave and its caret and scroll position. **A page** shows one document at a time.
+- **Tabs** (owner's decision) are above the page. A document stays in memory as long as its tab is open, so going back to it finds undo, caret and place as they were.
+- **A temporary tab** (owner's decision): a click in the Explorer opens a file in one tab with its name in italics, which the next click reuses. Typing in it, double-clicking the file or the tab, or opening the file with Enter keeps it. A file that has a tab already is shown there.
+- **Keys and mouse:** Ctrl+Tab and Ctrl+Shift+Tab go through the tabs, Ctrl+W or a middle click closes one, and tabs can be dragged into another order. When there is no room for all, the row scrolls and a list shows the rest.
+- **Closing a tab** saves its file first. Lexi asks only if that fails or if the text has no file. Without any tab the page is empty and says how to open a file.
+- **New and Open** no longer replace the document but open a tab.
+- **A failed save** or a conflict stays with its document. The tab and the Explorer mark it, and closing the window asks about each.
+- `DocumentFile` remains the only way to replace a document (the rule in `CLAUDE.md`).
+
+This is the step with the most risk for what already works. Apart from the tabs it changes no behaviour, and the M2 suites must pass, changed only where they expect New and Open to replace the document. If the step gets too large for one pull request, the separation comes first and the tabs second.
+
+### 3.4 Opening a project (step 4)
+
+- **New Project** asks for a name, a place and the name of the first manuscript, and makes the folders with one empty file.
+- **Open Project** picks the folder. A folder without `lexi.yaml` is refused with an explanation; turning an existing folder into a project is import (M7). Until then, files can be copied into a project with the file manager.
+- **At start** Lexi always shows a start screen with New Project, Open Project, the recent projects, and New and Open for a single file (owner's decision). A recent project that is gone is marked. Only a file or project named on the command line skips the screen.
+- **Opening a project** brings back its tabs, with the file, the caret and the place where you stopped. A tab's file is only read when it is shown, so many tabs do not slow the start.
+- **Single files still work** as in M2, also from the command line. If the file named there belongs to a project, that project opens with the file.
+- **New (Ctrl+N)** makes a file in the project, after the selected one, and asks for its name in the tree. Such a file has a place on disk from the start, so autosave covers it from the first word. Without a project it is an untitled document as now.
+- **What Lexi remembers** (recent projects, tabs, open folders, pane widths) stays in the app's own storage on this computer, not in the project.
+
+### 3.5 Explorer (steps 5 and 6)
+
+- **Written by hand,** as ADR-0005 expects, and marked up as a tree for screen readers.
+- **Keys:** arrows to walk and to open and close folders, Enter to open, Shift+arrows and Ctrl+Space to select several, F2 to rename, Delete to delete, Alt+Up and Alt+Down to reorder, a "Move to…" window to move without the mouse. All come from the command table, which gets a new place, "explorer", where they work.
+- **Clicking** opens a file in the temporary tab and puts the focus in the text. Walking with the arrows only selects.
+- **Several items** (owner's decision): Ctrl+click adds one, Shift+click selects up to there. Neither opens a file. Moving, archiving and deleting work on all of them; renaming works on one.
+- **Right-click menu:** New file, New folder, Rename, Move to…, Archive or Restore, Delete, Sort by name.
+- **Dragging** uses pointer events rather than the webview's own drag and drop, which on Windows collides with Tauri's and behaves differently in each webview. A line shows where the item will land; a closed folder opens after a moment; Escape cancels. M4's Outline cards reuse it.
+- **Undo** (owner's decision): after a rename, move, reorder or archive the status bar offers to undo that one operation, also for several items ("Moved 3 files to Part Two · Undo"), until the next one. Ctrl+Z stays with the text. A deleted file is restored from the recycle bin by hand.
+- **An open file** that is renamed or moved stays open, with its undo history. Its unsaved text is written before the operation, and autosave waits until it is done.
+
+### 3.6 File watcher (step 7)
+
+- **Library:** `notify` with `notify-debouncer-full`, both with permissive licenses.
+- **It is a hint, not the truth.** An event makes Lexi read the folder again. Lexi also does this whenever its window gets the focus, because watching does not work everywhere: network drives, and Windows folders seen from WSL.
+- **An open file changed by another program:** without unsaved text it is reloaded, the place on the screen stays and a short notice says so (owner's decision). Its undo history starts afresh. With unsaved text the question from M2 applies. Lexi recognises its own writes by content, as in M2.
+- **An open file renamed or moved by another program** is followed if exactly one new file has the same content; otherwise it counts as missing, as in M2.
+
+### 3.7 Crash recovery (step 8)
+
+- **What it covers:** text typed since the last autosave, untitled documents, and text that could not be saved (a conflict, a full disk). Autosave itself stays as it is: 3 seconds after the last change, 30 at the latest.
+- **How:** while a document has unsaved text, a copy goes to Lexi's data folder on this computer at most 5 seconds after a change, and is removed once the text is saved. It is not kept in the project, so sync programs do not see it.
+- **After a crash** Lexi lists what it found at the next start and offers to restore or discard each. Restored text opens as unsaved, so nothing on disk is replaced without the user. If the file has changed since, the question from M2 applies.
+- **One project, one window:** an open project is locked with a file lock, which the system releases even after a crash. Starting Lexi again gives a second window for another project. A lock on another computer, through a synced folder, is not noticed.
+
+### 3.8 Layout, focus mode and word count (step 9)
+
+- **Panes** are resized by dragging their edge or with the arrow keys, and can be hidden. Widths are remembered. F6 goes from pane to pane.
+- **Focus mode**, with F11: the window fills the screen and shows only the page, without extras (owner's decision). Formatting keys and find still work. Escape or F11 leaves it.
+- **Word count** of the current file, and of the selection if there is one ("123 of 4,567 words"). Counted in `lexi-core`, per block and kept, so that a keystroke counts only the block it changed.
+- **What is a word:** text between spaces that has a letter or a digit. "Well-known" and "don't" are one word, as in Word. Words joined by a dash (—) are two, unlike in Word (owner's decision). Chinese and Japanese characters count one each. Blocks kept as they are (lists, tables, code) do not count.
+
+### 3.9 Split view (step 10)
+
+- **Two pages next to each other** (owner's decision), each with its own tabs, with an edge that can be dragged. The toolbar, the find bar, the style panel and the status bar follow the half with the focus. Files from the Explorer open there too, and "Open in the other half" is in the menu. A tab can be dragged to the other half.
+- **The same file in both halves is left out** until after 1.0 (owner's decision): choosing a file that is already shown goes to it. Two pages on one document would need every edit drawn twice and two selections in the engine.
+- **To solve:** the marks of the find bar belong to the whole window in both webviews (`CSS.highlights`), so the two halves must share them; and only the half with the focus shows a caret.
+
+### 3.10 Version 0.1 (step 12)
+
+- The version becomes 0.1.0, is tagged, and is published on GitHub as a pre-release **for Linux only** (owner's decision). The Windows app is not published until it has been checked by hand.
+- **The download** is a compressed folder with the app as CI builds it, the license and a short text on what it needs (WebKitGTK 4.1, as in Ubuntu 24.04) and what is not finished. There is no installer.
+- **License notices:** an app that is given to others must carry those of the libraries and the font in it. A script collects them; they are in the download and in an About window.
+- **A real Linux desktop first** (owner's decision): so far only WSL has been tried. The owner runs a short checklist in an Ubuntu desktop in a virtual machine, with Hyper-V, which is part of Windows 11 Pro. `M3_GATE.md` says how to set it up. The rows are those that depend on the desktop: typing, the clipboard, dialogs, dragging, full screen, the recycle bin and the watcher.
+
+## 4. Testing
+
+| Layer | Tests |
+|---|---|
+| Project (`lexi-project`) | Unit tests on real folders. Property tests that run random operations against a simple model of the tree and stop at every point in between. Fuzzing of `lexi.yaml` and `folder.yaml` |
+| Engine (`lexi-core`) | Unit and property tests for the word count (counting per block equals counting the whole) and for changing the title |
+| Interface | Vitest for the rules of the tree, open documents and recovery, without Tauri |
+| Whole app | New suites for projects, the Explorer, the watcher, recovery and split view, on both systems in CI. The M2 suites keep running |
+| By hand | A checklist, `docs/plans/M3_GATE.md`, in WSL, with a short part for an Ubuntu desktop in a virtual machine |
+
+Not covered by automatic tests: the system's folder dialog, and the recycle bin beyond "the file is gone from the project and in the bin".
+
+CI takes longer with each suite. If the app job goes beyond its 15 minutes, the suites are split over two jobs.
+
+## 5. Acceptance (step 12)
+
+### 5.1 Writing
+
+The owner writes the chapter carried over from M2 in a real project, from step 6 on (owner's decision): over several sessions, with new scenes, reordering, moving, archiving, closing and reopening. Problems are reported as they come up.
+
+### 5.2 Checklist by hand
+
+On the Ubuntu desktop: the short part of `M3_GATE.md` (3.10). In WSL: its other rows, and rows 1 to 4 of [M1_GATE.md](M1_GATE.md), because step 3 changes how the page and the engine are connected. Rows in other languages wait until M5, those on Windows for a later milestone (owner's decisions, 2026-12-24).
+
+### 5.3 Budgets
+
+Measured on the owner's machine in WSL with a release build and the large sample project. M2's budgets still hold. The owner accepted the new ones on 2026-12-24.
+
+| Budget | Limit |
+|---|---|
+| Opening the project, from choosing it to the tree shown and usable | 1 s |
+| Opening a chapter of 5,000 words from the Explorer | 100 ms |
+| A rename, move or reorder, until the Explorer shows it | 100 ms |
+| A change by another program, until the Explorer shows it | 2 s |
+| Text lost in a crash | At most the last 5 seconds of typing |
+
+### 5.4 Decisions due at the end of M3
+
+1. Indent and line spacing per paragraph, or per file as now. Carried over from M2; it needs the chapter.
+2. Whether M8's first step, the format of the word libraries and `lexi pack`, comes next so that the owner can start writing them (PROJECT_PLAN section 5).
+
+## 6. Risks in this milestone
+
+| Risk | Response |
+|---|---|
+| An operation loses or overwrites a file, also when several are moved at once | Nothing is overwritten; deleting goes to the recycle bin; property tests stop operations halfway; the Archive as the gentle way |
+| Separating document and page breaks typing, undo or input methods | Done before the tabs are built; the M2 suites as the check (3.3); M1 rows by hand at the end |
+| Autosave writes a file back to its old place during a rename or move | The document is saved and held during the operation; tests that rename while typing |
+| The watcher misses events or floods | Events only cause a new look at the folder; another look when the window gets the focus |
+| Dragging behaves differently in the two webviews | Pointer events, and a test with a real mouse on both |
+| Sync programs (Dropbox, OneDrive) change or copy files while Lexi is open | The content checks from M2; copies they make show up as ordinary files |
+| A fault that only shows on Windows stays unseen | Every new suite runs in the real Windows app in CI. File names and the recycle bin get tests of their own there |
+| The published Linux app fails on desktops other than Ubuntu | It says what it needs and where it was tried; 0.1 is marked as a pre-release |
+| The scope is large, and larger with tabs and selecting several files | Steps 10 (split view) and 9 (layout) are independent and can move behind 0.1, if the owner agrees |
+
+## 7. Owner answers (2026-12-24)
+
+| Question | Answer |
+|---|---|
+| One name per file, a separate title, or the file name only? | One name; the full one is kept in the header only where it cannot be a file name (3.1) |
+| Tabs, or only the Explorer to switch files? | Tabs (3.3) |
+| Where does a click in the Explorer open a file? | In a temporary tab that the next click reuses, until the file is changed or double-clicked (3.3) |
+| What can split view show? | Two different files. The same file twice after 1.0 (3.9) |
+| Extras in focus mode? | None, only the page (3.8) |
+| Several files at once in the Explorer? | Yes, in M3 (3.2, 3.5) |
+| When is the chapter from M2 written? | In a project during M3, from step 6 on (5.1) |
+| What happens with 0.1? | Published for Linux only (3.10) |
+| A real Linux desktop? | An Ubuntu desktop in a virtual machine before 0.1 is published (3.10) |
+| The new budgets? | Accepted (5.3) |
+| Delete? | One question, then the recycle bin (3.2) |
+| Undo in the Explorer? | The last operation only (3.5) |
+| Order in the Compendium and Research? | By name until something is dragged (3.1) |
+| What does Lexi show at start? | A start screen, not the last project (3.4) |
+| An open file changed by another program, without unsaved text? | Reloaded, with a notice (3.6) |
+| Does a dash separate words in the count? | Yes, unlike in Word (3.8) |
+
+Still to come from the owner during M3: ADR-0014 in step 1, and the decisions due at the end (5.4).
