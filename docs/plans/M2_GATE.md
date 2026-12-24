@@ -1,15 +1,15 @@
 # M2 gate: how to run it
 
-How to run the acceptance checks of M2 ([M2_PLAN.md](M2_PLAN.md) section 5, step 11). WSL comes first, because that is where the chapter is written and where a fix is quickest to try. Windows follows in Windows Sandbox.
+How to run the acceptance checks of M2 ([M2_PLAN.md](M2_PLAN.md) section 5, step 11). M2 is checked by hand in WSL only. The Windows parts, C and D, wait for a later milestone (owner's decision, 2026-12-24); they stay here so that they are ready then.
 
 | Part | Where | What |
 |---|---|---|
 | A | WSL | Setup, the M1 checklist, the M2 checklist, the budgets |
 | B | WSL | The chapter |
-| C | Windows Sandbox | The M1 and M2 checklists and the budgets, in the real Windows app |
-| D | Edge on Windows | The rows that need an input method or another keyboard |
+| C (later) | Windows Sandbox | The M1 and M2 checklists and the budgets, in the real Windows app |
+| D (later) | Edge on Windows | The rows that need an input method or another keyboard |
 
-Parts A and B can overlap: start the chapter as soon as rows F1 to F5 pass, so that its text is safe. Do C and D after the fixes from A and B are merged, so they are done once, on the final code.
+Parts A and B can overlap: start the chapter as soon as rows F1 to F5 pass, so that its text is safe.
 
 Not run yet: part C has never been tried on this PC. Its first start is a check of its own (C3). If it fails, stop there and send the log.
 
@@ -102,6 +102,8 @@ One decision is due once the chapter is written. The other, whether blank paragr
 | **Indent and line spacing per paragraph** | One setting for the whole file; only alignment is set per paragraph | Was there a passage, such as a letter or a poem, that needed its own? |
 
 ## C. Windows Sandbox
+
+Deferred: not part of M2.
 
 Windows Sandbox is a clean, throwaway Windows in a window. The unsigned app runs there without changing any security setting on your PC. **Everything inside is deleted when you close it**, except what is in `C:\LexiGate`, which it shares with your PC.
 
@@ -209,6 +211,8 @@ Save test files in the Sandbox's **Documents**, as `C:\LexiGate` is a shared fol
 
 ## D. Edge on Windows
 
+Deferred: not part of M2.
+
 Input methods would have to be installed again at each start of the Sandbox, so these rows use Edge on your own Windows, as in M1. It has the same engine as WebView2. The keyboards are set up as in [M1_GATE.md](M1_GATE.md) section 2. In a WSL terminal, after A1:
 
 ```sh
@@ -221,7 +225,7 @@ Do rows 5, 5b and 6 of the M1 checklist, and the rows marked D in section 1.
 
 ## 1. The M2 checklist
 
-Do every row in WSL and in the Sandbox, except where the row says otherwise. **D** means Edge instead of the Sandbox. **Sample** and **Empty** are buttons in the debug panel (Ctrl+Shift+D).
+For M2, do every row in WSL except S5 and I1 to I3: checks in other languages wait until M5 (owner's decision, 2026-12-24), and S5 is for Windows only. When the Windows checks are taken up, do every row in the Sandbox, but those marked **D** in Edge. **Sample** and **Empty** are buttons in the debug panel (Ctrl+Shift+D).
 
 ### Files
 
@@ -291,6 +295,8 @@ After C1 and C3, tick **Show last paste**, copy what it shows into a text file a
 
 ### Input methods
 
+Deferred until M5: not part of M2.
+
 | # | Steps | Passes when |
 |---|---|---|
 | I1 (D) | With Japanese on, select a word and press Ctrl+B, then put the caret in the text and press Ctrl+Enter. Then compose `nihongo` and press Ctrl+B before Enter | The shortcuts work while nothing is being composed. During a composition none runs and no text is lost or doubled |
@@ -310,12 +316,14 @@ The Sandbox is a virtual machine and may be slower than your PC. If it misses a 
 
 ## 3. Reporting
 
-Reply in the chat with the commit, then for example "WSL: F1 pass, F2 fail (…)", and the budget lines. Claude writes the results into M2_PLAN section 5 and fixes or lists what failed. A fix needs only its own rows again, on both systems.
+Reply in the chat with the commit, then for example "WSL: F1 pass, F2 fail (…)", and the budget lines. Claude writes the results into M2_PLAN section 5 and fixes or lists what failed. A fix needs only its own rows again.
 
-M2 is done when the chapter is written, every row passes or has an exception you accept, the budgets are met, and the decision in part B is made.
+M2 is done when the chapter is written, every WSL row passes or has an exception you accept, the budgets are met, and the decision in part B is made.
 
 Left out on purpose:
 
+- **Windows checks by hand.** They wait for a later milestone (owner's decision, 2026-12-24). M2_PLAN section 4 lists what stays unchecked until then.
+- **Checks by hand in other languages** (rows S5 and I1 to I3). They wait until M5 (owner's decision, 2026-12-24). Rows 5, 5b and 6 of the M1 checklist passed in WSL during M2.
 - **Installers and signing.** They wait until close to M10 (owner's decision, 2026-12-22).
 - **The chapter on Windows.** Without a signed app it could only be written in the Sandbox, which forgets everything when closed.
 - **Input methods in the Windows app itself.** They passed there by hand in M1, CI replays their events in the real app on every pull request, and part D covers what M2 added.

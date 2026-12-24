@@ -180,7 +180,7 @@ If the approach fails on a system, the alternative (a hidden input element with 
 | Markdown cannot express some formatting | Dialect fixed early; anything unsupported is preserved as a raw block, not dropped |
 | ODT, EPUB and PDF fidelity | Validators in CI from the first export step; presets kept few |
 | Smart App Control on the owner's Windows machine blocks build scripts of Tauri's dependencies (found in M0) | The crates build natively; the app is built and run in WSL; Windows app builds are covered by CI (M0_PLAN section 5) |
-| Unsigned builds show a warning on Windows, and Smart App Control blocks them on the owner's machine | Until signing at M10 the Windows app is checked in CI and by hand in Windows Sandbox ([M2_GATE](M2_GATE.md)); daily writing is done in WSL. M3_PLAN settles how "day to day on Windows" is shown without a signed app |
+| Unsigned builds show a warning on Windows, and Smart App Control blocks them on the owner's machine | Until signing at M10 the Windows app is checked in CI. Checks by hand on Windows wait for a later milestone (section 10); they can be done in Windows Sandbox ([M2_GATE](M2_GATE.md)). Daily writing is done in WSL. M3_PLAN settles how "day to day on Windows" is shown without a signed app |
 
 ## 10. Owner answers and deferred decisions
 
@@ -200,3 +200,5 @@ Still to decide, each at its own step:
 1. **Per-paragraph indent and line spacing:** after the owner has written in the editor (M2).
 2. **Dictionary source:** Open English WordNet (smaller, plain definitions) or a Wiktionary extract (richer, much larger, share-alike license on the data), in M8.
 3. **Installers and Windows code signing:** deferred until the features are more mature, close to M10 (owner's decision, 2026-12-22). Installers were planned for M3. How to sign is chosen then.
+4. **Checks by hand on Windows:** deferred to a later milestone, not chosen yet (owner's decision, 2026-12-24). Until then the owner checks in WSL and CI covers Windows. They must be done before 1.0, which is released for both systems (Claude's reading). [M2_PLAN](M2_PLAN.md) section 4 lists what is waiting.
+5. **Checks by hand in other languages** (input methods, other keyboards): deferred until M5 (owner's decision, 2026-12-24). M5_PLAN takes up the rows listed in M2_PLAN section 4.
