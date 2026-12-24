@@ -147,6 +147,11 @@ fn rewrites_a_style_in_another_form() {
             "style:\n  size: 14pt\n  x: 1",
         ),
         ("style:\n  size: \"9pt\"", "style:\n  size: 14pt"),
+        ("style:\n  size: '9''pt' # c", "style:\n  size: 14pt # c"),
+        (
+            "style:\n  size: >-\n    big\n  x: 1",
+            "style:\n  size: 14pt\n  x: 1",
+        ),
     ] {
         assert_eq!(
             change(&format!("---\n{style}\ntitle: x\n---\n"), &size),

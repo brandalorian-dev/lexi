@@ -6,21 +6,12 @@
 
 use std::ops::Range;
 
-use saphyr_parser::{Event, Parser};
+use saphyr_parser::Event;
 
 use crate::style::{Setting, Style};
+use crate::yaml::{Entry, Yaml, scalar};
 
-/// Why the style in a header cannot be read or changed. The file itself can.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HeaderProblem {
-    /// The header is not valid YAML.
-    Invalid,
-    /// The header, or `style` in it, is not a list of named entries, or names one
-    /// twice.
-    NotEntries,
-    /// The change could not be made without changing something else.
-    NotWritable,
-}
+pub use crate::yaml::YamlProblem as HeaderProblem;
 
 /// What a header says about the style.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -93,146 +84,14 @@ fn split(header: &str) -> (&str, &str, &str) {
     (&header[..start], &header[start..end], &header[end..])
 }
 
-/// A value as YAML: plain when that is safe, else in double quotes.
-fn scalar(value: &str) -> String {
-    let number = value.starts_with(|c: char| c.is_ascii_digit());
-    let plain = value
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || " -_.".contains(c))
-        && (value.starts_with(|c: char| c.is_ascii_alphabetic())
-            || (number && !value.contains([' ', '-', '_'])));
-    let word = value.to_ascii_lowercase();
-    let reserved = ["true", "false", "null", "yes", "no", "on", "off", "y", "n"];
-    if plain && !value.ends_with(' ') && !reserved.contains(&word.as_str()) {
-        value.to_owned()
-    } else {
-        format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
-    }
+/// The style in a parsed header.
+trait StyleYaml {
+    fn style_entry(&self) -> Result<Option<(Entry, Vec<Entry>)>, HeaderProblem>;
+    fn style(&self) -> Result<(Style, Vec<Setting>), HeaderProblem>;
+    fn others(&self, except: &[Setting]) -> Result<Vec<String>, HeaderProblem>;
 }
 
-/// The events of a YAML text, each with its byte range.
-struct Yaml<'a> {
-    text: &'a str,
-    events: Vec<(Event<'a>, Range<usize>)>,
-}
-
-/// One `key: value` of a mapping, as indices of its events.
-#[derive(Clone, Copy)]
-struct Entry {
-    key: usize,
-    value: usize,
-    /// The index after the value's last event.
-    end: usize,
-}
-
-impl<'a> Yaml<'a> {
-    fn parse(text: &'a str) -> Result<Self, HeaderProblem> {
-        // The parser counts characters.
-        let bytes: Vec<usize> = text
-            .char_indices()
-            .map(|(i, _)| i)
-            .chain([text.len()])
-            .collect();
-        let byte = |index: usize| bytes.get(index).copied().unwrap_or(text.len());
-        let mut events = Vec::new();
-        for item in Parser::new_from_str(text) {
-            let (event, span) = item.map_err(|_| HeaderProblem::Invalid)?;
-            if matches!(
-                event,
-                Event::Scalar(..)
-                    | Event::Alias(_)
-                    | Event::MappingStart(..)
-                    | Event::MappingEnd
-                    | Event::SequenceStart(..)
-                    | Event::SequenceEnd
-            ) {
-                events.push((event, byte(span.start.index())..byte(span.end.index())));
-            }
-        }
-        let yaml = Self { text, events };
-        // One mapping, written as lines, and nothing after it.
-        let is_lines =
-            matches!(yaml.events.first(), Some((Event::MappingStart(..), at)) if at.is_empty());
-        if !yaml.events.is_empty() && !(is_lines && yaml.end_of(0) == yaml.events.len()) {
-            return Err(HeaderProblem::NotEntries);
-        }
-        Ok(yaml)
-    }
-
-    /// The index after the last event of the node that starts at `i`.
-    fn end_of(&self, i: usize) -> usize {
-        let mut depth = 0usize;
-        for (k, (event, _)) in self.events.iter().enumerate().skip(i) {
-            match event {
-                Event::MappingStart(..) | Event::SequenceStart(..) => depth += 1,
-                Event::MappingEnd | Event::SequenceEnd => depth = depth.saturating_sub(1),
-                _ => {}
-            }
-            if depth == 0 {
-                return k + 1;
-            }
-        }
-        self.events.len()
-    }
-
-    /// The entries of the mapping that starts at `i`.
-    fn entries(&self, i: usize) -> Vec<Entry> {
-        let mut entries = Vec::new();
-        let mut key = i + 1;
-        let end = self.end_of(i);
-        while key + 1 < end {
-            let value = self.end_of(key);
-            let next = self.end_of(value);
-            entries.push(Entry {
-                key,
-                value,
-                end: next,
-            });
-            key = next;
-        }
-        entries
-    }
-
-    fn root(&self) -> Vec<Entry> {
-        if self.events.is_empty() {
-            Vec::new()
-        } else {
-            self.entries(0)
-        }
-    }
-
-    fn name(&self, entry: Entry) -> Option<&str> {
-        match &self.events[entry.key].0 {
-            Event::Scalar(name, ..) => Some(name),
-            _ => None,
-        }
-    }
-
-    /// The byte range of an entry's value.
-    fn value_range(&self, entry: Entry) -> Range<usize> {
-        let (last, at) = &self.events[entry.end - 1];
-        let closes = matches!(last, Event::MappingEnd | Event::SequenceEnd)
-            && self.text[at.start..].starts_with(['}', ']']);
-        // The parser counts a comment after a closing bracket as part of it.
-        let end = if closes { at.start + 1 } else { at.end };
-        self.events[entry.value].1.start..end
-    }
-
-    /// Whether nothing is written after the colon.
-    fn has_no_value(&self, entry: Entry) -> bool {
-        matches!(&self.events[entry.value], (Event::Scalar(..), at) if at.is_empty())
-    }
-
-    /// The entry named `name`, or an error if there are two.
-    fn find(&self, entries: &[Entry], name: &str) -> Result<Option<Entry>, HeaderProblem> {
-        let mut found = entries.iter().filter(|e| self.name(**e) == Some(name));
-        let first = found.next().copied();
-        match found.next() {
-            Some(_) => Err(HeaderProblem::NotEntries),
-            None => Ok(first),
-        }
-    }
-
+impl StyleYaml for Yaml<'_> {
     /// The `style` entry and the entries in it.
     fn style_entry(&self) -> Result<Option<(Entry, Vec<Entry>)>, HeaderProblem> {
         let Some(style) = self.find(&self.root(), STYLE)? else {
@@ -290,51 +149,6 @@ impl<'a> Yaml<'a> {
             }
         }
         Ok(out)
-    }
-
-    fn line_start(&self, at: usize) -> usize {
-        self.text[..at].rfind('\n').map_or(0, |i| i + 1)
-    }
-
-    /// The indent of the line an entry starts on, if nothing else is before its key.
-    fn indent(&self, entry: Entry) -> Result<&'a str, HeaderProblem> {
-        let key = self.events[entry.key].1.start;
-        let indent = &self.text[self.line_start(key)..key];
-        if indent.trim().is_empty() {
-            Ok(indent)
-        } else {
-            Err(HeaderProblem::NotWritable)
-        }
-    }
-
-    /// The lines of entry `k` of `entries`, which end at `limit` at the latest. Blank
-    /// and comment lines after it are left out.
-    fn lines(&self, entries: &[Entry], k: usize, limit: usize) -> Range<usize> {
-        let start_of = |e: &Entry| self.line_start(self.events[e.key].1.start);
-        let start = start_of(&entries[k]);
-        let limit = entries.get(k + 1).map_or(limit, start_of).max(start);
-        let mut end = start;
-        let mut at = start;
-        for line in self.text[start..limit].split_inclusive('\n') {
-            at += line.len();
-            let line = line.trim();
-            if !line.is_empty() && !line.starts_with('#') {
-                end = at;
-            }
-        }
-        start..end
-    }
-
-    /// The byte offset after the colon of an entry.
-    fn after_colon(&self, entry: Entry) -> Result<usize, HeaderProblem> {
-        let key_end = self.events[entry.key].1.end;
-        let rest = &self.text[key_end..];
-        let space = rest.len() - rest.trim_start_matches([' ', '\t']).len();
-        if rest[space..].starts_with(':') {
-            Ok(key_end + space + 1)
-        } else {
-            Err(HeaderProblem::NotWritable)
-        }
     }
 }
 
