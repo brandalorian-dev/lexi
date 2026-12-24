@@ -22,3 +22,4 @@ Each record states one decision, why it was made and what follows from it. Recor
 | [0012](0012-style-per-file.md) | The style of a file | Accepted |
 | [0013](0013-blank-paragraphs.md) | Blank paragraphs are saved | Accepted |
 | [0014](0014-project-format.md) | The project format | Accepted |
+| [0015](0015-vocabulary-packs.md) | The format of vocabulary packs | Accepted |
