@@ -149,7 +149,7 @@ describe("Find", () => {
     // What changes by itself: the field's caret, and the scrollbar, which fades out.
     await browser.execute(() => {
       document.activeElement.style.caretColor = "transparent";
-      document.querySelector(".main").style.overflow = "hidden";
+      document.querySelector(".desk").style.overflow = "hidden";
     });
     // Draws the page from nothing, which must look the same.
     const redraw = () =>
@@ -177,7 +177,7 @@ describe("Find", () => {
     const none = await picture();
     await redraw();
     expect((await picture()) === none).toBe(true);
-    await browser.execute(() => (document.querySelector(".main").style.overflow = ""));
+    await browser.execute(() => (document.querySelector(".desk").style.overflow = ""));
   });
 
   it("shows the count again for the next search after replacing all", async () => {
@@ -252,7 +252,7 @@ describe("Find", () => {
     await browser.waitUntil(isShown);
     expect((await marked("find")).length).toBeLessThan(500);
     // Back in the page the match is still on the screen, and selected.
-    const place = () => browser.execute(() => document.querySelector(".main").scrollTop);
+    const place = () => browser.execute(() => document.querySelector(".desk").scrollTop);
     const before = await place();
     expect(before).toBeGreaterThan(1_000);
     await press(Key.Escape);

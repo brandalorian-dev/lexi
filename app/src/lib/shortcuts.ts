@@ -40,7 +40,7 @@ const SIGN_KEYS: Record<string, readonly string[]> = { Plus: ["+", "="], Minus: 
  * Whether a key press is `shortcut`, written as in the command table ("Ctrl+Shift+Z").
  * "Plus" and "Minus" are the keys with those signs, with or without Shift.
  * A digit is also found by its place on the keyboard: some layouts (French) type
- * something else there without Shift.
+ * something else there without Shift. So is Tab, as WebKitGTK has no name for Shift+Tab.
  */
 export function matchesShortcut(e: KeyPress, shortcut: string): boolean {
   const parts = shortcut.split("+");
@@ -50,7 +50,9 @@ export function matchesShortcut(e: KeyPress, shortcut: string): boolean {
     return sign.includes(e.key) && (e.ctrlKey || e.metaKey) === parts.includes("Ctrl") && !e.altKey;
   }
   return (
-    (e.key.toLowerCase() === key.toLowerCase() || (/^\d$/.test(key) && e.code === `Digit${key}`)) &&
+    (e.key.toLowerCase() === key.toLowerCase() ||
+      (/^\d$/.test(key) && e.code === `Digit${key}`) ||
+      (key === "Tab" && e.code === "Tab")) &&
     (e.ctrlKey || e.metaKey) === parts.includes("Ctrl") &&
     e.shiftKey === parts.includes("Shift") &&
     e.altKey === parts.includes("Alt")

@@ -45,7 +45,15 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
     copy: vi.fn(),
     cut: vi.fn(),
   };
-  const file = { newFile: vi.fn(), open: vi.fn(), save: vi.fn(), saveAs: vi.fn() };
+  const file = {
+    newFile: vi.fn(),
+    open: vi.fn(),
+    save: vi.fn(),
+    saveAs: vi.fn(),
+    closeTab: vi.fn(),
+    nextTab: vi.fn(),
+    previousTab: vi.fn(),
+  };
   const toggleDebugPanel = vi.fn();
   const focusToolbar = vi.fn();
   const zoom = vi.fn();
@@ -67,6 +75,25 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
     handleKey(e, COMMANDS, context, place === true ? "page" : place === false ? "elsewhere" : place);
   return { ...calls, file, toggleDebugPanel, focusToolbar, zoom, paste, context, send };
 }
+
+describe("the keys for tabs", () => {
+  it("work as WebKitGTK sends them", () => {
+    const t = setup();
+    expect(t.send(press("Ctrl+Shift+Unidentified", { code: "Tab" }))).toBe(true);
+    expect(t.file.previousTab).toHaveBeenCalledOnce();
+    expect(t.send(press("Ctrl+Tab", { code: "Tab" }), "field")).toBe(true);
+    expect(t.file.nextTab).toHaveBeenCalledOnce();
+    expect(t.send(press("Tab", { code: "Tab" }))).toBe(false);
+  });
+
+  it("leave only New and Open without a tab", () => {
+    const t = setup();
+    const context = { ...t.context, view: undefined };
+    const usable = COMMANDS.filter((c) => c.scope === "window" && isAvailable(c, context)).map((c) => c.name);
+    expect(usable).toEqual(expect.arrayContaining(["newFile", "open"]));
+    for (const name of ["save", "saveAs", "closeTab", "nextTab", "find"]) expect(usable).not.toContain(name);
+  });
+});
 
 describe("the command table", () => {
   it("gives every command its own name and keys", () => {

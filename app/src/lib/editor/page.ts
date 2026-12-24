@@ -5,9 +5,17 @@ import type { Span } from "./marking";
 import { toDomPoint, type DomPoint } from "./positions";
 import { BLOCK_ATTR, blockId, domText, isAtomic, renderBlock } from "./render";
 
+/** The elements of a document that is not shown. */
+export interface Drawing {
+  nodes: readonly ChildNode[];
+  elements: Map<number, HTMLElement>;
+  data: Map<number, BlockData>;
+  rebuildPending: boolean;
+}
+
 export class Page {
-  private readonly elements = new Map<number, HTMLElement>();
-  private readonly data = new Map<number, BlockData>();
+  private elements = new Map<number, HTMLElement>();
+  private data = new Map<number, BlockData>();
   /** The DOM lost a block element; redraw everything at the next change. */
   private rebuildPending = false;
   /** The mouse was pressed in the page since the view last set the selection. */
@@ -124,6 +132,25 @@ export class Page {
       this.host.append(el);
     }
     this.rebuildPending = false;
+  }
+
+  /** Empties the host, and gives what was in it to show again later. */
+  detach(): Drawing {
+    const { elements, data, rebuildPending } = this;
+    const nodes = Array.from(this.host.childNodes);
+    this.host.replaceChildren();
+    this.elements = new Map();
+    this.data = new Map();
+    this.rebuildPending = false;
+    return { nodes, elements, data, rebuildPending };
+  }
+
+  /** Shows a document again. It has not changed meanwhile, so the engine is not asked. */
+  attach(drawing: Drawing): void {
+    this.host.replaceChildren(...drawing.nodes);
+    this.elements = drawing.elements;
+    this.data = drawing.data;
+    this.rebuildPending = drawing.rebuildPending;
   }
 
   /** Redraws the blocks the engine changed since the last call. */

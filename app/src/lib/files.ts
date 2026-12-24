@@ -1,5 +1,5 @@
-// The open document as a file: New, Open, Save, Save As, autosave, and the
-// questions that keep text from being lost (M2_PLAN section 3.2).
+// An open document as a file: reading, Save, Save As, autosave, and the questions that
+// keep text from being lost (M2_PLAN section 3.2). Each tab has its own (tabs.ts).
 //
 // Nothing here knows Tauri or Svelte: the disk, the dialogs and the page come in
 // through interfaces, so the rules are tested without them (files.test.ts).
@@ -27,6 +27,8 @@ export interface FileBackend {
   write(path: string, text: string, expect: Expect): Promise<Version>;
   /** Throws if the file is no longer `version`. */
   check(path: string, version: Version): Promise<void>;
+  /** A name for the file that is the same whatever path leads to it, also if it is not there. */
+  identity(path: string): Promise<string>;
   /** The file the user picked, or null. */
   pickOpen(): Promise<string | null>;
   pickSave(suggested: string): Promise<string | null>;
@@ -108,7 +110,8 @@ export function withExtension(path: string): string {
 }
 
 /** The window title: the file's name, with a dot in front while it has unsaved changes. */
-export function windowTitle(state: Pick<FileState, "name" | "dirty">): string {
+export function windowTitle(state: Pick<FileState, "name" | "dirty"> | null): string {
+  if (!state) return "Lexi";
   return `${state.dirty ? "● " : ""}${state.name} – Lexi`;
 }
 
@@ -117,7 +120,7 @@ function conflictOf(error: unknown): Conflict | null {
   return error.kind === "changed" || error.kind === "missing" ? error.kind : null;
 }
 
-function reason(error: unknown): string {
+export function reason(error: unknown): string {
   if (!(error instanceof FileError)) return String(error);
   switch (error.kind) {
     case "notText":
@@ -132,7 +135,9 @@ function reason(error: unknown): string {
 }
 
 export class DocumentFile {
-  private state: FileState = NO_FILE;
+  private state: FileState;
+  /** The file's identity, once it has one. */
+  private identity: string | null = null;
   private version: Version | null = null;
   /** The document's Markdown when it was last the same as on disk. */
   private savedText: string;
@@ -153,7 +158,12 @@ export class DocumentFile {
     private readonly backend: FileBackend,
     private readonly ask: Ask,
     private readonly onState: (state: FileState) => void,
+    /** What the text is called without a file. */
+    name = NO_FILE.name,
+    /** Whether another tab has the file with this identity. */
+    private readonly isOpenElsewhere: (identity: string) => boolean = () => false,
   ) {
+    this.state = { ...NO_FILE, name };
     this.savedText = view.markdown();
     this.savedRevision = this.seenRevision = view.revision;
   }
@@ -164,22 +174,21 @@ export class DocumentFile {
 
   // Commands. Each does nothing while another one is running.
 
-  newFile(): Promise<void> {
-    return this.command(async () => {
-      if (await this.settle()) this.startUntitled("");
-    });
+  /**
+   * Reads a file into a document that has just been made. `show` puts it in the page.
+   * Throws a `FileError` if it cannot be read.
+   */
+  async read(path: string, show: () => Promise<void>): Promise<void> {
+    const t0 = performance.now();
+    this.identity = await this.backend.identity(path);
+    await this.load(path);
+    await show();
+    this.set({ openMs: performance.now() - t0 });
   }
 
-  open(): Promise<void> {
-    return this.command(async () => {
-      const path = await this.pick(() => this.backend.pickOpen());
-      if (path !== null) await this.openPath(path);
-    });
-  }
-
-  /** Opens a file without asking which (the one named on the command line). */
-  openNamed(path: string): Promise<void> {
-    return this.command(() => this.openPath(path));
+  /** Whether this is the file with that identity. */
+  has(identity: string): boolean {
+    return this.identity === identity;
   }
 
   save(): Promise<void> {
@@ -205,22 +214,42 @@ export class DocumentFile {
     this.set({ message: null });
   }
 
-  /** Whether the window may close. Saves or asks first; false while a command runs. */
+  /** Whether the text may go. Saves or asks first; false while a command runs. */
   async mayClose(): Promise<boolean> {
     let may = false;
     await this.command(async () => {
-      may = await this.settle();
+      do {
+        await this.view.finishComposition();
+        may = await this.settle();
+        // Something may have been started during the write.
+      } while (may && this.view.composing);
     });
     return may;
   }
 
-  /**
-   * Opens text that has no file (the debug panel's samples). Changes to a named file
-   * are saved first; untitled text is replaced without asking.
-   */
+  /** Whether everything in the document is on disk, or there is nothing to keep. */
+  get isSafe(): boolean {
+    try {
+      return !this.view.composing && !this.hasUnsaved() && !this.state.conflict;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Autosave goes on after `mayClose`, as the document stays open after all. */
+  resume(): void {
+    if (this.state.dirty) this.schedule();
+  }
+
+  /** Replaces text that has no file, without asking (the debug panel's samples). */
   openText(text: string): Promise<void> {
     return this.command(async () => {
-      if (this.state.path === null || (await this.settle())) this.startUntitled(text);
+      if (this.state.path !== null) return;
+      this.view.load(text);
+      this.replaced = true;
+      this.version = null;
+      this.set({ conflict: null, message: null });
+      this.markSaved(this.view.markdown(), this.view.revision);
     });
   }
 
@@ -338,9 +367,16 @@ export class DocumentFile {
     const picked = await this.pick(() => this.backend.pickSave(suggested));
     if (picked === null) return false;
     const path = picked === this.state.path ? picked : withExtension(picked);
+    const identity = await this.backend.identity(path);
+    if (this.isOpenElsewhere(identity)) {
+      // Two tabs would write over each other.
+      this.set({ message: `${fileName(path)} is open in another tab. Close that tab first, or choose another name.` });
+      return false;
+    }
     try {
       // The dialog asked before replacing the picked name, not one completed here.
       await this.write(path, path === picked ? { kind: "any" } : { kind: "new" });
+      this.identity = identity;
       return true;
     } catch (error) {
       if (!(error instanceof FileError && error.kind === "exists")) {
@@ -354,8 +390,9 @@ export class DocumentFile {
       choices: [{ id: "replace", label: "Replace" }],
       careful: true,
     });
-    if (answer === null) return false;
-    return this.tryWrite(path);
+    if (answer === null || !(await this.tryWrite(path))) return false;
+    this.identity = identity;
+    return true;
   }
 
   /** Writes whatever is on disk. */
@@ -419,10 +456,10 @@ export class DocumentFile {
     }
   }
 
-  // Replacing the document
+  // Letting the text go
 
   /**
-   * Makes sure the open text can be replaced: saves a named file, and asks about
+   * Makes sure the text can be let go: saves a named file, and asks about
    * text that has no file or could not be saved. False if the user cancelled.
    */
   private async settle(): Promise<boolean> {
@@ -458,7 +495,11 @@ export class DocumentFile {
         ],
       });
       if (answer === null) return false;
-      if (answer === "discard") return true;
+      if (answer === "discard") {
+        // Not by autosave either, while other documents are asked about.
+        clearTimeout(this.timer);
+        return true;
+      }
       if (!(await this.saveNow())) return false;
     }
   }
@@ -475,33 +516,11 @@ export class DocumentFile {
     return answer !== null;
   }
 
-  private async openPath(path: string): Promise<void> {
-    let typed = true;
-    while (typed) {
-      await this.view.finishComposition();
-      if (!(await this.settle())) return;
-      const revision = this.view.revision;
-      typed = false;
-      // Something typed while the file is read must be settled first.
-      await this.readInto(path, () => {
-        this.view.commitField();
-        typed = this.view.revision !== revision || this.view.composing;
-        return !typed;
-      });
-    }
-  }
-
-  /** Reads a file into the page. False if it failed, with the open text unchanged. */
-  private async readInto(path: string, stillWanted = (): boolean => true): Promise<boolean> {
-    const t0 = performance.now();
+  /** Reads the file again. False if it failed, with the open text unchanged. */
+  private async readInto(path: string): Promise<boolean> {
     try {
-      const { text, version } = await this.backend.read(path);
-      if (!stillWanted()) return false;
-      this.view.load(text);
+      await this.load(path);
       this.replaced = true;
-      this.version = version;
-      this.set({ path, name: fileName(path), conflict: null, message: null, openMs: performance.now() - t0 });
-      this.markSaved(this.view.markdown(), this.view.revision);
       return true;
     } catch (error) {
       this.set({ message: `${fileName(path)} could not be opened: ${reason(error)}` });
@@ -509,16 +528,11 @@ export class DocumentFile {
     }
   }
 
-  private startUntitled(text: string): void {
-    try {
-      this.view.load(text);
-      this.replaced = true;
-    } catch (error) {
-      this.set({ message: `The text could not be opened: ${String(error)}` });
-      return;
-    }
-    this.version = null;
-    this.set({ path: null, name: NO_FILE.name, conflict: null, message: null });
+  private async load(path: string): Promise<void> {
+    const { text, version } = await this.backend.read(path);
+    this.view.load(text);
+    this.version = version;
+    this.set({ path, name: fileName(path), conflict: null, message: null });
     this.markSaved(this.view.markdown(), this.view.revision);
   }
 
@@ -554,6 +568,9 @@ export class DocumentFile {
   }
 
   private set(change: Partial<FileState>): void {
+    const keys = Object.keys(change) as Array<keyof FileState>;
+    // Called at every key press.
+    if (keys.every((key) => this.state[key] === change[key])) return;
     this.state = { ...this.state, ...change };
     this.onState(this.state);
   }

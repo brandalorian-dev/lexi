@@ -73,6 +73,7 @@ fn main() {
             files::read_file,
             files::write_file,
             files::check_file,
+            files::file_identity,
             fonts::list_fonts,
             clipboard::read_clipboard,
         ])

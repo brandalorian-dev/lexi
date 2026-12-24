@@ -3,16 +3,18 @@
   // the timing harness. The input tests and docs/plans/M1_GATE.md use it. It is
   // hidden until Ctrl+Shift+D, or shown from the start with LEXI_DEBUG=1.
   import { onDestroy, untrack } from "svelte";
-  import type { DocumentFile, FileState } from "../files";
+  import type { FileState } from "../files";
+  import type { Tabs } from "../tabs";
   import { startEventLog } from "./eventLog";
   import { generateText, SAMPLE_MARKDOWN } from "./samples";
   import { formatReport, timeFind, timeTyping } from "./timing";
+  import type { OpenDocument } from "./document";
   import type { EditorView, ViewStats } from "./view";
 
   interface Props {
     view: EditorView | undefined;
     stats: ViewStats;
-    file: DocumentFile | undefined;
+    file: Tabs<OpenDocument> | undefined;
     fileState: FileState;
     /** The panel keeps its state while hidden, so a running measurement stays safe. */
     shown: boolean;

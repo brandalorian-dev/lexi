@@ -1,6 +1,6 @@
 # M3 plan: Projects and Explorer (0.1)
 
-Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Step 2 built. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 and 2 done, step 3 built. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -92,7 +92,7 @@ All in `lexi-project`, tested without the interface.
 
 **As built** (choices are Claude's):
 
-- **Where:** `operations.rs` in `lexi-project`. Changing a file's title is `with_title` in `lexi-core`. Nothing in the interface uses the operations yet; that is step 6.
+- **Where:** `operations.rs` in `lexi-project`. Changing a file's title is `with_title` in `lexi-core`. Nothing in the interface uses the operations yet; that starts in step 5.
 - **Checked before anything changes:** every path, the target and the free names. Hidden files, `lexi.yaml`, `folder.yaml` and the fixed folders are refused, and so is a path through a link to another folder. The link itself can be moved.
 - **Nothing is overwritten** also holds if another program makes the file at the last moment: the system itself refuses the rename. Only on drives where Linux cannot do that, such as Windows folders in WSL, Lexi looks first, which leaves an instant in between.
 - **New files:** a taken name is refused, as for a rename. Without a place, a new item comes last.
@@ -122,6 +122,20 @@ Today the page holds the one document, and `DocumentFile` holds the one file. Bo
 - `DocumentFile` remains the only way to replace a document (the rule in `CLAUDE.md`).
 
 This is the step with the most risk for what already works. Apart from the tabs it changes no behaviour, and the M2 suites must pass, changed only where they expect New and Open to replace the document. If the step gets too large for one pull request, the separation comes first and the tabs second.
+
+**As built** (choices are Claude's):
+
+- **Where:** `document.ts` is the document with its undo history, caret and place; `view.ts` is the page and shows one of them; `DocumentFile` in `files.ts` belongs to one document; `tabs.ts` has the rules for opening, switching and closing, without the interface; `TabBar.svelte` is the row. All commands for files and tabs go through `Tabs`, one at a time.
+- **Where a tab opens:** behind the shown one. It takes the place of an untitled text that nobody has written in. Closing the shown tab shows the one behind it, or else the one before.
+- **The start** is an untitled tab, as before, until step 4 brings the start screen.
+- **Untitled texts** are numbered: "Untitled", "Untitled 2".
+- **The same file is never open twice,** also when it is reached by another path or a link. Save As to a file that another tab has is refused, because the two would write over each other.
+- **A question about a text shows that text first.** Closing the window saves all files, and asks one by one about those it cannot save. If the user cancels, everything stays open.
+- **Marks in a tab:** a dot for changes that are not on disk, a red exclamation mark for a file that is not being saved, with the reason when the mouse rests on it.
+- **The temporary tab** works and is tested, but nothing opens one until the Explorer does (step 4). A file with a conflict also makes it stay.
+- **Showing a tab again** draws nothing anew: 50,000 words take 66 ms in WSL. If the engine crashes in a document, its text still shows after switching tabs.
+- **When the row is full** it scrolls with the mouse wheel, and an arrow at its end lists all open files.
+- **Found on the way:** WebKitGTK does not name the Tab key when Shift is held, so shortcuts find it by its place on the keyboard.
 
 ### 3.4 Opening a project (step 4)
 

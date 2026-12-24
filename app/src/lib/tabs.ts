@@ -1,0 +1,365 @@
+// The tabs above the page (M3_PLAN section 3.3): which documents are open and which one
+// the page shows. New, Open and the commands for the shown file go through here, one at a
+// time. Each tab has its own document and file (files.ts).
+//
+// Nothing here knows Tauri, Svelte or the engine, so the rules are tested without them
+// (tabs.test.ts).
+
+import {
+  DocumentFile,
+  fileName,
+  NO_FILE,
+  reason,
+  type Ask,
+  type DocumentView,
+  type FileBackend,
+  type FileState,
+} from "./files";
+
+/** What is needed from an open document. */
+export interface TabDocument extends DocumentView {
+  /** Called after every change made in the page. */
+  onChange: (() => void) | null;
+  destroy(): void;
+}
+
+/** The page, which shows one document or none, and puts the focus in it. */
+export interface TabPage<D> {
+  show(document: D | null): void;
+}
+
+export interface TabState {
+  readonly id: number;
+  readonly file: FileState;
+  /** The next file clicked in the Explorer replaces it. */
+  readonly temporary: boolean;
+}
+
+export interface TabsState {
+  readonly tabs: readonly TabState[];
+  /** The tab the page shows. */
+  readonly active: TabState | null;
+  /** One of the system's file dialogs is open. */
+  readonly picking: boolean;
+  /** Why a file could not be opened, until the next command. */
+  readonly message: string | null;
+}
+
+export const NO_TABS: TabsState = { tabs: [], active: null, picking: false, message: null };
+
+interface Tab<D> {
+  readonly id: number;
+  readonly document: D;
+  readonly file: DocumentFile;
+  state: FileState;
+  temporary: boolean;
+}
+
+export class Tabs<D extends TabDocument> {
+  private tabs: Array<Tab<D>> = [];
+  private active: Tab<D> | null = null;
+  private lastId = 0;
+  private picking = false;
+  private message: string | null = null;
+  /** A command is running, perhaps waiting for an answer. Others are ignored. */
+  private busy = false;
+
+  constructor(
+    private readonly page: TabPage<D>,
+    /** Makes an empty document. */
+    private readonly create: () => D,
+    private readonly backend: FileBackend,
+    private readonly ask: Ask,
+    private readonly onState: (state: TabsState) => void,
+  ) {}
+
+  destroy(): void {
+    for (const tab of this.tabs) this.discard(tab);
+    this.tabs = [];
+    this.active = null;
+  }
+
+  // Commands. Each does nothing while another one is running.
+
+  newFile(): Promise<void> {
+    return this.command(() => this.addUntitled());
+  }
+
+  open(): Promise<void> {
+    return this.command(async () => {
+      this.picking = true;
+      this.emit();
+      let path: string | null;
+      try {
+        path = await this.backend.pickOpen();
+      } finally {
+        this.picking = false;
+        this.emit();
+      }
+      if (path !== null) await this.openPath(path, false);
+    });
+  }
+
+  /**
+   * Opens a file without asking which, or shows its tab if it has one. In a temporary
+   * tab it stays only until the next one is opened there.
+   */
+  openNamed(path: string, temporary = false): Promise<void> {
+    return this.command(() => this.openPath(path, temporary));
+  }
+
+  /** Opens text that has no file, in place of the shown text if that has none either. */
+  openText(text: string): Promise<void> {
+    return this.command(async () => {
+      if (this.active?.state.path !== null) await this.addUntitled();
+      await this.active?.file.openText(text);
+    });
+  }
+
+  show(id: number): Promise<void> {
+    return this.command(async () => {
+      const tab = this.find(id);
+      if (tab) await this.activate(tab);
+    });
+  }
+
+  nextTab(): Promise<void> {
+    return this.step(1);
+  }
+
+  previousTab(): Promise<void> {
+    return this.step(-1);
+  }
+
+  /** Closes a tab, or the one that is shown. Saves or asks first. */
+  closeTab(id = this.active?.id): Promise<void> {
+    return this.command(async () => {
+      const tab = this.find(id);
+      if (!tab || !(await tab.file.mayClose())) return;
+      this.remove(tab);
+    });
+  }
+
+  save(): Promise<void> {
+    return this.command(async () => this.active?.file.save());
+  }
+
+  saveAs(): Promise<void> {
+    return this.command(async () => {
+      const path = this.active?.state.path;
+      await this.active?.file.saveAs();
+      if (this.active && this.active.state.path !== path) this.keep(this.active.id);
+    });
+  }
+
+  /** Answers a conflict of the shown file that autosave found. */
+  resolve(): Promise<void> {
+    return this.command(async () => this.active?.file.resolve());
+  }
+
+  /** Runs `work` with autosave of the shown document and all commands off. */
+  undisturbed(work: () => Promise<void>): Promise<void> {
+    return this.command(async () => this.active?.file.undisturbed(work));
+  }
+
+  /** Whether the window may close. Saves everything, or asks about it. */
+  async mayClose(): Promise<boolean> {
+    let may = false;
+    await this.command(async () => {
+      may = await this.settleAll();
+      if (!may) for (const tab of this.tabs) tab.file.resume();
+    });
+    return may;
+  }
+
+  // These need no waiting.
+
+  /** Makes a temporary tab one that stays. */
+  keep(id: number): void {
+    const tab = this.find(id);
+    if (!tab?.temporary) return;
+    tab.temporary = false;
+    this.emit();
+  }
+
+  /** Moves a tab to another place in the row. */
+  move(id: number, index: number): void {
+    const from = this.tabs.findIndex((t) => t.id === id);
+    if (from < 0 || from === index) return;
+    this.tabs.splice(index, 0, ...this.tabs.splice(from, 1));
+    this.emit();
+  }
+
+  dismissMessage(): void {
+    if (this.message !== null) {
+      this.message = null;
+      this.emit();
+    } else this.active?.file.dismissMessage();
+  }
+
+  // Opening
+
+  private async addUntitled(): Promise<void> {
+    const names = new Set(this.tabs.map((t) => t.state.name));
+    let name = NO_FILE.name;
+    for (let n = 2; names.has(name); n++) name = `${NO_FILE.name} ${n}`;
+    await this.add(this.make(name));
+  }
+
+  private async openPath(path: string, temporary: boolean): Promise<void> {
+    const identity = await this.backend.identity(path);
+    const open = this.tabs.find((t) => t.file.has(identity));
+    if (open) {
+      if (!temporary) this.keep(open.id);
+      return this.activate(open);
+    }
+    const tab = this.make();
+    tab.temporary = temporary;
+    try {
+      await tab.file.read(path, () => this.add(tab));
+    } catch (error) {
+      if (this.tabs.includes(tab)) throw error;
+      this.discard(tab);
+      this.message = `${fileName(path)} could not be opened: ${reason(error)}`;
+      this.emit();
+    }
+  }
+
+  private make(name?: string): Tab<D> {
+    const document = this.create();
+    const file = new DocumentFile(
+      document,
+      this.backend,
+      async (question) => {
+        // The user must see the text that the question is about.
+        await this.activate(tab);
+        return this.ask(question);
+      },
+      (state) => {
+        tab.state = state;
+        // What was written in stays. So does text that is no longer on disk.
+        if (state.dirty || state.conflict) tab.temporary = false;
+        this.emit();
+      },
+      name,
+      (identity) => this.tabs.some((t) => t !== tab && t.file.has(identity)),
+    );
+    const state = { ...NO_FILE, ...(name !== undefined && { name }) };
+    const tab: Tab<D> = { id: ++this.lastId, document, file, state, temporary: false };
+    document.onChange = () => file.documentChanged();
+    return tab;
+  }
+
+  /**
+   * Puts a new tab behind the shown one and shows it. It takes the place of a temporary
+   * tab if it is one itself, and of an untitled one that nobody has written in.
+   */
+  private async add(tab: Tab<D>): Promise<void> {
+    await this.endInput();
+    const { active } = this;
+    // Asked only now: it may have been written in while the file was read.
+    const old = tab.temporary ? this.tabs.find((t) => t.temporary) : undefined;
+    const unused = active && tab.state.path !== null && this.isUnused(active) ? active : undefined;
+    const replaced = old ?? unused;
+    const index = this.tabs.indexOf((replaced ?? active) as Tab<D>);
+    this.tabs.splice(replaced ? index : index + 1, replaced ? 1 : 0, tab);
+    this.display(tab);
+    if (replaced) this.discard(replaced);
+  }
+
+  private isUnused(tab: Tab<D>): boolean {
+    return tab.state.path === null && tab.file.isSafe && tab.document.markdown() === "";
+  }
+
+  // Showing
+
+  private find(id: number | undefined): Tab<D> | undefined {
+    return this.tabs.find((t) => t.id === id);
+  }
+
+  private step(by: number): Promise<void> {
+    return this.command(async () => {
+      if (!this.active) return;
+      const count = this.tabs.length;
+      const tab = this.tabs[(this.tabs.indexOf(this.active) + by + count) % count];
+      if (tab) await this.activate(tab);
+    });
+  }
+
+  private async activate(tab: Tab<D>): Promise<void> {
+    if (tab === this.active) return;
+    await this.endInput();
+    this.display(tab);
+  }
+
+  private display(tab: Tab<D> | null): void {
+    this.active = tab;
+    this.page.show(tab?.document ?? null);
+    this.emit();
+  }
+
+  /** Text that is still being written belongs to the document that is shown now. */
+  private async endInput(): Promise<void> {
+    await this.active?.document.finishComposition();
+    this.active?.document.commitField();
+  }
+
+  // Closing
+
+  private remove(tab: Tab<D>): void {
+    const index = this.tabs.indexOf(tab);
+    this.tabs.splice(index, 1);
+    if (tab === this.active) this.display(this.tabs[index] ?? this.tabs[index - 1] ?? null);
+    else this.emit();
+    this.discard(tab);
+  }
+
+  private discard(tab: Tab<D>): void {
+    tab.file.destroy();
+    tab.document.destroy();
+  }
+
+  private async settleAll(): Promise<boolean> {
+    /** The user gave these up, as they were then. */
+    const givenUp = new Map<Tab<D>, number>();
+    const isDone = (tab: Tab<D>): boolean => tab.file.isSafe || givenUp.get(tab) === tab.document.revision;
+    // Again if one was written in while another was saved.
+    for (let tab = this.tabs[0]; tab; tab = this.tabs.find((t) => !isDone(t))) {
+      if (!(await tab.file.mayClose())) return false;
+      if (!tab.file.isSafe) givenUp.set(tab, tab.document.revision);
+    }
+    return true;
+  }
+
+  private async command(run: () => Promise<void>): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    const shown = this.active;
+    try {
+      if (this.message !== null) {
+        this.message = null;
+        this.emit();
+      }
+      await this.endInput();
+      await run();
+    } catch (error) {
+      this.message = reason(error);
+      this.emit();
+    } finally {
+      this.busy = false;
+      // Another document is there to be written in. Otherwise the find bar may keep it.
+      if (this.active === shown) shown?.document.returnFocus();
+      else this.active?.document.focus();
+    }
+  }
+
+  private emit(): void {
+    const states = new Map(this.tabs.map((t) => [t, { id: t.id, file: t.state, temporary: t.temporary }]));
+    this.onState({
+      tabs: [...states.values()],
+      active: (this.active && states.get(this.active)) ?? null,
+      picking: this.picking || this.tabs.some((t) => t.state.picking),
+      message: this.message,
+    });
+  }
+}

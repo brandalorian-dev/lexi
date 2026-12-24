@@ -8,89 +8,10 @@ import {
   NO_FILE,
   windowTitle,
   withExtension,
-  type Expect,
-  type FileBackend,
   type FileState,
   type Question,
 } from "./files";
-
-/** A page without an engine: its Markdown is the text itself. */
-class FakeView {
-  revision = 0;
-  text = "";
-  /** Text an input method has not committed. */
-  preedit = "";
-  /** The engine crashed: every call throws. */
-  crashed = false;
-  get composing(): boolean {
-    return this.preedit !== "";
-  }
-  async finishComposition(): Promise<void> {
-    if (!this.composing) return;
-    this.text += this.preedit;
-    this.preedit = "";
-    this.revision++;
-  }
-  /** A value typed in the style panel that its field has not given yet. */
-  field = "";
-  commitField(): void {
-    if (this.field === "") return;
-    this.text += this.field;
-    this.field = "";
-    this.revision++;
-  }
-  focus(): void {}
-  returnFocus(): void {}
-  markdown(): string {
-    if (this.crashed) throw new Error("recursive use of an object");
-    return this.text;
-  }
-  load(text: string): void {
-    this.crashed = false;
-    this.preedit = "";
-    this.text = text;
-    this.revision++;
-  }
-}
-
-/** A disk in memory. A file's version is its text. */
-class FakeDisk implements FileBackend {
-  files = new Map<string, string>();
-  writes = 0;
-  fail: FileError | null = null;
-  picked: string | null = null;
-  /** Runs while a file operation is under way. */
-  during: (() => void) | null = null;
-
-  private async pass(): Promise<void> {
-    await Promise.resolve();
-    this.during?.();
-    this.during = null;
-    if (this.fail) throw this.fail;
-  }
-  async read(path: string) {
-    await this.pass();
-    const text = this.files.get(path);
-    if (text === undefined) throw new FileError("missing", "missing");
-    return { text, version: text };
-  }
-  async check(path: string, version: string): Promise<void> {
-    await this.pass();
-    const text = this.files.get(path);
-    if (text === undefined) throw new FileError("missing", "missing");
-    if (text !== version) throw new FileError("changed", "changed");
-  }
-  async write(path: string, text: string, expected: Expect): Promise<string> {
-    if (expected.kind === "same") await this.check(path, expected.version);
-    else await this.pass();
-    if (expected.kind === "new" && this.files.has(path)) throw new FileError("exists", "exists");
-    this.files.set(path, text);
-    this.writes++;
-    return text;
-  }
-  pickOpen = async (): Promise<string | null> => this.picked;
-  pickSave = async (): Promise<string | null> => this.picked;
-}
+import { FakeDisk, FakeView } from "./files.fakes";
 
 function setup() {
   const view = new FakeView();
@@ -108,14 +29,11 @@ function setup() {
     },
     (s) => (state = s),
   );
-  const type = (text: string): void => {
-    view.text += text;
-    view.revision++;
-    file.documentChanged();
-  };
+  view.onChange = () => file.documentChanged();
+  const type = (text: string): void => view.type(text);
   const openFile = async (text = "old"): Promise<void> => {
     disk.files.set("/a.md", text);
-    await file.openNamed("/a.md");
+    await file.read("/a.md", async () => {});
   };
   return { view, disk, file, asked, answers, type, openFile, state: () => state };
 }
@@ -143,6 +61,7 @@ describe("names", () => {
   it("are marked in the title while there are unsaved changes", () => {
     expect(windowTitle({ name: "a.md", dirty: false })).toBe("a.md – Lexi");
     expect(windowTitle({ name: "a.md", dirty: true })).toBe("● a.md – Lexi");
+    expect(windowTitle(null)).toBe("Lexi");
   });
 });
 
@@ -246,13 +165,13 @@ describe("autosave", () => {
     await t.openFile();
     t.type("1");
     let cancel = (): void => {};
-    t.disk.pickOpen = () => new Promise((resolve) => (cancel = () => resolve(null)));
-    const opening = t.file.open();
+    t.disk.pickSave = () => new Promise((resolve) => (cancel = () => resolve(null)));
+    const saving = t.file.saveAs();
     await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
     expect(t.state()).toMatchObject({ picking: true, dirty: false });
     expect(t.disk.files.get("/a.md")).toBe("old1");
     cancel();
-    await opening;
+    await saving;
     expect(t.state().picking).toBe(false);
   });
 
@@ -410,32 +329,17 @@ describe("saving", () => {
   });
 });
 
-describe("replacing the document", () => {
-  it("saves a named file without asking", async () => {
-    const t = setup();
-    await t.openFile();
-    t.type("1");
-    await t.file.newFile();
-    expect(t.disk.files.get("/a.md")).toBe("old1");
-    expect(t.view.text).toBe("");
-    expect(t.state()).toMatchObject({ path: null, dirty: false });
-  });
-
+describe("letting the text go", () => {
   it("asks about untitled text", async () => {
     const t = setup();
     t.type("text");
     t.answers.push(null);
-    await t.file.newFile();
+    expect(await t.file.mayClose()).toBe(false);
     expect(t.view.text).toBe("text");
     t.answers.push("save");
     t.disk.picked = "/kept.md";
-    await t.file.newFile();
+    expect(await t.file.mayClose()).toBe(true);
     expect(t.disk.files.get("/kept.md")).toBe("text");
-    expect(t.view.text).toBe("");
-    t.type("again");
-    t.answers.push("discard");
-    await t.file.newFile();
-    expect(t.view.text).toBe("");
   });
 
   it("keeps untitled text when Save As is cancelled", async () => {
@@ -466,23 +370,19 @@ describe("replacing the document", () => {
     expect(t.asked[0]?.text).toContain("read-only");
   });
 
-  it("keeps the open text when a file cannot be opened", async () => {
+  it("does not save what the user gave up, unless it stays open", async () => {
     const t = setup();
     await t.openFile();
-    await t.file.openNamed("/none.md");
-    expect(t.view.text).toBe("old");
-    expect(t.state()).toMatchObject({ path: "/a.md" });
-    expect(t.state().message).toContain("none.md could not be opened");
-  });
-
-  it("does not lose what is typed while a file is read", async () => {
-    const t = setup();
-    await t.openFile();
-    t.disk.files.set("/b.md", "other");
-    t.disk.during = () => t.type("1");
-    await t.file.openNamed("/b.md");
+    t.type("1");
+    t.disk.fail = new FileError("other", "disk full");
+    t.answers.push("discard");
+    expect(await t.file.mayClose()).toBe(true);
+    t.disk.fail = null;
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_LATEST_MS);
+    expect(t.disk.writes).toBe(0);
+    t.file.resume();
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
     expect(t.disk.files.get("/a.md")).toBe("old1");
-    expect(t.view.text).toBe("other");
   });
 
   it("counts text an input method has not committed", async () => {
@@ -494,29 +394,23 @@ describe("replacing the document", () => {
 
     const named = setup();
     await named.openFile();
-    named.disk.files.set("/b.md", "other");
+    named.type("1");
     named.disk.during = () => (named.view.preedit = "語");
-    await named.file.openNamed("/b.md");
-    expect(named.disk.files.get("/a.md")).toBe("old語");
-    expect(named.view.text).toBe("other");
+    expect(await named.file.mayClose()).toBe(true);
+    expect(named.disk.files.get("/a.md")).toBe("old1語");
   });
 
   it("counts a value still being typed in a field", async () => {
     const t = setup();
     await t.openFile();
-    const old = t.view.text;
     t.view.field = "1";
     await t.file.save();
-    expect(t.disk.files.get("/a.md")).toBe(`${old}1`);
+    expect(t.disk.files.get("/a.md")).toBe("old1");
     t.view.field = "2";
-    expect(await t.file.mayClose()).toBe(true);
-    expect(t.disk.files.get("/a.md")).toBe(`${old}12`);
-    // Also one typed while the next file is read.
-    t.disk.files.set("/b.md", "other");
+    // Also one typed during the write.
     t.disk.during = () => (t.view.field = "3");
-    await t.file.openNamed("/b.md");
-    expect(t.disk.files.get("/a.md")).toBe(`${old}123`);
-    expect(t.view.text).toBe("other");
+    expect(await t.file.mayClose()).toBe(true);
+    expect(t.disk.files.get("/a.md")).toBe("old123");
   });
 
   it("lets the user leave after the engine crashed", async () => {
@@ -528,30 +422,15 @@ describe("replacing the document", () => {
     expect(await t.file.mayClose()).toBe(false);
     t.answers.push("discard");
     expect(await t.file.mayClose()).toBe(true);
-    t.answers.push("discard");
-    await t.file.newFile();
-    expect(t.view.text).toBe("");
-    expect(t.state().path).toBeNull();
-  });
-
-  it("never puts a debug sample into the open file", async () => {
-    const t = setup();
-    await t.openFile();
-    t.type("1");
-    await t.file.openText("sample");
-    t.type("!");
-    await vi.advanceTimersByTimeAsync(AUTOSAVE_LATEST_MS);
-    expect(t.disk.files.get("/a.md")).toBe("old1");
-    expect(t.state().path).toBeNull();
   });
 
   it("runs one command at a time", async () => {
     const t = setup();
     t.type("text");
     t.answers.push("discard");
-    const first = t.file.newFile();
+    const first = t.file.mayClose();
     expect(await t.file.mayClose()).toBe(false);
-    await first;
+    expect(await first).toBe(true);
     expect(t.asked).toHaveLength(1);
   });
 });

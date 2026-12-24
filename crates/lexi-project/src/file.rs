@@ -268,6 +268,19 @@ fn is_held(e: &io::Error) -> bool {
         )
 }
 
+/// The one path of a file, whatever links or spelling lead to it. The file itself does
+/// not have to be there.
+#[must_use]
+pub fn identity(path: &Path) -> PathBuf {
+    if let Ok(real) = path.canonicalize() {
+        return real;
+    }
+    match (path.parent().map(Path::canonicalize), path.file_name()) {
+        (Some(Ok(folder)), Some(name)) => folder.join(name),
+        _ => path.to_owned(),
+    }
+}
+
 /// Renames or moves a file or folder, and never replaces anything.
 ///
 /// # Errors
@@ -533,6 +546,26 @@ mod tests {
         write(&path, "mine", &Expect::Any).unwrap();
         assert_eq!(read(&path).unwrap().0, "mine");
         assert_eq!(folder.names(), ["a.md"]);
+    }
+
+    #[test]
+    fn a_file_has_one_identity() {
+        let folder = Folder::new("identity");
+        let file = folder.0.join("a.md");
+        let around = folder.0.join("sub").join("..").join("a.md");
+        fs::create_dir(folder.0.join("sub")).unwrap();
+        // The same before the file is there as after.
+        let before = identity(&around);
+        fs::write(&file, "a").unwrap();
+        assert_eq!(identity(&around), before);
+        assert_eq!(identity(&file), before);
+        assert_ne!(identity(&folder.0.join("b.md")), before);
+        #[cfg(unix)]
+        {
+            let link = folder.0.join("link.md");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            assert_eq!(identity(&link), before);
+        }
     }
 
     #[test]

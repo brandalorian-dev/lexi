@@ -1,0 +1,97 @@
+// Stand-ins for a document and the disk, for the tests of files.ts and tabs.ts.
+
+import { FileError, type Expect, type FileBackend } from "./files";
+import type { TabDocument } from "./tabs";
+
+/** A page without an engine: its Markdown is the text itself. */
+export class FakeView implements TabDocument {
+  revision = 0;
+  text = "";
+  /** Text an input method has not committed. */
+  preedit = "";
+  /** The engine crashed: every call throws. */
+  crashed = false;
+  get composing(): boolean {
+    return this.preedit !== "";
+  }
+  async finishComposition(): Promise<void> {
+    if (!this.composing) return;
+    const { preedit } = this;
+    this.preedit = "";
+    this.type(preedit);
+  }
+  /** A value typed in the style panel that its field has not given yet. */
+  field = "";
+  commitField(): void {
+    if (this.field === "") return;
+    const { field } = this;
+    this.field = "";
+    this.type(field);
+  }
+  onChange: (() => void) | null = null;
+  destroyed = false;
+  destroy(): void {
+    this.destroyed = true;
+  }
+  /** Types in the page. */
+  type(text: string): void {
+    this.text += text;
+    this.revision++;
+    this.onChange?.();
+  }
+  focus(): void {}
+  returnFocus(): void {}
+  markdown(): string {
+    if (this.crashed) throw new Error("recursive use of an object");
+    return this.text;
+  }
+  load(text: string): void {
+    this.crashed = false;
+    this.preedit = "";
+    this.text = text;
+    this.revision++;
+  }
+}
+
+/** A disk in memory. A file's version is its text. */
+export class FakeDisk implements FileBackend {
+  files = new Map<string, string>();
+  writes = 0;
+  fail: FileError | null = null;
+  picked: string | null = null;
+  /** Runs while a file operation is under way. */
+  during: (() => void) | null = null;
+
+  private async pass(): Promise<void> {
+    await Promise.resolve();
+    this.during?.();
+    this.during = null;
+    if (this.fail) throw this.fail;
+  }
+  async read(path: string) {
+    await this.pass();
+    const text = this.files.get(path);
+    if (text === undefined) throw new FileError("missing", "missing");
+    return { text, version: text };
+  }
+  /** Two spellings of a path lead to the same file. */
+  async identity(path: string): Promise<string> {
+    return path.toLowerCase();
+  }
+  async check(path: string, version: string): Promise<void> {
+    await this.pass();
+    const text = this.files.get(path);
+    if (text === undefined) throw new FileError("missing", "missing");
+    if (text !== version) throw new FileError("changed", "changed");
+  }
+  async write(path: string, text: string, expected: Expect): Promise<string> {
+    if (expected.kind === "same") await this.check(path, expected.version);
+    else await this.pass();
+    if (expected.kind === "new" && this.files.has(path)) throw new FileError("exists", "exists");
+    this.files.set(path, text);
+    this.writes++;
+    return text;
+  }
+  pickOpen = async (): Promise<string | null> => this.picked;
+  pickSave = async (): Promise<string | null> => this.picked;
+}

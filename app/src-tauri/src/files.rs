@@ -74,6 +74,12 @@ pub fn check_file(path: &Path, version: String) -> Result<(), CommandError> {
     Ok(file::check(path, &version.into())?)
 }
 
+/// A name for the file that is the same whatever path leads to it.
+#[tauri::command(async)]
+pub fn file_identity(path: &Path) -> String {
+    file::identity(path).to_string_lossy().into_owned()
+}
+
 /// The file to open at start: `LEXI_OPEN` if it is set (the input tests use it,
 /// because msedgedriver turns every argument into a switch), else the first argument
 /// that is not a switch.

@@ -28,20 +28,23 @@ export interface CommandView {
   readonly element: HTMLElement;
 }
 
-/** What the commands need from the open file. */
+/** What the commands need from the tabs with the open files. */
 export interface CommandFile {
   newFile(): Promise<void>;
   open(): Promise<void>;
   save(): Promise<void>;
   saveAs(): Promise<void>;
+  closeTab(): Promise<void>;
+  nextTab(): Promise<void>;
+  previousTab(): Promise<void>;
 }
 
 export interface CommandContext {
-  /** The editor view, once the engine has loaded. */
+  /** The editor view, while it shows a document. */
   readonly view: CommandView | undefined;
   /** What is on at the selection, once the engine has loaded. */
   readonly selection: SelectionState | null;
-  /** The open file, once the engine has loaded. */
+  /** The tabs, once the engine has loaded. */
   readonly file: CommandFile | undefined;
   /** Pastes what is on the clipboard, without its formatting if `plain`. */
   paste(plain: boolean): void;
@@ -125,14 +128,15 @@ function align(name: string, label: string, key: string, value: Align): Command 
   };
 }
 
-function fileCommand(name: keyof CommandFile, label: string, key: string): Command {
+/** `needsFile`: it is about the document that is shown. */
+function fileCommand(name: keyof CommandFile, label: string, key: string, needsFile = true): Command {
   return {
     name,
     label,
     keys: [key],
     scope: "window",
     run: ({ file }) => void file?.[name](),
-    isAvailable: ({ file }) => file !== undefined,
+    isAvailable: ({ file, view }) => file !== undefined && (!needsFile || view !== undefined),
   };
 }
 
@@ -142,10 +146,18 @@ function zoom(change: ZoomChange, name: string, label: string, key: string): Com
 
 /** The buttons in the window's header. */
 export const FILE_COMMANDS: readonly Command[] = [
-  fileCommand("newFile", "New", "Ctrl+N"),
-  fileCommand("open", "Open…", "Ctrl+O"),
+  fileCommand("newFile", "New", "Ctrl+N", false),
+  fileCommand("open", "Open…", "Ctrl+O", false),
   fileCommand("save", "Save", "Ctrl+S"),
   fileCommand("saveAs", "Save As…", "Ctrl+Shift+S"),
+];
+
+export const CLOSE_TAB = fileCommand("closeTab", "Close tab", "Ctrl+W");
+
+export const TAB_COMMANDS: readonly Command[] = [
+  CLOSE_TAB,
+  fileCommand("nextTab", "Next tab", "Ctrl+Tab"),
+  fileCommand("previousTab", "Previous tab", "Ctrl+Shift+Tab"),
 ];
 
 // The parts of the toolbar above the page, in order.
@@ -305,6 +317,7 @@ export const SELECT_ALL: Command = {
 
 export const COMMANDS: readonly Command[] = [
   ...FILE_COMMANDS,
+  ...TAB_COMMANDS,
   ...HISTORY_COMMANDS,
   ...STYLE_COMMANDS,
   ...MARK_COMMANDS,
