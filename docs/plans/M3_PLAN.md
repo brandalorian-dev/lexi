@@ -1,6 +1,6 @@
 # M3 plan: Projects and Explorer (0.1)
 
-Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 3 done, step 4 built. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 4 done. Paused for steps 1 and 2 of [M8](M8_PLAN.md) (owner's decision, 2026-12-24); step 5 is next. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -248,7 +248,7 @@ Measured on the owner's machine in WSL with a release build and the large sample
 ### 5.4 Decisions due at the end of M3
 
 1. Indent and line spacing per paragraph, or per file as now. Carried over from M2; it needs the chapter.
-2. Whether M8's first step, the format of the word libraries and `lexi pack`, comes next so that the owner can start writing them (PROJECT_PLAN section 5).
+2. ~~Whether M8's first step, the format of the word libraries and `lexi pack`, comes next.~~ Decided by the owner on 2026-12-24: it is done during M3, after step 4 ([M8_PLAN](M8_PLAN.md)).
 
 ## 6. Risks in this milestone
 
