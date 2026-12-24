@@ -1,11 +1,12 @@
 <script lang="ts">
-  // The editor: the page and the caret (M2_PLAN section 3.1).
+  // The editor: the page and the caret (M2_PLAN section 3.1). It shows a document once it
+  // is given one.
   import { onMount } from "svelte";
   import { loadEngine } from "../engine";
   import { EditorView, NO_STATS, type ViewStats } from "./view";
 
   interface Props {
-    /** Called with the view once the engine has loaded and an empty document is open. */
+    /** Called with the view once the engine has loaded. */
     onready: (view: EditorView) => void;
     stats?: ViewStats;
   }
@@ -21,7 +22,6 @@
     loadEngine()
       .then(() => {
         created = new EditorView(host, caret, (s) => (stats = s));
-        created.load("");
         onready(created);
       })
       .catch((e: unknown) => (error = String(e)));
@@ -37,6 +37,7 @@
   <div
     class="page editor"
     bind:this={host}
+    hidden
     contenteditable="true"
     spellcheck="false"
     role="textbox"

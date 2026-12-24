@@ -12,7 +12,8 @@ const onDisk = () => fs.readFileSync(file(), "utf8");
 const title = () => browser.execute(() => document.title);
 
 async function waitForTitle(expected, timeout = 10_000) {
-  await browser.waitUntil(async () => (await title()) === expected, {
+  const matches = (text) => (expected instanceof RegExp ? expected.test(text) : text === expected);
+  await browser.waitUntil(async () => matches(await title()), {
     timeout,
     timeoutMsg: `title did not become ${expected}`,
   });
@@ -136,15 +137,19 @@ describe("Files", () => {
     expect(onDisk()).toBe("Theirs\n");
   });
 
-  it("saves a named file before New, and asks about untitled text", async () => {
+  it("saves a named file before its tab closes, and asks about untitled text", async () => {
     await press(Key.End, { ctrl: true });
     await type("+");
     await press("n", { ctrl: true });
     await waitForTitle("Untitled – Lexi");
+    await type("draft");
+    await press(Key.Tab, { ctrl: true });
+    await waitForTitle(/chapter\.md – Lexi$/);
+    await press("w", { ctrl: true });
+    await waitForTitle("● Untitled – Lexi");
     expect(onDisk()).toBe("Theirs+\n");
 
-    await type("draft");
-    await press("n", { ctrl: true });
+    await press("w", { ctrl: true });
     const discard = await $("button=Don't save");
     await discard.waitForDisplayed();
     await press(Key.Escape);
@@ -152,11 +157,13 @@ describe("Files", () => {
     // The page has the focus again.
     await type("!");
     await expectMarkdown("draft!\n");
-    await press("n", { ctrl: true });
+    await press("w", { ctrl: true });
     await discard.waitForDisplayed();
     await discard.click();
-    await expectMarkdown("");
+    await waitForTitle("Lexi");
+    await press("n", { ctrl: true });
     await waitForTitle("Untitled – Lexi");
+    await expectMarkdown("");
   });
 
   it("asks before the window closes with unsaved text", async () => {
@@ -170,10 +177,12 @@ describe("Files", () => {
   });
 
   it("counts an unfinished composition when the window closes", async () => {
-    await press("n", { ctrl: true });
+    await press("w", { ctrl: true });
     const discard = await $("button=Don't save");
     await discard.waitForDisplayed();
     await discard.click();
+    await waitForTitle("Lexi");
+    await press("n", { ctrl: true });
     await expectMarkdown("");
     // As an input method does it, without the end (see commitComposition).
     await browser.execute(() => {

@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { COMMANDS, isAvailable, type CommandContext, type CommandView } from "./commands";
 import type { SelectionState } from "./engine";
-import { handleKey, isWebviewKey, keepsContextMenu, matchesShortcut, placeOf, type KeyPlace, type KeyPress } from "./shortcuts";
+import { handleKey, isWebviewKey, keepsContextMenu, keepsMiddlePaste, matchesShortcut, placeOf, type KeyPlace, type KeyPress } from "./shortcuts";
 
 /** A key press written like a shortcut, with "AltGr" as a modifier too. */
 function press(keys: string, more: Partial<KeyPress> = {}): KeyPress {
@@ -16,6 +16,7 @@ function press(keys: string, more: Partial<KeyPress> = {}): KeyPress {
     metaKey: false,
     shiftKey: parts.includes("Shift"),
     altKey: parts.includes("Alt"),
+    repeat: false,
     isComposing: false,
     getModifierState: (name: string) => name === "AltGraph" && parts.includes("AltGr"),
     ...more,
@@ -45,7 +46,15 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
     copy: vi.fn(),
     cut: vi.fn(),
   };
-  const file = { newFile: vi.fn(), open: vi.fn(), save: vi.fn(), saveAs: vi.fn() };
+  const file = {
+    newFile: vi.fn(),
+    open: vi.fn(),
+    save: vi.fn(),
+    saveAs: vi.fn(),
+    closeTab: vi.fn(),
+    nextTab: vi.fn(),
+    previousTab: vi.fn(),
+  };
   const toggleDebugPanel = vi.fn();
   const focusToolbar = vi.fn();
   const zoom = vi.fn();
@@ -67,6 +76,39 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
     handleKey(e, COMMANDS, context, place === true ? "page" : place === false ? "elsewhere" : place);
   return { ...calls, file, toggleDebugPanel, focusToolbar, zoom, paste, context, send };
 }
+
+describe("the keys for tabs", () => {
+  it("close one tab and open one text, however long they are held", () => {
+    const { file, send } = setup();
+    for (const keys of ["Ctrl+w", "Ctrl+n"]) {
+      send(press(keys));
+      // Still not for the webview, which would close its window.
+      expect(send(press(keys, { repeat: true }))).toBe(true);
+    }
+    expect(file.closeTab).toHaveBeenCalledTimes(1);
+    expect(file.newFile).toHaveBeenCalledTimes(1);
+    send(press("Ctrl+Tab"));
+    send(press("Ctrl+Tab", { repeat: true }));
+    expect(file.nextTab).toHaveBeenCalledTimes(2);
+  });
+
+  it("work as WebKitGTK sends them", () => {
+    const t = setup();
+    expect(t.send(press("Ctrl+Shift+Unidentified", { code: "Tab" }))).toBe(true);
+    expect(t.file.previousTab).toHaveBeenCalledOnce();
+    expect(t.send(press("Ctrl+Tab", { code: "Tab" }), "field")).toBe(true);
+    expect(t.file.nextTab).toHaveBeenCalledOnce();
+    expect(t.send(press("Tab", { code: "Tab" }))).toBe(false);
+  });
+
+  it("leave only New and Open without a tab", () => {
+    const t = setup();
+    const context = { ...t.context, view: undefined };
+    const usable = COMMANDS.filter((c) => c.scope === "window" && isAvailable(c, context)).map((c) => c.name);
+    expect(usable).toEqual(expect.arrayContaining(["newFile", "open"]));
+    for (const name of ["save", "saveAs", "closeTab", "nextTab", "find"]) expect(usable).not.toContain(name);
+  });
+});
 
 describe("the command table", () => {
   it("gives every command its own name and keys", () => {
@@ -276,5 +318,9 @@ describe("the webview's right-click menu", () => {
     expect(at("run")).toBe(false);
     expect(at("break")).toBe(false);
     expect(keepsContextMenu(null)).toBe(false);
+    // A middle click pastes in the page too, but not elsewhere.
+    const page = document.querySelector("[contenteditable]") ?? undefined;
+    const pastes = (id: string): boolean => keepsMiddlePaste(document.getElementById(id), page);
+    expect(["outside", "field", "run", "break"].map(pastes)).toEqual([false, true, true, true]);
   });
 });

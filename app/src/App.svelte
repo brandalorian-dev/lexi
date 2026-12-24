@@ -1,7 +1,7 @@
 <script lang="ts">
   import { invoke, isTauri } from "@tauri-apps/api/core";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { flushSync, onMount, untrack } from "svelte";
+  import { flushSync, onMount } from "svelte";
   import AskDialog from "./lib/AskDialog.svelte";
   import { readClipboard } from "./lib/clipboardBackend";
   import {
@@ -18,14 +18,17 @@
   import { engineVersion, loadEngine } from "./lib/engine";
   import DebugPanel from "./lib/editor/DebugPanel.svelte";
   import Editor from "./lib/editor/Editor.svelte";
+  import { OpenDocument } from "./lib/editor/document";
   import { NO_STATS, type EditorView, type ViewStats } from "./lib/editor/view";
   import FindBar from "./lib/FindBar.svelte";
   import { tauriFiles } from "./lib/fileBackend";
-  import { DocumentFile, NO_FILE, windowTitle, type FileState } from "./lib/files";
-  import { handleKey, keepsContextMenu, placeOf } from "./lib/shortcuts";
+  import { NO_FILE, windowTitle } from "./lib/files";
+  import { handleKey, keepsContextMenu, keepsMiddlePaste, placeOf } from "./lib/shortcuts";
   import PickingNotice from "./lib/PickingNotice.svelte";
   import { settings } from "./lib/settingsState.svelte";
   import StylePanel from "./lib/StylePanel.svelte";
+  import TabBar from "./lib/TabBar.svelte";
+  import { NO_TABS, Tabs, type TabsState } from "./lib/tabs";
   import { THEME_PREFERENCES, type ThemePreference } from "./lib/theme";
   import { themeState } from "./lib/themeState.svelte";
   import Toolbar from "./lib/Toolbar.svelte";
@@ -43,8 +46,10 @@
   // and not of every key press: it drops its message then.
   let stats: ViewStats = $state.raw(NO_STATS);
   const style = $derived(stats.style);
-  let file: DocumentFile | undefined = $state();
-  let fileState: FileState = $state(NO_FILE);
+  let tabs: Tabs<OpenDocument> | undefined = $state.raw();
+  let tabsState: TabsState = $state.raw(NO_TABS);
+  /** The file that is shown, if there is one. */
+  const shownFile = $derived(tabsState.active?.file ?? null);
   let askDialog: AskDialog;
   let toolbar: Toolbar;
   let contextMenu: ContextMenu;
@@ -53,10 +58,10 @@
 
   const commandContext: CommandContext = {
     get view() {
-      return view;
+      return shownFile ? view : undefined;
     },
     get file() {
-      return file;
+      return tabs;
     },
     get selection() {
       return stats.selection;
@@ -73,37 +78,38 @@
     toggleDebugPanel: () => (debugShown = !debugShown),
   };
 
-  /** The engine has loaded: open the file named at start, if there is one. */
+  /** The engine has loaded: open the file named at start, or an empty document. */
   async function onReady(ready: EditorView): Promise<void> {
-    const opened = new DocumentFile(
+    const opened = new Tabs<OpenDocument>(
       ready,
+      () => new OpenDocument(),
       tauriFiles,
       (question) => askDialog.ask(question),
       (state) => {
-        const uncover = fileState.picking && !state.picking;
-        fileState = state;
+        const uncover = tabsState.picking && !state.picking;
+        const switched = tabsState.active?.id !== state.active?.id;
+        tabsState = state;
         // At once, so that the page can take the focus back.
-        if (uncover) flushSync();
+        if (uncover || switched) flushSync();
+        // A notice above the page came or went with the other file, and moved the text.
+        if (switched) ready.returnToPlace();
       },
     );
     view = ready;
-    file = opened;
-    if (!isTauri()) return;
-    const path = await invoke<string | null>("startup_file");
+    tabs = opened;
+    const path = isTauri() ? await invoke<string | null>("startup_file") : null;
     if (path) await opened.openNamed(path);
+    else await opened.newFile();
   }
-
-  $effect(() => {
-    void stats.revision;
-    untrack(() => file?.documentChanged());
-  });
 
   $effect(() => view?.setZoom(settings.zoom / 100));
   $effect(() => {
     if (view) view.typingAids = settings.typingAids;
   });
 
-  const title = $derived(windowTitle(fileState));
+  const message = $derived(tabsState.message ?? shownFile?.message);
+
+  const title = $derived(windowTitle(shownFile));
   $effect(() => {
     document.title = title;
     if (isTauri()) getCurrentWindow().setTitle(title).catch(console.error);
@@ -122,6 +128,14 @@
     } catch (error) {
       console.error("lexi: the clipboard could not be read", error);
     }
+  }
+
+  /**
+   * WebKitGTK pastes the text selected with the mouse when the middle button is let go,
+   * into whatever has the focus. Only a click in the page or in a field asks for that.
+   */
+  function onMouseUp(e: MouseEvent): void {
+    if (e.button === 1 && !keepsMiddlePaste(e.target, view?.element)) e.preventDefault();
   }
 
   function onContextMenu(e: MouseEvent): void {
@@ -147,7 +161,7 @@
       const win = getCurrentWindow();
       win
         .onCloseRequested(async (e) => {
-          if (file && !(await file.mayClose())) e.preventDefault();
+          if (tabs && !(await tabs.mayClose())) e.preventDefault();
         })
         .then((s) => (stopClose = s), console.error);
     }
@@ -161,12 +175,12 @@
     return () => {
       stop?.();
       stopClose?.();
-      file?.destroy();
+      tabs?.destroy();
     };
   });
 </script>
 
-<svelte:window onkeydown={onKeyDown} oncontextmenu={onContextMenu} />
+<svelte:window onkeydown={onKeyDown} onmouseup={onMouseUp} oncontextmenu={onContextMenu} />
 
 <div class="shell">
   <header class="header">
@@ -212,38 +226,60 @@
     </ul>
   </nav>
 
-  <main class="pane main">
-    <div class="document">
-      {#if fileState.conflict}
-        <div class="notice" role="alert">
-          <span>
-            {fileState.name}
-            {fileState.conflict === "changed" ? "was changed by another program." : "was moved or deleted."}
-            Your changes are not being saved.
-          </span>
-          <button type="button" onclick={() => file?.resolve()}>Choose what to do…</button>
-        </div>
-      {/if}
-      {#if fileState.message}
-        <div class="notice" role="alert">
-          <span>{fileState.message}</span>
-          <button type="button" onclick={() => file?.dismissMessage()}>Close</button>
-        </div>
-      {/if}
-      <DebugPanel {view} {stats} {file} {fileState} shown={debugShown} />
-      <Editor onready={onReady} bind:stats />
+  <main class="main">
+    <TabBar
+      tabs={tabsState.tabs}
+      active={tabsState.active}
+      onshow={(id) => void tabs?.show(id)}
+      onclose={(id) => void tabs?.closeTab(id)}
+      onkeep={(id) => tabs?.keep(id)}
+      onmove={(id, index) => tabs?.move(id, index)}
+      endInput={async () => {
+        if (!view?.composing) return;
+        await view.finishComposition();
+        view.focus();
+      }}
+    />
+    <div class="pane desk">
+      <div class="document">
+        {#if shownFile?.conflict}
+          <div class="notice" role="alert">
+            <span>
+              {shownFile.name}
+              {shownFile.conflict === "changed" ? "was changed by another program." : "was moved or deleted."}
+              Your changes are not being saved.
+            </span>
+            <button type="button" onclick={() => tabs?.resolve()}>Choose what to do…</button>
+          </div>
+        {/if}
+        {#if message}
+          <div class="notice" role="alert">
+            <span>{message}</span>
+            <button type="button" onclick={() => tabs?.dismissMessage()}>Close</button>
+          </div>
+        {/if}
+        <DebugPanel {view} {stats} file={tabs} fileState={shownFile ?? NO_FILE} shown={debugShown} />
+        {#if tabs && !shownFile}
+          <p class="nothing">
+            No file is open. {#each FILE_COMMANDS.slice(0, 2) as command, i (command.name)}{i > 0 ? " and " : ""}<kbd
+                >{command.keys[0]}</kbd
+              > {command.name === "newFile" ? "starts a new one" : "opens one"}{/each}.
+          </p>
+        {/if}
+        <Editor onready={onReady} bind:stats />
+      </div>
     </div>
   </main>
 
   <aside class="pane information" aria-label="Information">
     <h2>Information</h2>
-    <StylePanel {view} {style} />
+    <StylePanel view={shownFile ? view : undefined} {style} />
     <p class="muted">Metadata and vocabulary appear here.</p>
   </aside>
 
   <footer class="status-bar">
-    <span class="path" title={fileState.path}>
-      {fileState.path ?? "Not saved to a file yet"}{fileState.dirty ? " · Unsaved changes" : ""}
+    <span class="path" title={shownFile?.path}>
+      {shownFile ? (shownFile.path ?? "Not saved to a file yet") : "No file is open"}{shownFile?.dirty ? " · Unsaved changes" : ""}
     </span>
     <span>Words: 0</span>
     <span class="muted">Engine {engine}</span>
@@ -277,7 +313,7 @@
 
 <AskDialog bind:this={askDialog} />
 <ContextMenu bind:this={contextMenu} context={commandContext} />
-{#if fileState.picking}
+{#if tabsState.picking}
   <PickingNotice />
 {/if}
 
@@ -409,8 +445,21 @@
 
   .main {
     grid-area: main;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .desk {
+    flex: 1;
     background: var(--desk);
     padding: 2rem 1rem;
+  }
+
+  .nothing {
+    margin: 4rem auto;
+    color: var(--muted);
   }
 
   .document {

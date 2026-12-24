@@ -30,7 +30,7 @@ function worksIn(command: Command, place: KeyPlace): boolean {
 /** The parts of a keydown event the shortcuts read. */
 export type KeyPress = Pick<
   KeyboardEvent,
-  "key" | "code" | "keyCode" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "isComposing" | "getModifierState"
+  "key" | "code" | "keyCode" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "repeat" | "isComposing" | "getModifierState"
 >;
 
 /** What the keys named "Plus" and "Minus" send, as the sign may need Shift. */
@@ -40,7 +40,7 @@ const SIGN_KEYS: Record<string, readonly string[]> = { Plus: ["+", "="], Minus: 
  * Whether a key press is `shortcut`, written as in the command table ("Ctrl+Shift+Z").
  * "Plus" and "Minus" are the keys with those signs, with or without Shift.
  * A digit is also found by its place on the keyboard: some layouts (French) type
- * something else there without Shift.
+ * something else there without Shift. So is Tab, as WebKitGTK has no name for Shift+Tab.
  */
 export function matchesShortcut(e: KeyPress, shortcut: string): boolean {
   const parts = shortcut.split("+");
@@ -50,7 +50,9 @@ export function matchesShortcut(e: KeyPress, shortcut: string): boolean {
     return sign.includes(e.key) && (e.ctrlKey || e.metaKey) === parts.includes("Ctrl") && !e.altKey;
   }
   return (
-    (e.key.toLowerCase() === key.toLowerCase() || (/^\d$/.test(key) && e.code === `Digit${key}`)) &&
+    (e.key.toLowerCase() === key.toLowerCase() ||
+      (/^\d$/.test(key) && e.code === `Digit${key}`) ||
+      (key === "Tab" && e.code === "Tab")) &&
     (e.ctrlKey || e.metaKey) === parts.includes("Ctrl") &&
     e.shiftKey === parts.includes("Shift") &&
     e.altKey === parts.includes("Alt")
@@ -115,7 +117,7 @@ export function handleKey(
     const command = commands.find((c) => worksIn(c, place) && c.keys.some((key) => matchesShortcut(e, key)));
     if (command?.webviewKeys) return false;
     if (command) {
-      if (isAvailable(command, context)) command.run(context);
+      if (!(command.once && e.repeat) && isAvailable(command, context)) command.run(context);
       return true;
     }
   }
@@ -128,4 +130,9 @@ export function handleKey(
  */
 export function keepsContextMenu(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("input, textarea") !== null;
+}
+
+/** Whether a middle click at `target` may paste the text selected with the mouse (Linux). */
+export function keepsMiddlePaste(target: EventTarget | null, page: Element | undefined): boolean {
+  return keepsContextMenu(target) || (target instanceof Node && page?.contains(target) === true);
 }

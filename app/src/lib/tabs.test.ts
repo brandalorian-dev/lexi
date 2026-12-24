@@ -1,0 +1,380 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AUTOSAVE_IDLE_MS, AUTOSAVE_LATEST_MS, FileError, type Question } from "./files";
+import { FakeDisk, FakeView } from "./files.fakes";
+import { NO_TABS, Tabs, type TabsState } from "./tabs";
+
+function setup() {
+  const disk = new FakeDisk();
+  const asked: Array<{ question: Question; shown: string | undefined }> = [];
+  const answers: Array<string | null> = [];
+  const made: FakeView[] = [];
+  let shown: FakeView | null = null;
+  let state: TabsState = NO_TABS;
+  const tabs = new Tabs<FakeView>(
+    { show: (document) => (shown = document) },
+    () => {
+      const view = new FakeView();
+      made.push(view);
+      return view;
+    },
+    disk,
+    async (question) => {
+      asked.push({ question, shown: state.active?.file.name });
+      if (answers.length === 0) throw new Error(`unexpected question: ${question.title}`);
+      return answers.shift() as never;
+    },
+    (s) => (state = s),
+  );
+  const view = (): FakeView => {
+    if (!shown) throw new Error("no document is shown");
+    return shown;
+  };
+  /** The names in the row, the shown one in brackets and a temporary one with a ~. */
+  const row = (): string =>
+    state.tabs
+      .map((t) => (t.temporary ? "~" : "") + t.file.name)
+      .map((name, i) => (state.tabs[i] === state.active ? `[${name}]` : name))
+      .join(" ");
+  const id = (name: string): number => state.tabs.find((t) => t.file.name === name)?.id ?? -1;
+  for (const name of ["a", "b", "c"]) disk.files.set(`/${name}.md`, `text of ${name}`);
+  const open = async (...names: string[]): Promise<void> => {
+    for (const name of names) await tabs.openNamed(`/${name}.md`);
+  };
+  return { disk, tabs, asked, answers, made, view, row, id, open, state: () => state, page: () => shown };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("opening", () => {
+  it("puts each file in a tab behind the shown one", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    await t.tabs.show(t.id("a.md"));
+    await t.open("c");
+    expect(t.row()).toBe("a.md [c.md] b.md");
+    expect(t.view().text).toBe("text of c");
+    await t.tabs.newFile();
+    await t.tabs.newFile();
+    expect(t.row()).toBe("a.md c.md Untitled [Untitled 2] b.md");
+  });
+
+  it("shows a file that is open instead of opening it twice", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    t.view().type("!");
+    await t.tabs.openNamed("/A.md");
+    expect(t.row()).toBe("[a.md] b.md");
+    await t.open("b");
+    expect(t.view().text).toBe("text of b!");
+  });
+
+  it("takes the place of an untitled text that nobody has written in", async () => {
+    const t = setup();
+    await t.tabs.newFile();
+    await t.open("a");
+    expect(t.row()).toBe("[a.md]");
+    expect(t.made[0]?.destroyed).toBe(true);
+    await t.tabs.newFile();
+    // Written while the file is read.
+    t.disk.during = () => t.view().type("x");
+    await t.open("b");
+    expect(t.row()).toBe("a.md Untitled [b.md]");
+  });
+
+  it("says why a file cannot be opened, and leaves the rest alone", async () => {
+    const t = setup();
+    await t.open("a", "none");
+    expect(t.row()).toBe("[a.md]");
+    expect(t.state().message).toContain("none.md could not be opened");
+    expect(t.made[1]?.destroyed).toBe(true);
+    t.tabs.dismissMessage();
+    expect(t.state().message).toBeNull();
+  });
+
+  it("goes through the system's dialog", async () => {
+    const t = setup();
+    let pick = (_: string | null): void => {};
+    t.disk.pickOpen = () => new Promise((resolve) => (pick = resolve));
+    await t.open("a");
+    t.view().type("!");
+    const opening = t.tabs.open();
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    // Autosave goes on behind it.
+    expect(t.state()).toMatchObject({ picking: true });
+    expect(t.disk.files.get("/a.md")).toBe("text of a!");
+    pick("/b.md");
+    await opening;
+    expect(t.state().picking).toBe(false);
+    expect(t.row()).toBe("a.md [b.md]");
+  });
+
+  it("never puts a debug sample into the open file", async () => {
+    const t = setup();
+    await t.open("a");
+    await t.tabs.openText("sample");
+    await t.tabs.openText("another");
+    expect(t.row()).toBe("a.md [Untitled]");
+    expect(t.view().text).toBe("another");
+    t.view().type("!");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_LATEST_MS);
+    expect(t.disk.writes).toBe(0);
+  });
+});
+
+describe("a temporary tab", () => {
+  it("is used again for the next file", async () => {
+    const t = setup();
+    await t.open("a");
+    await t.tabs.openNamed("/b.md", true);
+    expect(t.row()).toBe("a.md [~b.md]");
+    await t.tabs.show(t.id("a.md"));
+    await t.tabs.openNamed("/c.md", true);
+    expect(t.row()).toBe("a.md [~c.md]");
+    expect(t.made[1]?.destroyed).toBe(true);
+    // A file with a tab is shown there.
+    await t.tabs.openNamed("/a.md", true);
+    expect(t.row()).toBe("[a.md] ~c.md");
+  });
+
+  it("stays once it is written in, kept, or opened for good", async () => {
+    const t = setup();
+    await t.tabs.openNamed("/a.md", true);
+    t.view().type("!");
+    expect(t.row()).toBe("[a.md]");
+    await t.tabs.openNamed("/b.md", true);
+    t.tabs.keep(t.id("b.md"));
+    await t.tabs.openNamed("/c.md", true);
+    expect(t.row()).toBe("a.md b.md [~c.md]");
+    await t.open("c");
+    expect(t.row()).toBe("a.md b.md [c.md]");
+  });
+
+  it("is not replaced if it is written in while the next file is read", async () => {
+    const t = setup();
+    await t.tabs.openNamed("/a.md", true);
+    t.disk.during = () => (t.view().preedit = "語");
+    await t.tabs.openNamed("/b.md", true);
+    expect(t.row()).toBe("a.md [~b.md]");
+    expect(t.made[0]?.text).toBe("text of a語");
+  });
+});
+
+describe("switching", () => {
+  it("goes round through the tabs", async () => {
+    const t = setup();
+    await t.tabs.nextTab();
+    await t.open("a", "b", "c");
+    await t.tabs.nextTab();
+    expect(t.row()).toBe("[a.md] b.md c.md");
+    await t.tabs.previousTab();
+    await t.tabs.previousTab();
+    expect(t.row()).toBe("a.md [b.md] c.md");
+  });
+
+  it("keeps the documents, and saves one that is not shown", async () => {
+    const t = setup();
+    await t.open("a");
+    const first = t.view();
+    first.type("1");
+    await t.open("b");
+    expect(t.state().tabs[0]?.file.dirty).toBe(true);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(t.disk.files.get("/a.md")).toBe("text of a1");
+    expect(t.state().tabs[0]?.file.dirty).toBe(false);
+    await t.tabs.show(t.id("a.md"));
+    expect(t.view()).toBe(first);
+  });
+
+  it("gives what is still being written to the document it was written in", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    const second = t.view();
+    second.preedit = "語";
+    second.field = "1";
+    await t.tabs.show(t.id("a.md"));
+    expect(second.text).toBe("text of b語1");
+    expect(t.view().text).toBe("text of a");
+  });
+
+  it("moves tabs in the row", async () => {
+    const t = setup();
+    await t.open("a", "b", "c");
+    t.tabs.move(t.id("c.md"), 0);
+    expect(t.row()).toBe("[c.md] a.md b.md");
+    t.tabs.move(t.id("c.md"), 1);
+    expect(t.row()).toBe("a.md [c.md] b.md");
+  });
+});
+
+describe("closing a tab", () => {
+  it("saves first, and shows the next one", async () => {
+    const t = setup();
+    await t.open("a", "b", "c");
+    await t.tabs.show(t.id("b.md"));
+    const closed = t.view();
+    closed.type("!");
+    await t.tabs.closeTab();
+    expect(t.disk.files.get("/b.md")).toBe("text of b!");
+    expect(closed.destroyed).toBe(true);
+    expect(t.row()).toBe("a.md [c.md]");
+    await t.tabs.closeTab();
+    await t.tabs.closeTab();
+    expect(t.state()).toMatchObject({ tabs: [], active: null });
+    expect(t.page()).toBeNull();
+    await t.tabs.closeTab();
+    await t.tabs.save();
+  });
+
+  it("closes one that is not shown without showing it", async () => {
+    const t = setup();
+    await t.open("a");
+    t.view().type("!");
+    await t.open("b");
+    await t.tabs.closeTab(t.id("a.md"));
+    expect(t.disk.files.get("/a.md")).toBe("text of a!");
+    expect(t.row()).toBe("[b.md]");
+  });
+
+  it("shows the text that it asks about", async () => {
+    const t = setup();
+    await t.tabs.newFile();
+    t.view().type("draft");
+    await t.open("a");
+    t.answers.push(null);
+    await t.tabs.closeTab(t.id("Untitled"));
+    expect(t.asked[0]?.shown).toBe("Untitled");
+    expect(t.row()).toBe("[Untitled] a.md");
+    t.answers.push("discard");
+    await t.tabs.closeTab();
+    expect(t.row()).toBe("[a.md]");
+  });
+
+  it("leaves the page alone if something fails unexpectedly", async () => {
+    const t = setup();
+    await t.tabs.newFile();
+    t.view().type("draft");
+    // The question itself fails.
+    await t.tabs.closeTab();
+    expect(t.row()).toBe("[Untitled]");
+    await t.open("a");
+    expect(t.row()).toBe("Untitled [a.md]");
+  });
+
+  it("works after the engine crashed in it", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    t.view().type("!");
+    t.view().crashed = true;
+    await t.tabs.show(t.id("a.md"));
+    t.answers.push("discard");
+    await t.tabs.closeTab(t.id("b.md"));
+    expect(t.row()).toBe("[a.md]");
+  });
+});
+
+describe("closing the window", () => {
+  it("saves all files and asks about each text it cannot save", async () => {
+    const t = setup();
+    await t.tabs.newFile();
+    t.view().type("one");
+    await t.open("a");
+    t.view().type("!");
+    await t.open("b");
+    t.disk.files.set("/b.md", "theirs");
+    t.view().type("?");
+    await t.open("c");
+    t.answers.push("discard", null);
+    expect(await t.tabs.mayClose()).toBe(false);
+    expect(t.asked.map((a) => a.shown)).toEqual(["Untitled", "b.md"]);
+    expect(t.disk.files.get("/a.md")).toBe("text of a!");
+    expect(t.state().tabs).toHaveLength(4);
+    t.answers.push("discard", "discard");
+    expect(await t.tabs.mayClose()).toBe(true);
+    expect(t.disk.files.get("/b.md")).toBe("theirs");
+  });
+
+  it("does not lose what is typed while another file is saved", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    t.view().type("1");
+    await t.tabs.show(t.id("a.md"));
+    t.disk.during = () => t.view().type("2");
+    expect(await t.tabs.mayClose()).toBe(true);
+    expect(t.disk.files.get("/a.md")).toBe("text of a2");
+    expect(t.disk.files.get("/b.md")).toBe("text of b1");
+  });
+
+  it("does not lose what is still in a field or an input method then", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    t.view().type("1");
+    await t.tabs.show(t.id("a.md"));
+    // While b.md is written: a.md needs no writing, so it is done by then.
+    t.disk.during = () => (t.view().field = "2");
+    expect(await t.tabs.mayClose()).toBe(true);
+    expect(t.disk.files.get("/a.md")).toBe("text of a2");
+    expect(t.disk.files.get("/b.md")).toBe("text of b1");
+  });
+
+  it("asks again about a text that was given up and then written in", async () => {
+    const t = setup();
+    await t.open("b");
+    t.view().type("1");
+    await t.tabs.newFile();
+    t.view().type("draft");
+    t.tabs.move(t.id("Untitled"), 0);
+    t.disk.during = () => (t.view().preedit = "語");
+    t.answers.push("discard", null);
+    expect(await t.tabs.mayClose()).toBe(false);
+    expect(t.asked).toHaveLength(2);
+    expect(t.view().text).toBe("draft語");
+  });
+
+  it("may close without any tab", async () => {
+    expect(await setup().tabs.mayClose()).toBe(true);
+  });
+});
+
+describe("a file that is saved", () => {
+  it("does not go where another tab has its file", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    t.disk.picked = "/A";
+    await t.tabs.saveAs();
+    expect(t.state().active?.file).toMatchObject({ path: "/b.md", message: expect.stringContaining("another tab") });
+    expect(t.disk.files.get("/a.md")).toBe("text of a");
+    t.disk.picked = "/new";
+    await t.tabs.saveAs();
+    expect(t.row()).toBe("a.md [new.md]");
+    // It is known by its new name.
+    await t.open("new", "b");
+    expect(t.row()).toBe("a.md new.md [b.md]");
+  });
+
+  it("shows a failure at its own tab", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    t.view().type("!");
+    await t.tabs.show(t.id("a.md"));
+    t.disk.fail = new FileError("other", "disk full");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    const [a, b] = t.state().tabs;
+    expect(a?.file.message).toBeNull();
+    expect(b?.file.message).toContain("disk full");
+  });
+
+  it("runs one command at a time", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    const first = t.tabs.show(t.id("a.md"));
+    await t.tabs.closeTab();
+    await first;
+    expect(t.row()).toBe("[a.md] b.md");
+  });
+});

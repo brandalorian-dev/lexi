@@ -1,4 +1,5 @@
-// The editor view (ADR-0011).
+// The editor view (ADR-0011): the page, which shows one open document (document.ts) at a
+// time.
 //
 // One editable host element holds the blocks as page elements; the webview does
 // line breaking, arrow keys and mouse selection. Input becomes engine commands; the
@@ -14,14 +15,13 @@
 //   caret.ts        the drawn caret
 
 import {
-  Editor,
   fileStyle,
   selection,
   selectionState,
   setSelection,
-  takeChanges,
   type Align,
   type BlockKind,
+  type Editor,
   type FindQuery,
   type MarkName,
   type Position,
@@ -35,6 +35,7 @@ import { Caret } from "./caret";
 import { canCopy, copy, paste, type Pasted } from "./clipboard";
 import { Composition } from "./composition";
 import type { ViewCore } from "./core";
+import { OpenDocument, type DocumentPage, type Place } from "./document";
 import { Finder, type Direction, type FindState } from "./find";
 import { beforeInput, keyDown } from "./input";
 import { MarkingLayer, type Span } from "./marking";
@@ -84,8 +85,9 @@ function focusIsKept(): boolean {
   return document.activeElement?.closest(KEEPS_FOCUS) != null;
 }
 
-export class EditorView {
-  private editor: Editor | undefined;
+export class EditorView implements DocumentPage {
+  /** The document it shows. */
+  private document: OpenDocument | undefined;
   private readonly page: Page;
   private readonly caret: Caret;
   private readonly composition: Composition;
@@ -94,12 +96,10 @@ export class EditorView {
   private readonly marking: MarkingLayer;
   /** The engine's selection moved while the find bar had the focus. */
   private selectionBehind = false;
-  private changes = 0;
   private loads = 0;
   private lastInputMs: number | null = null;
   private openMs: number | null = null;
   private selected: SelectionState | null = null;
-  private style: StyleData | null = null;
   private found: FindState | null = null;
   /** The right button was pressed in the page, and the menu for it has not opened yet. */
   private rightPressed = false;
@@ -188,6 +188,10 @@ export class EditorView {
     if (document.fonts) this.listen(document.fonts, "loadingdone", () => this.updateCaret());
   }
 
+  private get editor(): Editor | undefined {
+    return this.document?.editor;
+  }
+
   /** The view as its parts see it. */
   private makeCore(): ViewCore {
     const view = this;
@@ -209,38 +213,95 @@ export class EditorView {
   }
 
   /**
-   * Opens Markdown as a new document and measures how long until it is usable.
-   * If the engine throws, the open document stays as it was.
+   * Shows a document as it was left, with its caret and place, or none. An input method
+   * must have ended (`finishComposition`), or its text could be lost.
+   */
+  show(next: OpenDocument | null): void {
+    const old = this.document;
+    if (next === (old ?? null)) return;
+    const t0 = performance.now();
+    if (old) {
+      try {
+        if (this.composing) this.composition.finish();
+      } catch (error) {
+        console.error("lexi: the composition could not be applied", error);
+      }
+      this.composition.reset();
+      old.place = this.placeNow();
+      old.drawing = this.page.detach();
+      old.page = null;
+    }
+    this.core.heldEnd = null;
+    this.caret.hint = null;
+    this.caret.column = null;
+    this.selectionBehind = false;
+    this.document = next ?? undefined;
+    this.loads++;
+    this.host.hidden = !next;
+    if (!next) {
+      this.finder.searchAll();
+      this.updateCaret();
+      return;
+    }
+    next.page = this;
+    const started = t0 - next.loadMs;
+    next.loadMs = 0;
+    // After a crash of the engine its text must still show, to be copied.
+    try {
+      if (next.drawing) this.page.attach(next.drawing);
+      else if (next.editor) this.page.renderAll(next.editor);
+      next.drawing = null;
+      this.showStyle(next);
+      this.goTo(next.place);
+      this.finder.searchAll();
+      this.focus();
+    } catch (error) {
+      console.error("lexi: the document could not be shown", error);
+    }
+    this.afterFrame(started, (ms) => (this.openMs = ms));
+  }
+
+  /** Scrolls to where the document was left, once more after `show` if things above the page changed. */
+  returnToPlace(): void {
+    if (this.document) this.goTo(this.document.place);
+  }
+
+  /**
+   * Opens Markdown in the document that is shown and measures how long until it is
+   * usable. If the engine throws, the document stays as it was.
    */
   load(markdown: string): void {
-    const t0 = performance.now();
-    const next = Editor.fromMarkdown(markdown);
+    if (this.document) this.document.load(markdown);
+    else this.show(new OpenDocument(markdown));
+  }
+
+  /** Draws the document after it has loaded another text. */
+  loaded(t0: number): void {
+    const doc = this.document;
+    if (!doc?.editor) return;
+    doc.loadMs = 0;
     this.composition.reset();
-    this.freeEditor();
-    this.editor = next;
-    takeChanges(next);
-    this.page.renderAll(next);
+    this.page.renderAll(doc.editor);
     this.finder.searchAll();
-    this.showStyle(next);
-    this.changes++;
+    this.showStyle(doc);
     this.loads++;
     this.host.focus();
-    syncDomSelection(next, this.page);
+    syncDomSelection(doc.editor, this.page);
     this.updateCaret();
     this.afterFrame(t0, (ms) => (this.openMs = ms));
   }
 
   /** The document as Markdown, as saving would write it. */
   markdown(): string {
-    return this.editor?.markdown() ?? "";
+    return this.document?.markdown() ?? "";
   }
 
-  /** Increases with every change to the document. */
+  /** Increases with every change to the document; no other document has the same. */
   get revision(): number {
-    return this.changes;
+    return this.document?.revision ?? 0;
   }
 
-  /** Which document is open: another number after each `load`. */
+  /** Which document is open: another number after each `show` and `load`. */
   get opened(): number {
     return this.loads;
   }
@@ -488,21 +549,37 @@ export class EditorView {
 
     const atStart = pane.scrollTop === 0;
     const caret = caretBox();
-    const block = this.page.blockAt(top);
-    const before = block?.getBoundingClientRect();
-    /** How much of that block is above the view. */
-    const part = before && before.height > 0 ? Math.max(0, (top - before.top) / before.height) : 0;
+    const place = this.placeNow();
     change();
     this.updateCaret();
     const caretNow = caretBox();
     if (inView(caret) && caretNow !== null) {
       // From the very start, the top of the page stays in view as long as the caret does.
       if (!atStart || !inView(caretNow)) pane.scrollTop += caretNow.top - caret.top;
-    } else if (!atStart && block && before) {
-      const now = block.getBoundingClientRect();
-      const wanted = part > 0 ? top - part * now.height : before.top;
-      pane.scrollTop += now.top - wanted;
+    } else if (place) this.goTo(place);
+  }
+
+  /** Where the reader is, or null at the very start. */
+  private placeNow(): Place | null {
+    const pane = scrollPane(this.host);
+    if (!pane || pane.scrollTop === 0) return null;
+    const { top } = pane.getBoundingClientRect();
+    const block = this.page.blockAt(top);
+    if (!block) return null;
+    const box = block.getBoundingClientRect();
+    return { block, part: box.height > 0 ? Math.max(0, (top - box.top) / box.height) : 0, gap: box.top - top };
+  }
+
+  private goTo(place: Place | null): void {
+    const pane = scrollPane(this.host);
+    if (!pane) return;
+    if (!place) {
+      pane.scrollTop = 0;
+      return;
     }
+    const box = place.block.getBoundingClientRect();
+    const above = place.part > 0 ? -place.part * box.height : place.gap;
+    pane.scrollTop += box.top - (pane.getBoundingClientRect().top + above);
   }
 
   private command(run: (ed: Editor, t0: number) => unknown): void {
@@ -561,19 +638,7 @@ export class EditorView {
     this.caret.destroy();
     this.marking.destroy();
     this.composition.reset();
-    this.freeEditor();
-  }
-
-  private freeEditor(): void {
-    const old = this.editor;
-    this.editor = undefined;
-    try {
-      old?.free();
-    } catch (error) {
-      // After a crash the engine still holds the document. Leave it behind: another
-      // one must be able to open.
-      console.error("lexi: the document could not be freed", error);
-    }
+    this.document?.destroy();
   }
 
   // Applying changes
@@ -585,12 +650,16 @@ export class EditorView {
     } catch (error) {
       console.error("lexi: command failed", error);
     }
-    const ed = this.editor;
-    if (ed) {
+    const doc = this.document;
+    const ed = doc?.editor;
+    if (doc && ed) {
       const changes = this.page.applyChanges(ed);
       this.finder.update(changes);
-      if (changes.style) this.keepPlace(() => this.showStyle(ed));
-      this.changes++;
+      if (changes.style) {
+        doc.style = null;
+        this.keepPlace(() => this.showStyle(doc));
+      }
+      doc.changed();
       // Setting the selection moves the focus to the page. A change of style alone
       // must not take it from the style panel.
       const redrawn = changes.updated.length > 0 || changes.removed.length > 0 || changes.order !== null;
@@ -598,6 +667,7 @@ export class EditorView {
       else if (redrawn || document.activeElement === this.host) syncDomSelection(ed, this.page);
     }
     this.updateCaret();
+    doc?.onChange?.();
     this.afterFrame(t0, (ms) => (this.lastInputMs = ms));
   }
 
@@ -612,15 +682,15 @@ export class EditorView {
   }
 
   /** Draws the page in the file's style. Editor.svelte has the rules that use it. */
-  private showStyle(ed: Editor): void {
-    const style = fileStyle(ed);
+  private showStyle(doc: OpenDocument): void {
+    if (!doc.editor) return;
+    const style = (doc.style ??= fileStyle(doc.editor));
     const set = (name: string, value: string): void => this.host.style.setProperty(name, value);
     set("--font", `"${style.font.replace(/["\\]/g, "\\$&")}"`);
     set("--size", `${style.size}pt`);
     set("--indent", `${style.indent.points}pt`);
     set("--line-spacing", String(style.lineSpacing));
     set("--paragraph-spacing", `${style.paragraphSpacing}pt`);
-    this.style = style;
   }
 
   private onSelectionChange(): void {
@@ -668,7 +738,7 @@ export class EditorView {
       lastInputMs: this.lastInputMs,
       openMs: this.openMs,
       selection: this.selected,
-      style: this.style,
+      style: this.document?.style ?? null,
       find: this.found,
       revision: this.revision,
     });

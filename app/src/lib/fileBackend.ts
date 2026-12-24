@@ -27,6 +27,7 @@ export const tauriFiles: FileBackend = {
   read: (path) => call("read_file", { path }),
   write: (path, text, expect) => call<Version>("write_file", { path, text, expect }),
   check: (path, version) => call("check_file", { path, version }),
+  identity: (path) => call("file_identity", { path }),
   async pickOpen() {
     needsApp();
     return open({ title: "Open", filters: FILTERS, multiple: false, directory: false });

@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Editor, loadEngineFromBytes, type FindQuery } from "../engine";
+import { OpenDocument } from "./document";
 import { EditorView, NO_STATS, type ViewStats } from "./view";
 
 let host: HTMLElement;
@@ -112,6 +113,102 @@ describe("the view", () => {
     expect(enter(true)).toBe(false);
     host.dispatchEvent(new FocusEvent("blur"));
     expect(enter(true)).toBe(true);
+  });
+});
+
+describe("several documents", () => {
+  const blocks = (): string[] => Array.from(host.children, (el) => el.textContent ?? "");
+
+  it("come back with their undo history, selection and style", () => {
+    const first = new OpenDocument("---\nstyle:\n  size: 9pt\n---\n\none\n");
+    const second = new OpenDocument("two\n");
+    let changes = 0;
+    first.onChange = () => changes++;
+    view.show(first);
+    expect(changes).toBe(0);
+    view.selectAll();
+    view.paste({ html: "", text: "changed" });
+    view.selectAll();
+    expect(changes).toBe(1);
+    const { revision } = view;
+
+    view.show(second);
+    expect(blocks()).toEqual(["two"]);
+    expect(host.style.getPropertyValue("--size")).toBe("12pt");
+    expect(view.revision).not.toBe(revision);
+    view.paste({ html: "", text: "2 " });
+    expect(second.markdown()).toBe("2 two\n");
+    expect(changes).toBe(1);
+    // A document that is not shown can still be saved.
+    expect(first.markdown()).toContain("changed");
+
+    view.show(first);
+    expect(view.revision).toBe(revision);
+    expect(blocks()).toEqual(["changed"]);
+    expect(host.style.getPropertyValue("--size")).toBe("9pt");
+    expect(view.findable).toBe("changed");
+    view.undo();
+    expect(blocks()).toEqual(["one"]);
+    second.destroy();
+  });
+
+  it("can be loaded again while another one is shown", () => {
+    const first = new OpenDocument("one\n");
+    const second = new OpenDocument("two\n");
+    view.show(first);
+    view.show(second);
+    first.load("new\n");
+    expect(blocks()).toEqual(["two"]);
+    view.show(first);
+    expect(blocks()).toEqual(["new"]);
+    second.destroy();
+  });
+
+  it("leave an empty page when none is shown", () => {
+    let stats: ViewStats = NO_STATS;
+    view.destroy();
+    view = new EditorView(host, document.getElementById("caret") as HTMLElement, (s) => (stats = s));
+    const doc = new OpenDocument("one\n");
+    view.show(doc);
+    expect(host.hidden).toBe(false);
+    view.show(null);
+    expect(host.hidden).toBe(true);
+    expect(blocks()).toEqual([]);
+    expect(stats).toMatchObject({ blocks: 0, selection: null, style: null, revision: 0 });
+    view.selectAll();
+    view.undo();
+    doc.destroy();
+  });
+
+  it("still show their text after the engine crashed", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const crashed = new OpenDocument("one\n");
+    const other = new OpenDocument("two\n");
+    view.show(crashed);
+    view.show(other);
+    const selection = vi.spyOn(Editor.prototype, "selection").mockImplementation(() => {
+      throw new Error("recursive use of an object");
+    });
+    view.show(crashed);
+    expect(blocks()).toEqual(["one"]);
+    selection.mockRestore();
+    view.show(other);
+    expect(blocks()).toEqual(["two"]);
+    crashed.destroy();
+  });
+
+  it("are each searched for what the find bar looks for", () => {
+    let stats: ViewStats = NO_STATS;
+    view.destroy();
+    view = new EditorView(host, document.getElementById("caret") as HTMLElement, (s) => (stats = s));
+    const first = new OpenDocument("one one\n");
+    const second = new OpenDocument("one\n");
+    view.show(first);
+    view.find({ text: "one", matchCase: false, wholeWords: false });
+    expect(stats.find?.count).toBe(2);
+    view.show(second);
+    expect(stats.find?.count).toBe(1);
+    first.destroy();
   });
 });
 

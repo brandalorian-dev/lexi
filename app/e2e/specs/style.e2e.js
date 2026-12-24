@@ -178,10 +178,14 @@ describe("Style", () => {
     await press("a", { ctrl: true });
     await type("20");
     await press("n", { ctrl: true });
-    // The value is a change to the open, untitled text: Lexi asks before replacing it.
-    await $("button=Don't save").click();
     await expectMarkdown("");
     await expect(field("size")).toHaveValue("12");
+    // It is a change to the text that was open.
+    await press(Key.Tab, { ctrl: true });
+    await expectMarkdown(/size: 20pt/);
+    await expect(field("size")).toHaveValue("20");
+    await press(Key.Tab, { ctrl: true });
+    await expectMarkdown("");
     await editor().click();
     await type("b");
     await expectMarkdown("b\n");
@@ -213,7 +217,7 @@ describe("Style", () => {
   it("keeps the reader's place when the size or the zoom changes", async () => {
     await $("button=50,000 words").click();
     await browser.execute(() => {
-      const pane = document.querySelector("main");
+      const pane = document.querySelector(".desk");
       pane.scrollTop = pane.scrollHeight / 2;
     });
     await editor().click();
@@ -226,7 +230,7 @@ describe("Style", () => {
     /** The block at the top of the view, and how much of it is above. */
     const top = () =>
       browser.execute(() => {
-        const y = document.querySelector("main").getBoundingClientRect().top;
+        const y = document.querySelector(".desk").getBoundingClientRect().top;
         const blocks = [...document.querySelectorAll('[aria-label="Document"] > *')];
         const at = blocks.findIndex((b) => b.getBoundingClientRect().bottom > y);
         const box = blocks[at].getBoundingClientRect();
