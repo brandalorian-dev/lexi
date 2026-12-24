@@ -26,7 +26,7 @@ Lexi is a free, open-source desktop word processor for substantial creative writ
 | Import | Markdown and plain text, ODT, DOCX |
 | Export | EPUB, ODT, TXT, PDF through built-in presets with options |
 | Writing tools | Spellcheck, project-wide find and replace, snapshots, a plain word count for the current file in the status bar |
-| Editor extras | Split view, focus mode |
+| Editor extras | Split view, focus mode, tabs (added 2026-12-24) |
 | Research viewers | Images, PDFs, web pages (link plus optional offline snapshot) |
 
 ## 3. Scope
@@ -125,16 +125,16 @@ lexi/
 
 ## 5. Milestones
 
-Each milestone starts with its own `docs/plans/M<n>_PLAN.md` and ends with a tagged pre-release for Windows and Linux from M3 onward. Until the installers of M10, a pre-release is the plain, unsigned app as CI builds it (Claude's choice, following the owner's decision to defer installers and signing).
+Each milestone starts with its own `docs/plans/M<n>_PLAN.md` and ends with a tagged pre-release for Windows and Linux from M3 onward. The first, 0.1, is for Linux only (owner's decision, 2026-12-24). Until the installers of M10, a pre-release is the plain, unsigned app as CI builds it (Claude's choice, following the owner's decision to defer installers and signing).
 
-**Progress:** M0 done on 2026-12-19 ([M0_PLAN](M0_PLAN.md), pull requests #1–#6). M1 done on 2026-12-21 ([M1_PLAN](M1_PLAN.md), pull requests #7–#15): the input gate passed on both systems and [ADR-0011](../adr/0011-input-approach.md) fixes the input approach. M2 closed by the owner on 2026-12-24 ([M2_PLAN](M2_PLAN.md), pull requests #16–#27): the checks by hand in WSL and the budgets passed. The owner's chapter was still to come and is carried over (M2_PLAN 5.6).
+**Progress:** M0 done on 2026-12-19 ([M0_PLAN](M0_PLAN.md), pull requests #1–#6). M1 done on 2026-12-21 ([M1_PLAN](M1_PLAN.md), pull requests #7–#15): the input gate passed on both systems and [ADR-0011](../adr/0011-input-approach.md) fixes the input approach. M2 closed by the owner on 2026-12-24 ([M2_PLAN](M2_PLAN.md), pull requests #16–#27): the checks by hand in WSL and the budgets passed. The owner's chapter was still to come and is carried over to M3. M3 planned on 2026-12-24 ([M3_PLAN](M3_PLAN.md)).
 
 | # | Milestone | Delivers | Done when |
 |---|---|---|---|
 | M0 | Foundations | Git repository, license, a `CLAUDE.md` at the repository root (replacing the empty `claude/CLAUDE.md`), decision records for section 2, Cargo workspace, Tauri + Svelte shell with light/dark theme, fetch script, CI on Windows and Linux | CI is green on Windows and Linux and an empty window opens on each |
 | M1 | Engine core and input gate | Document model, transactions, undo, Markdown dialect with round-trip, WebAssembly binding, input spike on both webviews | The gate in section 6 is passed and recorded |
 | M2 | Editor | Caret, selection, clipboard, input methods, all essentials with toolbar and shortcuts, per-file style, find and replace in a file, raw-block preservation | The owner writes a full chapter in it; performance budgets met |
-| M3 | Projects and Explorer → 0.1 | Project format, create/open, Explorer tree (create, rename, move, reorder, archive, delete), autosave, crash recovery, file watcher, three-pane layout, status bar with the current file's word count, split view, focus mode | A project can be written in day to day on Windows and Linux |
+| M3 | Projects and Explorer → 0.1 | Project format, create/open, Explorer tree (create, rename, move, reorder, archive, delete), autosave, crash recovery, file watcher, three-pane layout, tabs, status bar with the current file's word count, split view, focus mode | A project can be written in day to day, by hand in WSL and by the tests in CI on Windows; 0.1 is published for Linux |
 | M4 | Compendium and linking → 0.2 | Metadata panel (abstract, keywords, typed links), template forms, index, keyword underlines with hover card, `[[links]]` with completion and rename rewriting, backlinks, Outline viewer with drag reorder, Information viewer in the main pane | Reordering cards updates the Explorer; renaming a file breaks no link |
 | M5 | Writing tools → 0.3 | Spellcheck with project word list, project-wide find and replace, snapshots (create, compare, restore) | All three work on the large sample project |
 | M6 | Compile and export → 0.4 | Compile pipeline, presets and options, TXT, ODT, EPUB, PDF | ODT validates against the ODF 1.4 schema, EPUB passes EPUBCheck, both in CI |
@@ -180,7 +180,7 @@ If the approach fails on a system, the alternative (a hidden input element with 
 | Markdown cannot express some formatting | Dialect fixed early; anything unsupported is preserved as a raw block, not dropped |
 | ODT, EPUB and PDF fidelity | Validators in CI from the first export step; presets kept few |
 | Smart App Control on the owner's Windows machine blocks build scripts of Tauri's dependencies (found in M0) | The crates build natively; the app is built and run in WSL; Windows app builds are covered by CI (M0_PLAN section 5) |
-| Unsigned builds show a warning on Windows, and Smart App Control blocks them on the owner's machine | Until signing at M10 the Windows app is checked in CI. Checks by hand on Windows wait for a later milestone (section 10); they can be done in Windows Sandbox ([M2_GATE](M2_GATE.md)). Daily writing is done in WSL. M3_PLAN settles how "day to day on Windows" is shown without a signed app |
+| Unsigned builds show a warning on Windows, and Smart App Control blocks them on the owner's machine | Until signing at M10 the Windows app is checked in CI. Checks by hand on Windows wait for a later milestone (section 10); they can be done in Windows Sandbox ([M2_GATE](M2_GATE.md)). Daily writing is done in WSL. In M3 the tests in CI stand for "day to day on Windows" ([M3_PLAN](M3_PLAN.md)) |
 
 ## 10. Owner answers and deferred decisions
 
