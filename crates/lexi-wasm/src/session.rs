@@ -33,7 +33,7 @@ impl Session {
     /// The document as Markdown: unedited blocks exactly as read, the others in
     /// Lexi's form.
     pub fn markdown(&self) -> String {
-        markdown::write(self.editor.document(), &self.source)
+        markdown::write(&self.editor.document_to_save(), &self.source)
     }
 
     /// A document from plain text: each non-blank line becomes a paragraph. Lines

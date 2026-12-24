@@ -30,7 +30,7 @@ style:
 | `line-spacing` | A multiple of single spacing, where single is 1.2 times the size | 1 to 3 | 1.25 |
 | `paragraph-spacing` | Space after each paragraph | 0 to 72pt | 0pt |
 
-- **`paragraph-spacing` is new** compared with ADR-0007. Saving drops empty paragraphs because spacing is meant to come from the style, so the style needs it.
+- **`paragraph-spacing` is new** compared with ADR-0007. Saving drops empty paragraphs because spacing is meant to come from the style, so the style needs it. (Since [ADR-0013](0013-blank-paragraphs.md) they are saved; the setting stays, for space between all paragraphs.)
 - **The defaults look like a novel:** an indent and no space between paragraphs. 0.2in (5mm) is what Amazon's ebook guide for Word tells Kindle authors to set, and it is close to a round number in both systems of units. Until now the page has shown no indent and about 7pt of space. The line spacing stays as it is today.
 - **Single spacing is a fixed 1.2 times the size,** not the font's own line height, so that a file has the same line spacing with a substitute font, on both systems and in exported files.
 - **Units in the file:** lengths are read in `pt`, `in`, `cm` or `mm`; a bare number is in points. The indent is written in the unit it was typed in, size and paragraph spacing in points.

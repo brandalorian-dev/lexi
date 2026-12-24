@@ -136,7 +136,11 @@ export class Caret {
     const range = document.createRange();
     range.setStart(node, point.offset);
     range.setEnd(node, Math.min(point.offset + (end - start), node.length));
-    const rects = range.getClientRects();
+    const all = Array.from(range.getClientRects());
+    // At the start of a line WebKit also gives a box without width at the end of the
+    // line above.
+    const wide = all.filter((r) => r.width > 0);
+    const rects = wide.length > 0 ? wide : all;
     const r = which === "first" ? rects[0] : rects[rects.length - 1];
     return r && r.height > 0 ? r : null;
   }

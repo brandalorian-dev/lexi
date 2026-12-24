@@ -136,6 +136,8 @@ describe("The clipboard", () => {
       [
         "<!-- center -->\n# The Lighthouse",
         "She *never* went ***there***  <u>again</u>, ~~he~~ they said.",
+        // Word's own blank paragraph.
+        "&nbsp;",
         "> Dear Anna,\\\n> come home.",
         "***",
         "First item",
@@ -149,6 +151,7 @@ describe("The clipboard", () => {
       [
         "# Chapter One",
         "She *never* **went** <u>there</u> ~~again~~.",
+        "&nbsp;",
         "<!-- center -->\nMiddle",
         "> Quoted text",
         "One",
@@ -158,13 +161,19 @@ describe("The clipboard", () => {
     await emptyDocument();
     await pasteEvent(sample("googledocs"));
     await expectMarkdown(
-      "## Harbour\n\nThe <b><i>tide</i></b> turned, slowly<s> now</s>\n\n<!-- center -->\n\\* \\* \\*\n",
+      "## Harbour\n\nThe <b><i>tide</i></b> turned, slowly<s> now</s>\n\n&nbsp;\n\n<!-- center -->\n\\* \\* \\*\n",
     );
     await emptyDocument();
     await pasteEvent(sample("browser"));
     await expectMarkdown(
       "## On keepers\n\nA keeper's *first* duty is to the light.\n\nOne\n\nTwo\n\n**Name**\tRange\n\nLong\n\ncell\n\n20\u00a0nm\n",
     );
+  });
+
+  it("keeps the spaces of other programs that the webview lost", async () => {
+    // As WebKitGTK gives it for text from LibreOffice, where a line ended at the space.
+    await pasteEvent("<p>one, <b>two</b>three</p>", "one, two three");
+    await expectMarkdown("one, **two** three\n");
   });
 
   it("shows the last paste in the debug panel", async () => {
@@ -253,7 +262,7 @@ describe("The right-click menu", () => {
     await rightClick("p.block + p.block");
     expect(await usable()).toEqual(["Cut", "Copy", "Paste", "Paste as plain text", "Select all"]);
     await item("Cut").click();
-    await expectMarkdown("word\n");
+    await expectMarkdown("word\n\n&nbsp;\n");
   });
 
   it("keeps the repeats of the key that chose from the page", async () => {

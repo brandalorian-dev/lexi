@@ -44,9 +44,9 @@ describe("Typing in the editor", () => {
     await press(Key.ArrowLeft, { times: 5 });
     await press(Key.Enter);
     await expectMarkdown("one\n\ntwo\n\nthree\n");
-    // An empty paragraph is not saved, so fill it to see it.
     await press(Key.Home);
     await press(Key.Enter);
+    await expectMarkdown("one\n\ntwo\n\n&nbsp;\n\nthree\n");
     await press(Key.ArrowUp);
     await type("gap");
     await expectMarkdown("one\n\ntwo\n\ngap\n\nthree\n");
@@ -81,6 +81,40 @@ describe("Typing in the editor", () => {
     await press(Key.Home);
     await type(">");
     await expectMarkdown("abcd!\n\n\\>second\n");
+  });
+
+  it("draws the caret on its own line at the ends of a line", async () => {
+    const caret = () =>
+      browser.execute(() => {
+        const { left, top, height } = document.querySelector(".caret").getBoundingClientRect();
+        return { left, top, height };
+      });
+    /** Presses the key and returns the caret, once the page has drawn it. */
+    const after = async (key, options) => {
+      await press(key, options);
+      await browser.pause(100);
+      return caret();
+    };
+    // A paragraph that wraps, and one with a line break in it.
+    await insertText("word ".repeat(30).trim());
+    const wrapped = await after(Key.End);
+    const start = await after(Key.Home);
+    expect(start.top).toBeCloseTo(wrapped.top, 0);
+    expect(start.left).toBeLessThan(wrapped.left);
+    const above = await after(Key.ArrowLeft);
+    expect(above.top).toBeLessThan(start.top - start.height / 2);
+    expect((await after(Key.End)).top).toBeCloseTo(above.top, 0);
+
+    await press(Key.End, { ctrl: true });
+    await press(Key.Enter);
+    await type("one");
+    const first = await after(Key.End);
+    await press(Key.Enter, { shift: true });
+    await type("two");
+    const second = await after(Key.Home);
+    expect(second.top).toBeGreaterThan(first.top + first.height / 2);
+    expect((await after(Key.ArrowLeft)).top).toBeCloseTo(first.top, 0);
+    expect((await after(Key.ArrowRight)).top).toBeCloseTo(second.top, 0);
   });
 
   it("selects with Shift+arrow and types over the selection", async () => {

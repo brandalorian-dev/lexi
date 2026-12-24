@@ -4,7 +4,7 @@
 import { $, browser, expect } from "@wdio/globals";
 import { commitComposition, editor, emptyDocument, expectMarkdown, Key, press, type } from "../helpers.js";
 
-const aids = () => $('[role="switch"][aria-label^="Curly quotes"]');
+const aids = () => $('[role="switch"][aria-label^="Smart punctuation"]');
 
 /** The drivers press no Shift for a character: the key that types it needs it held down. */
 const doubleQuote = () => press('"', { shift: true });
@@ -118,6 +118,8 @@ describe("A scene break or raw block that starts the text", () => {
       await press(Key.Home, { ctrl: true });
       await press(Key.ArrowUp);
       expect(await blocks()).toBe(3);
+      // Not saved while nothing is written in it.
+      await expectMarkdown("***\n\nb\n");
       // Backspace held down since before stops here.
       await browser.execute(() => {
         const e = { key: "Backspace", repeat: true, bubbles: true, cancelable: true };

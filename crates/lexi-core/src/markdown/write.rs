@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use super::header::with_style;
 use super::{Group, Source, read, saved_form};
 use crate::block::{Align, Block, BlockContent, BlockKind};
-use crate::document::Document;
+use crate::document::{Document, empty_paragraph};
 use crate::marks::{Marks, Run};
 
 /// What was written last, to know whether the blank text read before the next
@@ -56,21 +56,24 @@ pub(super) fn write(doc: &Document, source: &Source) -> String {
             i = w.quote_run(blocks, i);
             continue;
         }
-        if let Some(content) = saved_form(blocks[i].content()) {
-            // Written in place of a group of one block, the blank text around it can stay.
-            let in_place = starts.filter(|&g| source.groups[g].blocks.len() == 1);
-            w.begin(in_place, false);
-            w.out.push_str(&write_block(&content));
-            let last = match in_place {
-                Some(index) => Last::Group {
-                    index,
-                    exact: false,
-                },
-                None => Last::Fresh,
-            };
-            let raw = content.kind() == BlockKind::Raw;
-            w.end(last, raw.then(|| content.text().to_owned()));
+        let content = saved_form(blocks[i].content());
+        if blocks.len() == 1 && content == empty_paragraph() {
+            // An empty file reads as one empty paragraph.
+            break;
         }
+        // Written in place of a group of one block, the blank text around it can stay.
+        let in_place = starts.filter(|&g| source.groups[g].blocks.len() == 1);
+        w.begin(in_place, false);
+        w.out.push_str(&write_block(&content));
+        let last = match in_place {
+            Some(index) => Last::Group {
+                index,
+                exact: false,
+            },
+            None => Last::Fresh,
+        };
+        let raw = content.kind() == BlockKind::Raw;
+        w.end(last, raw.then(|| content.text().to_owned()));
         i += 1;
     }
     let mut out = w.finish();
@@ -154,10 +157,8 @@ impl Writer<'_> {
     fn quote_run(&mut self, blocks: &[Block], i: usize) -> usize {
         let source = self.source;
         let mut j = i + 1;
-        // Blocks that are dropped on saving (empty paragraphs) do not end the quote.
         while j < blocks.len()
-            && (blocks[j].kind() == BlockKind::BlockQuote
-                || saved_form(blocks[j].content()).is_none())
+            && blocks[j].kind() == BlockKind::BlockQuote
             && !source
                 .starts
                 .get(&blocks[j].id())
@@ -190,37 +191,33 @@ impl Writer<'_> {
                 self.out.push_str(text);
                 previous = Some((g, k));
             } else {
-                let Some(content) = saved_form(block.content()) else {
-                    continue;
-                };
                 if written {
                     self.out.push_str("\n>\n");
                 } else {
                     let starts = source.starts.get(&block.id()).copied();
                     self.begin(starts, false);
                 }
-                self.out.push_str(&write_block(&content));
+                self.out
+                    .push_str(&write_block(&saved_form(block.content())));
                 previous = None;
             }
             written = true;
         }
-        if written {
-            let last = match previous {
-                Some((g, k)) if k + 1 == source.groups[g].parts.len() => {
-                    // An empty `>` line at the end can be all that keeps what follows out
-                    // of the quote.
-                    let group = &source.groups[g];
-                    let parts: usize = group.parts.iter().map(|(b, t)| b.len() + t.len()).sum();
-                    self.out.push_str(group.text.get(parts..).unwrap_or(""));
-                    Last::Group {
-                        index: g,
-                        exact: true,
-                    }
+        let last = match previous {
+            Some((g, k)) if k + 1 == source.groups[g].parts.len() => {
+                // An empty `>` line at the end can be all that keeps what follows out
+                // of the quote.
+                let group = &source.groups[g];
+                let parts: usize = group.parts.iter().map(|(b, t)| b.len() + t.len()).sum();
+                self.out.push_str(group.text.get(parts..).unwrap_or(""));
+                Last::Group {
+                    index: g,
+                    exact: true,
                 }
-                _ => Last::Fresh,
-            };
-            self.end(last, None);
-        }
+            }
+            _ => Last::Fresh,
+        };
+        self.end(last, None);
         j
     }
 
@@ -488,6 +485,9 @@ fn render(content: &BlockContent, style: Style) -> String {
 /// backslash at the end of the line.
 fn inline(content: &BlockContent, style: Style, heading: bool) -> String {
     let text = content.text();
+    if text.is_empty() && !heading {
+        return "&nbsp;".to_owned();
+    }
     let escape = escapes(text, heading);
     // They would end a code span or HTML that a link's target starts, where a backslash
     // does not help.

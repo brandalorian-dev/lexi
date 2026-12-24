@@ -180,7 +180,7 @@ impl Document {
     }
 }
 
-fn empty_paragraph() -> BlockContent {
+pub(crate) fn empty_paragraph() -> BlockContent {
     BlockContent::paragraph("").unwrap_or_else(|_| unreachable!("empty text is valid"))
 }
 

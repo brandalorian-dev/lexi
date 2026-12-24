@@ -1,12 +1,12 @@
 # M2 plan: Editor
 
-Status: **reviewed by the owner** on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 done (#18), checked by hand on Linux; its file dialogs are not yet checked on Windows (section 4). Step 3 done (#19). Step 4 done (#20). Step 5 done (#21). Step 6 done (#22). Step 7 done (#23). Step 8 done (#24). Step 9 done (#25). Step 10 built, in review. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
+Status: **closed** by the owner on 2026-12-24. The checks by hand in WSL and the budgets passed; the chapter had not been reported by then and is carried over (section 5.6). Reviewed by the owner on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 done (#18), checked by hand on Linux; its file dialogs are not yet checked on Windows (deferred, section 4). Step 3 done (#19). Step 4 done (#20). Step 5 done (#21). Step 6 done (#22). Step 7 done (#23). Step 8 done (#24). Step 9 done (#25). Step 10 done (#26). Step 11 done (#27): [M2_GATE.md](M2_GATE.md) is the guide for its checks. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
 
 ## 1. Goal
 
 Turn the M1 input spike into an editor the owner can write in: all manuscript-essential formatting with a toolbar and shortcuts, a style per file, a clipboard that keeps formatting, find and replace in a file, and one file at a time opened from and saved to disk.
 
-**Done when:** the owner has written a full chapter in it, the budgets in section 5.3 are met on both systems, and the input checklist from M1 still passes (section 5).
+**Done when:** the owner has written a full chapter in it, the budgets in section 5.3 are met (by hand in WSL, and in CI on both systems), and the input checklist from M1 still passes (section 5).
 
 **Not in M2:**
 
@@ -134,7 +134,7 @@ Proposed keys, settled in this step. Where Word has a key, Lexi uses it:
 - **Keys** are as in the table. Find, replace, paste as plain text and zoom come with their own steps. The digits are also found by their place on the keyboard, for layouts such as French that need Shift for them. On layouts where Ctrl+Alt (AltGr) with a digit types a character, that character wins; the style list still works there.
 - **F10** goes to the toolbar, because Tab does nothing in the page. The arrow keys, Home and End move inside it, and Escape goes back to the page.
 - **The toolbar** (`Toolbar.svelte`) is made from the command table. After a command the focus is back in the page with the same selection. A button with a dashed edge is on in part of the selection; the style list then says "Several styles". On a scene break or raw block the style and alignment are off.
-- **Style list with the keyboard:** the arrow keys or a letter move through the closed list, Enter applies the style shown, and Escape or leaving the list drops it. Without this both webviews would apply the first style passed on the way. To check by hand in step 11, on both systems: choosing from the open list, with the mouse and with keys.
+- **Style list with the keyboard:** the arrow keys or a letter move through the closed list, Enter applies the style shown, and Escape or leaving the list drops it. Without this both webviews would apply the first style passed on the way. To check by hand in step 11: choosing from the open list, with the mouse and with keys.
 - **A selection that ends at the start of a paragraph** (a triple click, Shift+Down) does not change that paragraph's style or alignment.
 - **Pressing an alignment or style again** keeps it; it does not go back to left or Paragraph.
 - **A key that an input method has taken** (key code 229) never runs a command. To check by hand in step 11: Ctrl+Enter and the other shortcuts with Fcitx on.
@@ -168,7 +168,7 @@ Project-wide default styles arrive with projects in M3.
 - **Space on the page:** with no space between paragraphs, quotes, scene breaks and raw blocks still get a little space around them. Heading sizes follow the text size.
 - **Zoom:** steps from 50% to 200%, with the keys in 3.4 and buttons in the status bar. The sizes themselves are multiplied, so text and caret stay sharp. When the page fills the pane, its side margins shrink before the lines do. A change of zoom or style keeps the caret, or the text at the top of the view, where it was on the screen. The zoom and the unit are kept in the webview's storage, like the theme.
 - **Fonts:** the backend lists each family once. The file's own font is always in the list, installed or not.
-- **To check by hand in step 11:** the font list and a font chosen from it on both systems; Georgia itself on Windows; Ctrl+Plus and Ctrl+Minus on the number pad and on a keyboard that is not US or UK.
+- **To check by hand in step 11:** the font list and a font chosen from it; Ctrl+Plus and Ctrl+Minus on the number pad. On Windows, later (section 4): the same, Georgia itself, and the zoom keys on a keyboard that is not US or UK.
 
 ### 3.6 Raw blocks in the editor (step 6)
 
@@ -185,11 +185,11 @@ M1 keeps what Lexi cannot edit (lists, tables, code, images, HTML) as raw blocks
 - **Labels** read "List · kept as it is", and the same for Table, Code, Image and Other. The first construct in the source decides. A paragraph is an Image only if it holds nothing but pictures; a paragraph kept because of a link, code or a footnote is Other, as are callouts and HTML.
 - **A selection that starts or ends on a raw block or scene break includes it whole.** Until this step one that ended there left it out, so nothing could select a raw block at the end of a file. The view tells a selection that stops just before such a block (a triple click on the paragraph above) from one that reaches it.
 - **A caret on such a block** stands for all of it: Copy and Cut take it, Delete and Backspace remove it, and typing, Enter or pasting starts a paragraph after it. Clicking puts the caret on it, scene breaks included. Up and Down keep the caret's column when they pass it.
-- **Keys at these blocks** are handled by the view (`atomic.ts`), not left to the webview. Where two of them meet, neither webview has a place for a caret: WebKitGTK passes on no typing at all, and Chromium moves the caret to the start of the text when Lexi's window gets the focus back, which the view undoes. An input method gets an empty paragraph to write in there; if it then writes nothing, saving drops the paragraph.
+- **Keys at these blocks** are handled by the view (`atomic.ts`), not left to the webview. Where two of them meet, neither webview has a place for a caret: WebKitGTK passes on no typing at all, and Chromium moves the caret to the start of the text when Lexi's window gets the focus back, which the view undoes. An input method gets an empty paragraph to write in there; if it then writes nothing, the paragraph is not saved.
 - **Deleting one** leaves the caret on what comes next, also if that is another such block. Backspace prefers the end of the text before it.
 - **Select all** is now a command of Lexi's own.
-- **Text before a raw block or scene break that starts the file** was not possible until step 8: Up or Left with the caret on it, or a click above it, now adds an empty paragraph to write in. A key held down stops at the block, and dragging from above it selects. Backspace and Delete remove the empty paragraph, not the block. Until something is written in it, what was undone before can still be redone. Saving drops the paragraph if it stays empty.
-- **To check by hand in step 11:** an input method with the caret between two raw blocks, and dragging a selection onto a raw block, on both systems.
+- **Text before a raw block or scene break that starts the file** was not possible until step 8: Up or Left with the caret on it, or a click above it, now adds an empty paragraph to write in. A key held down stops at the block, and dragging from above it selects. Backspace and Delete remove the empty paragraph, not the block. Until something is written in it, what was undone before can still be redone. The paragraph is not saved until it is used (ADR-0013).
+- **To check by hand in step 11:** an input method with the caret between two raw blocks, and dragging a selection onto a raw block.
 
 ### 3.7 Clipboard with formatting (step 7)
 
@@ -207,11 +207,12 @@ M1 keeps what Lexi cannot edit (lists, tables, code, images, HTML) as raw blocks
 - **Table rows** become one paragraph with tabs between the cells, unless a cell holds several paragraphs; then each is a paragraph of its own. Empty cells keep their place, except in a table that only lays out a page (no row has more than one full cell). Saving still drops a tab at the start or end of a paragraph (ADR-0010), so an empty first cell loses its place in the file. List bullets and numbers are dropped.
 - **Footnotes and reference links** whose definition was not copied stay as they were written, as raw blocks, so pasting them back into their file restores them.
 - **Empty paragraphs** from other programs are kept in the middle of a paste and dropped at its ends. A heading that is bold throughout loses the bold, as headings are bold already.
+- **Lost spaces** (found by the owner in step 11). WebKitGTK lays out HTML from other programs in a hidden page and gives Lexi only what showed there, so a space between two pieces of formatting is missing where a line happened to end. Lexi puts it back from the plain text, which has it. Reading the clipboard itself, as the menu does, was tried first: what is typed right after Ctrl+V then came before the pasted text, and formatting that LibreOffice keeps in a style sheet (the bold of a table's header row) was lost. What Lexi copies is not affected, because its HTML asks for spaces to be kept.
 - **A clipboard with only a picture** pastes nothing and leaves the selected text.
 - **Right-click menu** (`ContextMenu.svelte`) reads the command table. Right-clicking inside the selection keeps it; elsewhere the caret goes under the mouse first. The focus stays in the page while the menu is open, because WebKitGTK otherwise loses the selection; the arrow keys, Enter and Escape work in the menu all the same. Text boxes keep the webview's own menu.
 - **Paste from the menu, and Ctrl+Shift+V,** read the clipboard with a small command of Lexi's own (`app/src-tauri/src/clipboard.rs`): GTK's clipboard on Linux; on Windows the `arboard` crate for the text and `clipboard-win`, which it is built on, for the HTML. `arboard` gives only the copied part of the HTML, and spreadsheet cells need the table around them. This departs from the plan: Tauri's clipboard plugin cannot read HTML. Only the page's own Ctrl+V comes through the webview.
-- **The samples** for Word, LibreOffice, Google Docs and a web page (`app/src/lib/editor/fixtures/`) were written by Claude after what these programs produce. They are not real captures; Obsidian has none yet. Real ones can be saved from "Show last paste" in the debug panel.
-- **To check by hand in step 11:** copying to and from the real Word and LibreOffice, on both systems, and spreadsheet cells from Excel with Paste in the menu.
+- **The samples** for Word, LibreOffice, Google Docs and a web page (`app/src/lib/editor/fixtures/`) were written by Claude after what these programs produce. They are not real captures; the one for Excel, from step 11, is (copied on Windows, pasted in WSL). Obsidian has none yet. Real ones can be saved from "Show last paste" in the debug panel.
+- **To check by hand in step 11:** copying to and from the real LibreOffice, and spreadsheet cells from Excel with Paste in the menu. Word waits with the Windows checks (section 4).
 
 ### 3.8 Typing aids (step 8)
 
@@ -230,7 +231,7 @@ A novel needs proper quotation marks and dashes, and typing them by hand is not 
 - **A quote mark right after an opening one of the other kind opens too** ("‘Go,’ she said").
 - **An apostrophe at the start of a word** ('tis, '90s) becomes an opening quote, as in Word. Ctrl+Z gives the straight one back.
 - **Longer rows:** a third hyphen or a fourth dot after a change that was undone changes nothing. `....` gives an ellipsis and a full stop.
-- **The switch** is in the status bar, "Curly quotes: on". It has no key.
+- **The switch** is in the status bar, "Smart punctuation: on". It has no key. Until step 11 it said "Curly quotes", which did not tell that it covers dashes and ellipses too (renamed by the owner).
 
 ### 3.9 Find and replace in a file (step 9)
 
@@ -284,7 +285,7 @@ Fuzz result: with all fixes in, 2 million inputs to the four targets without a f
 | Find and mark a common word | 100 ms | 17 ms | 19 ms | 48 ms |
 | Replace all, 4,597 matches | 1 s | 84 ms | 129 ms | 201 ms |
 
-Measured with a release build of the engine, the toolbar, the file's style and the marks of the find bar on. The CI columns are the slowest of the last three runs of step 9. On the owner's machine Windows is not measured, because Smart App Control blocks Lexi there (section 4); that is left for step 11.
+Measured with a release build of the engine, the toolbar, the file's style and the marks of the find bar on. The CI columns are the slowest of the last three runs of step 9. On the owner's machine Windows is not measured, because Smart App Control blocks Lexi there; that waits with the other Windows checks (section 4).
 
 ## 4. Testing
 
@@ -294,11 +295,23 @@ Measured with a release build of the engine, the toolbar, the file's style and t
 | Files (`lexi-project`) | Native unit tests for reading, safe writing and the changed-on-disk check |
 | View (TypeScript) | Vitest for the command table, shortcut matching, HTML-to-blocks conversion, typing-aid rules |
 | Whole app | The `tauri-driver` input tests from M1, extended in each step, in CI on both systems with real key presses. Compositions are replayed as event sequences, as in M1 |
-| By hand | The checklists in section 5.2, on both systems |
+| By hand | The checklists in section 5.2, in WSL |
 
 Playwright with a stand-in backend (PROJECT_PLAN section 7) is not added in M2: the `tauri-driver` tests already run in both real webviews.
 
-**Checks by hand on Windows wait until they are required** (owner's decision, 2026-12-21): Smart App Control blocked the CI-built app twice after step 2. Until then the steps are checked by hand in WSL only, and the input tests in CI cover Windows. Open since step 2: the system's Open and Save As dialogs and the close button on Windows. Step 11 needs a way to run Lexi on Windows for the chapter and the checklists: a signed build (PROJECT_PLAN open question 1) or, for the checklists only, Windows Sandbox.
+**Checks by hand on Windows wait for a later milestone** (owner's decision, 2026-12-24). Smart App Control blocked the CI-built app twice after step 2, so the steps were already checked by hand in WSL only (owner's decision, 2026-12-21); now step 11 is too. Which milestone takes them up is not decided. Installers and signing wait until close to M10 (owner's decision, 2026-12-22).
+
+Until then CI covers Windows: it builds the app and runs the input tests and the timing in it on every pull request. Not checked on Windows since M1:
+
+- the system's Open and Save As dialogs, and the window's close button;
+- the font list, and Georgia itself;
+- copying to and from the real Word, Excel and browsers;
+- input methods with what M2 added, and the zoom keys on a German keyboard (see below);
+- the budgets on the owner's machine.
+
+The steps for all of these are ready in [M2_GATE.md](M2_GATE.md), parts C and D.
+
+**Checks by hand in other languages wait until M5** (owner's decision, 2026-12-24): rows I1 to I3 (shortcuts, Tab and scene breaks while an input method is on) and S5 (zoom keys on a German keyboard, Windows only). Until then the input tests in CI replay the events of Japanese input on both systems, also for Tab and next to a raw block; Korean and real input methods are not covered. M1's own rows for input methods and dead keys (5, 5b and 6) passed in WSL during step 11.
 
 Known limit, from M1: the Windows input tests run on the `windows-2022` runner, whose WebView2 is older than version 150 (ADR-0011). If that runner's WebView2 is updated, the tests need the self-test mode or a fixed-version runtime; that work would be added to the step in progress.
 
@@ -306,12 +319,14 @@ Known limit, from M1: the Windows input tests run on the `windows-2022` runner, 
 
 ### 5.1 The chapter
 
-The owner writes a full chapter in Lexi over real writing sessions: typing new text, revising, formatting, pasting from other programs, finding and replacing, saving and reopening. At least one session is on each system. Problems are reported as they come up; step 10 fixes them, and step 11 lists any that remain, each fixed or deferred by the owner's decision.
+The owner writes a full chapter in Lexi over real writing sessions: typing new text, revising, formatting, pasting from other programs, finding and replacing, saving and reopening. The chapter is written in WSL only (the plan first asked for a session on each system). Problems are reported as they come up; step 10 fixes them, and step 11 lists any that remain, each fixed or deferred by the owner's decision.
 
 ### 5.2 Checklists by hand
 
-- The M1 checklist ([M1_GATE.md](M1_GATE.md), rows 1–9 and 5b) on both systems, to show that nothing in input broke.
-- An M2 checklist, written in step 11 in the same form, with a row for each of: toolbar and shortcuts, style, raw blocks, the clipboard to and from Word or LibreOffice, typing aids, find and replace, open and save.
+Both in WSL; on Windows they wait for a later milestone (section 4).
+
+- The M1 checklist ([M1_GATE.md](M1_GATE.md), rows 1–9 and 5b), to show that nothing in input broke.
+- The M2 checklist ([M2_GATE.md](M2_GATE.md) section 1), in the same form, with rows for each of: toolbar and shortcuts, style, raw blocks, the clipboard to and from Word or LibreOffice, typing aids, find and replace, open and save.
 
 ### 5.3 Budgets
 
@@ -329,12 +344,39 @@ Measured on the owner's machine with a release build of the engine, as in M1. Th
 
 Earlier plans left these until the owner had written in the editor:
 
-1. **Blank paragraphs:** whether a deliberately empty paragraph should survive saving (ADR-0010, M1_PLAN 3.5).
-2. **Indent and line spacing per paragraph,** or per file only as now (PROJECT_PLAN section 10, ADR-0007).
+1. **Blank paragraphs:** whether a deliberately empty paragraph should survive saving (ADR-0010, M1_PLAN 3.5). **Decided** by the owner on 2026-12-23: it should. [ADR-0013](../adr/0013-blank-paragraphs.md) says how.
+2. **Indent and line spacing per paragraph,** or per file only as now (PROJECT_PLAN section 10, ADR-0007). **Not decided** when M2 was closed: it stays per file until the owner has written the chapter.
 
 ### 5.5 Passing
 
-M2 is done when the chapter is written, every checklist row passes or has an exception the owner accepts, and the budgets are met. Step 11 records the results here.
+M2 is done when the chapter is written, every checklist row passes in WSL or has an exception the owner accepts, and the budgets are met. Step 11 records the results here.
+
+### 5.6 Results
+
+Checked in WSL from 2026-12-22, at `1725d65`; from the second try of M1 row 2, with the fix named there as well. I1 to I3 and S5 wait until M5 (section 4).
+
+**Closed by the owner on 2026-12-24.** Carried over, as they were open then:
+
+- the chapter (5.1), with fixes for what the owner finds while writing it;
+- the decision on indent and line spacing per paragraph (5.4), which needs the chapter;
+- the checks by hand on Windows, and those in other languages (section 4).
+
+| Row | WSL |
+|---|---|
+| M1, 1 | Pass |
+| M1, 2 | Failed: Home on a wrapped line drew the caret at the end of the line above. The place in the text was right. WebKitGTK also gives the first character of a line a box without width on the line above, and Lexi took that one. Fixed, with an input test. Pass when checked again on 2026-12-23 |
+| M1, 3 to 9 and 5b | Pass |
+| F1 to F6 | Pass; F6 with the build that keeps blank paragraphs (ADR-0013) |
+| T1, T2, T4, T5 | Pass |
+| T3 | Pass, except that Alt+Down did the same as Down. The guide was wrong: WebKitGTK opens a list with Space, and Alt+Down only moves through the closed one. Lexi leaves this to each system (Claude's choice). Choosing from the list opened with Space was checked by Claude with real key presses |
+| S1 to S4 | Pass |
+| R1 to R4 | Pass |
+| C1 | Failed: a space next to formatted text from LibreOffice was missing. Fixed (section 3.7, "Lost spaces"), with tests, and checked by Claude with the real LibreOffice and key presses. Pass when checked again on 2026-12-23. The table arrived as paragraphs, as planned for 1.0 |
+| C2 | Pass |
+| C3 | Pass, with cells from Excel on Windows. Copying in LibreOffice Calc crashed WSL's display server (WSLg 1.0.79), not Lexi. On an invisible display Calc's cells pasted the same with Ctrl+V and from the menu (checked by Claude) |
+| C4, C5 | Pass |
+| A1 to A5 | Pass. In A2 the switch was called "Curly quotes", though it covers dashes and ellipses too; renamed "Smart punctuation" |
+| Budgets | Pass, in the release build of `fcbd5db`. A keystroke in 50,000 words with the find bar open: median 3 ms, 95th percentile 3 ms, longest 8 ms (limit 16 ms). In 100,000 words: find 7 ms (100 ms), replace all of 4,597 matches 71 ms (1 s), save 20 ms (200 ms), open a file 73 ms (1 s) |
 
 ## 6. Risks in this milestone
 
@@ -347,6 +389,7 @@ M2 is done when the chapter is written, every checklist row passes or has an exc
 | The owner loses text while testing, before crash recovery exists (M3) | Safe writes, the unsaved-text warning and autosave from step 2 |
 | The webview's own shortcuts differ per system and one is missed | Checked in step 1 on both; an input test presses each known one |
 | The Windows CI runner's WebView2 is updated past version 149 | The self-test mode or a fixed-version runtime (section 4) |
+| A fault that only shows on Windows stays unseen while the checks by hand there wait | CI runs the input tests in the real Windows app on every pull request; section 4 lists what they do not cover |
 | Only WSLg has been tried on Linux | Unchanged in M2; a real Linux desktop belongs to release testing in M3 (ADR-0011) |
 | The scope grows: twelve steps is larger than M1 | Steps 8 and 6 are the smallest and can move after the chapter if the owner prefers |
 

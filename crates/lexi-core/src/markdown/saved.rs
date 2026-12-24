@@ -3,21 +3,23 @@
 use crate::block::{BlockContent, BlockKind};
 use crate::marks::Run;
 
-/// The block reduced to what Markdown can store, or `None` if nothing of it is
-/// written (an empty paragraph or block quote).
+/// The block reduced to what Markdown can store.
 ///
 /// In text blocks, spaces and tabs at the start and end, and on either side of a
 /// line break, are removed, and several line breaks in a row become one. Links
 /// whose target cannot be written in a wikilink lose the link but keep their
-/// text. Scene breaks and raw blocks are returned unchanged.
-pub fn saved_form(content: &BlockContent) -> Option<BlockContent> {
+/// text. A paragraph or block quote that is only [`BLANK`] is an empty one. Scene
+/// breaks and raw blocks are returned unchanged.
+pub fn saved_form(content: &BlockContent) -> BlockContent {
     if !content.kind().is_text() {
-        return Some(content.clone());
+        return content.clone();
     }
     let text = content.text();
     let (out, map) = squeeze(text);
-    if out.is_empty() && !matches!(content.kind(), BlockKind::Heading(_)) {
-        return None;
+    if is_blank(content.kind(), &out) {
+        return BlockContent::new(content.kind(), "")
+            .and_then(|c| c.with_align(content.align()))
+            .unwrap_or_else(|_| content.clone());
     }
     let runs = content
         .runs()
@@ -39,7 +41,16 @@ pub fn saved_form(content: &BlockContent) -> Option<BlockContent> {
         .and_then(|c| c.with_align(content.align()));
     // The reduced block is always valid; keep the original rather than lose text
     // if that ever turns out wrong.
-    Some(saved.unwrap_or_else(|_| content.clone()))
+    saved.unwrap_or_else(|_| content.clone())
+}
+
+/// The text of an empty paragraph in a file (ADR-0013), written `&nbsp;`: Markdown has no
+/// empty paragraphs, but it has ones that hold only a no-break space.
+pub(super) const BLANK: &str = "\u{a0}";
+
+/// Whether a block with this text is written as an empty paragraph, and read as one.
+pub(super) fn is_blank(kind: BlockKind, text: &str) -> bool {
+    kind.is_text() && !matches!(kind, BlockKind::Heading(_)) && (text.is_empty() || text == BLANK)
 }
 
 /// True when `target` can be written inside `[[…]]`: not empty, no `[`, `]`,
@@ -114,25 +125,33 @@ mod tests {
 
     #[test]
     fn spaces_at_the_ends_and_around_breaks_go() {
-        let saved = saved_form(&para(" \tone  two \n\n  three\n ")).unwrap();
+        let saved = saved_form(&para(" \tone  two \n\n  three\n "));
         assert_eq!(saved.text(), "one  two\nthree");
     }
 
     #[test]
     fn other_spaces_stay() {
-        let saved = saved_form(&para("\u{3000}本文\u{a0}")).unwrap();
+        let saved = saved_form(&para("\u{3000}本文\u{a0}"));
         assert_eq!(saved.text(), "\u{3000}本文\u{a0}");
     }
 
     #[test]
-    fn empty_paragraphs_and_quotes_go_but_headings_stay() {
-        assert_eq!(saved_form(&para(" \n ")), None);
-        assert_eq!(saved_form(&BlockContent::quote("").unwrap()), None);
+    fn empty_blocks_stay() {
+        assert_eq!(saved_form(&para(" \n ")), para(""));
+        let quote = |text| BlockContent::quote(text).unwrap();
+        assert_eq!(saved_form(&quote("")), quote(""));
+        // A no-break space alone could not be told from an empty paragraph.
+        let bold = |text: &str| {
+            let run = Run::new(0, text.len(), Marks::bold());
+            para(text).with_runs(vec![run]).unwrap()
+        };
+        assert_eq!(saved_form(&bold("\u{a0}")), para(""));
+        assert_eq!(saved_form(&bold("\u{a0}\u{a0}")), bold("\u{a0}\u{a0}"));
         let heading = BlockContent::heading(2, "  ")
             .unwrap()
             .with_align(Align::Center)
             .unwrap();
-        let saved = saved_form(&heading).unwrap();
+        let saved = saved_form(&heading);
         assert_eq!((saved.text(), saved.align()), ("", Align::Center));
     }
 
@@ -142,7 +161,7 @@ mod tests {
         let block = para("  a b\n\n c ")
             .with_runs(vec![Run::new(4, 9, Marks::bold())])
             .unwrap();
-        let saved = saved_form(&block).unwrap();
+        let saved = saved_form(&block);
         assert_eq!(saved.text(), "a b\nc");
         assert_eq!(saved.runs(), &[Run::new(2, 5, Marks::bold())]);
     }
@@ -159,7 +178,7 @@ mod tests {
                 Run::new(1, 2, link("a|b")),
             ])
             .unwrap();
-        let saved = saved_form(&block).unwrap();
+        let saved = saved_form(&block);
         assert_eq!(saved.runs(), &[Run::new(0, 1, link("Good Name"))]);
     }
 }
