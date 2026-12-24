@@ -207,6 +207,7 @@ M1 keeps what Lexi cannot edit (lists, tables, code, images, HTML) as raw blocks
 - **Table rows** become one paragraph with tabs between the cells, unless a cell holds several paragraphs; then each is a paragraph of its own. Empty cells keep their place, except in a table that only lays out a page (no row has more than one full cell). Saving still drops a tab at the start or end of a paragraph (ADR-0010), so an empty first cell loses its place in the file. List bullets and numbers are dropped.
 - **Footnotes and reference links** whose definition was not copied stay as they were written, as raw blocks, so pasting them back into their file restores them.
 - **Empty paragraphs** from other programs are kept in the middle of a paste and dropped at its ends. A heading that is bold throughout loses the bold, as headings are bold already.
+- **Lost spaces** (found by the owner in step 11). WebKitGTK lays out HTML from other programs in a hidden page and gives Lexi only what showed there, so a space between two pieces of formatting is missing where a line happened to end. Lexi puts it back from the plain text, which has it. Reading the clipboard itself, as the menu does, was tried first: what is typed right after Ctrl+V then came before the pasted text, and formatting that LibreOffice keeps in a style sheet (the bold of a table's header row) was lost. What Lexi copies is not affected, because its HTML asks for spaces to be kept.
 - **A clipboard with only a picture** pastes nothing and leaves the selected text.
 - **Right-click menu** (`ContextMenu.svelte`) reads the command table. Right-clicking inside the selection keeps it; elsewhere the caret goes under the mouse first. The focus stays in the page while the menu is open, because WebKitGTK otherwise loses the selection; the arrow keys, Enter and Escape work in the menu all the same. Text boxes keep the webview's own menu.
 - **Paste from the menu, and Ctrl+Shift+V,** read the clipboard with a small command of Lexi's own (`app/src-tauri/src/clipboard.rs`): GTK's clipboard on Linux; on Windows the `arboard` crate for the text and `clipboard-win`, which it is built on, for the HTML. `arboard` gives only the copied part of the HTML, and spreadsheet cells need the table around them. This departs from the plan: Tauri's clipboard plugin cannot read HTML. Only the page's own Ctrl+V comes through the webview.
@@ -345,7 +346,12 @@ Checked in WSL from 2026-12-22, at `1725d65`; from the second try of M1 row 2, w
 | M1, 1 | Pass |
 | M1, 2 | Failed: Home on a wrapped line drew the caret at the end of the line above. The place in the text was right. WebKitGTK also gives the first character of a line a box without width on the line above, and Lexi took that one. Fixed, with an input test. Pass when checked again on 2026-12-23 |
 | M1, 3 to 9 and 5b | Pass |
-| F1 to F5 | Pass |
+| F1 to F6 | Pass; F6 with the build that keeps blank paragraphs (ADR-0013) |
+| T1, T2, T4, T5 | Pass |
+| T3 | Pass, except that Alt+Down did the same as Down. The guide was wrong: WebKitGTK opens a list with Space, and Alt+Down only moves through the closed one. Lexi leaves this to each system (Claude's choice). Choosing from the list opened with Space was checked by Claude with real key presses |
+| S1 to S4 | Pass |
+| R1 to R4 | Pass |
+| C1 | Failed: a space next to formatted text from LibreOffice was missing. Fixed (section 3.7, "Lost spaces"), with tests, and checked by Claude with the real LibreOffice and key presses. To be checked again |
 
 ## 6. Risks in this milestone
 

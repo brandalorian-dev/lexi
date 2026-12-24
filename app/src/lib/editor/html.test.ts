@@ -129,6 +129,28 @@ describe("pasted HTML", () => {
       "One",
       "Two",
     ]);
+    // It breaks its lines at any space, also between two pieces of formatting.
+    expect(read("<p>\nnot <u>one</u>,\n<strike>two</strike>, <i><b>three</b></i>\nfour. \n</p>")).toEqual([
+      "not _one_, ~two~, ***three*** four.",
+    ]);
+  });
+
+  it("gets back the spaces that WebKitGTK loses between two pieces of formatting", () => {
+    const html =
+      "<h1>A <i>lamp</i></h1><p>not <u>one</u>,<strike>two</strike>, <i><b>three</b></i><span>four</span>" +
+      "<span>s.</span><span>Then</span></p><ul><li><b>One</b>more</li></ul><p><b>a</b><i>b</i>, <b>a</b><i>b</i></p>";
+    const plain = "A lamp\nnot one, two, three fours. Then\n\u2022 One more\nab, a\u00a0b";
+    expect(read(html, plain)).toEqual([
+      "# A *lamp*",
+      "not _one_, ~two~, ***three*** fours. Then",
+      "**One** more",
+      "**a***b*, **a** *b*",
+    ]);
+    const table = "<table><tr><td><b>a</b>b</td><td>c</td></tr></table>";
+    expect(read(table, "a b\tc")).toEqual(["**a** b\tc"]);
+    // Only where the plain text has one, and not for a line break or a tab.
+    expect(read(html, "")[1]).toBe("not _one_,~two~, ***three***fours.Then");
+    expect(read("<p><b>a</b>b <b>c</b>d <b>e</b>f</p>", "a\nb c\td ef")).toEqual(["**a**b **c**d **e**f"]);
   });
 
   it("from Google Docs", () => {

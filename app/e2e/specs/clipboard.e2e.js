@@ -170,6 +170,12 @@ describe("The clipboard", () => {
     );
   });
 
+  it("keeps the spaces of other programs that the webview lost", async () => {
+    // As WebKitGTK gives it for text from LibreOffice, where a line ended at the space.
+    await pasteEvent("<p>one, <b>two</b>three</p>", "one, two three");
+    await expectMarkdown("one, **two** three\n");
+  });
+
   it("shows the last paste in the debug panel", async () => {
     await pasteEvent("<p>a <b>b</b></p>", "a b");
     await $("label=Show last paste").click();

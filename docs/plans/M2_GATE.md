@@ -240,7 +240,7 @@ Do every row in WSL and in the Sandbox, except where the row says otherwise. **D
 |---|---|---|
 | T1 | Select a word and click each of bold, italic, underline, strikethrough and the alignments, then click in the text and add a scene break | Each button changes the text and shows as on. The selection stays |
 | T2 | The same with the keys: Ctrl+B, I, U; Ctrl+Shift+X; Ctrl+L, E, R, J; Ctrl+Enter; Ctrl+Alt+1 and Ctrl+Alt+0; Ctrl+Shift+Q | The same results. Ctrl+R aligns right and does not reload the page |
-| T3 | Open the style list with the mouse and choose Heading 2. Then with the keyboard: F10, arrow keys to the list, open it with Alt+Down, choose with the arrows and Enter | Only the style you chose is applied, and typing goes on in the page |
+| T3 | Open the style list with the mouse and choose Heading 2. Then with the keyboard: F10, arrow keys to the list, open it with Space (on Windows also with Alt+Down), choose with the arrows and Enter | Only the style you chose is applied, and typing goes on in the page |
 | T4 | Press Tab in the page. Press F10, the arrow keys, then Escape | Tab does nothing. The toolbar can be walked through, and Escape goes back to the same place in the text |
 | T5 | With unsaved text, press F5, F7, Ctrl+P and Alt+Left | Nothing happens and the text is still there |
 

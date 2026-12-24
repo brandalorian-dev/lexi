@@ -148,14 +148,56 @@ function replaceInPlace(block: BlockContent, pattern: RegExp, by: string): void 
   block.text = block.text.replace(pattern, (match) => by.repeat(match.length));
 }
 
+/**
+ * Finds spaces that are in the copied plain text and not in the HTML. WebKitGTK lays out
+ * HTML from other programs in a hidden page and gives only what showed there, so a space
+ * between two pieces of formatting is lost where a line happened to end.
+ */
+class CopiedSpaces {
+  /** The plain text without its white space. */
+  private readonly text: string;
+  /** The places in `text` that had only spaces before them, no line break or tab. */
+  private readonly spaced = new Set<number>();
+  /** Where the last one was found: the HTML has the text in the same order. */
+  private from = 0;
+
+  constructor(plain: string) {
+    let text = "";
+    for (const [, gap, word] of plain.matchAll(/(\s*)(\S+)/g)) {
+      if (gap && /^[ \u00a0]+$/.test(gap)) this.spaced.add(text.length);
+      text += word;
+    }
+    this.text = text;
+  }
+
+  /** Whether the copied text has a space at a place in a block's text that has none. */
+  isMissing(block: string, at: number): boolean {
+    // Enough of the text on both sides to find the place by.
+    const REACH = 24;
+    const near = (part: string): string => part.replace(/\s+/g, "");
+    const before = near(block.slice(Math.max(0, at - 3 * REACH), at)).slice(-REACH);
+    const after = near(block.slice(at, at + 3 * REACH)).slice(0, REACH);
+    let found = this.text.indexOf(before + after, this.from);
+    if (found < 0) found = this.text.indexOf(before + after);
+    if (found < 0) return false;
+    this.from = found;
+    return this.spaced.has(found + before.length);
+  }
+}
+
 class Reader {
   readonly blocks: BlockContent[] = [];
   private current: BlockContent | null = null;
+  /** Places in the current block where two pieces of the HTML meet without a space. */
+  private seams: number[] = [];
   /** The last character is a space that goes if the line ends after it. */
   private looseSpace = false;
 
-  /** `own`: Lexi wrote the HTML. */
-  constructor(private readonly own: boolean) {}
+  /** `own`: Lexi wrote the HTML. `spaces`: those of the plain text, if they are needed. */
+  constructor(
+    private readonly own: boolean,
+    private readonly spaces: CopiedSpaces | null,
+  ) {}
 
   children(parent: Node, context: Context): void {
     for (const node of Array.from(parent.childNodes)) {
@@ -282,6 +324,7 @@ class Reader {
   private add(text: string, context: Context): void {
     const block = this.open(context);
     const start = block.text.length;
+    if (/\S$/.test(block.text) && /^\S/.test(text)) this.seams.push(start);
     block.text += text;
     this.looseSpace = false;
     const { bold, italic, underline, strikethrough, link } = context;
@@ -317,8 +360,12 @@ class Reader {
   endBlock(): void {
     this.dropLooseSpace();
     const block = this.current;
+    const seams = this.seams;
     this.current = null;
+    this.seams = [];
     if (!block) return;
+    const missing = seams.filter((at) => this.spaces?.isMissing(block.text, at));
+    for (const at of missing.reverse()) insertSpace(block, at);
     // The line break that ends a block does not show.
     const end = block.text.endsWith("\n") ? block.text.length - 1 : block.text.length;
     const shown = slice(block, 0, end);
@@ -362,7 +409,7 @@ class Reader {
     return (Array.from(row.children) as HTMLElement[])
       .filter((cell) => /^t[dh]$/i.test(cell.tagName) && !isHidden(cell))
       .map((cell) => {
-        const reader = new Reader(this.own);
+        const reader = new Reader(this.own, this.spaces);
         reader.children(cell, reader.contextOf(cell, cell.tagName.toLowerCase(), context));
         reader.endBlock();
         return reader.blocks.filter((b) => b.text !== "" || b.kind === "sceneBreak");
@@ -381,6 +428,16 @@ function joined(cells: BlockContent[][]): BlockContent {
     row.text += cell.text.replace(/\n/g, " ");
   });
   return row;
+}
+
+/** Adds a space, which has formatting only if it is inside a piece of formatted text. */
+function insertSpace(block: BlockContent, at: number): void {
+  block.text = `${block.text.slice(0, at)} ${block.text.slice(at)}`;
+  block.runs = block.runs.map((r) => ({
+    ...r,
+    start: r.start >= at ? r.start + 1 : r.start,
+    end: r.end > at ? r.end + 1 : r.end,
+  }));
 }
 
 /** Whether a style's value is that of the element around it. Only for those that CSS inherits. */
@@ -444,12 +501,12 @@ function trimmed(block: BlockContent): BlockContent {
 
 /**
  * The blocks in clipboard HTML; none if it holds no text. `plain` is the same content as
- * plain text, which tells whether a space at an end was copied.
+ * plain text, which tells whether a space at an end was copied, or lost in between.
  */
 export function fromHtml(html: string, plain = ""): BlockContent[] {
   const { body } = new DOMParser().parseFromString(html, "text/html");
   const own = body.querySelector(`[${LEXI}]`) !== null;
-  const reader = new Reader(own);
+  const reader = new Reader(own, own || !plain ? null : new CopiedSpaces(plain));
   reader.children(body, START);
   reader.endBlock();
   const { blocks } = reader;
