@@ -119,6 +119,37 @@ describe("Tabs", () => {
     console.log(`\nLexi tabs, 50,000 words shown again: ${await $("span*=Open ").getText()}\n`);
   });
 
+  it("comes back to the same place under a notice", async () => {
+    await tab("chapter.md").click();
+    await press(Key.End, { ctrl: true });
+    await browser.execute(() => {
+      const data = new DataTransfer();
+      data.setData("text/plain", "\nA line".repeat(150));
+      const host = document.querySelector('[aria-label="Document"]');
+      host.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+    });
+    const text = onDisk();
+    fs.writeFileSync(process.env.LEXI_OPEN, "Theirs\n");
+    const choose = $("button=Choose what to do…");
+    await choose.waitForDisplayed({ timeout: 10_000 });
+    await browser.execute(() => (document.querySelector(".desk").scrollTop = 1_500));
+    for (let i = 0; i < 3; i++) {
+      await press(Key.Tab, { ctrl: true });
+      await expectRow("chapter.md [Untitled 2] Untitled");
+      await expect(choose).not.toBeExisting();
+      await press(Key.Tab, { ctrl: true, shift: true });
+      await expectRow("[chapter.md] Untitled 2 Untitled");
+      await expect(choose).toBeExisting();
+      expect(Math.abs((await scrollTop()) - 1_500)).toBeLessThan(3);
+    }
+    fs.writeFileSync(process.env.LEXI_OPEN, text);
+    await choose.click();
+    await $("button=Use the one on disk").click();
+    await expectMarkdown(text);
+    await tab("Untitled 2").click();
+    await expectRow("chapter.md [Untitled 2] Untitled");
+  });
+
   it("moves a tab by dragging", async () => {
     const from = await tab("Untitled 2").getLocation();
     const to = await tab("chapter.md").getLocation();
@@ -163,7 +194,7 @@ describe("Tabs", () => {
   });
 
   it("offers a list when the row is full", async () => {
-    const list = () => $('select[aria-label="All open files"]');
+    const list = () => $('button[aria-label="All open files"]');
     await expect(list()).not.toBeExisting();
     for (let i = 2; i <= 16; i++) {
       await press("n", { ctrl: true });
@@ -173,11 +204,29 @@ describe("Tabs", () => {
     // The new tab, at the end of the row, shows.
     const right = (selector) => browser.execute((s) => document.querySelector(s).getBoundingClientRect().right, selector);
     expect(await right('[role=tab][aria-selected="true"]')).toBeLessThanOrEqual(await right("[role=tablist]"));
-    await browser.execute(() => {
-      const select = document.querySelector('select[aria-label="All open files"]');
-      select.value = select.options[0].value;
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    const menu = $('[role=menu][aria-label="All open files"]');
+    // Closed without a choice, by a key or by its button: the next letters are for the text.
+    await list().click();
+    await expect(menu).toBeDisplayed();
+    await press(Key.Escape);
+    await expect(menu).not.toBeExisting();
+    await type("un");
+    await list().click();
+    await expect(menu).toBeDisplayed();
+    await list().click();
+    await expect(menu).not.toBeExisting();
+    await type("der");
+    await browser.waitUntil(async () => (await row()).endsWith(" [Untitled 16]"));
+    await expectMarkdown("under\n");
+    // It starts at the file that is shown, and goes round.
+    await list().click();
+    await expect(menu).toBeDisplayed();
+    await press(Key.ArrowDown);
+    await press(Key.Enter);
     await browser.waitUntil(async () => (await row()).startsWith("[Untitled] "));
+    await list().click();
+    await $('//*[@role="menuitemradio"][span="Untitled 16, unsaved changes"]').click();
+    await browser.waitUntil(async () => (await row()).endsWith(" [Untitled 16]"));
+    await expectMarkdown("under\n");
   });
 });

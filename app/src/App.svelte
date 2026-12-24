@@ -23,7 +23,7 @@
   import FindBar from "./lib/FindBar.svelte";
   import { tauriFiles } from "./lib/fileBackend";
   import { NO_FILE, windowTitle } from "./lib/files";
-  import { handleKey, keepsContextMenu, placeOf } from "./lib/shortcuts";
+  import { handleKey, keepsContextMenu, keepsMiddlePaste, placeOf } from "./lib/shortcuts";
   import PickingNotice from "./lib/PickingNotice.svelte";
   import { settings } from "./lib/settingsState.svelte";
   import StylePanel from "./lib/StylePanel.svelte";
@@ -87,9 +87,12 @@
       (question) => askDialog.ask(question),
       (state) => {
         const uncover = tabsState.picking && !state.picking;
+        const switched = tabsState.active?.id !== state.active?.id;
         tabsState = state;
         // At once, so that the page can take the focus back.
-        if (uncover) flushSync();
+        if (uncover || switched) flushSync();
+        // A notice above the page came or went with the other file, and moved the text.
+        if (switched) ready.returnToPlace();
       },
     );
     view = ready;
@@ -125,6 +128,14 @@
     } catch (error) {
       console.error("lexi: the clipboard could not be read", error);
     }
+  }
+
+  /**
+   * WebKitGTK pastes the text selected with the mouse when the middle button is let go,
+   * into whatever has the focus. Only a click in the page or in a field asks for that.
+   */
+  function onMouseUp(e: MouseEvent): void {
+    if (e.button === 1 && !keepsMiddlePaste(e.target, view?.element)) e.preventDefault();
   }
 
   function onContextMenu(e: MouseEvent): void {
@@ -169,7 +180,7 @@
   });
 </script>
 
-<svelte:window onkeydown={onKeyDown} oncontextmenu={onContextMenu} />
+<svelte:window onkeydown={onKeyDown} onmouseup={onMouseUp} oncontextmenu={onContextMenu} />
 
 <div class="shell">
   <header class="header">
@@ -223,6 +234,11 @@
       onclose={(id) => void tabs?.closeTab(id)}
       onkeep={(id) => tabs?.keep(id)}
       onmove={(id, index) => tabs?.move(id, index)}
+      endInput={async () => {
+        if (!view?.composing) return;
+        await view.finishComposition();
+        view.focus();
+      }}
     />
     <div class="pane desk">
       <div class="document">

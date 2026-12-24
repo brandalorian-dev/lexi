@@ -261,6 +261,11 @@ export class EditorView implements DocumentPage {
     this.afterFrame(started, (ms) => (this.openMs = ms));
   }
 
+  /** Scrolls to where the document was left, once more after `show` if things above the page changed. */
+  returnToPlace(): void {
+    if (this.document) this.goTo(this.document.place);
+  }
+
   /**
    * Opens Markdown in the document that is shown and measures how long until it is
    * usable. If the engine throws, the document stays as it was.

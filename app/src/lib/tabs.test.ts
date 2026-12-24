@@ -310,6 +310,32 @@ describe("closing the window", () => {
     expect(t.disk.files.get("/b.md")).toBe("text of b1");
   });
 
+  it("does not lose what is still in a field or an input method then", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    t.view().type("1");
+    await t.tabs.show(t.id("a.md"));
+    // While b.md is written: a.md needs no writing, so it is done by then.
+    t.disk.during = () => (t.view().field = "2");
+    expect(await t.tabs.mayClose()).toBe(true);
+    expect(t.disk.files.get("/a.md")).toBe("text of a2");
+    expect(t.disk.files.get("/b.md")).toBe("text of b1");
+  });
+
+  it("asks again about a text that was given up and then written in", async () => {
+    const t = setup();
+    await t.open("b");
+    t.view().type("1");
+    await t.tabs.newFile();
+    t.view().type("draft");
+    t.tabs.move(t.id("Untitled"), 0);
+    t.disk.during = () => (t.view().preedit = "語");
+    t.answers.push("discard", null);
+    expect(await t.tabs.mayClose()).toBe(false);
+    expect(t.asked).toHaveLength(2);
+    expect(t.view().text).toBe("draft語");
+  });
+
   it("may close without any tab", async () => {
     expect(await setup().tabs.mayClose()).toBe(true);
   });

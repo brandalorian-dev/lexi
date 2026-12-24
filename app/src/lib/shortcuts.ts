@@ -30,7 +30,7 @@ function worksIn(command: Command, place: KeyPlace): boolean {
 /** The parts of a keydown event the shortcuts read. */
 export type KeyPress = Pick<
   KeyboardEvent,
-  "key" | "code" | "keyCode" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "isComposing" | "getModifierState"
+  "key" | "code" | "keyCode" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "repeat" | "isComposing" | "getModifierState"
 >;
 
 /** What the keys named "Plus" and "Minus" send, as the sign may need Shift. */
@@ -117,7 +117,7 @@ export function handleKey(
     const command = commands.find((c) => worksIn(c, place) && c.keys.some((key) => matchesShortcut(e, key)));
     if (command?.webviewKeys) return false;
     if (command) {
-      if (isAvailable(command, context)) command.run(context);
+      if (!(command.once && e.repeat) && isAvailable(command, context)) command.run(context);
       return true;
     }
   }
@@ -130,4 +130,9 @@ export function handleKey(
  */
 export function keepsContextMenu(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("input, textarea") !== null;
+}
+
+/** Whether a middle click at `target` may paste the text selected with the mouse (Linux). */
+export function keepsMiddlePaste(target: EventTarget | null, page: Element | undefined): boolean {
+  return keepsContextMenu(target) || (target instanceof Node && page?.contains(target) === true);
 }

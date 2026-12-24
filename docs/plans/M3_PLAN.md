@@ -129,12 +129,13 @@ This is the step with the most risk for what already works. Apart from the tabs 
 - **Where a tab opens:** behind the shown one. It takes the place of an untitled text that nobody has written in. Closing the shown tab shows the one behind it, or else the one before.
 - **The start** is an untitled tab, as before, until step 4 brings the start screen.
 - **Untitled texts** are numbered: "Untitled", "Untitled 2".
-- **The same file is never open twice,** also when it is reached by another path or a link. Save As to a file that another tab has is refused, because the two would write over each other.
+- **The same file is never open twice,** also when it is reached by another path, a link, or other capitals on a drive that ignores them. Save As to a file that another tab has is refused, because the two would write over each other.
 - **A question about a text shows that text first.** Closing the window saves all files, and asks one by one about those it cannot save. If the user cancels, everything stays open.
 - **Marks in a tab:** a dot for changes that are not on disk, a red exclamation mark for a file that is not being saved, with the reason when the mouse rests on it.
 - **The temporary tab** works and is tested, but nothing opens one until the Explorer does (step 4). A file with a conflict also makes it stay.
 - **Showing a tab again** draws nothing anew: 50,000 words take 66 ms in WSL. If the engine crashes in a document, its text still shows after switching tabs.
-- **When the row is full** it scrolls with the mouse wheel, and an arrow at its end lists all open files.
+- **Holding Ctrl+W or Ctrl+N** closes or opens only one tab. Holding Ctrl+Tab goes on through the tabs.
+- **When the row is full** it scrolls with the mouse wheel, and an arrow at its end lists all open files. The list is the same kind of menu as the right-click menu (`Menu.svelte`), so the focus stays in the text.
 - **Found on the way:** WebKitGTK does not name the Tab key when Shift is held, so shortcuts find it by its place on the keyboard.
 
 ### 3.4 Opening a project (step 4)

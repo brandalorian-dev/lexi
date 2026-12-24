@@ -1,6 +1,7 @@
 <script lang="ts">
   // The row of tabs above the page (M3_PLAN section 3.3). The rules are in tabs.ts.
   import { CLOSE_TAB } from "./commands";
+  import Menu from "./Menu.svelte";
   import type { TabState } from "./tabs";
 
   interface Props {
@@ -11,9 +12,11 @@
     /** Makes a temporary tab one that stays. */
     onkeep: (id: number) => void;
     onmove: (id: number, index: number) => void;
+    /** Ends what an input method is writing, before the list takes the keys. */
+    endInput: () => Promise<void>;
   }
 
-  let { tabs, active, onshow, onclose, onkeep, onmove }: Props = $props();
+  let { tabs, active, onshow, onclose, onkeep, onmove, endInput }: Props = $props();
 
   /** The mouse must move this far before a press becomes a drag, in pixels. */
   const DRAG_AFTER = 5;
@@ -21,6 +24,9 @@
   let row: HTMLDivElement | undefined = $state();
   let width = $state(0);
   let overflows = $state(false);
+  let list: Menu | undefined = $state();
+  let listButton: HTMLButtonElement | undefined = $state();
+  let listShown = $state(false);
   let dragged: { id: number; from: number; moving: boolean } | null = $state(null);
 
   $effect(() => {
@@ -93,6 +99,27 @@
     buttons[(at + step + buttons.length) % buttons.length]?.focus();
   }
 
+  /**
+   * Lexi's own menu, not a `<select>`: that keeps the focus when it closes without a
+   * choice, and the next letter typed would then switch to another file.
+   */
+  async function toggleList(): Promise<void> {
+    if (listShown) {
+      list?.close();
+      return;
+    }
+    await endInput();
+    const box = listButton?.getBoundingClientRect();
+    if (!box) return;
+    const items = tabs.map((tab) => ({
+      name: `tab-${tab.id}`,
+      label: describe(tab),
+      checked: tab.id === activeId,
+      run: () => onshow(tab.id),
+    }));
+    await list?.open([items], box.left, box.bottom);
+  }
+
   function onWheel(e: WheelEvent): void {
     if (row && overflows && e.deltaX === 0) row.scrollLeft += e.deltaY;
   }
@@ -154,17 +181,19 @@
       {/each}
     </div>
     {#if overflows}
-      <select
+      <button
+        type="button"
+        class="list"
         aria-label="All open files"
         title="All open files"
-        value={String(activeId)}
-        onchange={(e) => onshow(Number(e.currentTarget.value))}
+        aria-haspopup="menu"
+        aria-expanded={listShown}
+        bind:this={listButton}
+        onmousedown={keepFocus}
+        onclick={toggleList}>▾</button
       >
-        {#each tabs as tab (tab.id)}
-          <option value={String(tab.id)}>{describe(tab)}</option>
-        {/each}
-      </select>
     {/if}
+    <Menu bind:this={list} bind:shown={listShown} label="All open files" opener={listButton} />
   </div>
 {/if}
 
@@ -256,17 +285,12 @@
     opacity: 1;
   }
 
-  /* Only its arrow: the row says which file is shown. */
-  select {
+  .list {
     width: 1.8rem;
     border: none;
     background: var(--chrome);
-    color: transparent;
-    cursor: pointer;
-  }
-
-  option {
     color: var(--text);
-    background: var(--paper);
+    font: inherit;
+    cursor: pointer;
   }
 </style>

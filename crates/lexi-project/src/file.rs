@@ -273,12 +273,68 @@ fn is_held(e: &io::Error) -> bool {
 #[must_use]
 pub fn identity(path: &Path) -> PathBuf {
     if let Ok(real) = path.canonicalize() {
-        return real;
+        return as_listed(&real);
     }
     match (path.parent().map(Path::canonicalize), path.file_name()) {
-        (Some(Ok(folder)), Some(name)) => folder.join(name),
+        (Some(Ok(folder)), Some(name)) => as_listed(&folder).join(name),
         _ => path.to_owned(),
     }
+}
+
+/// The path with each name spelled as its folder lists it. Resolving a path on Unix keeps
+/// upper and lower case as typed, also on a drive that ignores it (exFAT, a Windows share).
+#[cfg(unix)]
+fn as_listed(path: &Path) -> PathBuf {
+    let mut listed = PathBuf::new();
+    for part in path.components() {
+        let name = part.as_os_str().to_str();
+        match name.and_then(|name| listed_name(&listed, name)) {
+            Some(name) => listed.push(name),
+            None => listed.push(part),
+        }
+    }
+    listed
+}
+
+/// Windows resolves the case itself.
+#[cfg(not(unix))]
+fn as_listed(path: &Path) -> PathBuf {
+    path.to_owned()
+}
+
+/// How a folder that ignores case lists `name`; `None` if that is not needed.
+#[cfg(unix)]
+fn listed_name(folder: &Path, name: &str) -> Option<String> {
+    // Listing a folder can be slow, so first look whether another spelling is there too.
+    fs::symlink_metadata(folder.join(other_case(name)?)).ok()?;
+    let mut found = None;
+    for entry in fs::read_dir(folder).ok()?.flatten() {
+        let Ok(entry) = entry.file_name().into_string() else {
+            continue;
+        };
+        if entry == name {
+            return None;
+        }
+        if entry.to_lowercase() == name.to_lowercase() {
+            found = Some(entry);
+        }
+    }
+    found
+}
+
+/// The name with the case of its first letter that has one changed.
+#[cfg(unix)]
+fn other_case(name: &str) -> Option<String> {
+    name.char_indices().find_map(|(at, c)| {
+        let other: String = if c.is_uppercase() {
+            c.to_lowercase().collect()
+        } else {
+            c.to_uppercase().collect()
+        };
+        let rest = &name[at + c.len_utf8()..];
+        (other.chars().count() == 1 && !other.starts_with(c))
+            .then(|| format!("{}{other}{rest}", &name[..at]))
+    })
 }
 
 /// Renames or moves a file or folder, and never replaces anything.
@@ -560,6 +616,17 @@ mod tests {
         assert_eq!(identity(&around), before);
         assert_eq!(identity(&file), before);
         assert_ne!(identity(&folder.0.join("b.md")), before);
+        let other_case = folder.0.join("SUB").join("..").join("A.md");
+        // Only on a drive that ignores case.
+        if other_case.exists() {
+            assert_eq!(identity(&other_case), before);
+            fs::write(folder.0.join("sub").join("É.md"), "e").unwrap();
+            let inside = identity(&folder.0.join("sub").join("É.md"));
+            assert_eq!(identity(&folder.0.join("Sub").join("é.md")), inside);
+        } else {
+            fs::write(folder.0.join("A.md"), "another").unwrap();
+            assert_ne!(identity(&folder.0.join("A.md")), before);
+        }
         #[cfg(unix)]
         {
             let link = folder.0.join("link.md");

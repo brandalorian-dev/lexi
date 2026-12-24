@@ -327,6 +327,8 @@ export class Tabs<D extends TabDocument> {
     for (let tab = this.tabs[0]; tab; tab = this.tabs.find((t) => !isDone(t))) {
       if (!(await tab.file.mayClose())) return false;
       if (!tab.file.isSafe) givenUp.set(tab, tab.document.revision);
+      // What was started in the shown document meanwhile counts as a change to it.
+      await this.endInput();
     }
     return true;
   }

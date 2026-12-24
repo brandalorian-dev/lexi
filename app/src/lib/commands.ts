@@ -74,6 +74,8 @@ export interface Command {
   readonly movesFocus?: true;
   /** The webview acts on the keys and sends an event that the view handles. */
   readonly webviewKeys?: true;
+  /** Holding the keys down runs it only once. */
+  readonly once?: boolean;
   run(context: CommandContext): void;
   /** Whether the command can run now. Left out when it always can. */
   isAvailable?(context: CommandContext): boolean;
@@ -135,6 +137,7 @@ function fileCommand(name: keyof CommandFile, label: string, key: string, needsF
     label,
     keys: [key],
     scope: "window",
+    once: name !== "nextTab" && name !== "previousTab",
     run: ({ file }) => void file?.[name](),
     isAvailable: ({ file, view }) => file !== undefined && (!needsFile || view !== undefined),
   };
