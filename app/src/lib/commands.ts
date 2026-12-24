@@ -247,7 +247,7 @@ export const ZOOM_IN = zoom("in", "zoomIn", "Zoom in", "Ctrl+Plus");
 
 export const TYPING_AIDS: Command = {
   name: "typingAids",
-  label: "Curly quotes, dashes and ellipses as you type",
+  label: "Smart punctuation: curly quotes, dashes and ellipses as you type",
   keys: [],
   scope: "window",
   run: (context) => context.toggleTypingAids(),

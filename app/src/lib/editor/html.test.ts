@@ -135,6 +135,10 @@ describe("pasted HTML", () => {
     ]);
   });
 
+  it("from Excel, as WebKitGTK gives it", () => {
+    expect(read(sample("excel"), "1\t4\t7\n2\t5\t8\n3\t6\t9\n")).toEqual(["1\t4\t7", "2\t5\t8", "3\t6\t9"]);
+  });
+
   it("gets back the spaces that WebKitGTK loses between two pieces of formatting", () => {
     const html =
       "<h1>A <i>lamp</i></h1><p>not <u>one</u>,<strike>two</strike>, <i><b>three</b></i><span>four</span>" +

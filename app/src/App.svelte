@@ -257,7 +257,7 @@
       onmousedown={(e) => e.preventDefault()}
       onclick={() => TYPING_AIDS.run(commandContext)}
     >
-      Curly quotes: {settings.typingAids ? "on" : "off"}
+      Smart punctuation: {settings.typingAids ? "on" : "off"}
     </button>
     <span class="zoom" role="group" aria-label="Zoom">
       {#each [ZOOM_OUT, ZOOM_RESET, ZOOM_IN] as command (command.name)}

@@ -211,7 +211,7 @@ M1 keeps what Lexi cannot edit (lists, tables, code, images, HTML) as raw blocks
 - **A clipboard with only a picture** pastes nothing and leaves the selected text.
 - **Right-click menu** (`ContextMenu.svelte`) reads the command table. Right-clicking inside the selection keeps it; elsewhere the caret goes under the mouse first. The focus stays in the page while the menu is open, because WebKitGTK otherwise loses the selection; the arrow keys, Enter and Escape work in the menu all the same. Text boxes keep the webview's own menu.
 - **Paste from the menu, and Ctrl+Shift+V,** read the clipboard with a small command of Lexi's own (`app/src-tauri/src/clipboard.rs`): GTK's clipboard on Linux; on Windows the `arboard` crate for the text and `clipboard-win`, which it is built on, for the HTML. `arboard` gives only the copied part of the HTML, and spreadsheet cells need the table around them. This departs from the plan: Tauri's clipboard plugin cannot read HTML. Only the page's own Ctrl+V comes through the webview.
-- **The samples** for Word, LibreOffice, Google Docs and a web page (`app/src/lib/editor/fixtures/`) were written by Claude after what these programs produce. They are not real captures; Obsidian has none yet. Real ones can be saved from "Show last paste" in the debug panel.
+- **The samples** for Word, LibreOffice, Google Docs and a web page (`app/src/lib/editor/fixtures/`) were written by Claude after what these programs produce. They are not real captures; the one for Excel, from step 11, is (copied on Windows, pasted in WSL). Obsidian has none yet. Real ones can be saved from "Show last paste" in the debug panel.
 - **To check by hand in step 11:** copying to and from the real Word and LibreOffice, on both systems, and spreadsheet cells from Excel with Paste in the menu.
 
 ### 3.8 Typing aids (step 8)
@@ -231,7 +231,7 @@ A novel needs proper quotation marks and dashes, and typing them by hand is not 
 - **A quote mark right after an opening one of the other kind opens too** ("‘Go,’ she said").
 - **An apostrophe at the start of a word** ('tis, '90s) becomes an opening quote, as in Word. Ctrl+Z gives the straight one back.
 - **Longer rows:** a third hyphen or a fourth dot after a change that was undone changes nothing. `....` gives an ellipsis and a full stop.
-- **The switch** is in the status bar, "Curly quotes: on". It has no key.
+- **The switch** is in the status bar, "Smart punctuation: on". It has no key. Until step 11 it said "Curly quotes", which did not tell that it covers dashes and ellipses too (renamed by the owner).
 
 ### 3.9 Find and replace in a file (step 9)
 
@@ -351,7 +351,11 @@ Checked in WSL from 2026-12-22, at `1725d65`; from the second try of M1 row 2, w
 | T3 | Pass, except that Alt+Down did the same as Down. The guide was wrong: WebKitGTK opens a list with Space, and Alt+Down only moves through the closed one. Lexi leaves this to each system (Claude's choice). Choosing from the list opened with Space was checked by Claude with real key presses |
 | S1 to S4 | Pass |
 | R1 to R4 | Pass |
-| C1 | Failed: a space next to formatted text from LibreOffice was missing. Fixed (section 3.7, "Lost spaces"), with tests, and checked by Claude with the real LibreOffice and key presses. To be checked again |
+| C1 | Failed: a space next to formatted text from LibreOffice was missing. Fixed (section 3.7, "Lost spaces"), with tests, and checked by Claude with the real LibreOffice and key presses. Pass when checked again on 2026-12-23. The table arrived as paragraphs, as planned for 1.0 |
+| C2 | Pass |
+| C3 | Pass, with cells from Excel on Windows. Copying in LibreOffice Calc crashed WSL's display server (WSLg 1.0.79), not Lexi. On an invisible display Calc's cells pasted the same with Ctrl+V and from the menu (checked by Claude) |
+| C4, C5 | Pass |
+| A1 to A5 | Pass. In A2 the switch was called "Curly quotes", though it covers dashes and ellipses too; renamed "Smart punctuation" |
 
 ## 6. Risks in this milestone
 

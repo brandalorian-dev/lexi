@@ -29,7 +29,7 @@ Report the commit that `git log` shows with your results.
 Install LibreOffice for the clipboard rows (once):
 
 ```sh
-sudo apt-get update && sudo apt-get install -y libreoffice-writer libreoffice-calc libreoffice-gtk3
+sudo apt-get update && sudo apt-get install -y libreoffice-writer libreoffice-gtk3
 ```
 
 Make the test files (once, or again to start afresh):
@@ -75,7 +75,7 @@ Switch input methods from a second terminal, as in M1_GATE: `fcitx5-remote -s` f
 Go through rows 1 to 9 and 5b of [M1_GATE.md](M1_GATE.md) section 3. They show that nothing in input broke since M1. M2 changed what you should see in a few of them:
 
 - **Row 4:** text copied inside Lexi, or to a program that knows formatting, now keeps its formatting.
-- **Row 6:** click **Curly quotes: on** in the status bar to turn it off first, or `'` then Space gives a curly quote. Turn it on again afterwards.
+- **Row 6:** click **Smart punctuation: on** in the status bar to turn it off first, or `'` then Space gives a curly quote. Turn it on again afterwards.
 - **Row 8:** typing over a selection is now undone in one step, not two.
 - **All rows:** the grey blocks now have a label, such as "List · kept as it is". In Show Markdown, an empty paragraph is a line with `&nbsp;`.
 
@@ -267,7 +267,7 @@ Open `raw.md`.
 
 ### Clipboard
 
-In WSL use LibreOffice Writer and Calc; for the Sandbox use Word and Excel. First make a test document with a heading, bold, italic and underlined words, a quote, a list, a table and a centred line. Use invented text, as samples may end up in the public repository.
+In WSL use LibreOffice Writer, and Excel on Windows for the cells: copying in LibreOffice Calc crashes WSL's display server (WSLg 1.0.79), which closes every Linux window. For the Sandbox use Word and Excel. First make a test document with a heading, bold, italic and underlined words, a quote, a list, a table and a centred line. Use invented text, as samples may end up in the public repository.
 
 | # | Steps | Passes when |
 |---|---|---|
@@ -284,7 +284,7 @@ After C1 and C3, tick **Show last paste**, copy what it shows into a text file a
 | # | Steps | Passes when |
 |---|---|---|
 | A1 | Type `"Wait--" he said. "It's late..."`, then press Ctrl+Z once | Curly quotes, a dash and an ellipsis appear as you type. Ctrl+Z takes back only the last change |
-| A2 | Turn **Curly quotes** off, type the same, and turn it on again | Everything stays as typed |
+| A2 | Turn **Smart punctuation** off, type the same, and turn it on again | Quotes, `--` and `...` all stay as typed |
 | A3 | Open **Sample**. Ctrl+F, type `the`, then Enter, Shift+Enter, F3 and Shift+F3. Try Match case and Whole words | All matches on screen are marked, the count follows, and you go from match to match |
 | A4 | Ctrl+H, replace `the` with `a`: Replace once, then Replace all, then Ctrl+Z | One changes, then all. Ctrl+Z brings back everything Replace all changed |
 | A5 | Edit the text with the find bar open, then press Escape | Marks and count follow the text. Escape closes the bar and removes the marks |

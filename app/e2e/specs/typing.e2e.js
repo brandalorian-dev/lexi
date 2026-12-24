@@ -4,7 +4,7 @@
 import { $, browser, expect } from "@wdio/globals";
 import { commitComposition, editor, emptyDocument, expectMarkdown, Key, press, type } from "../helpers.js";
 
-const aids = () => $('[role="switch"][aria-label^="Curly quotes"]');
+const aids = () => $('[role="switch"][aria-label^="Smart punctuation"]');
 
 /** The drivers press no Shift for a character: the key that types it needs it held down. */
 const doubleQuote = () => press('"', { shift: true });
