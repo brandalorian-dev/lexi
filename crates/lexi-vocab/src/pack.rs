@@ -202,6 +202,17 @@ fn check_topics(topics: &[Topic]) -> Result<(), PackError> {
             let why = format!("two topics are called \"{}\"", topic.name);
             return Err(PackError::Damaged(why));
         }
+        let mut groups = HashSet::new();
+        for group in &topic.groups {
+            let name = group.name.trim();
+            if name.is_empty() || !groups.insert(name) {
+                let why = format!(
+                    "the groups in \"{}\" cannot be told apart by their names",
+                    topic.name
+                );
+                return Err(PackError::Damaged(why));
+            }
+        }
         let mut words = topic
             .words
             .iter()
@@ -296,6 +307,8 @@ mod tests {
             r#""id":"a","name":"A","topics":[{"name":"T"},{"name":"t"}]"#,
             r#""id":"a","name":"A","topics":[{"name":"T","words":[""]}]"#,
             r#""id":"a","name":"A","topics":[{"name":"T","words":[7]}]"#,
+            r#""id":"a","name":"A","topics":[{"name":"T","groups":[{"name":" "}]}]"#,
+            r#""id":"a","name":"A","topics":[{"name":"T","groups":[{"name":"G"},{"name":"G"}]}]"#,
         ] {
             let read = Pack::from_file(&format!("{{\"lexipack\":1,{rest}}}"));
             assert!(matches!(read, Err(PackError::Damaged(_))), "{rest}");

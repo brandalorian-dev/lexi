@@ -45,6 +45,8 @@ struct Item {
     name: String,
     path: PathBuf,
     is_folder: bool,
+    /// The name is not Unicode text, and `name` is only close to it.
+    is_garbled: bool,
 }
 
 impl Walk {
@@ -60,10 +62,7 @@ impl Walk {
     fn pack(&mut self, path: &Path) -> Option<Pack> {
         // Without this file the folder may be anything, so nothing else is read.
         let mut items = self.list(path, "")?;
-        let at = items
-            .iter()
-            .position(|i| !i.is_folder && same_name(&i.name, PACK_FILE));
-        let Some(at) = at else {
+        let Some(file) = self.own_file(&mut items, PACK_FILE, "") else {
             let like = items
                 .iter()
                 .find(|i| almost_yaml(&i.name).is_some_and(|stem| same_name(stem, "pack")));
@@ -74,12 +73,13 @@ impl Walk {
             self.add(PACK_FILE, Severity::Error, message);
             return None;
         };
-        let file = items.remove(at);
         let text = self.text(&file.path, &file.name)?;
         let (about, problems) = read_pack_file(&file.name, &text);
         self.problems.extend(problems);
+        let about = about?;
         let topics = self.topics(items, "", &file.name, &about.order, 1);
-        if topics.is_empty() {
+        // With an error, topics may only be missing because of it.
+        if topics.is_empty() && !self.problems.iter().any(Problem::is_error) {
             let message = "The pack has no topics yet. Add a file such as \"Rain.yaml\".";
             self.add(&file.name, Severity::Warning, message);
         }
@@ -93,6 +93,41 @@ impl Walk {
             description: about.description,
             topics,
         })
+    }
+
+    /// Takes the file `wanted` out of `items`, the content of the folder `place`. It may
+    /// be written in other upper or lower case, but on Linux there can be several.
+    fn own_file(&mut self, items: &mut Vec<Item>, wanted: &str, place: &str) -> Option<Item> {
+        let mut found: Vec<Item> = items
+            .extract_if(.., |i| !i.is_folder && same_name(&i.name, wanted))
+            .collect();
+        let at = found.iter().position(|i| i.name == wanted).unwrap_or(0);
+        let own = (!found.is_empty()).then(|| found.remove(at))?;
+        for other in found {
+            let message = format!(
+                "This name differs from \"{}\" only in upper and lower case. Keep one of the two files.",
+                own.name
+            );
+            self.add(&join(place, &other.name), Severity::Error, message);
+        }
+        Some(own)
+    }
+
+    /// Whether there is a topic in a folder, however deep. It does not go down by calling
+    /// itself, as nothing limits the depth here.
+    fn holds_topic(&mut self, path: &Path, place: &str) -> bool {
+        let mut folders = vec![(path.to_owned(), place.to_owned())];
+        while let Some((path, place)) = folders.pop() {
+            for item in self.list(&path, &place).unwrap_or_default() {
+                if item.is_folder {
+                    let place = join(&place, &item.name);
+                    folders.push((item.path, place));
+                } else if yaml_stem(&item.name).is_some() {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// What is in a folder, by name, without hidden things.
@@ -119,11 +154,9 @@ impl Walk {
                     continue;
                 }
             };
-            let Ok(name) = entry.file_name().into_string() else {
-                let lossy = entry.file_name().to_string_lossy().into_owned();
-                let message = "This name is not valid Unicode text. Rename it.";
-                self.add(&join(place, &lossy), Severity::Error, message);
-                continue;
+            let (name, is_garbled) = match entry.file_name().into_string() {
+                Ok(name) => (name, false),
+                Err(name) => (name.to_string_lossy().into_owned(), true),
             };
             if name.starts_with('.') {
                 continue;
@@ -131,11 +164,17 @@ impl Walk {
             let path = entry.path();
             // A link to a folder could lead back here, so it is neither.
             let is_folder = entry.file_type().is_ok_and(|t| t.is_dir());
-            if is_folder || path.is_file() {
+            let is_file = match fs::metadata(&path) {
+                Ok(data) => data.is_file(),
+                // Reading it later says what is wrong.
+                Err(_) => yaml_stem(&name).is_some(),
+            };
+            if is_folder || is_file {
                 items.push(Item {
                     name,
                     path,
                     is_folder,
+                    is_garbled,
                 });
             }
         }
@@ -150,6 +189,7 @@ impl Walk {
                 "This file is not in UTF-8. Save it again with the encoding UTF-8.".into()
             }
             Err(FileError::Io(e)) => format!("This file cannot be read: {e}."),
+            Err(FileError::Missing) => "This is a link to a file that is not there.".into(),
             Err(_) => "This file cannot be read.".into(),
         };
         self.add(place, Severity::Error, message);
@@ -168,6 +208,26 @@ impl Walk {
         let mut found: Vec<Found> = Vec::new();
         for item in items {
             let at = join(place, &item.name);
+            // Neither can be a topic, but other files and folders do not matter.
+            let too_deep = depth > MAX_DEPTH;
+            if (too_deep || item.is_garbled)
+                && if item.is_folder {
+                    self.holds_topic(&item.path, &at)
+                } else {
+                    yaml_stem(&item.name).is_some()
+                }
+            {
+                let message = if item.is_garbled {
+                    "This name is not valid Unicode text. Rename it.".into()
+                } else {
+                    format!("Topics can be at most {MAX_DEPTH} levels deep.")
+                };
+                self.add(&at, Severity::Error, message);
+                continue;
+            }
+            if item.is_folder && too_deep {
+                continue;
+            }
             let topic = if item.is_folder {
                 self.folder(&item, &at, depth)
             } else if let Some(stem) = yaml_stem(&item.name) {
@@ -236,16 +296,8 @@ impl Walk {
 
     /// The topic of a folder; `None` if there is no topic in it.
     fn folder(&mut self, item: &Item, place: &str, depth: usize) -> Option<(String, Topic)> {
-        if depth > MAX_DEPTH {
-            let message = format!("Topics can be at most {MAX_DEPTH} levels deep.");
-            self.add(place, Severity::Error, message);
-            return None;
-        }
         let mut items = self.list(&item.path, place)?;
-        let own = items
-            .iter()
-            .position(|i| !i.is_folder && same_name(&i.name, TOPIC_FILE))
-            .map(|at| items.remove(at));
+        let own = self.own_file(&mut items, TOPIC_FILE, place);
         let has_file = own.is_some();
         let (mut topic, order, fine, order_file) = match own {
             Some(own) => {

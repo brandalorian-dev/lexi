@@ -25,6 +25,7 @@ fuzz_target!(|text: &str| {
     };
     let (about, problems) = read_pack_file("pack.yaml", text);
     if check(&problems) {
+        let about = about.unwrap();
         let pack = Pack {
             id: about.id,
             name: about.name,

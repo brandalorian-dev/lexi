@@ -3,6 +3,8 @@
 
 use saphyr_parser::{Event, Parser, ScalarStyle};
 
+use crate::source::EXTRAS;
+
 /// How deep lists and entries can be in each other. The format needs six levels.
 const MAX_DEPTH: usize = 16;
 
@@ -49,8 +51,10 @@ pub fn parse(text: &str) -> Result<Option<Node>, Trouble> {
     let chars: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
     for event in Parser::new_from_str(text) {
         let (event, span) = event.map_err(|e| {
-            unclosed(text, &open)
-                .unwrap_or_else(|| explain(text, e.marker().line(), e.info(), last))
+            unclosed(text, &open).unwrap_or_else(|| {
+                let flow = open.iter().any(|o| bracket(node_of(o)).is_some());
+                explain(text, e.marker().line(), e.info(), last, flow)
+            })
         })?;
         let line = span.start.line();
         let at = chars.get(span.start.index()).copied();
@@ -158,17 +162,37 @@ impl Last {
     }
 }
 
-/// A bracket that opens a list or entries and is not closed on its line.
+/// The bracket that a list or entries start with, if they do.
+fn bracket(node: &Node) -> Option<(char, char)> {
+    match node.first? {
+        '[' => Some(('[', ']')),
+        '{' => Some(('{', '}')),
+        _ => None,
+    }
+}
+
+fn node_of(open: &Open) -> &Node {
+    let (Open::List(node, _) | Open::Entries(node, ..)) = open;
+    node
+}
+
+/// A bracket that opens a list or entries and is not closed before the next word or
+/// entry on a line of its own.
 fn unclosed(text: &str, open: &[Open]) -> Option<Trouble> {
-    open.iter().find_map(|item| {
-        let (Open::List(node, _) | Open::Entries(node, ..)) = item;
-        let (sign, end) = match node.first? {
-            '[' => ('[', ']'),
-            '{' => ('{', '}'),
-            _ => return None,
-        };
-        let line = line_of(text, node.line);
-        (!line.contains(end)).then(|| (node.line, not_closed(sign, end)))
+    open.iter().map(node_of).find_map(|node| {
+        let (sign, end) = bracket(node)?;
+        let mut lines = text.lines().skip(node.line - 1).map(strip_comment);
+        let is_closed = lines.next()?.contains(end)
+            || lines
+                .find_map(|line| {
+                    let line = line.trim();
+                    let entry = line.contains(": ") || line.ends_with(':');
+                    let next = line.starts_with("- ") || (entry && !line.ends_with(','));
+                    (line.contains(end) || next)
+                        .then(|| line.contains(end) && !line.starts_with("- "))
+                })
+                .unwrap_or(false);
+        (!is_closed).then(|| (node.line, not_closed(sign, end)))
     })
 }
 
@@ -187,8 +211,9 @@ pub fn line_of(text: &str, line: usize) -> &str {
 }
 
 /// Finds the slip behind an error of the parser, which often names a later line: the
-/// slip is after the last thing that could be read.
-fn explain(text: &str, error: usize, info: &str, last: Last) -> Trouble {
+/// slip is after the last thing that could be read. `flow` says that a list or entries in
+/// brackets are not finished there.
+fn explain(text: &str, error: usize, info: &str, last: Last, flow: bool) -> Trouble {
     let lines: Vec<&str> = text.lines().collect();
     let is_empty = |line: &str| line.trim().is_empty() || line.trim().starts_with('#');
     // An error at the end of the file is about the last line with something on it.
@@ -196,6 +221,12 @@ fn explain(text: &str, error: usize, info: &str, last: Last) -> Trouble {
     while end > 1 && lines.get(end - 1).is_none_or(|l| is_empty(l)) {
         end -= 1;
     }
+    let above = |number: usize| {
+        let mut before = lines[..number - 1].iter().rev();
+        before
+            .find(|l| !is_empty(l))
+            .map_or("", |l| strip_comment(l))
+    };
     let first = last.line.clamp(1, end);
     for number in first..=end {
         let line = lines.get(number - 1).copied().unwrap_or("");
@@ -203,21 +234,132 @@ fn explain(text: &str, error: usize, info: &str, last: Last) -> Trouble {
             continue;
         }
         let read = number == last.line;
-        if let Some(message) = slip(line, read, read && last.quoted) {
+        let found = if flow {
+            tab(line).or_else(|| slip_in_brackets(strip_comment(line).trim()))
+        } else {
+            tab(line)
+                .or_else(|| colon_missing_above(above(number), line))
+                .or_else(|| slip(strip_comment(line).trim(), read, read && last.quoted))
+        };
+        if let Some(message) = found {
             return (number, message);
         }
     }
     let line = lines.get(end - 1).copied().unwrap_or("");
-    let fits = lines[..end - 1]
-        .iter()
-        .filter(|l| !is_empty(l))
-        .any(|l| starts(l).contains(&indent(line)));
-    if !fits && indent(line) > 0 {
+    // With a comment after the word, the parser stops there and not at its note.
+    let next = (end..lines.len()).find(|at| !is_empty(lines[*at]));
+    if !flow
+        && let Some(at) = next
+        && let Some(message) = colon_missing_above(strip_comment(line), lines[at])
+    {
+        return (at + 1, message);
+    }
+    let column = indent(line);
+    let over = above(end);
+    let below_entry = over.ends_with(':') && starts(over).last().is_some_and(|c| column > *c);
+    let mut others = lines[..end - 1].iter().filter(|l| !is_empty(l));
+    let fits = flow || column == 0 || below_entry || others.any(|l| starts(l).contains(&column));
+    if !fits {
         let message =
             "This line does not line up with the lines above it. Check the spaces in front of it.";
         return (end, message.into());
     }
     (end, format!("This line cannot be read as YAML ({info})."))
+}
+
+/// `line` without a comment at its end. A `#` in a quotation does not start one.
+fn strip_comment(line: &str) -> &str {
+    let mut at = 0;
+    let mut before = ' ';
+    // Whether a text can start here.
+    let mut start = true;
+    while let Some(c) = line[at..].chars().next() {
+        let rest = &line[at..];
+        if c == '#' && before.is_whitespace() {
+            return line[..at].trim_end();
+        }
+        if start
+            && matches!(c, '"' | '\'')
+            && let Some(after) = closed(rest)
+        {
+            (at, before, start) = (line.len() - after.len(), c, false);
+            continue;
+        }
+        start = match c {
+            ' ' | '\t' => start,
+            '[' | '{' => true,
+            '-' => start && rest.starts_with("- "),
+            ':' | ',' => rest[1..].starts_with(' '),
+            _ => false,
+        };
+        before = c;
+        at += c.len_utf8();
+    }
+    line.trim_end()
+}
+
+/// What stands in a line after its hyphens.
+fn without_hyphens(line: &str) -> &str {
+    let mut item = line.trim();
+    while let Some(rest) = item.strip_prefix("- ") {
+        item = rest.trim_start();
+    }
+    item
+}
+
+fn tab(line: &str) -> Option<String> {
+    let spaces = &line[..line.len() - line.trim_start().len()];
+    spaces
+        .contains('\t')
+        .then(|| "There is a tab in front of this line. Use spaces instead.".into())
+}
+
+/// A note or the like below a word that has no colon after it.
+fn colon_missing_above(above: &str, line: &str) -> Option<String> {
+    let (extra, _) = line.trim().split_once(':')?;
+    if !EXTRAS.contains(&extra) || !above.trim_start().starts_with("- ") {
+        return None;
+    }
+    let word = without_hyphens(above);
+    let is_quoted = word.starts_with(['"', '\'']);
+    let has_colon = if is_quoted {
+        closed(word).is_none_or(|after| !after.is_empty())
+    } else {
+        word.contains(": ") || word.ends_with(':')
+    };
+    if has_colon || indent(line) <= indent(above) {
+        return None;
+    }
+    let word = if is_quoted {
+        word.to_owned()
+    } else {
+        format!("\"{word}\"")
+    };
+    Some(format!(
+        "\"{extra}\" belongs to the word above, so put a colon after {word} there."
+    ))
+}
+
+/// Looks for a text with a bad start in a line of a list or entries in brackets.
+fn slip_in_brackets(line: &str) -> Option<String> {
+    let mut rest = without_hyphens(line);
+    loop {
+        rest = rest.trim_start_matches([' ', ',', ':', '[', ']', '{', '}']);
+        let first = rest.chars().next()?;
+        let end = rest.find([',', ']', '}']).unwrap_or(rest.len());
+        let (part, after) = if matches!(first, '"' | '\'') {
+            match closed(rest).filter(|after| can_follow(after)) {
+                Some(after) => rest.split_at(rest.len() - after.len()),
+                None => rest.split_at(end),
+            }
+        } else {
+            rest.split_at(rest.find(": ").map_or(end, |colon| colon.min(end)))
+        };
+        if let Some(message) = bad_start(part.trim_end()) {
+            return Some(message);
+        }
+        rest = after;
+    }
 }
 
 fn indent(line: &str) -> usize {
@@ -239,20 +381,13 @@ fn starts(line: &str) -> Vec<usize> {
     found
 }
 
-/// What is wrong in a line that cannot be read. `read` says that its beginning could be,
-/// and `quoted` that this was a text in quotation marks.
+/// What is wrong in a line that cannot be read, without its comment. `read` says that its
+/// beginning could be, and `quoted` that this was a text in quotation marks.
 fn slip(line: &str, read: bool, quoted: bool) -> Option<String> {
-    let spaces = &line[..line.len() - line.trim_start().len()];
-    if spaces.contains('\t') {
-        return Some("There is a tab in front of this line. Use spaces instead.".into());
-    }
-    let mut item = line.trim();
-    if hyphen_without_space(item) {
+    if hyphen_without_space(line) {
         return Some(SPACE_AFTER_HYPHEN.into());
     }
-    while let Some(rest) = item.strip_prefix("- ") {
-        item = rest.trim_start();
-    }
+    let item = without_hyphens(line);
     let value = if item.starts_with(['"', '\'']) {
         None
     } else {
@@ -269,13 +404,12 @@ fn slip(line: &str, read: bool, quoted: bool) -> Option<String> {
         && !value.starts_with(['"', '\'', '[', '{'])
         && (value.contains(": ") || value.ends_with(':'))
     {
-        let value = without_comment(value);
         return Some(format!(
             "A text with a colon in it needs quotation marks: {}",
             quote(value)
         ));
     }
-    if read || line.trim_start().starts_with("- ") {
+    if read || line.starts_with("- ") {
         return None;
     }
     if item.contains(": ") || item.ends_with(':') {
@@ -302,22 +436,22 @@ fn bad_start(part: &str) -> Option<String> {
     let rest = &part[first.len_utf8()..];
     match first {
         '"' | '\'' => {
-            let after = closed(part);
-            let fine = after.is_some_and(|after| {
-                let after = after.trim_start();
-                after.is_empty() || after.starts_with(['#', ':', ',', ']', '}'])
-            });
-            (!fine).then(|| {
-                let text = without_comment(part);
-                let text = text.strip_suffix(':').unwrap_or(text);
-                format!(
-                    "YAML takes the quotation mark at the start for the beginning of a quotation. Put quotation marks around all of it: {}",
-                    quote(text)
-                )
-            })
+            if let Some(after) = closed(part).filter(|after| can_follow(after)) {
+                let inside = &part[1..part.len() - after.len() - 1];
+                return (first == '"' && has_bad_escape(inside)).then(|| {
+                    format!(
+                        "YAML has a use of its own for \"\\\" in double quotation marks. Use single ones: '{}'",
+                        inside.replace('\'', "''")
+                    )
+                });
+            }
+            let text = part.find(" #").map_or(part, |at| &part[..at]).trim_end();
+            let text = text.strip_suffix(':').unwrap_or(text);
+            Some(format!(
+                "YAML takes the quotation mark at the start for the beginning of a quotation. Put quotation marks around all of it: {}",
+                quote(text)
+            ))
         }
-        '[' if !rest.contains(']') => Some(not_closed('[', ']')),
-        '{' if !rest.contains('}') => Some(not_closed('{', '}')),
         '*' | '&' | '!' | '%' | '@' | '`' | ']' | '}' | ',' => Some(reserved(first)),
         '|' | '>' if rest.contains(char::is_alphabetic) => Some(reserved(first)),
         _ => None,
@@ -331,8 +465,37 @@ pub fn reserved(first: char) -> String {
     )
 }
 
-fn without_comment(text: &str) -> &str {
-    text.find(" #").map_or(text, |at| &text[..at]).trim_end()
+/// Whether `after` can stand behind a quotation.
+fn can_follow(after: &str) -> bool {
+    let after = after.trim_start();
+    after.is_empty() || after.starts_with(['#', ':', ',', ']', '}'])
+}
+
+/// Whether a text in double quotation marks has a backslash that YAML cannot read.
+fn has_bad_escape(inside: &str) -> bool {
+    let mut chars = inside.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            continue;
+        }
+        let digits = match chars.next() {
+            Some('x') => 2,
+            Some('u') => 4,
+            Some('U') => 8,
+            Some(c) if "0abt\tnvfre \"/\\N_LP".contains(c) => 0,
+            _ => return true,
+        };
+        if chars
+            .by_ref()
+            .take(digits)
+            .filter(char::is_ascii_hexdigit)
+            .count()
+            < digits
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// What follows the quotation that `text` starts with; `None` if it does not end.

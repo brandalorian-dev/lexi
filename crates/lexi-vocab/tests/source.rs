@@ -316,6 +316,76 @@ fn slips_in_the_entries() {
     );
 }
 
+#[test]
+fn comments_are_not_blamed() {
+    for comment in ["from: Latin: x", "say: 'tis nice", "[x", "- 'x"] {
+        one_slip(
+            &format!("words:\n  - rain # {comment}\n  -hail\n"),
+            "3 error: Put a space after the hyphen.",
+        );
+    }
+    // A "#" in a quotation starts no comment.
+    one_slip(
+        "words:\n  - \"C #\" sharp\n",
+        "2 error: YAML takes the quotation mark at the start",
+    );
+}
+
+#[test]
+fn slips_in_brackets() {
+    let quotation = "error: YAML takes the quotation mark at the start";
+    for (text, line) in [
+        ("words: [rain,\n  'tis,\n  hail]\n", 2),
+        ("words: [rain, 'tis, hail]\n", 1),
+        ("words:\n  - rain:\n      tags: [dialect, 'tis]\n", 3),
+        ("words:\n  - rain:\n      tags: [\"a, b\", 'tis]\n", 3),
+        ("words:\n  - rain: {note: 'tis}\n", 2),
+    ] {
+        one_slip(text, &format!("{line} {quotation}"));
+        assert!(slips(text)[0].ends_with(": \"'tis\""), "{:?}", slips(text));
+    }
+    one_slip(
+        "words:\n  - rain:\n      tags: [a, @b]\n",
+        "3 error: YAML has a use of its own for \"@\"",
+    );
+    one_slip(
+        "words: [rain,\n  hail\ngroups:\n  Light: [a]\n",
+        "1 error: There is no \"]\"",
+    );
+}
+
+#[test]
+fn a_colon_that_is_missing_or_too_many() {
+    for spaces in ["    ", "      ", "        "] {
+        one_slip(
+            &format!("words:\n  - petrichor # x\n{spaces}note: a smell\n  - hail\n"),
+            "3 error: \"note\" belongs to the word above, so put a colon after \"petrichor\" there.",
+        );
+    }
+    one_slip(
+        "words:\n  - \"'tis\"\n      tags: [a]\n",
+        "3 error: \"tags\" belongs to the word above, so put a colon after \"'tis\" there.",
+    );
+    one_slip(
+        "words:\n  - rain:\n      tags: [a: b]\n",
+        "3 error: The tag cannot have a colon after it here.",
+    );
+    let (_, problems) = read_topic_file("topic.yaml", "order:\n  - Rain:\n", true);
+    assert!(shown(&problems)[0].starts_with("2 error: A name cannot have a colon after it here."));
+}
+
+#[test]
+fn backslashes_in_quotation_marks() {
+    let text = "words:\n  - \"C:\\dir\"\n";
+    one_slip(text, "2 error: YAML has a use of its own for \"\\\"");
+    assert!(slips(text)[0].ends_with(": 'C:\\dir'"));
+    one_slip(
+        "words: [\"C:\\users\"]\n",
+        "1 error: YAML has a use of its own for \"\\\"",
+    );
+    assert_eq!(slips("words: ['C:\\dir', \"\\u00e4\"]\n"), [""; 0]);
+}
+
 /// Found by fuzzing.
 #[test]
 fn lines_are_those_of_the_file() {
@@ -372,6 +442,7 @@ order: [Weather]
 ";
     let (pack, problems) = read_pack_file("pack.yaml", text);
     assert_eq!(problems, []);
+    let pack = pack.unwrap();
     assert_eq!(pack.id, "nature-words");
     assert_eq!(pack.name, "Nature words");
     assert_eq!(pack.version.as_deref(), Some("1.10"));
@@ -398,6 +469,13 @@ fn slips_in_a_pack_file() {
     let newer = check("sounds: x\nformat: 2\n");
     assert_eq!(newer.len(), 1, "{newer:?}");
     assert!(newer[0].starts_with("2 error: This pack is written for a newer version"));
+
+    // Quotation marks with nothing in them are not a value.
+    let nothing = check("format: 1\nid: \"\"\nname: \" \"\n");
+    assert_eq!(
+        nothing,
+        ["2 error: \"id\" is empty.", "3 error: \"name\" is empty."]
+    );
 
     for (text, expected) in [
         (

@@ -219,8 +219,80 @@ fn topics_have_a_deepest_level() {
     let pack = deep(32).good();
     // The deepest pack can also be read again.
     assert_eq!(Pack::from_file(&pack.to_file()), Ok(pack));
-    let found = deep(34).problems();
-    assert!(found[0].contains("at most 32 levels"), "{found:?}");
+    for levels in [33, 34, 40] {
+        let found = deep(levels).problems();
+        assert!(
+            found.len() == 1 && found[0].contains("at most 32 levels"),
+            "{found:?}"
+        );
+    }
+    // Without a topic at the end, the depth does not matter.
+    let place = "d/".repeat(40) + "x.png";
+    Temp::pack(&[("R.yaml", WORDS), (&place, "x")]).good();
+}
+
+#[test]
+fn a_pack_for_a_newer_lexi_is_not_read_further() {
+    let temp = Temp::pack(&[("Rain.yaml", "sounds: [a]\n")]);
+    temp.put("pack.yaml", "format: 2\nid: a\nname: A\n");
+    temp.one_problem("pack.yaml:1 Error: This pack is written for a newer version of Lexi.");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_topic_that_cannot_be_read_is_not_left_out() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let temp = Temp::pack(&[("Hail.yaml", WORDS)]);
+    symlink("nowhere", temp.0.join("Rain.yaml")).unwrap();
+    symlink("nowhere", temp.0.join("picture.png")).unwrap();
+    temp.one_problem("Rain.yaml Error: This is a link to a file that is not there.");
+
+    // This folder can be listed, but nothing in it can be opened.
+    let temp = Temp::pack(&[("Hail.yaml", WORDS), ("W/Rain.yaml", WORDS)]);
+    let folder = temp.0.join("W");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o444)).unwrap();
+    let is_root = fs::read(folder.join("Rain.yaml")).is_ok();
+    let found = temp.problems();
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(
+        is_root || found.len() == 1 && found[0].starts_with("W/Rain.yaml Error: "),
+        "{found:?}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn names_that_are_not_unicode() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let put = |temp: &Temp, name: &[u8]| {
+        fs::write(temp.0.join(OsStr::from_bytes(name)), WORDS).unwrap();
+    };
+    let temp = Temp::pack(&[("Rain.yaml", WORDS)]);
+    put(&temp, b"gr\xfcn.png");
+    put(&temp, b".gr\xfcn.yaml");
+    let folder = temp.0.join(OsStr::from_bytes(b"gr\xfcn"));
+    fs::create_dir(&folder).unwrap();
+    temp.good();
+    let message = "Error: This name is not valid Unicode text.";
+    fs::write(folder.join("Hail.yaml"), WORDS).unwrap();
+    temp.one_problem(&format!("gr\u{fffd}n {message}"));
+    fs::remove_dir_all(&folder).unwrap();
+    put(&temp, b"gr\xfcn.yaml");
+    temp.one_problem(&format!("gr\u{fffd}n.yaml {message}"));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn files_that_differ_only_in_case() {
+    let message = "Error: This name differs from";
+    let temp = Temp::pack(&[
+        ("W/Topic.yaml", "title: Old\nwords: [a]\n"),
+        ("W/topic.yaml", WORDS),
+    ]);
+    temp.one_problem(&format!("W/Topic.yaml {message} \"topic.yaml\""));
+    let temp = Temp::pack(&[("Pack.yaml", "x"), ("Rain.yaml", WORDS)]);
+    temp.one_problem(&format!("Pack.yaml {message} \"pack.yaml\""));
 }
 
 #[cfg(unix)]

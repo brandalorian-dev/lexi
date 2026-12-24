@@ -34,9 +34,11 @@ pub struct TopicFile {
     pub order: Vec<Listed>,
 }
 
-/// Reads the text of `pack.yaml`. `file` is its name in the problems.
+/// Reads the text of `pack.yaml`. `file` is its name in the problems. There is no
+/// [`PackFile`] if it is written for a newer Lexi: then its topics may have entries that
+/// this one does not know, and should not be read.
 #[must_use]
-pub fn read_pack_file(file: &str, text: &str) -> (PackFile, Vec<Problem>) {
+pub fn read_pack_file(file: &str, text: &str) -> (Option<PackFile>, Vec<Problem>) {
     const KNOWN: [&str; 9] = [
         "format",
         "id",
@@ -51,7 +53,7 @@ pub fn read_pack_file(file: &str, text: &str) -> (PackFile, Vec<Problem>) {
     let mut reader = Reader::new(file, text);
     let mut pack = PackFile::default();
     let Some(entries) = reader.file(&KNOWN) else {
-        return (pack, reader.problems);
+        return (Some(pack), reader.problems);
     };
     // Another format may have other entries, so this comes first.
     let mut format = None;
@@ -63,7 +65,7 @@ pub fn read_pack_file(file: &str, text: &str) -> (PackFile, Vec<Problem>) {
         if format.is_some_and(|n| n > FORMAT) {
             let message = "This pack is written for a newer version of Lexi. Update Lexi.";
             reader.error(entry.line, message);
-            return (pack, reader.problems);
+            return (None, reader.problems);
         }
         if format.is_none() && !entry.value.is_blank() {
             let message = format!("\"format\" is a number. Write: format: {FORMAT}");
@@ -82,23 +84,13 @@ pub fn read_pack_file(file: &str, text: &str) -> (PackFile, Vec<Problem>) {
                 }
             }
             "id" => {
-                id = Some(String::new());
-                if let Some(text) = reader.short(&entry) {
-                    if !is_id(&text) {
-                        let message = "The id can have small letters from a to z, digits and hyphens, as in \"nature-words\".";
-                        reader.error(entry.line, message);
-                    }
-                    id = Some(text);
-                } else if entry.value.is_blank() {
-                    id = None;
+                id = reader.required(&entry);
+                if id.as_deref().is_some_and(|id| !id.is_empty() && !is_id(id)) {
+                    let message = "The id can have small letters from a to z, digits and hyphens, as in \"nature-words\".";
+                    reader.error(entry.line, message);
                 }
             }
-            "name" => {
-                name = reader.short(&entry);
-                if name.is_none() && !entry.value.is_blank() {
-                    name = Some(String::new());
-                }
-            }
+            "name" => name = reader.required(&entry),
             "version" => pack.version = reader.short(&entry),
             "language" => {
                 pack.language = reader.short(&entry);
@@ -127,7 +119,7 @@ pub fn read_pack_file(file: &str, text: &str) -> (PackFile, Vec<Problem>) {
     }
     pack.id = id.unwrap_or_default();
     pack.name = name.unwrap_or_default();
-    (pack, reader.problems)
+    (Some(pack), reader.problems)
 }
 
 /// Reads the text of a topic. `folder` says that it is the `topic.yaml` of a folder.
@@ -164,7 +156,9 @@ fn is_language(text: &str) -> bool {
 }
 
 /// The entries that a word can carry.
-const EXTRAS: [&str; 3] = ["note", "definition", "tags"];
+pub(crate) const EXTRAS: [&str; 3] = ["note", "definition", "tags"];
+
+const ONE_HYPHEN: &str = "One hyphen in front is enough.";
 
 struct Entry {
     name: String,
@@ -275,7 +269,14 @@ impl<'a> Reader<'a> {
     fn line_text(&mut self, node: &Node, what: &str) -> Option<String> {
         let line = node.line;
         let Kind::Text(text) = &node.kind else {
-            self.error(line, yaml::reserved(node.first.unwrap_or('[')));
+            let message = match node.first {
+                Some(first @ ('[' | '{' | '?')) => yaml::reserved(first),
+                Some('-') => ONE_HYPHEN.into(),
+                _ => format!(
+                    "{what} cannot have a colon after it here. Take the colon out, or put quotation marks around the text if it belongs to it."
+                ),
+            };
+            self.error(line, message);
             return None;
         };
         let text = text.trim();
@@ -363,6 +364,20 @@ impl<'a> Reader<'a> {
     fn short(&mut self, entry: &Entry) -> Option<String> {
         let text = self.text(entry)?;
         Some(text.split_whitespace().collect::<Vec<_>>().join(" "))
+    }
+
+    /// The short text of an entry that has to be there; `None` if nothing is written. Any
+    /// other value without a text is reported, and gives an empty one.
+    fn required(&mut self, entry: &Entry) -> Option<String> {
+        let before = self.problems.len();
+        let text = self.short(entry);
+        if text.is_none() && !entry.value.is_blank() {
+            if self.problems.len() == before {
+                self.error(entry.line, format!("\"{}\" is empty.", entry.name));
+            }
+            return Some(String::new());
+        }
+        text
     }
 
     /// The items of a list, without the empty value that stands for no list.
@@ -459,7 +474,7 @@ impl<'a> Reader<'a> {
                 });
             }
             Kind::List(_) if node.first == Some('-') => {
-                self.error(line, "One hyphen in front of the word is enough.");
+                self.error(line, ONE_HYPHEN);
                 return None;
             }
             Kind::Entries(pairs) if !matches!(node.first, Some('{' | '?')) => pairs,
