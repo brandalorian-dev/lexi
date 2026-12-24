@@ -184,7 +184,7 @@ describe("Tabs", () => {
     await press("w", { ctrl: true });
     await expectRow("");
     await expect(editor()).not.toBeDisplayed();
-    await expect($("p*=No file is open")).toBeDisplayed();
+    await expect($('[aria-label="Start"]')).toBeDisplayed();
     await expect($(".file-commands").$("button=Save")).toBeDisabled();
     await expect($("#style-size")).toBeDisabled();
     await press("n", { ctrl: true });

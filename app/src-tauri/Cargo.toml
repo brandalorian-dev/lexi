@@ -20,6 +20,7 @@ tauri = { version = "2.13.1", features = [] }
 lexi-core.workspace = true
 lexi-project.workspace = true
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 tauri-plugin-dialog = "2.9.0"
 fontdb = "0.24.0"
 

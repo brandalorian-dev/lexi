@@ -7,6 +7,8 @@
   interface Props {
     tabs: readonly TabState[];
     active: TabState | null;
+    /** What a file is called. */
+    nameOf: (file: TabState["file"]) => string;
     onshow: (id: number) => void;
     onclose: (id: number) => void;
     /** Makes a temporary tab one that stays. */
@@ -16,7 +18,7 @@
     endInput: () => Promise<void>;
   }
 
-  let { tabs, active, onshow, onclose, onkeep, onmove, endInput }: Props = $props();
+  let { tabs, active, nameOf, onshow, onclose, onkeep, onmove, endInput }: Props = $props();
 
   /** The mouse must move this far before a press becomes a drag, in pixels. */
   const DRAG_AFTER = 5;
@@ -54,7 +56,7 @@
 
   function describe(tab: TabState): string {
     const more = trouble(tab) || (tab.file.dirty ? "unsaved changes" : "");
-    return more ? `${tab.file.name}, ${more}` : tab.file.name;
+    return more ? `${nameOf(tab.file)}, ${more}` : nameOf(tab.file);
   }
 
   function tooltip(tab: TabState): string {
@@ -163,12 +165,12 @@
           >
             <span class={["mark", { trouble: trouble(tab) !== "" }]} aria-hidden="true"
               >{trouble(tab) ? "!" : tab.file.dirty ? "●" : ""}</span
-            >{tab.file.name}</button
+            >{nameOf(tab.file)}</button
           >
           <button
             type="button"
             class="close"
-            aria-label={`Close ${tab.file.name}`}
+            aria-label={`Close ${nameOf(tab.file)}`}
             title={`${CLOSE_TAB.label} (${CLOSE_TAB.keys[0]})`}
             tabindex="-1"
             onpointerdown={(e) => {

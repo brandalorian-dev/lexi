@@ -1,6 +1,7 @@
 // Stand-ins for a document and the disk, for the tests of files.ts and tabs.ts.
 
 import { FileError, type Expect, type FileBackend } from "./files";
+import type { Spot } from "./session";
 import type { TabDocument } from "./tabs";
 
 /** A page without an engine: its Markdown is the text itself. */
@@ -29,6 +30,10 @@ export class FakeView implements TabDocument {
     this.type(field);
   }
   onChange: (() => void) | null = null;
+  spot: Spot | null = null;
+  comeBackTo(spot: Spot): void {
+    this.spot = spot;
+  }
   destroyed = false;
   destroy(): void {
     this.destroyed = true;
@@ -57,6 +62,8 @@ export class FakeView implements TabDocument {
 export class FakeDisk implements FileBackend {
   files = new Map<string, string>();
   writes = 0;
+  /** The files that were read, in order. */
+  reads: string[] = [];
   fail: FileError | null = null;
   picked: string | null = null;
   /** Runs while a file operation is under way. */
@@ -69,6 +76,7 @@ export class FakeDisk implements FileBackend {
     if (this.fail) throw this.fail;
   }
   async read(path: string) {
+    this.reads.push(path);
     await this.pass();
     const text = this.files.get(path);
     if (text === undefined) throw new FileError("missing", "missing");

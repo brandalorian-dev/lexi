@@ -278,6 +278,86 @@ describe("closing a tab", () => {
   });
 });
 
+describe("tabs of an earlier time", () => {
+  const spot = (block: number) => ({ caret: { block, offset: 1 }, top: null });
+  const record = (name: string, block = 0) => ({ path: `/${name}.md`, temporary: false, spot: spot(block) });
+
+  it("come back, and read their file when they show", async () => {
+    const t = setup();
+    await t.tabs.restore({ tabs: [record("a", 1), { ...record("b", 2), temporary: true }, record("c", 3)], active: 1 });
+    expect(t.row()).toBe("a.md [~b.md] c.md");
+    expect(t.disk.reads).toEqual(["/b.md"]);
+    expect(t.view()).toMatchObject({ text: "text of b", spot: spot(2) });
+    // One that was never shown is kept as it was.
+    expect(t.tabs.records()).toEqual({
+      tabs: [record("a", 1), { ...record("b", 2), temporary: true }, record("c", 3)],
+      active: 1,
+    });
+    await t.tabs.nextTab();
+    expect(t.view()).toMatchObject({ text: "text of c", spot: spot(3) });
+    // A file that has a tab is not opened twice, though it was not read yet.
+    await t.open("a");
+    expect(t.row()).toBe("[a.md] ~b.md c.md");
+    expect(t.disk.reads).toEqual(["/b.md", "/c.md", "/a.md"]);
+  });
+
+  it("go if their file is gone, and the next one shows", async () => {
+    const t = setup();
+    await t.tabs.restore({ tabs: [record("a"), record("x"), record("y")], active: 2 });
+    expect(t.row()).toBe("[a.md]");
+    expect(t.state().message).toContain("x.md could not be opened");
+    await t.tabs.restore({ tabs: [record("a"), record("b")], active: 0 });
+    expect(t.row()).toBe("[a.md] b.md");
+  });
+
+  it("stay if their drive is away, and can be tried again", async () => {
+    const t = setup();
+    t.disk.fail = new FileError("other", "no drive");
+    await t.tabs.restore({ tabs: [record("a"), record("b")], active: 1 });
+    expect(t.row()).toBe("a.md b.md");
+    expect(t.page()).toBeNull();
+    t.disk.fail = null;
+    await t.tabs.previousTab();
+    expect(t.row()).toBe("a.md [b.md]");
+    // Closing it shows the other, which is read now.
+    await t.tabs.closeTab();
+    expect(t.row()).toBe("[a.md]");
+    expect(t.view().text).toBe("text of a");
+  });
+
+  it("are passed over if they cannot be read, when the one beside them closes", async () => {
+    const t = setup();
+    const { read } = t.disk;
+    t.disk.read = async (path) => {
+      if (path === "/b.md") throw new FileError("notText", "not text");
+      return read.call(t.disk, path);
+    };
+    await t.tabs.restore({ tabs: [record("a"), record("b"), record("c")], active: 0 });
+    await t.tabs.closeTab();
+    expect(t.row()).toBe("b.md [c.md]");
+    await t.tabs.closeTab();
+    expect(t.row()).toBe("b.md");
+  });
+
+  it("close without being read, all together", async () => {
+    const t = setup();
+    await t.tabs.restore({ tabs: [record("a"), record("b")], active: 0 });
+    t.view().type("!");
+    await t.tabs.newFile();
+    t.view().type("draft");
+    let left: unknown;
+    t.answers.push(null);
+    expect(await t.tabs.closeAll(() => (left = 1))).toBe(false);
+    expect([t.state().tabs.length, left]).toEqual([3, undefined]);
+    t.answers.push("discard");
+    expect(await t.tabs.closeAll(() => (left = t.tabs.records()))).toBe(true);
+    expect(left).toMatchObject({ tabs: [{ path: "/a.md" }, { path: "/b.md" }], active: -1 });
+    expect(t.state()).toMatchObject({ tabs: [], active: null });
+    expect(t.disk.files.get("/a.md")).toBe("text of a!");
+    expect(t.disk.reads).toEqual(["/a.md"]);
+  });
+});
+
 describe("closing the window", () => {
   it("saves all files and asks about each text it cannot save", async () => {
     const t = setup();
@@ -334,6 +414,27 @@ describe("closing the window", () => {
     expect(await t.tabs.mayClose()).toBe(false);
     expect(t.asked).toHaveLength(2);
     expect(t.view().text).toBe("draft語");
+  });
+
+  it("saves what is typed during the last thing before it closes", async () => {
+    const t = setup();
+    await t.tabs.newFile();
+    t.view().type("draft");
+    await t.open("a");
+    t.answers.push("discard");
+    let runs = 0;
+    const last = async (): Promise<void> => {
+      runs++;
+      // The document of a.md. The page shows the text that was asked about.
+      t.made[1]?.type("!");
+    };
+    expect(await t.tabs.mayClose(last)).toBe(true);
+    expect(t.disk.files.get("/a.md")).toBe("text of a!");
+    // The text that was given up is not asked about again.
+    expect([runs, t.asked.length]).toEqual([1, 1]);
+    t.answers.push(null);
+    expect(await t.tabs.mayClose(last)).toBe(false);
+    expect(runs).toBe(1);
   });
 
   it("may close without any tab", async () => {

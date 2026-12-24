@@ -6,6 +6,8 @@
 mod clipboard;
 mod files;
 mod fonts;
+mod memory;
+mod projects;
 
 use std::time::Duration;
 
@@ -69,11 +71,20 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             frontend_ready,
             debug_panel_wanted,
-            files::startup_file,
             files::read_file,
             files::write_file,
             files::check_file,
             files::file_identity,
+            projects::startup,
+            projects::open_project,
+            projects::read_project,
+            projects::create_project,
+            projects::create_project_file,
+            projects::recent_projects,
+            projects::project_is_there,
+            projects::forget_project,
+            projects::leave_project,
+            projects::projects_folder,
             fonts::list_fonts,
             clipboard::read_clipboard,
         ])

@@ -12,6 +12,15 @@ pub struct CommandError {
     message: String,
 }
 
+impl CommandError {
+    pub fn new(kind: &'static str, message: &impl ToString) -> Self {
+        Self {
+            kind,
+            message: message.to_string(),
+        }
+    }
+}
+
 impl From<FileError> for CommandError {
     fn from(e: FileError) -> Self {
         let kind = match e {
@@ -22,10 +31,7 @@ impl From<FileError> for CommandError {
             FileError::ReadOnly => "readOnly",
             FileError::Io(_) => "other",
         };
-        Self {
-            kind,
-            message: e.to_string(),
-        }
+        Self::new(kind, &e)
     }
 }
 
@@ -80,11 +86,10 @@ pub fn file_identity(path: &Path) -> String {
     file::identity(path).to_string_lossy().into_owned()
 }
 
-/// The file to open at start: `LEXI_OPEN` if it is set (the input tests use it,
+/// The file or project to open at start: `LEXI_OPEN` if it is set (the input tests use it,
 /// because msedgedriver turns every argument into a switch), else the first argument
 /// that is not a switch.
-#[tauri::command]
-pub fn startup_file() -> Option<PathBuf> {
+pub fn named_at_start() -> Option<PathBuf> {
     let named = match std::env::var_os("LEXI_OPEN") {
         Some(path) => Some(path),
         None => first_file(std::env::args_os().skip(1)),

@@ -2,9 +2,11 @@
 // selection, and what the page needs to show it again as it was. It lives as long as its
 // tab; the page (view.ts) shows one document at a time.
 
-import { Editor, takeChanges, type StyleData } from "../engine";
+import { Editor, selection, takeChanges, type StyleData } from "../engine";
 import type { DocumentView } from "../files";
+import type { Spot } from "../session";
 import type { Drawing } from "./page";
+import { BLOCK_ATTR, blockId } from "./render";
 
 /** What a document needs from the page that shows it. */
 export interface DocumentPage extends Pick<
@@ -13,6 +15,9 @@ export interface DocumentPage extends Pick<
 > {
   /** The document has another text since `t0`: draws it. */
   loaded(t0: number): void;
+  /** The blocks as they show, in order, and where the reader is. */
+  blockElements(): HTMLElement[];
+  placeNow(): Place | null;
 }
 
 /** Where the reader is: the block at the top of the window and how much of it is above. */
@@ -39,6 +44,8 @@ export class OpenDocument implements DocumentView {
   /** The page elements and the place while the document is not shown. */
   drawing: Drawing | null = null;
   place: Place | null = null;
+  /** Where to go when it is drawn for the first time. */
+  comingBack: Spot | null = null;
   /** How long the engine took to read the text, until it is shown. */
   loadMs = 0;
 
@@ -64,6 +71,31 @@ export class OpenDocument implements DocumentView {
   /** The document as Markdown, as saving would write it. */
   markdown(): string {
     return this.editor?.markdown() ?? "";
+  }
+
+  comeBackTo(spot: Spot): void {
+    this.comingBack = spot;
+  }
+
+  /** Where the user is, in a form that can be kept until Lexi starts again. */
+  get spot(): Spot | null {
+    if (this.comingBack || !this.editor) return this.comingBack;
+    try {
+      const isBlock = (node: ChildNode): node is HTMLElement => node instanceof HTMLElement && node.hasAttribute(BLOCK_ATTR);
+      const elements = this.page?.blockElements() ?? this.drawing?.nodes.filter(isBlock) ?? [];
+      const { head } = selection(this.editor);
+      const place = this.page ? this.page.placeNow() : this.place;
+      const caret = elements.findIndex((el) => blockId(el) === head.block);
+      if (caret < 0) return null;
+      return {
+        caret: { block: caret, offset: head.offset },
+        top: place && { block: elements.indexOf(place.block), part: place.part, gap: place.gap },
+      };
+    } catch (error) {
+      // After a crash of the engine the tab is still worth keeping.
+      console.error("lexi: the place in the text could not be read", error);
+      return null;
+    }
   }
 
   changed(): void {

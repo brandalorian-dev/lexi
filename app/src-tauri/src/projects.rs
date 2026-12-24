@@ -1,0 +1,312 @@
+//! The interface's project commands: `lexi_project::project` and its operations behind
+//! Tauri's IPC, and what Lexi remembers about projects (memory.rs).
+
+use std::path::{Path, PathBuf};
+
+use lexi_project::file::FileError;
+use lexi_project::operations::{Notice, OperationError, Place};
+use lexi_project::project::{Content, Folder, FolderProblem, Item, Project, ProjectError};
+use serde::Serialize;
+use serde_json::Value;
+use tauri::{AppHandle, Manager};
+
+use crate::files::CommandError;
+use crate::memory::Memory;
+
+impl From<ProjectError> for CommandError {
+    fn from(e: ProjectError) -> Self {
+        let kind = match e {
+            ProjectError::NotAProject => "notAProject",
+            ProjectError::Newer => "newer",
+            ProjectError::Exists => "exists",
+            ProjectError::File(e) => return e.into(),
+        };
+        Self::new(kind, &e)
+    }
+}
+
+impl From<OperationError> for CommandError {
+    fn from(e: OperationError) -> Self {
+        let kind = match e {
+            OperationError::Exists => "exists",
+            _ => "other",
+        };
+        Self::new(kind, &e)
+    }
+}
+
+/// `ProjectItem` in `project.ts`.
+#[derive(Debug, Serialize)]
+pub struct ItemData {
+    /// The name the user sees.
+    name: String,
+    path: String,
+    kind: &'static str,
+    fixed: bool,
+    items: Vec<ItemData>,
+    problems: Vec<&'static str>,
+}
+
+impl From<Item> for ItemData {
+    fn from(item: Item) -> Self {
+        let name = item.shown_name().to_owned();
+        let kind = match &item.content {
+            Content::Folder(_) => "folder",
+            Content::Text => "text",
+            Content::Other => "other",
+            Content::FolderLink => "folderLink",
+        };
+        let folder = match item.content {
+            Content::Folder(folder) => folder,
+            _ => Folder::default(),
+        };
+        Self {
+            name,
+            kind,
+            path: item.path,
+            fixed: item.fixed,
+            problems: problems(&folder),
+            items: folder.items.into_iter().map(Self::from).collect(),
+        }
+    }
+}
+
+fn problems(folder: &Folder) -> Vec<&'static str> {
+    let name = |problem: &FolderProblem| match problem {
+        FolderProblem::Unreadable => "unreadable",
+        FolderProblem::Order => "order",
+        FolderProblem::Names => "names",
+    };
+    folder.problems.iter().map(name).collect()
+}
+
+/// `ProjectData` in `project.ts`.
+#[derive(Debug, Serialize)]
+pub struct ProjectData {
+    root: PathBuf,
+    name: String,
+    /// `lexi.yaml` could be understood.
+    readable: bool,
+    items: Vec<ItemData>,
+    problems: Vec<&'static str>,
+}
+
+impl From<&Project> for ProjectData {
+    fn from(project: &Project) -> Self {
+        let tree = project.tree();
+        Self {
+            root: project.root().to_owned(),
+            name: project.name().to_owned(),
+            readable: project.is_readable(),
+            problems: problems(&tree),
+            items: tree.items.into_iter().map(ItemData::from).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct OpenedProject {
+    project: ProjectData,
+    /// How the user left it (`session.ts`), or null.
+    session: Value,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RecentProject {
+    root: PathBuf,
+    name: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CreatedProject {
+    root: PathBuf,
+    /// The place of its first file, if it has one.
+    first: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CreatedFile {
+    path: String,
+    /// The place in the order could not be written.
+    unordered: bool,
+}
+
+/// Lexi's records, in its data folder or the one that `LEXI_DATA` names (for the tests).
+fn memory(app: &AppHandle) -> Result<Memory, CommandError> {
+    let folder = match std::env::var_os("LEXI_DATA").filter(|f| !f.is_empty()) {
+        Some(folder) => folder.into(),
+        None => app
+            .path()
+            .app_local_data_dir()
+            .map_err(|e| CommandError::new("other", &e))?,
+    };
+    Ok(Memory::new(folder.join("projects")))
+}
+
+/// Opens the project in a folder, or the one that the folder is in.
+#[tauri::command(async)]
+pub fn open_project(app: AppHandle, root: &Path) -> Result<OpenedProject, CommandError> {
+    if !root.is_dir() {
+        return Err(FileError::Missing.into());
+    }
+    let project = Project::open(Project::root_of(root).unwrap_or(root))?;
+    // Without a record the project itself is fine: only the list of recent ones misses it.
+    let log = |e: CommandError| eprintln!("lexi: the project could not be remembered: {e:?}");
+    let session = match memory(&app) {
+        Ok(memory) => {
+            let (session, written) = memory.opened(project.root(), project.name());
+            let _ = written.map_err(|e| log(e.into()));
+            session
+        }
+        Err(e) => {
+            log(e);
+            Value::Null
+        }
+    };
+    Ok(OpenedProject {
+        project: ProjectData::from(&project),
+        session,
+    })
+}
+
+/// Reads an open project again.
+#[tauri::command(async)]
+pub fn read_project(root: &Path) -> Result<ProjectData, CommandError> {
+    Ok(ProjectData::from(&Project::open(root)?))
+}
+
+#[tauri::command(async)]
+pub fn create_project(
+    parent: &Path,
+    name: &str,
+    manuscript: Option<&str>,
+) -> Result<CreatedProject, CommandError> {
+    if !parent.is_absolute() {
+        return Err(CommandError::new(
+            "other",
+            &"the folder needs its full path",
+        ));
+    }
+    let (project, first) = Project::create(parent, name, manuscript).map_err(|e| match e {
+        ProjectError::File(FileError::Missing) => {
+            CommandError::new("missing", &"the folder does not exist")
+        }
+        e => e.into(),
+    })?;
+    Ok(CreatedProject {
+        root: project.root().to_owned(),
+        first,
+    })
+}
+
+/// Makes a file in `folder`, after the item `after` or as the last one.
+#[tauri::command(async)]
+pub fn create_project_file(
+    root: &Path,
+    folder: &str,
+    name: &str,
+    after: Option<String>,
+) -> Result<CreatedFile, CommandError> {
+    let place = after.map(Place::After);
+    let done = Project::open(root)?.create_file(folder, name, place.as_ref())?;
+    let (_, path) = done
+        .moved
+        .into_iter()
+        .next()
+        .ok_or_else(|| CommandError::new("other", &"the file was not made"))?;
+    Ok(CreatedFile {
+        path,
+        unordered: done.notices.iter().any(|n| matches!(n, Notice::Order(_))),
+    })
+}
+
+/// The projects opened before, the last one first.
+#[tauri::command(async)]
+pub fn recent_projects(app: AppHandle) -> Result<Vec<RecentProject>, CommandError> {
+    let of = |r: crate::memory::Record| RecentProject {
+        root: r.root,
+        name: r.name,
+    };
+    Ok(memory(&app)?.recent().into_iter().map(of).collect())
+}
+
+/// Whether a project is still there. On a thread of its own: a network drive that is away
+/// can take minutes to say so, and the other commands must not wait for that.
+#[tauri::command]
+pub async fn project_is_there(root: PathBuf) -> bool {
+    let look = tauri::async_runtime::spawn_blocking(move || is_there(&root));
+    look.await.unwrap_or(false)
+}
+
+fn is_there(root: &Path) -> bool {
+    Project::root_of(root) == Some(root)
+}
+
+#[tauri::command(async)]
+pub fn forget_project(app: AppHandle, root: &Path) -> Result<(), CommandError> {
+    Ok(memory(&app)?.forget(root)?)
+}
+
+#[tauri::command(async)]
+pub fn leave_project(app: AppHandle, root: &Path, session: Value) -> Result<(), CommandError> {
+    Ok(memory(&app)?.leave(root, session)?)
+}
+
+/// Where a new project is likely to go: next to the last one, or in the documents.
+#[tauri::command(async)]
+pub fn projects_folder(app: AppHandle) -> Option<PathBuf> {
+    let last = memory(&app).ok()?.recent().into_iter().next();
+    last.and_then(|r| r.root.parent().map(Path::to_owned))
+        .filter(|folder| folder.is_dir())
+        .or_else(|| app.path().document_dir().ok().filter(|f| f.is_dir()))
+        .or_else(|| app.path().home_dir().ok())
+}
+
+/// What to open at start.
+#[derive(Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Startup {
+    project: Option<PathBuf>,
+    file: Option<PathBuf>,
+}
+
+/// The project or file named at start (see `named_at_start`), with the project the file is in.
+#[tauri::command(async)]
+pub fn startup() -> Startup {
+    crate::files::named_at_start().map_or_else(Startup::default, startup_for)
+}
+
+fn startup_for(path: PathBuf) -> Startup {
+    if path.is_dir() {
+        return Startup {
+            project: Some(path),
+            file: None,
+        };
+    }
+    Startup {
+        project: Project::root_of(&path).map(Path::to_owned),
+        file: Some(path),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_project_of_what_was_named() {
+        let base = std::env::temp_dir().join(format!("lexi-startup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let (project, first) = Project::create(&base, "Mine", Some("One")).unwrap();
+        let root = project.root().to_owned();
+        let file = root.join(first.unwrap());
+        let named = |path: &Path| startup_for(path.to_owned());
+        assert_eq!(named(&file).project, Some(root.clone()));
+        assert_eq!(named(&file).file, Some(file));
+        assert_eq!(named(&root).project, Some(root.clone()));
+        assert_eq!(named(&root).file, None);
+        assert_eq!(named(&base.join("a.md")).project, None);
+        assert!(is_there(&root) && !is_there(&root.join("Research")));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+}

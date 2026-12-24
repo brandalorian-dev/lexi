@@ -76,6 +76,8 @@ export const config = {
     } else {
       process.env.LEXI_OPEN = "";
     }
+    // Lexi's records of projects: not the user's own.
+    process.env.LEXI_DATA = fs.mkdtempSync(path.join(os.tmpdir(), "lexi-e2e-data-"));
     const args = process.env.LEXI_NATIVE_DRIVER
       ? ["--native-driver", process.env.LEXI_NATIVE_DRIVER]
       : [];
@@ -99,7 +101,8 @@ export const config = {
 
   afterSession() {
     closeTauriDriver();
-    // The folder made in beforeSession.
+    // The folders made in beforeSession.
+    if (process.env.LEXI_DATA) fs.rmSync(process.env.LEXI_DATA, { recursive: true, force: true });
     if (process.env.LEXI_OPEN) fs.rmSync(path.dirname(process.env.LEXI_OPEN), { recursive: true, force: true });
   },
 };

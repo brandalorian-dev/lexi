@@ -10,7 +10,16 @@ export type Version = string;
 /** What a write expects on disk; anything else is refused. */
 export type Expect = { kind: "any" } | { kind: "same"; version: Version } | { kind: "new" };
 
-export type FileErrorKind = "notText" | "changed" | "missing" | "exists" | "readOnly" | "other";
+export type FileErrorKind =
+  | "notText"
+  | "changed"
+  | "missing"
+  | "exists"
+  | "readOnly"
+  // About a folder that is to be opened as a project.
+  | "notAProject"
+  | "newer"
+  | "other";
 
 export class FileError extends Error {
   constructor(
@@ -109,10 +118,10 @@ export function withExtension(path: string): string {
   return /\.(md|markdown|txt)$/i.test(path) ? path : `${path}.md`;
 }
 
-/** The window title: the file's name, with a dot in front while it has unsaved changes. */
-export function windowTitle(state: Pick<FileState, "name" | "dirty"> | null): string {
-  if (!state) return "Lexi";
-  return `${state.dirty ? "● " : ""}${state.name} – Lexi`;
+/** The window title: the names of the file and the project, with a dot in front while it has unsaved changes. */
+export function windowTitle(state: Pick<FileState, "name" | "dirty"> | null, project: string | null = null): string {
+  const parts = [state && `${state.dirty ? "● " : ""}${state.name}`, project, "Lexi"];
+  return parts.filter((part) => part !== null).join(" – ");
 }
 
 function conflictOf(error: unknown): Conflict | null {
@@ -184,6 +193,12 @@ export class DocumentFile {
     await this.load(path);
     await show();
     this.set({ openMs: performance.now() - t0 });
+  }
+
+  /** Belongs to a file from now on that `read` will read later. */
+  expect(path: string, identity: string): void {
+    this.identity = identity;
+    this.set({ path, name: fileName(path) });
   }
 
   /** Whether this is the file with that identity. */

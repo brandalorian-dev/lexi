@@ -20,12 +20,18 @@
   import Editor from "./lib/editor/Editor.svelte";
   import { OpenDocument } from "./lib/editor/document";
   import { NO_STATS, type EditorView, type ViewStats } from "./lib/editor/view";
+  import Explorer from "./lib/Explorer.svelte";
   import FindBar from "./lib/FindBar.svelte";
   import { tauriFiles } from "./lib/fileBackend";
-  import { NO_FILE, windowTitle } from "./lib/files";
+  import { NO_FILE, windowTitle, type FileState } from "./lib/files";
   import { handleKey, keepsContextMenu, keepsMiddlePaste, placeOf } from "./lib/shortcuts";
+  import NewProjectDialog from "./lib/NewProjectDialog.svelte";
   import PickingNotice from "./lib/PickingNotice.svelte";
+  import { findItem, placeIn } from "./lib/project";
+  import { tauriProjects } from "./lib/projectBackend";
+  import { NO_PROJECTS, Projects, type ProjectsState } from "./lib/projects";
   import { settings } from "./lib/settingsState.svelte";
+  import StartScreen from "./lib/StartScreen.svelte";
   import StylePanel from "./lib/StylePanel.svelte";
   import TabBar from "./lib/TabBar.svelte";
   import { NO_TABS, Tabs, type TabsState } from "./lib/tabs";
@@ -50,7 +56,12 @@
   let tabsState: TabsState = $state.raw(NO_TABS);
   /** The file that is shown, if there is one. */
   const shownFile = $derived(tabsState.active?.file ?? null);
+  let projects: Projects | undefined = $state.raw();
+  let projectsState: ProjectsState = $state.raw(NO_PROJECTS);
+  /** What was named at start has been opened, or nothing was. */
+  let started = $state(false);
   let askDialog: AskDialog;
+  let newProjectDialog: NewProjectDialog;
   let toolbar: Toolbar;
   let contextMenu: ContextMenu;
   let findBar: FindBar;
@@ -61,7 +72,33 @@
       return shownFile ? view : undefined;
     },
     get file() {
-      return tabs;
+      if (!tabs || !projects) return undefined;
+      const [t, p] = [tabs, projects];
+      /** The user goes on, so what went wrong with a project before is read. */
+      const goOn = (run: () => Promise<void>) => (): Promise<void> => {
+        p.dismissMessage();
+        return run();
+      };
+      return {
+        // In a project it asks for the name in the tree.
+        newFile: () => p.newFile(),
+        open: goOn(() => t.open()),
+        save: goOn(() => t.save()),
+        saveAs: goOn(() => t.saveAs()),
+        closeTab: goOn(() => t.closeTab()),
+        nextTab: goOn(() => t.nextTab()),
+        previousTab: goOn(() => t.previousTab()),
+      };
+    },
+    get projects() {
+      if (!projects) return undefined;
+      const p = projects;
+      return {
+        isOpen: projectsState.project !== null,
+        create: () => void newProjectDialog.open(),
+        pick: () => p.pick(),
+        close: () => p.close(),
+      };
     },
     get selection() {
       return stats.selection;
@@ -78,7 +115,7 @@
     toggleDebugPanel: () => (debugShown = !debugShown),
   };
 
-  /** The engine has loaded: open the file named at start, or an empty document. */
+  /** The engine has loaded: open what was named at start, or show the start screen. */
   async function onReady(ready: EditorView): Promise<void> {
     const opened = new Tabs<OpenDocument>(
       ready,
@@ -93,13 +130,17 @@
         if (uncover || switched) flushSync();
         // A notice above the page came or went with the other file, and moved the text.
         if (switched) ready.returnToPlace();
+        projects?.tabsChanged(state);
       },
     );
     view = ready;
     tabs = opened;
-    const path = isTauri() ? await invoke<string | null>("startup_file") : null;
-    if (path) await opened.openNamed(path);
-    else await opened.newFile();
+    projects = new Projects(opened, tauriProjects, (state) => (projectsState = state));
+    const named = isTauri()
+      ? await invoke<{ project: string | null; file: string | null }>("startup")
+      : { project: null, file: null };
+    await projects.start(named);
+    started = true;
   }
 
   $effect(() => view?.setZoom(settings.zoom / 100));
@@ -107,16 +148,33 @@
     if (view) view.typingAids = settings.typingAids;
   });
 
-  const message = $derived(tabsState.message ?? shownFile?.message);
+  /** Each on its own, so that none hides that a file is not being saved. */
+  const messages = $derived(
+    [
+      { from: "project", text: projectsState.message, dismiss: () => projects?.dismissMessage() },
+      { from: "file", text: tabsState.message ?? shownFile?.message, dismiss: () => tabs?.dismissMessage() },
+    ].filter((m) => m.text),
+  );
 
-  const title = $derived(windowTitle(shownFile));
+  /** What a file is called: in a project as the Explorer shows it. */
+  function nameOf({ path, name }: FileState): string {
+    const { project } = projectsState;
+    const place = project && path !== null ? placeIn(project.root, path) : null;
+    return (project && place !== null && findItem(project.items, place)?.name) || name;
+  }
+
+  const title = $derived(
+    windowTitle(shownFile && { ...shownFile, name: nameOf(shownFile) }, projectsState.project?.name),
+  );
   $effect(() => {
     document.title = title;
     if (isTauri()) getCurrentWindow().setTitle(title).catch(console.error);
   });
 
   function onKeyDown(e: KeyboardEvent): void {
-    if (handleKey(e, COMMANDS, commandContext, placeOf(e.target, view?.element))) e.preventDefault();
+    // Behind a dialog nothing may happen.
+    const commands = document.querySelector("dialog[open]") ? [] : COMMANDS;
+    if (handleKey(e, commands, commandContext, placeOf(e.target, view?.element))) e.preventDefault();
   }
 
   async function pasteFromClipboard(plain: boolean): Promise<void> {
@@ -161,7 +219,7 @@
       const win = getCurrentWindow();
       win
         .onCloseRequested(async (e) => {
-          if (tabs && !(await tabs.mayClose())) e.preventDefault();
+          if (tabs && !(await tabs.mayClose(async () => projects?.keep()))) e.preventDefault();
         })
         .then((s) => (stopClose = s), console.error);
     }
@@ -175,12 +233,13 @@
     return () => {
       stop?.();
       stopClose?.();
+      projects?.destroy();
       tabs?.destroy();
     };
   });
 </script>
 
-<svelte:window onkeydown={onKeyDown} onmouseup={onMouseUp} oncontextmenu={onContextMenu} />
+<svelte:window onkeydown={onKeyDown} onmouseup={onMouseUp} oncontextmenu={onContextMenu} onblur={() => void projects?.keep()} />
 
 <div class="shell">
   <header class="header">
@@ -217,20 +276,26 @@
   </div>
 
   <nav class="pane explorer" aria-label="Project Explorer">
-    <h2>Project</h2>
-    <ul>
-      <li>Publications</li>
-      <li>Compendium</li>
-      <li>Research</li>
-      <li>Archive</li>
-    </ul>
+    <Explorer
+      projects={projectsState}
+      context={commandContext}
+      onselect={(path) => projects?.select(path)}
+      ontoggle={(path) => projects?.toggle(path)}
+      onopen={(item, stays) => void projects?.openItem(item, stays)}
+      onname={(name) => void projects?.finishNaming(name)}
+      oncancelname={() => projects?.cancelNaming()}
+    />
   </nav>
 
   <main class="main">
     <TabBar
       tabs={tabsState.tabs}
       active={tabsState.active}
-      onshow={(id) => void tabs?.show(id)}
+      {nameOf}
+      onshow={(id) => {
+        projects?.dismissMessage();
+        void tabs?.show(id);
+      }}
       onclose={(id) => void tabs?.closeTab(id)}
       onkeep={(id) => tabs?.keep(id)}
       onmove={(id, index) => tabs?.move(id, index)}
@@ -252,16 +317,23 @@
             <button type="button" onclick={() => tabs?.resolve()}>Choose what to do…</button>
           </div>
         {/if}
-        {#if message}
+        {#each messages as { from, text, dismiss } (from)}
           <div class="notice" role="alert">
-            <span>{message}</span>
-            <button type="button" onclick={() => tabs?.dismissMessage()}>Close</button>
+            <span>{text}</span>
+            <button type="button" onclick={dismiss}>Close</button>
           </div>
-        {/if}
+        {/each}
         <DebugPanel {view} {stats} file={tabs} fileState={shownFile ?? NO_FILE} shown={debugShown} />
-        {#if tabs && !shownFile}
+        {#if started && !projectsState.project && tabsState.tabs.length === 0}
+          <StartScreen
+            projects={projectsState}
+            context={commandContext}
+            onopen={(root) => void projects?.open(root)}
+            onforget={(root) => void projects?.forget(root)}
+          />
+        {:else if started && !shownFile}
           <p class="nothing">
-            No file is open. {#each FILE_COMMANDS.slice(0, 2) as command, i (command.name)}{i > 0 ? " and " : ""}<kbd
+            No file is open. {projectsState.project ? "Choose one in the project on the left. " : ""}{#each FILE_COMMANDS.slice(0, 2) as command, i (command.name)}{i > 0 ? " and " : ""}<kbd
                 >{command.keys[0]}</kbd
               > {command.name === "newFile" ? "starts a new one" : "opens one"}{/each}.
           </p>
@@ -312,8 +384,13 @@
 </div>
 
 <AskDialog bind:this={askDialog} />
+<NewProjectDialog
+  bind:this={newProjectDialog}
+  {projects}
+  onmade={(root, first) => void projects?.open(root, first)}
+/>
 <ContextMenu bind:this={contextMenu} context={commandContext} />
-{#if tabsState.picking}
+{#if tabsState.picking || projectsState.picking}
   <PickingNotice />
 {/if}
 
@@ -431,16 +508,6 @@
     grid-area: explorer;
     background: var(--chrome);
     border-right: 1px solid var(--border);
-  }
-
-  .explorer ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-
-  .explorer li {
-    padding: 0.2rem 0.25rem;
   }
 
   .main {

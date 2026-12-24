@@ -28,6 +28,16 @@ export interface CommandView {
   readonly element: HTMLElement;
 }
 
+/** What the commands need from the open project. */
+export interface CommandProjects {
+  readonly isOpen: boolean;
+  /** Asks for the name and place of a new project. */
+  create(): void;
+  /** Asks which project to open. */
+  pick(): Promise<void>;
+  close(): Promise<void>;
+}
+
 /** What the commands need from the tabs with the open files. */
 export interface CommandFile {
   newFile(): Promise<void>;
@@ -46,6 +56,7 @@ export interface CommandContext {
   readonly selection: SelectionState | null;
   /** The tabs, once the engine has loaded. */
   readonly file: CommandFile | undefined;
+  readonly projects: CommandProjects | undefined;
   /** Pastes what is on the clipboard, without its formatting if `plain`. */
   paste(plain: boolean): void;
   zoom(change: ZoomChange): void;
@@ -159,9 +170,32 @@ export const CLOSE_TAB = fileCommand("closeTab", "Close tab", "Ctrl+W");
 
 export const TAB_COMMANDS: readonly Command[] = [
   CLOSE_TAB,
-  fileCommand("nextTab", "Next tab", "Ctrl+Tab"),
-  fileCommand("previousTab", "Previous tab", "Ctrl+Shift+Tab"),
+  fileCommand("nextTab", "Next tab", "Ctrl+Tab", false),
+  fileCommand("previousTab", "Previous tab", "Ctrl+Shift+Tab", false),
 ];
+
+function projectCommand(
+  name: string,
+  label: string,
+  keys: readonly string[],
+  run: (projects: CommandProjects) => unknown,
+  needsProject = false,
+): Command {
+  return {
+    name,
+    label,
+    keys,
+    scope: "window",
+    once: true,
+    movesFocus: true,
+    run: ({ projects }) => void (projects && run(projects)),
+    isAvailable: ({ projects }) => projects !== undefined && (!needsProject || projects.isOpen),
+  };
+}
+
+export const NEW_PROJECT = projectCommand("newProject", "New project…", ["Ctrl+Shift+N"], (p) => p.create());
+export const OPEN_PROJECT = projectCommand("openProject", "Open project…", ["Ctrl+Shift+O"], (p) => p.pick());
+export const CLOSE_PROJECT = projectCommand("closeProject", "Close project", [], (p) => p.close(), true);
 
 // The parts of the toolbar above the page, in order.
 
@@ -319,6 +353,9 @@ export const SELECT_ALL: Command = {
 };
 
 export const COMMANDS: readonly Command[] = [
+  NEW_PROJECT,
+  OPEN_PROJECT,
+  CLOSE_PROJECT,
   ...FILE_COMMANDS,
   ...TAB_COMMANDS,
   ...HISTORY_COMMANDS,

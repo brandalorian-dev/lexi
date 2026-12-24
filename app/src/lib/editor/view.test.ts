@@ -164,6 +164,30 @@ describe("several documents", () => {
     second.destroy();
   });
 
+  it("come back to the caret after Lexi was closed", () => {
+    const first = new OpenDocument("one\n\ntwo 😀\n\n***\n");
+    view.show(first);
+    const ids = view.blockElements().map((el) => Number(el.dataset.blockId));
+    first.editor?.setSelection(ids[1]!, 6, ids[1]!, 6);
+    const spot = first.spot;
+    expect(spot).toEqual({ caret: { block: 1, offset: 6 }, top: null });
+    view.show(null);
+    expect(first.spot).toEqual(spot);
+
+    const back = (text: string, caret: { block: number; offset: number }) => {
+      const doc = new OpenDocument(text);
+      doc.comeBackTo({ caret, top: null });
+      expect(doc.spot?.caret).toEqual(caret);
+      view.show(doc);
+      return doc.spot?.caret;
+    };
+    expect(back("one\n\ntwo 😀\n", { block: 1, offset: 6 })).toEqual({ block: 1, offset: 6 });
+    // The text changed meanwhile: as near as it goes, and not inside a character.
+    expect(back("one\n\ntwo 😀\n", { block: 1, offset: 5 })).toEqual({ block: 1, offset: 4 });
+    expect(back("one\n", { block: 7, offset: 9 })).toEqual({ block: 0, offset: 3 });
+    expect(back("one\n\n***\n", { block: 1, offset: 9 })).toEqual({ block: 1, offset: 0 });
+  });
+
   it("leave an empty page when none is shown", () => {
     let stats: ViewStats = NO_STATS;
     view.destroy();
