@@ -474,6 +474,34 @@ fn blocks_after_a_raw_block_that_runs_on_stay_out_of_it() {
     assert_eq!(edited("Para\n\n```\ncode", |_| {}), "Para\n\n```\ncode");
 }
 
+/// Found by fuzzing: below a list, an indented block is part of the list's last item, and
+/// a closing line that is not indented is not.
+#[test]
+fn a_raw_block_in_a_list_item_is_closed_there() {
+    for raw in [
+        "   <? note",
+        "   <!-- note",
+        "   <![CDATA[ note",
+        "   <pre>\n   kept",
+        "   ```\n   code",
+        "  ~~~~\n  code",
+    ] {
+        for list in ["1. one", "- one"] {
+            let raw = BlockContent::raw(raw).unwrap();
+            let list = BlockContent::raw(list).unwrap();
+            let saved = fresh(&doc(vec![list, raw, para("Two"), para("Three")]));
+            let back = read(&saved).document;
+            let texts: Vec<&str> = back
+                .blocks()
+                .iter()
+                .filter(|b| b.kind() != BlockKind::Raw)
+                .map(|b| b.text())
+                .collect();
+            assert_eq!(texts, ["Two", "Three"], "{saved}");
+        }
+    }
+}
+
 #[test]
 fn edited_blocks_keep_the_blank_lines_around_them() {
     let out = edited("One\n\n\n\nTwo\n\n\nThree\n", |ed| {
