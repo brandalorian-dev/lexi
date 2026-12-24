@@ -275,16 +275,18 @@ fn runs_on(raw: &str) -> bool {
         .is_some_and(|b| b.kind() == BlockKind::Paragraph && b.text() == "x")
 }
 
-/// The closing line for a block that `line` may open.
+/// The closing line for a block that `line` may open. It is indented like that line: below
+/// a list, the block may be part of an item, and the closing line has to be so too.
 fn closing_for(line: &str) -> Option<String> {
     let text = line.trim_start_matches(' ');
-    if line.len() - text.len() > 3 {
+    let indent = &line[..line.len() - text.len()];
+    if indent.len() > 3 {
         return None;
     }
     for fence in ['`', '~'] {
         let n = text.chars().take_while(|&c| c == fence).count();
         if n >= 3 {
-            return Some(fence.to_string().repeat(n));
+            return Some(format!("{indent}{}", fence.to_string().repeat(n)));
         }
     }
     let lower = text.to_ascii_lowercase();
@@ -311,7 +313,7 @@ fn closing_for(line: &str) -> Option<String> {
             })?;
         format!("</{name}>")
     };
-    Some(closing)
+    Some(format!("{indent}{closing}"))
 }
 
 /// True when the blocks starting at `blocks[0]` are still the group's blocks, in

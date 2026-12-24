@@ -115,10 +115,10 @@
 {#if shown}
   <section class="debug" aria-label="Debug panel" data-revision={stats.revision}>
     <span class="label">Debug</span>
-    <button type="button" disabled={timingRunning} onclick={() => open("")}>Empty</button>
-    <button type="button" disabled={timingRunning} onclick={() => open(SAMPLE_MARKDOWN)}>Sample</button>
-    <button type="button" disabled={timingRunning} onclick={() => open(generateText(50_000))}>50,000 words</button>
-    <button type="button" disabled={timingRunning} onclick={() => open(generateText(100_000))}>100,000 words</button>
+    <button type="button" disabled={!file || timingRunning} onclick={() => open("")}>Empty</button>
+    <button type="button" disabled={!file || timingRunning} onclick={() => open(SAMPLE_MARKDOWN)}>Sample</button>
+    <button type="button" disabled={!file || timingRunning} onclick={() => open(generateText(50_000))}>50,000 words</button>
+    <button type="button" disabled={!file || timingRunning} onclick={() => open(generateText(100_000))}>100,000 words</button>
     <label><input type="checkbox" bind:checked={showText} /> Show Markdown</label>
     <label><input type="checkbox" bind:checked={logging} /> Log input events</label>
     <label><input type="checkbox" bind:checked={showPasted} /> Show last paste</label>
