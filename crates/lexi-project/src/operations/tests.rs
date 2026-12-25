@@ -801,6 +801,35 @@ fn a_move_that_fails_at_once_changes_nothing() {
     }
 }
 
+/// Another archived item still names the archived folder's old place, as after a crash
+/// while that was archived.
+#[test]
+fn undoes_restoring_a_folder_that_a_record_names() {
+    for parent in ["Research", "Publications"] {
+        let temp = Temp::new();
+        let project = temp.project(&["Archive/Book/b.md", "Archive/Book/a.md", "Archive/x.md"]);
+        let archive = project.root().join("Archive");
+        let order = "order:\n  - b.md\n  - a.md\n";
+        fs::write(archive.join("Book/folder.yaml"), order).unwrap();
+        let records = format!(
+            "archived:\n  - name: x.md\n    from: \"{parent}/Book\"\n  - name: Book\n    from: {parent}\n"
+        );
+        fs::write(archive.join("folder.yaml"), records).unwrap();
+        let before = contents(project.root());
+
+        let done = project.restore(&["Archive/Book"]);
+        assert!(done.failed.is_none(), "{done:?}");
+        assert_eq!(shown(&project, &format!("{parent}/Book")), ["b", "a"]);
+        let undone = project.undo(&done.undo.unwrap()).unwrap();
+        assert!(undone.failed.is_none(), "{undone:?}");
+        assert_eq!(undone.notices, []);
+        assert_eq!(shown(&project, "Archive/Book"), ["b", "a"]);
+        let mut after = contents(project.root());
+        after.retain(|path, _| before.contains_key(path));
+        assert_eq!(after, before);
+    }
+}
+
 // Any series of operations, stopped anywhere
 
 #[derive(Clone, Debug)]

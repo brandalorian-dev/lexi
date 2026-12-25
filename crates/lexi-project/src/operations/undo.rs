@@ -224,8 +224,14 @@ impl Project {
         Ok(())
     }
 
-    /// The order of a folder now, or `None` if its `folder.yaml` cannot be understood.
+    /// The order of a folder now, or `None` if its `folder.yaml` cannot be understood or
+    /// it is not there. (A fixed folder always counts as there: it is made when needed.)
+    /// A record of the Archive can name a folder that comes back with the operation:
+    /// that one brings its order along, and takes it away again.
     fn order_of(&self, folder: &str) -> Option<OrderBefore> {
+        if !is_folder(&self.root().join(folder)) && self.fixed_in(folder).is_none() {
+            return None;
+        }
         let shown = self.list(folder);
         let settings = Settings::read(&super::folder_file(&self.root().join(folder))).ok()?;
         let written = order(&settings).ok()?;
