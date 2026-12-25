@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 8fcd5294ccada3ebba10b9bd22e83d901f36c5fe09ac1cb3551f817a60b41e77 # shrinks to ops = [(Archive([2883333077309866595]), None), (Move([10577440352175769760], 15269576239743838938, None), None), (Restore([0]), None)]
+cc 9c03c31e21a1fbb7d88eef2be433126c87f0b617b469d3a870e0f4f504cad6ba # shrinks to ops = [(Archive([118251094556975993]), None, None), (Archive([4166649612113957112]), None, Some(Some(1))), (Restore([974606250289021046]), None, Some(None))]
