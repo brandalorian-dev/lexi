@@ -41,9 +41,11 @@
   onDestroy(() => clearTimeout(outputTimer));
 
   // Refreshes the text output a little after the last change, so a long
-  // document does not slow typing down.
+  // document does not slow typing down. Renaming the file can change the title in its
+  // header, which is no change of the document, so also after changes of the file.
   $effect(() => {
     void stats.revision;
+    void fileState;
     if (!shown || !showText || !view) return;
     clearTimeout(outputTimer);
     const v = view;

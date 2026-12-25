@@ -139,7 +139,8 @@ describe("After a crash", () => {
           .readdirSync(path.join(data, "projects"))
           .filter((name) => name.endsWith(".json"))
           .some((name) => fs.readFileSync(path.join(data, "projects", name), "utf8").includes("Other"));
-      await browser.waitUntil(isNoted, { timeout: 30_000 });
+      // Starting takes more than 30 s on GitHub's Linux machines.
+      await browser.waitUntil(isNoted, { timeout: 90_000, timeoutMsg: "the second Lexi did not open its project" });
       await press("w", { ctrl: true });
       await $('button[aria-label="Project menu"]').click();
       await $('//*[@role="menuitem"][span="Close project"]').click();
