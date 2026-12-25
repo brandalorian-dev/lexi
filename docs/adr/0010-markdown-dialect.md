@@ -31,6 +31,7 @@ Markdown is read with the `pulldown-cmark` crate, which follows CommonMark as Ob
 
 - A paragraph, heading or quote that contains anything the model cannot hold, such as a code span, an image, an ordinary link, other inline HTML or a footnote reference, becomes a raw block as a whole. Ordinary links get an editable form with links in M4 (Claude's choice).
 - A raw block holds its exact source and is never changed by the engine. Source between recognised blocks that is not blank, such as a link reference definition or an alignment comment that is not followed by a block it can align, is also kept as a raw block, so no text of the file is lost.
+- A footnote definition that is indented like code (four spaces or a tab) is one raw block with the definition before it: with other text between them it would read as code. (Added on 2026-12-25, Claude's.)
 - **YAML header:** when the file's first line is `---` and a later line is `---` or `...`, everything up to and including that line is the header. It is kept as text and written back exactly; reading its fields belongs to M2 (style) and M3 (the rest).
 - **File encoding:** a byte order mark is removed on reading and restored on writing. Lines end in `\n` in the model. A file whose first line ends in `\r\n` is written with `\r\n` again.
 - **Any text can be read.** Reading never fails and never panics; an empty file is one empty paragraph.

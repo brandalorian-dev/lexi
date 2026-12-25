@@ -46,6 +46,9 @@ pub(super) fn read(text: &str) -> MarkdownFile {
             builder.add_raw(start..item.range.end);
             continue;
         }
+        if item.footnote && builder.extend_last(&item.range) {
+            continue;
+        }
         builder.add_between(item.range.start);
         match item.blocks {
             Some(blocks) if !blocks.is_empty() => builder.add(item.range, blocks, &item.parts),
@@ -94,6 +97,8 @@ struct Item {
     align_comment: Option<Align>,
     /// A paragraph or heading, which an alignment comment can apply to.
     alignable: bool,
+    /// A footnote definition.
+    footnote: bool,
     /// For a block quote: the source of each of its paragraphs, from the start
     /// of its first line (its alignment comment, if any) to its end.
     parts: Vec<Range<usize>>,
@@ -106,6 +111,7 @@ impl Item {
             blocks,
             align_comment: None,
             alignable: false,
+            footnote: false,
             parts: Vec::new(),
         }
     }
@@ -157,6 +163,7 @@ fn convert(body: &str, events: &[(Event<'_>, Range<usize>)]) -> Item {
     }
     let mut item = Item::new(range, None);
     match &events[0].0 {
+        Event::Start(Tag::FootnoteDefinition(_)) => item.footnote = true,
         Event::Start(Tag::Paragraph) => {
             item.alignable = true;
             item.blocks = inline(inner, BlockKind::Paragraph).map(|b| vec![b]);
@@ -484,6 +491,32 @@ impl Builder<'_> {
             .len();
         let blank_line = between[last..].matches('\n').count() >= 2;
         (!blank_line).then_some(self.pos + first)
+    }
+
+    /// Adds a footnote definition that is indented like code to the raw block before it, and
+    /// returns whether it was one. It is a definition only below another one: with other
+    /// text between them it would read as code.
+    fn extend_last(&mut self, range: &Range<usize>) -> bool {
+        let (Some(span), Some(group)) = (self.span(range), self.groups.last_mut()) else {
+            return false;
+        };
+        let line = &self.body[span.clone()];
+        let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
+        let is_code = indent.contains('\t') || indent.len() > 3;
+        let is_next = self.body[self.pos..span.start].trim().is_empty();
+        let is_raw = |b: &BlockContent| b.kind() == BlockKind::Raw;
+        if !is_code || !is_next || !self.contents.last().is_some_and(is_raw) {
+            return false;
+        }
+        let text = &self.body[self.pos - group.text.len()..span.end];
+        let Ok(raw) = BlockContent::raw(text) else {
+            return false;
+        };
+        text.clone_into(&mut group.text);
+        self.contents.pop();
+        self.contents.push(raw);
+        self.pos = span.end;
+        true
     }
 
     fn add_raw(&mut self, range: Range<usize>) {
