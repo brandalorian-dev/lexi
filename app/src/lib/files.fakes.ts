@@ -1,6 +1,7 @@
 // Stand-ins for a document and the disk, for the tests of files.ts and tabs.ts.
 
 import { FileError, type Expect, type FileBackend } from "./files";
+import type { Copy, CopyStore } from "./recovery";
 import type { Spot } from "./session";
 import type { TabDocument } from "./tabs";
 
@@ -76,6 +77,25 @@ export class FakeView implements TabDocument {
     this.preedit = "";
     this.text = text;
     this.revision++;
+  }
+}
+
+/** Copies for after a crash, in memory. */
+export class FakeCopies implements CopyStore {
+  kept = new Map<number, Copy>();
+  fail = false;
+  async keep(id: number, copy: Copy): Promise<void> {
+    await Promise.resolve();
+    if (this.fail) throw new FileError("other", "full");
+    this.kept.set(id, copy);
+  }
+  async drop(id: number): Promise<void> {
+    await Promise.resolve();
+    this.kept.delete(id);
+  }
+  /** The texts, of all documents. */
+  get texts(): string[] {
+    return [...this.kept.values()].map((c) => c.text);
   }
 }
 

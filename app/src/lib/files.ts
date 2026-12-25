@@ -5,6 +5,7 @@
 // through interfaces, so the rules are tested without them (files.test.ts).
 
 import { placeIn } from "./project";
+import type { Copy } from "./recovery";
 
 /** The version of a file's contents, as the backend names it. */
 export type Version = string;
@@ -21,6 +22,7 @@ export type FileErrorKind =
   // About a folder that is to be opened as a project.
   | "notAProject"
   | "newer"
+  | "inUse"
   // About an item to delete.
   | "noRecycleBin"
   | "other";
@@ -88,8 +90,8 @@ export type Ask = <Id extends string>(question: Question<Id>) => Promise<Id | nu
 /** Another program changed or removed the file; autosave has stopped. */
 export type Conflict = "changed" | "missing";
 
-/** What another program did to the file, if Lexi went along with it. */
-export type News = "readAgain" | "followed";
+/** What another program did to the file, if Lexi went along with it, or that its text comes from before a crash. */
+export type News = "readAgain" | "followed" | "restored";
 
 export interface FileState {
   path: string | null;
@@ -127,6 +129,9 @@ export const AUTOSAVE_IDLE_MS = 3_000;
 /** …and at the latest this long after the first, when typing does not stop. Also the
  *  wait before trying again after a failure. */
 export const AUTOSAVE_LATEST_MS = 30_000;
+
+/** Unsaved text is copied this long after the first change that is not in the copy (recovery.ts). */
+export const COPY_AFTER_MS = 4_000;
 
 export function fileName(path: string): string {
   return path.split(/[\\/]/).pop() || path;
@@ -200,6 +205,15 @@ export class DocumentFile {
   private destroyed = false;
   /** The user chose not to save the text. Nothing may write it, unless the document stays open after all. */
   private givenUp = false;
+  /** The revision of text that was restored after a crash: autosave leaves the disk alone until it changes. */
+  private restored: number | null = null;
+  /** What the copy for a crash is of; null without one. */
+  private copied: { revision: number; path: string | null; version: Version | null } | null = null;
+  private copyTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The writing and removing of copies, one after the other. */
+  private copying: Promise<void> = Promise.resolve();
+  /** `undisturbed` runs: the text is not the user's. */
+  private paused = false;
 
   constructor(
     private readonly view: DocumentView,
@@ -210,6 +224,8 @@ export class DocumentFile {
     name = NO_FILE.name,
     /** Whether another tab has the file with this identity. */
     private readonly isOpenElsewhere: (identity: string) => boolean = () => false,
+    /** Keeps a copy of the text for after a crash; null removes it. */
+    private readonly copy: (copy: Copy | null) => Promise<void> = async () => {},
   ) {
     this.state = { ...NO_FILE, name };
     this.savedText = view.markdown();
@@ -219,6 +235,95 @@ export class DocumentFile {
   destroy(): void {
     this.destroyed = true;
     clearTimeout(this.timer);
+    clearTimeout(this.copyTimer);
+  }
+
+  // For after a crash
+
+  /** To call after every change of the text, of what is on disk, and of whether they are the same. */
+  private copySoon(): void {
+    if (!this.state.dirty && !this.state.conflict) {
+      clearTimeout(this.copyTimer);
+      this.copyTimer = undefined;
+      if (this.copied) void this.dropCopy();
+      return;
+    }
+    const { copied } = this;
+    const isCopied =
+      copied?.revision === this.view.revision && copied.path === this.state.path && copied.version === this.version;
+    if (isCopied || this.copyTimer !== undefined || this.destroyed) return;
+    this.copyTimer = setTimeout(() => {
+      this.copyTimer = undefined;
+      if (this.paused) this.copySoon();
+      else void this.copyNow();
+    }, COPY_AFTER_MS);
+  }
+
+  /** Whether it worked. If not, the next change tries again. */
+  private async copyNow(): Promise<boolean> {
+    const { version } = this;
+    const { path, name } = this.state;
+    let text: string;
+    try {
+      text = this.view.markdown();
+    } catch (error) {
+      // The engine crashed. The copy from before is the best there is.
+      console.error("lexi: the text could not be copied", error);
+      return false;
+    }
+    this.copied = { revision: this.view.revision, path, version };
+    let worked = true;
+    this.copying = this.copying
+      .then(() => this.copy({ path, name, version, text }))
+      .catch((error: unknown) => {
+        worked = false;
+        console.error("lexi: the text could not be copied", error);
+      });
+    await this.copying;
+    return worked;
+  }
+
+  /** The text is on disk, or the user does not want it. */
+  dropCopy(): Promise<void> {
+    clearTimeout(this.copyTimer);
+    this.copyTimer = undefined;
+    if (this.copied) {
+      this.copied = null;
+      this.copying = this.copying
+        .then(() => this.copy(null))
+        .catch((error: unknown) => console.error("lexi: the copy could not be removed", error));
+    }
+    return this.copying;
+  }
+
+  /**
+   * Puts text from before a crash in the document, in place of what is on disk. It counts as
+   * unsaved, and nothing writes it to the file until the user changes or saves it. `show`
+   * puts the document in the page. Returns whether the text is kept for another crash.
+   */
+  async restore({ path, version, text }: Copy, show: () => Promise<void>): Promise<boolean> {
+    let conflict: Conflict | null = null;
+    let onDisk = "";
+    if (path !== null) {
+      this.identity = await this.backend.identity(path);
+      try {
+        const now = await this.backend.read(path);
+        onDisk = now.text;
+        if (now.version !== version) conflict = "changed";
+      } catch {
+        conflict = "missing";
+      }
+      this.set({ path, name: fileName(path) });
+    }
+    this.view.load(onDisk);
+    this.version = version;
+    this.markSaved(this.view.markdown(), this.view.revision);
+    this.view.load(text);
+    this.restored = this.seenRevision = this.view.revision;
+    const dirty = this.hasUnsaved();
+    this.set({ dirty, conflict, message: null, news: dirty || conflict ? "restored" : null });
+    await show();
+    return dirty || conflict ? this.copyNow() : true;
   }
 
   // Commands. Each does nothing while another one is running.
@@ -318,7 +423,15 @@ export class DocumentFile {
    * into the document and puts it back afterwards).
    */
   undisturbed(work: () => Promise<void>): Promise<void> {
-    return this.command(work);
+    return this.command(async () => {
+      this.paused = true;
+      try {
+        await work();
+      } finally {
+        this.paused = false;
+        this.copySoon();
+      }
+    });
   }
 
   // While an operation renames, moves or deletes the file
@@ -384,6 +497,7 @@ export class DocumentFile {
     this.givenUp = false;
     if (this.seenRevision === this.savedRevision) return;
     this.set({ dirty: true, news: null });
+    this.copySoon();
     this.schedule();
   }
 
@@ -489,6 +603,7 @@ export class DocumentFile {
   // Autosave
 
   private schedule(): void {
+    if (this.restored === this.view.revision) return;
     const now = Date.now();
     this.dirtySince ??= now;
     const latest = this.dirtySince + AUTOSAVE_LATEST_MS - now;
@@ -543,6 +658,7 @@ export class DocumentFile {
     clearTimeout(this.timer);
     const dirty = this.view.revision !== revision;
     this.set({ dirty });
+    this.copySoon();
     if (dirty) this.schedule();
   }
 
@@ -793,5 +909,6 @@ export class DocumentFile {
     if (keys.every((key) => this.state[key] === change[key])) return;
     this.state = { ...this.state, ...change };
     this.onState(this.state);
+    this.copySoon();
   }
 }

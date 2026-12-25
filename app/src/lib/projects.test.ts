@@ -14,6 +14,7 @@ function setup() {
   const sessions = new Map<string, StoredSession>();
   const opened: string[] = [];
   const watched: Array<string | null> = [];
+  const released: string[] = [];
   const add = (root: string, items: ProjectItem[] = sampleItems()): void => {
     projects.set(root, { root, name: root.slice(1), readable: true, items, problems: [] });
     const addFiles = (of: readonly ProjectItem[]): void => {
@@ -81,6 +82,7 @@ function setup() {
       opened.unshift(...(opened.includes(root) ? [] : [root]));
       return { project, session: JSON.parse(JSON.stringify(sessions.get(root) ?? null)) };
     },
+    release: async (root) => void released.push(root),
     read: async (root) => get(root),
     watch: async (root) => void watched.push(root),
     async create(parent, name, manuscript) {
@@ -194,7 +196,7 @@ function setup() {
       .join(" ");
   const view = (): FakeView => (tabs as unknown as { active: { document: FakeView } }).active.document;
   const selected = (): string[] => [...state.selection.items];
-  return { p, tabs, disk, projects, sessions, answers, asked, fail, backend, move, put, watched, item, row, view, selected, state: () => state };
+  return { p, tabs, disk, projects, sessions, answers, asked, fail, backend, move, put, watched, released, item, row, view, selected, state: () => state };
 }
 
 beforeEach(() => {
@@ -1067,5 +1069,33 @@ describe("changes by another program", () => {
     start();
     await vi.advanceTimersByTimeAsync(0);
     expect(t.watched).toEqual(["/Saga", "/Saga"]);
+  });
+});
+
+describe("a project in two windows", () => {
+  it("is released when it is left, or was not opened after all", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    await t.p.open("/Other");
+    expect(t.released).toEqual(["/Saga"]);
+    await t.tabs.newFile();
+    t.view().type("draft");
+    // Cancelled.
+    t.answers.push(null);
+    await t.p.open("/Saga");
+    expect(t.state().project?.root).toBe("/Other");
+    expect(t.released).toEqual(["/Saga", "/Saga"]);
+    t.answers.push("discard");
+    await t.p.close();
+    expect(t.released).toEqual(["/Saga", "/Saga", "/Other"]);
+  });
+
+  it("does not open the second time, nor the file named with it", async () => {
+    const t = setup();
+    t.backend.open = () => Promise.reject(new FileError("inUse", "in use"));
+    await t.p.start({ project: "/Saga", file: `/Saga/${START}` });
+    expect(t.state()).toMatchObject({ project: null });
+    expect(t.state().message).toMatch(/open in another window/);
+    expect(t.row()).toBe("");
   });
 });

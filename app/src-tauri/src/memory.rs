@@ -2,13 +2,26 @@
 //! how the user left it. One small JSON file per project in Lexi's data folder, so that two
 //! running Lexis do not overwrite each other's.
 
-use std::fs;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use lexi_project::file::{self, Expect, FileError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tauri::{AppHandle, Manager};
+
+use crate::files::CommandError;
+use crate::recovery;
+
+/// Lexi's data folder, or the one that `LEXI_DATA` names (for the tests).
+pub fn data_folder(app: &AppHandle) -> Result<PathBuf, CommandError> {
+    match std::env::var_os("LEXI_DATA").filter(|f| !f.is_empty()) {
+        Some(folder) => Ok(folder.into()),
+        None => (app.path().app_local_data_dir()).map_err(|e| CommandError::new("other", &e)),
+    }
+}
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Record {
@@ -20,6 +33,15 @@ pub struct Record {
     /// The interface's own data: open tabs and folders (`session.ts`).
     #[serde(default)]
     pub session: Value,
+}
+
+/// An open project, which no other Lexi can open while this exists. The file stays: if it
+/// were removed, one could lock the old file and another a new one.
+pub struct Lock {
+    /// The project's folder, as the user opened it.
+    pub root: PathBuf,
+    path: PathBuf,
+    file: Arc<File>,
 }
 
 pub struct Memory {
@@ -96,6 +118,26 @@ impl Memory {
         Ok(())
     }
 
+    /// Notes in `locks` that this Lexi has the project open. False if another one has.
+    pub fn lock(&self, root: &Path, locks: &mut Vec<Lock>) -> std::io::Result<bool> {
+        let path = self.path(root).with_extension("lock");
+        let file = match locks.iter().find(|l| l.path == path) {
+            Some(own) if own.root == root => return Ok(true),
+            // By another path that leads there.
+            Some(own) => Arc::clone(&own.file),
+            None => {
+                fs::create_dir_all(&self.folder)?;
+                match recovery::hold(&path)? {
+                    Some(file) => Arc::new(file),
+                    None => return Ok(false),
+                }
+            }
+        };
+        let root = root.to_owned();
+        locks.push(Lock { root, path, file });
+        Ok(true)
+    }
+
     /// The same for every path that leads to the project.
     fn path(&self, root: &Path) -> PathBuf {
         let id = file::identity(root);
@@ -117,7 +159,7 @@ fn hash(bytes: &[u8]) -> u64 {
     })
 }
 
-fn now() -> u64 {
+pub fn now() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
 }
@@ -161,6 +203,31 @@ mod tests {
         memory.forget(&around).unwrap();
         memory.leave(&around, json!(1)).unwrap();
         assert_eq!(names(), ["B"]);
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_project_is_open_in_one_lexi_only() {
+        let base = std::env::temp_dir().join(format!("lexi-memory-lock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let (a, b) = (base.join("a"), base.join("b"));
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        let memory = Memory::new(base.join("data"));
+        let (mut first, mut second) = (Vec::new(), Vec::new());
+        assert!(memory.lock(&a, &mut first).unwrap());
+        assert!(memory.lock(&a, &mut first).unwrap());
+        assert_eq!(first.len(), 1);
+        // Not by another path either.
+        let around = b.join("..").join("a");
+        assert!(!memory.lock(&around, &mut second).unwrap());
+        assert!(memory.lock(&b, &mut second).unwrap());
+        // The one that has it can open it that way, and leave the other path.
+        assert!(memory.lock(&around, &mut first).unwrap());
+        first.retain(|l| l.root != a);
+        assert!(!memory.lock(&a, &mut second).unwrap());
+        first.clear();
+        assert!(memory.lock(&a, &mut second).unwrap());
         fs::remove_dir_all(&base).unwrap();
     }
 

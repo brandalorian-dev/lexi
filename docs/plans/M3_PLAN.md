@@ -1,6 +1,6 @@
 # M3 plan: Projects and Explorer (0.1)
 
-Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 7 done; step 8 is next. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 8 done; step 9 is next. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -227,6 +227,15 @@ This is the step with the most risk for what already works. Apart from the tabs 
 - **How:** while a document has unsaved text, a copy goes to Lexi's data folder on this computer at most 5 seconds after a change, and is removed once the text is saved. It is not kept in the project, so sync programs do not see it.
 - **After a crash** Lexi lists what it found at the next start and offers to restore or discard each. Restored text opens as unsaved, so nothing on disk is replaced without the user. If the file has changed since, the question from M2 applies.
 - **One project, one window:** an open project is locked with a file lock, which the system releases even after a crash. Starting Lexi again gives a second window for another project. A lock on another computer, through a synced folder, is not noticed.
+
+**As built in step 8** (choices are Claude's):
+
+- **Where the copies are:** `recovery/` in Lexi's data folder, with one folder for each running Lexi and one file per document. Each Lexi holds a file lock on its folder; one without a lock was left by a crash. On Linux only the user can read them.
+- **When:** 4 seconds after the first change that is not in the copy yet, so that it is written within 5. Autosave mostly comes first, and then there is no copy. A file in a conflict has one too, even if nothing was typed, as its text may be nowhere else.
+- **The window after a crash** shows for each text its name, time, path and beginning. Closing it decides nothing: what is left is offered again at the next start. Discarding asks once more. A text that is on disk already, because the crash came right after saving, is not offered.
+- **Restored text** opens in its project if nothing else is open, in the tab of its file if there is one. Autosave leaves the file alone until the user writes something or saves; the status bar says that the text is not saved yet. Closing the tab, the project or the window saves it, as always. A copy is only removed once the restored text has a copy of its own, so a second crash loses nothing.
+- **"Don't save"** removes the copy, so that text does not come back.
+- **The lock of a project** is in Lexi's data folder too, not in the project. A project that is open in another window is not opened, and neither is a file in it that was named at start. Single files outside a project have no lock; for them the check before each save must do, as in M2.
 
 ### 3.8 Layout, focus mode, word count and project style (step 9)
 

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AUTOSAVE_IDLE_MS,
   AUTOSAVE_LATEST_MS,
+  COPY_AFTER_MS,
   DocumentFile,
   FileError,
   fileName,
@@ -11,11 +12,12 @@ import {
   type FileState,
   type Question,
 } from "./files";
-import { FakeDisk, FakeView } from "./files.fakes";
+import { FakeCopies, FakeDisk, FakeView } from "./files.fakes";
 
 function setup() {
   const view = new FakeView();
   const disk = new FakeDisk();
+  const copies = new FakeCopies();
   const asked: Question[] = [];
   const answers: Array<string | null> = [];
   let state: FileState = NO_FILE;
@@ -28,6 +30,9 @@ function setup() {
       return answers.shift() as never;
     },
     (s) => (state = s),
+    undefined,
+    undefined,
+    (copy) => (copy ? copies.keep(1, copy) : copies.drop(1)),
   );
   view.onChange = () => file.documentChanged();
   const type = (text: string): void => view.type(text);
@@ -35,7 +40,7 @@ function setup() {
     disk.files.set("/a.md", text);
     await file.read("/a.md", async () => {});
   };
-  return { view, disk, file, asked, answers, type, openFile, state: () => state };
+  return { view, disk, copies, file, asked, answers, type, openFile, state: () => state };
 }
 
 beforeEach(() => {
@@ -636,5 +641,156 @@ describe("another program", () => {
     t.file.resume();
     await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
     expect(written).toHaveBeenCalledOnce();
+  });
+});
+
+describe("copies for after a crash", () => {
+  it("are kept of text without a file, soon after each change, and go when it is saved", async () => {
+    const t = setup();
+    t.type("a");
+    await vi.advanceTimersByTimeAsync(COPY_AFTER_MS);
+    expect(t.copies.kept.get(1)).toEqual({ path: null, name: "Untitled", version: null, text: "a" });
+    t.type("b");
+    await vi.advanceTimersByTimeAsync(COPY_AFTER_MS);
+    expect(t.copies.texts).toEqual(["ab"]);
+    t.disk.picked = "/new.md";
+    await t.file.saveAs();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.copies.texts).toEqual([]);
+  });
+
+  it("are kept while typing does not stop, before autosave comes", async () => {
+    const t = setup();
+    await t.openFile();
+    for (let i = 0; i < 10; i++) {
+      t.type("x");
+      await vi.advanceTimersByTimeAsync(1_000);
+    }
+    expect(t.disk.writes).toBe(0);
+    expect(t.copies.kept.get(1)).toMatchObject({ path: "/a.md", version: "old" });
+    // At most the last 5 seconds are missing.
+    expect(t.copies.texts[0]!.length).toBeGreaterThanOrEqual("old".length + 5);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(t.disk.files.get("/a.md")).toBe("oldxxxxxxxxxx");
+    expect(t.copies.texts).toEqual([]);
+  });
+
+  it("are not needed if autosave is sooner, or if nothing has changed after all", async () => {
+    const t = setup();
+    const keep = vi.spyOn(t.copies, "keep");
+    await t.openFile();
+    t.type("!");
+    await vi.advanceTimersByTimeAsync(COPY_AFTER_MS);
+    expect(t.disk.files.get("/a.md")).toBe("old!");
+    expect(keep).not.toHaveBeenCalled();
+  });
+
+  it("are kept in a conflict, also if nothing was written", async () => {
+    const t = setup();
+    await t.openFile();
+    t.disk.files.delete("/a.md");
+    await t.file.look([]);
+    await vi.advanceTimersByTimeAsync(COPY_AFTER_MS);
+    expect(t.copies.texts).toEqual(["old"]);
+    t.disk.files.set("/a.md", "old");
+    await t.file.look([]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.copies.texts).toEqual([]);
+  });
+
+  it("follow the file to another path", async () => {
+    const t = setup();
+    await t.openFile();
+    t.disk.fail = new FileError("other", "full");
+    t.type("!");
+    await vi.advanceTimersByTimeAsync(COPY_AFTER_MS);
+    t.disk.fail = null;
+    t.disk.files.delete("/a.md");
+    t.disk.files.set("/b.md", "old");
+    await t.file.look(["/b.md"]);
+    t.disk.fail = new FileError("other", "full");
+    await vi.advanceTimersByTimeAsync(COPY_AFTER_MS);
+    expect(t.copies.kept.get(1)).toMatchObject({ path: "/b.md", text: "old!" });
+  });
+
+  it("leave out what the timing harness types, and keep the last one if the engine crashes", async () => {
+    const t = setup();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await t.file.undisturbed(async () => {
+      t.type("x");
+      await vi.advanceTimersByTimeAsync(COPY_AFTER_MS * 2);
+      expect(t.copies.texts).toEqual([]);
+    });
+    await vi.advanceTimersByTimeAsync(COPY_AFTER_MS);
+    expect(t.copies.texts).toEqual(["x"]);
+    t.type("y");
+    t.view.crashed = true;
+    await vi.advanceTimersByTimeAsync(COPY_AFTER_MS);
+    expect(t.copies.texts).toEqual(["x"]);
+    vi.restoreAllMocks();
+  });
+});
+
+describe("text from before a crash", () => {
+  const copy = { path: "/a.md", name: "a.md", version: "old", text: "old and new" };
+  const show = async (): Promise<void> => {};
+
+  it("is unsaved, and the disk stays as it is until something is written", async () => {
+    const t = setup();
+    t.disk.files.set("/a.md", "old");
+    expect(await t.file.restore(copy, show)).toBe(true);
+    expect(t.view.text).toBe("old and new");
+    expect(t.state()).toMatchObject({ path: "/a.md", dirty: true, conflict: null, news: "restored" });
+    expect(t.copies.texts).toEqual(["old and new"]);
+    t.file.resume();
+    await t.file.look([]);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_LATEST_MS);
+    expect(t.disk.files.get("/a.md")).toBe("old");
+    t.type("er");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(t.disk.files.get("/a.md")).toBe("old and newer");
+    expect(t.copies.texts).toEqual([]);
+  });
+
+  it("can be saved as it is", async () => {
+    const t = setup();
+    t.disk.files.set("/a.md", "old");
+    await t.file.restore(copy, show);
+    await t.file.save();
+    expect(t.disk.files.get("/a.md")).toBe("old and new");
+    expect(t.state()).toMatchObject({ dirty: false, news: null });
+  });
+
+  it("is a conflict if the file has changed since or is gone", async () => {
+    const t = setup();
+    t.disk.files.set("/a.md", "theirs");
+    await t.file.restore(copy, show);
+    expect(t.state().conflict).toBe("changed");
+    t.answers.push("disk");
+    await t.file.resolve();
+    expect(t.view.text).toBe("theirs");
+    t.disk.files.delete("/a.md");
+    await t.file.restore(copy, show);
+    expect(t.state()).toMatchObject({ conflict: "missing", dirty: true });
+    t.answers.push("mine");
+    await t.file.resolve();
+    expect(t.disk.files.get("/a.md")).toBe("old and new");
+  });
+
+  it("is nothing new if it is on disk already", async () => {
+    const t = setup();
+    t.disk.files.set("/a.md", "old and new");
+    expect(await t.file.restore({ ...copy, version: "old and new" }, show)).toBe(true);
+    expect(t.state()).toMatchObject({ dirty: false, conflict: null, news: null });
+    expect(t.copies.texts).toEqual([]);
+  });
+
+  it("says if it could not be kept", async () => {
+    const t = setup();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    t.copies.fail = true;
+    expect(await t.file.restore({ ...copy, path: null, version: null }, show)).toBe(false);
+    expect(t.view.text).toBe("old and new");
+    vi.restoreAllMocks();
   });
 });

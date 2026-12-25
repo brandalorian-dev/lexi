@@ -53,6 +53,9 @@ function sampleProject() {
   return root;
 }
 
+// For the tests that start another one.
+process.env.LEXI_APP = application;
+
 export const config = {
   hostname: "127.0.0.1",
   port: 4444,
@@ -85,7 +88,7 @@ export const config = {
       process.env.LEXI_OPEN = path.join(folder, "chapter.md");
       // A byte order mark and Windows line endings, which saving must keep.
       fs.writeFileSync(process.env.LEXI_OPEN, "\ufeffFirst\r\n\r\nSecond\r\n");
-    } else if (specs.some((spec) => /(explorer|move|watch)\.e2e/.test(spec))) {
+    } else if (specs.some((spec) => /(explorer|move|watch|recovery)\.e2e/.test(spec))) {
       process.env.LEXI_OPEN = sampleProject();
     } else {
       process.env.LEXI_OPEN = "";
