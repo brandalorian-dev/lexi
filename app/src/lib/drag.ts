@@ -20,6 +20,8 @@ export interface Dragging {
   end(): void;
   /** What scrolls when the mouse is near its upper or lower edge. */
   readonly scroller?: Element | null | undefined;
+  /** A finger drags too. Where it does not, it scrolls. */
+  readonly touch?: boolean;
 }
 
 /**
@@ -27,8 +29,8 @@ export interface Dragging {
  * does another window that takes the focus. Returns what cancels it.
  */
 export function watchDrag(press: PointerEvent, dragging: Dragging): () => void {
-  // A finger scrolls.
-  if (press.button !== 0 || press.pointerType === "touch") return () => {};
+  const isTouch = press.pointerType === "touch";
+  if (press.button !== 0 || (isTouch && !dragging.touch)) return () => {};
   let moving = false;
   let [x, y] = [press.clientX, press.clientY];
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -80,7 +82,11 @@ export function watchDrag(press: PointerEvent, dragging: Dragging): () => void {
   window.addEventListener(
     "contextmenu",
     (e) => {
-      if (!moving) return;
+      if (!moving) {
+        // A finger that rests opens the menu, and drags nothing after that.
+        if (isTouch) cancel();
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       cancel();

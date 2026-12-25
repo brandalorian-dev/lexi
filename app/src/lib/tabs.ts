@@ -191,17 +191,21 @@ export class Tabs<D extends TabDocument> {
   restore({ tabs, active, beside }: TabRecords): Promise<void> {
     return this.command(async () => {
       const identities = await Promise.all(tabs.map((t) => this.backend.identity(t.path)));
+      const added: Array<Tab<D>> = [];
       const made = tabs.map((record, i) => {
         const identity = identities[i] ?? record.path;
-        if (this.tabs.some((t) => t.file.has(identity))) return undefined;
+        if ([...this.tabs, ...added].some((t) => t.file.has(identity))) return undefined;
         const tab = this.make(undefined, record.half);
         tab.file.expect(record.path, identity);
         tab.asleep = { spot: record.spot };
         tab.temporary = record.temporary;
-        this.tabs.push(tab);
+        added.push(tab);
         return tab;
       });
-      const first = made[active] ?? this.tabs[0];
+      // Together: with only some of them a half could be empty, which would close it.
+      this.tabs.push(...added);
+      // The one that was used is not among them if it had no file.
+      const first = made[active] ?? made[beside] ?? this.tabs[0];
       const second = first && (made.find((t, i) => t && t.half !== first.half && i === beside) ?? this.row(otherThan(first.half))[0]);
       this.emit();
       if (first) this.half = first.half;

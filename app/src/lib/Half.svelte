@@ -70,13 +70,15 @@
   aria-label={split ? `The ${side} half` : undefined}
   data-half={half}
   style:flex-grow={split && !focusMode ? share : 1}
-  onpointerdowncapture={use}
   onfocusin={use}
 >
   {#if !focusMode}
     <TabBar {...bar} tabs={state.tabs} active={state.active} {current} />
   {/if}
-  <div class="pane desk">
+  <!-- Not a press on the tabs, which leaves the focus where it is: they go to the half they
+       are in once something is chosen. -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="pane desk" onpointerdowncapture={use}>
     <div class="document">
       {#if file?.conflict}
         <div class="notice" role="alert">

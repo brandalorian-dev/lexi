@@ -64,6 +64,8 @@
   let dragged: number | null = $state(null);
   let tabMenu: Menu | undefined = $state();
   let cancelDrag: (() => void) | undefined;
+  /** The button of the mouse that was pressed last. */
+  let pressed = 0;
   $effect(() => () => cancelDrag?.());
 
   $effect(() => {
@@ -108,6 +110,7 @@
     let at = { x: e.clientX, y: e.clientY };
     let dropped = false;
     cancelDrag = watchDrag(e, {
+      touch: true,
       start() {
         dragged = id;
         return true;
@@ -122,6 +125,14 @@
         if (!ondragend(id, dropped ? at : null) && dropped) onshow(id);
       },
     });
+  }
+
+  /**
+   * WebKitGTK can end a right click with a plain one, which must not switch or close a tab
+   * behind the menu. A screen reader clicks without pressing a button.
+   */
+  function onClick(e: MouseEvent, run: () => void): void {
+    if (pressed === 0 || e.detail === 0) run();
   }
 
   async function openMenu(e: MouseEvent & { currentTarget: HTMLElement }, { id }: TabState): Promise<void> {
@@ -192,6 +203,7 @@
       tabindex="-1"
       bind:this={row}
       bind:clientWidth={width}
+      onpointerdowncapture={(e) => (pressed = e.button)}
       onkeydown={onKeyDown}
       onwheel={onWheel}
     >
@@ -216,7 +228,7 @@
             aria-selected={tab.id === activeId}
             aria-label={describe(tab)}
             tabindex={tab.id === activeId ? 0 : -1}
-            onclick={() => onshow(tab.id)}
+            onclick={(e) => onClick(e, () => onshow(tab.id))}
           >
             <span class={["mark", { trouble: trouble(tab) !== "" }]} aria-hidden="true"
               >{trouble(tab) ? "!" : tab.file.dirty ? "●" : ""}</span
@@ -231,7 +243,7 @@
             onpointerdown={(e) => {
               if (e.button === 0) e.stopPropagation();
             }}
-            onclick={() => onclose(tab.id)}
+            onclick={(e) => onClick(e, () => onclose(tab.id))}
             ondblclick={(e) => e.stopPropagation()}>✕</button
           >
         </div>

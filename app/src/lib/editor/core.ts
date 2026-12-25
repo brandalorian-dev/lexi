@@ -18,6 +18,8 @@ export interface ViewCore {
    * the webview must not move.
    */
   heldEnd: Position | null;
+  /** Puts the focus in the page. The webview's selection is the caller's to set. */
+  takeFocus(): void;
   /** Runs an engine command, then redraws and measures from `t0`. */
   run(t0: number, command: () => unknown): void;
   /** Types text at the engine's selection, with the typing aids if they are on. Inside `run`. */

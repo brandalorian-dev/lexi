@@ -165,7 +165,8 @@ describe("The split view", () => {
     await browser.execute((e) => e.focus(), await edge);
     const before = await width(0);
     await press(Key.ArrowLeft, { times: 4 });
-    expect(Math.round(before - (await width(0)))).toBe(64);
+    // Four steps of 16 pixels, each rounded.
+    expect(Math.abs(before - (await width(0)) - 64)).toBeLessThan(4);
     await browser.execute(() => localStorage.removeItem("lexi.split"));
     await page(0).click();
     await press(Key.F11);

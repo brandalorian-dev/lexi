@@ -195,6 +195,43 @@ describe("the two halves", () => {
     expect(right.state().half).toBe(0);
   });
 
+  it("come back with the right tab if the half that was used showed a text without a file", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    await t.tabs.newFile();
+    await t.tabs.moveAcross();
+    expect(t.row()).toBe("a.md [b.md] | [Untitled]");
+    const records = t.tabs.records();
+    expect(records).toMatchObject({ active: -1, beside: 1 });
+    const again = setup();
+    await again.tabs.restore(records);
+    expect(again.row()).toBe("a.md [b.md]");
+  });
+
+  it("come back as one if only the right one had files", async () => {
+    const t = setup();
+    await t.tabs.newFile();
+    t.view().type("new");
+    for (const name of ["b", "c"]) await t.tabs.openNamed(`/${name}.md`, false, t.state().half === 0);
+    expect(t.row()).toBe("[Untitled] | b.md [c.md]");
+    const again = setup();
+    await again.tabs.restore(t.tabs.records());
+    expect(again.row()).toBe("b.md [c.md]");
+    expect(again.state().half).toBe(0);
+  });
+
+  it("keep the focus where it is while the files are saved", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    await t.tabs.moveAcross();
+    const [a, b] = t.pages;
+    const before = a?.focused;
+    expect(await t.tabs.mayClose()).toBe(true);
+    await t.tabs.closeAll(() => {});
+    expect(a?.focused).toBe(before);
+    expect(b?.focused).toBeGreaterThan(0);
+  });
+
   it("go when an operation removes their files", async () => {
     const t = setup();
     await t.open("a", "b", "c");

@@ -356,7 +356,9 @@
         const before = tabsState;
         const uncover = before.picking && !state.picking;
         const switched = HALVES.filter((h) => before.halves[h].active?.id !== state.halves[h].active?.id);
-        if (isSplit(before) !== isSplit(state)) changeLayout(() => (tabsState = state));
+        // In focus mode the page of the half that is used has all the room.
+        const resizes = isSplit(before) !== isSplit(state) || (focusMode && before.half !== state.half);
+        if (resizes) changeLayout(() => (tabsState = state));
         else {
           tabsState = state;
           // At once, so that the page can take the focus back.
@@ -448,11 +450,13 @@
   }
 
   async function pasteFromClipboard(plain: boolean): Promise<void> {
-    const opened = view?.opened;
+    // The page that is used now, also if the user goes to the other one meanwhile.
+    const page = view;
+    const opened = page?.opened;
     try {
       const { html, text } = await readClipboard();
       // Not into a document opened since.
-      if (view && view.opened === opened) view.paste({ html: plain ? "" : html, text });
+      if (page?.opened === opened) page?.paste({ html: plain ? "" : html, text });
     } catch (error) {
       console.error("lexi: the clipboard could not be read", error);
     }

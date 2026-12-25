@@ -299,7 +299,7 @@ export function atomicMouseDown(core: ViewCore, e: MouseEvent): boolean {
   const own = pressed !== null;
   if (pressed) {
     e.preventDefault();
-    core.host.focus({ preventScroll: true });
+    core.takeFocus();
     choose(core, pressed, e.shiftKey);
   }
 
@@ -350,7 +350,7 @@ export function rightMouseDown(core: ViewCore, e: MouseEvent): void {
   if (!ed) return;
   e.preventDefault();
   readDomSelection(ed, core.page);
-  core.host.focus({ preventScroll: true });
+  core.takeFocus();
   // If the focus was elsewhere, Chromium has put a caret of its own in the page.
   syncDomSelection(ed, core.page);
   const el = blockElementOf(core.host, e.target as Node);

@@ -263,8 +263,8 @@ This is the step with the most risk for what already works. Apart from the tabs 
 **As built in step 10** (choices are Claude's):
 
 - **Opening and closing it:** the right half shows only while it has tabs. A tab goes there with F4 ("Move to the other half"), from the new right-click menu of a tab, or by dragging it over the other half; while there is one page, over the right half of it. "Open in the other half" is in the menu of the Explorer. When a half loses its last tab there is one page again, and tabs left in the right half move to the left one. The only open file cannot be moved.
-- **The half that is used** is the one that was clicked or had the focus last. Its shown tab has a line in the accent color, that of the other half a grey one. All commands are about it, also Ctrl+Tab, which stays in its tabs. F6 goes from the Explorer to the left half, the right half and the information pane.
-- **Tabs:** each half can have a temporary tab. One that is moved to the other half stays.
+- **The half that is used** is the one that was clicked or had the focus last. Its shown tab has a line in the accent color, that of the other half a grey one. A right click on a tab of the other half, or a drag that is cancelled, does not change it. All commands are about it, also Ctrl+Tab, which stays in its tabs. F6 goes from the Explorer to the left half, the right half and the information pane.
+- **Tabs:** each half can have a temporary tab. One that is moved to the other half stays. On a touchscreen a finger drags tabs too.
 - **Focus mode** shows only the half that is used, and leaves the other as it is.
 - **The edge** gives the left half 20 to 80% of the room. That is kept for all projects; the tabs of each half are kept with the project.
 - **The find bar** looks in the half that is used, and starts there again when the user goes to the other one.
@@ -288,7 +288,7 @@ This is the step with the most risk for what already works. Apart from the tabs 
 
 Not covered by automatic tests: the system's folder dialog, and the recycle bin beyond "the file is gone from the project and in the bin".
 
-CI takes longer with each suite. In step 1 the app job on Linux went beyond its 15 minutes, so two jobs share its suites since then, and three since step 10, which runs the suites for writing in the right half too.
+CI takes longer with each suite. In step 1 the app job on Linux went beyond its 15 minutes, so two jobs share its suites since then, and four since step 10, which runs the suites for writing in the right half too.
 
 ## 5. Acceptance (step 12)
 
