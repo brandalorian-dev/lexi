@@ -39,9 +39,11 @@
     /** `away`: the user clicked somewhere else, which keeps the focus. */
     onname: (name: string, away: boolean) => void;
     oncancelname: (away: boolean) => void;
+    /** The menu about the selected items opens or closes. */
+    onmenu: (open: boolean) => void;
   }
 
-  let { projects, context, onselect, ontoggle, onopen, onname, oncancelname }: Props = $props();
+  let { projects, context, onselect, ontoggle, onopen, onname, oncancelname, onmenu }: Props = $props();
 
   const project = $derived(projects.project);
   // Each on its own, so that a mere change of the selection leaves the rows alone.
@@ -64,6 +66,10 @@
   let menuShown = $state(false);
   let menuButton: HTMLButtonElement | undefined = $state();
   let itemMenu: Menu;
+  let itemMenuShown = $state(false);
+  $effect(() => {
+    if (!itemMenuShown) onmenu(false);
+  });
 
   const rowOf = (path: string | null): HTMLElement | null =>
     tree?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path ?? "")}"]`) ?? null;
@@ -107,7 +113,9 @@
     const path = row?.dataset.path;
     if (!row || path === undefined) return;
     e.preventDefault();
-    if (!selected.has(path)) onselect(path, "alone");
+    // New items go next to this one, also if others are selected with it.
+    onselect(path, selected.has(path) ? "go" : "alone");
+    onmenu(true);
     row.focus();
     const box = row.getBoundingClientRect();
     const groups = [newEntries(), [entry(RENAME), entry(isAvailable(RESTORE, context) ? RESTORE : ARCHIVE)], [entry(DELETE)]];
@@ -291,7 +299,7 @@
   >
 </div>
 <Menu bind:this={menu} bind:shown={menuShown} label="Project" opener={menuButton} />
-<Menu bind:this={itemMenu} label="Selected items" />
+<Menu bind:this={itemMenu} bind:shown={itemMenuShown} label="Selected items" />
 
 {#if !project}
   <p class="muted">No project is open.</p>

@@ -546,6 +546,57 @@ describe("operations on open files", () => {
     expect(t.disk.files.get("/a.md")).toBe("text of a!");
   });
 
+  it("leave a tab alone that was saved as another file in the question before them", async () => {
+    for (const to of ["/x/a.md", null]) {
+      const t = setup();
+      await t.open("a");
+      t.view().type("!");
+      t.disk.files.set("/a.md", "by another program");
+      t.disk.picked = "/mine.md";
+      t.answers.push("save", "other");
+      await t.tabs.relocate(["/a.md"], async () => new Map([["/a.md", to]]), nothing);
+      expect(t.state().active?.file).toMatchObject({ path: "/mine.md", conflict: null });
+      // It is saved again as usual.
+      t.view().type("?");
+      await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+      expect(t.disk.files.get("/mine.md")).toBe("text of a!?");
+      expect(t.disk.files.get("/a.md")).toBe("by another program");
+    }
+  });
+
+  it("follow it to where it was saved, if that is in the same folder", async () => {
+    const t = setup();
+    t.disk.files.set("/x/a.md", "text");
+    await t.tabs.openNamed("/x/a.md");
+    t.view().type("!");
+    t.disk.files.set("/x/a.md", "by another program");
+    t.disk.picked = "/x/mine.md";
+    t.answers.push("save", "other");
+    await t.tabs.relocate(["/x"], async () => new Map([["/x", "/y"]]), nothing);
+    expect(t.state().active?.file.path).toBe("/y/mine.md");
+  });
+
+  it("do not take the focus", async () => {
+    const t = setup();
+    await t.open("a");
+    t.view().type("!");
+    const { focused } = t.view();
+    await t.tabs.relocate(["/a.md"], async () => new Map([["/a.md", "/z.md"]]), nothing);
+    expect(t.view().focused).toBe(focused);
+    await t.tabs.save();
+    expect(t.view().focused).toBeGreaterThan(focused);
+  });
+
+  it("on a link leave the file it points to alone", async () => {
+    const t = setup();
+    t.disk.links.set("/link.md", "/a.md");
+    await t.open("a");
+    await t.tabs.relocate(["/link.md"], async () => new Map([["/link.md", null]]), nothing);
+    expect(t.row()).toBe("[a.md]");
+    await t.tabs.relocate(["/link.md"], async () => new Map([["/link.md", "/other.md"]]), nothing);
+    expect(t.row()).toBe("[a.md]");
+  });
+
   it("close the tabs of deleted files, and show the nearest one left", async () => {
     const t = setup();
     await t.open("a", "b", "c");

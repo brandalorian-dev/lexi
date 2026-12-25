@@ -301,6 +301,7 @@
       onopen={(item, stays) => void projects?.openItem(item, stays)}
       onname={(name, away) => void projects?.finishNaming(name, away)}
       oncancelname={(away) => projects?.cancelNaming(away)}
+      onmenu={(open) => projects?.holdSelection(open)}
     />
   </nav>
 

@@ -182,9 +182,10 @@ This is the step with the most risk for what already works. Apart from the tabs 
 - **After a click on a file the keys are for the text,** as decided for step 4, so F2 and Delete need the focus in the tree: a right click, Ctrl+click or the arrow keys give it.
 - **The right-click menu** is about all selected items. A right click on an item that is not selected selects that one. New file and New folder are also in the menu next to the project's name.
 - **Only what shows is selected.** Closing a folder takes what is in it out of the selection, so that nothing is deleted unseen.
-- **Afterwards** the renamed, new or restored items are selected; after archiving and deleting it is the next item in the folder. The focus stays in the tree, unless a click elsewhere finished the name.
+- **Afterwards** the renamed, new or restored items are selected; after archiving and deleting it is the next item in the folder. The focus stays in the tree, unless a click elsewhere finished the name. If the user has selected something else meanwhile, that stays selected, and a new file is made but does not open. The same holds while the right-click menu is open, so that it is always about the items it was opened for.
 - **Delete** asks once, with the names and how many files are in the folders. The tabs of deleted files close. Where there is no recycle bin, Lexi offers the Archive.
-- **Open files:** their text is saved before the operation, and Lexi asks if that is not possible. Cancelling stops the operation. Autosave waits meanwhile.
+- **Open files:** their text is saved before the operation, and Lexi asks if that is not possible. Cancelling stops the operation. Autosave waits meanwhile. A text that is saved as another file in that question no longer belongs to the operation.
+- **A link** is renamed, archived or deleted itself. The tabs of the file it points to stay.
 - **A new title in an open file:** Lexi reads the file before and after the operation. If only the title is different, the engine takes it over and the undo history stays. Undo does not bring the old title back. If anything else is different, another program changed the file, and the next save asks as always.
 - **If one of several items fails,** the message names it and says how many were done. Those that are left stay selected.
 

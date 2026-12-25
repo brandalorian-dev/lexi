@@ -523,6 +523,89 @@ describe("work in the Explorer", () => {
     expect(t.state().focus).toBe(0);
   });
 
+  it("opens a file that is clicked in a folder while that gets another name", async () => {
+    const t = await setupOpen();
+    t.p.select(PART);
+    t.p.rename();
+    const named = t.p.finishNaming("Piece", true);
+    await Promise.all([named, t.p.openItem(t.item(`${PART}/In.md`), true)]);
+    expect(t.row()).toBe("[In.md]");
+    expect(t.selected()).toEqual(["Publications/One/Piece/In.md"]);
+    // Nor does it try to open what is deleted meanwhile.
+    t.p.select(START);
+    t.answers.push("delete");
+    const removed = t.p.remove();
+    await Promise.resolve();
+    await Promise.all([removed, t.p.openItem(t.item(START), true)]);
+    expect(t.row()).toBe("[In.md]");
+  });
+
+  it("leaves the selection alone if the user selects something else meanwhile", async () => {
+    const t = await setupOpen();
+    t.p.newFolder();
+    let named = t.p.finishNaming("New", true);
+    t.p.select(END);
+    await named;
+    expect(t.selected()).toEqual([END]);
+    await t.p.newFile();
+    named = t.p.finishNaming("Fresh", true);
+    t.p.select(START);
+    await named;
+    expect(t.selected()).toEqual([START]);
+    // The file is there, but what was clicked shows.
+    expect(t.item("Publications/One/Fresh.md")).toBeDefined();
+    expect(t.row()).toBe("");
+    const archived = t.p.archive();
+    t.p.select(PART);
+    await archived;
+    expect(t.selected()).toEqual([PART]);
+  });
+
+  it("keeps the selection for the open menu", async () => {
+    const t = await setupOpen(START);
+    const opening = t.p.openItem(t.item(END), false);
+    t.p.select(PART);
+    t.p.holdSelection(true);
+    await opening;
+    expect(t.row()).toBe("Start.md [~End.md]");
+    expect(t.selected()).toEqual([PART]);
+    // The menu is about an item that goes: then it is about nothing.
+    const archived = t.p.archive();
+    await archived;
+    expect(t.selected()).toEqual([]);
+    t.p.holdSelection(false);
+    await t.tabs.show(1);
+    await t.tabs.nextTab();
+    expect(t.selected()).not.toEqual([]);
+  });
+
+  it("does not take the focus from the tree after a click there", async () => {
+    const t = await setupOpen(START);
+    const { focused } = t.view();
+    t.p.rename();
+    const named = t.p.finishNaming("New", true);
+    t.p.select(PART);
+    await named;
+    expect(t.view().focused).toBe(focused);
+  });
+
+  it("says so if another program has removed what gets a name, or its folder", async () => {
+    const t = await setupOpen();
+    t.p.select(START);
+    t.p.rename();
+    await t.backend.remove("/Saga", [START]);
+    await t.p.finishNaming("New");
+    expect(t.state().naming).toBeNull();
+    expect(t.state().message).toBe("Start could not be renamed: it does not exist.");
+    t.p.select(PART);
+    await t.p.newFile();
+    await t.backend.remove("/Saga", [PART]);
+    t.backend.createFile = () => Promise.reject(new FileError("missing", "missing"));
+    await t.p.finishNaming("New");
+    expect(t.state().naming).toBeNull();
+    expect(t.state().message).toBe("The file could not be made: it does not exist.");
+  });
+
   it("drops from the selection what no longer shows", async () => {
     const t = await setupOpen();
     t.p.select(START);

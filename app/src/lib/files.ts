@@ -241,7 +241,11 @@ export class DocumentFile {
   }
 
   /** Whether the text may go. Saves or asks first; false while a command runs. */
-  async mayClose(): Promise<boolean> {
+  mayClose(): Promise<boolean> {
+    return this.settled(true);
+  }
+
+  private async settled(focuses: boolean): Promise<boolean> {
     let may = false;
     await this.command(async () => {
       do {
@@ -249,7 +253,7 @@ export class DocumentFile {
         may = await this.settle();
         // Something may have been started during the write.
       } while (may && this.view.composing);
-    });
+    }, focuses);
     return may;
   }
 
@@ -291,10 +295,11 @@ export class DocumentFile {
 
   /**
    * Saves or asks as before closing, and then keeps autosave and all commands off until
-   * `release`. False if the user cancelled, or while a command runs.
+   * `release`. The focus stays where it is, perhaps in the Explorer. False if the user
+   * cancelled, or while a command runs.
    */
   async hold(): Promise<boolean> {
-    if (this.busy || !(await this.mayClose())) return false;
+    if (this.busy || !(await this.settled(false))) return false;
     this.busy = true;
     this.heldText = null;
     const { path, conflict } = this.state;
@@ -628,7 +633,8 @@ export class DocumentFile {
     }
   }
 
-  private async command(run: () => Promise<void>): Promise<void> {
+  /** `focuses`: the page gets the focus afterwards. */
+  private async command(run: () => Promise<void>, focuses = true): Promise<void> {
     if (this.busy) return;
     this.busy = true;
     this.replaced = false;
@@ -643,8 +649,10 @@ export class DocumentFile {
       this.busy = false;
       // Another document is there to be written in. After saving, though, the next keys are
       // for where the last ones went: from the find bar they would replace the match.
-      if (this.replaced) this.view.focus();
-      else this.view.returnFocus();
+      if (focuses) {
+        if (this.replaced) this.view.focus();
+        else this.view.returnFocus();
+      }
     }
   }
 

@@ -148,6 +148,49 @@ describe("The Explorer", () => {
     expect(await row()).toBe(tabs);
   });
 
+  it("opens the menu about the item under the mouse", async () => {
+    await item("Book").click();
+    await item("Book").click();
+    // Of several selected items, the new one goes behind the one that was clicked.
+    await clickWith(Key.Ctrl, "start");
+    await clickWith(Key.Ctrl, "Book");
+    await clickWith(Key.Ctrl, "end");
+    await choose("start", "New file…");
+    await become(tree, `Publications Book [start] … storm calm part inside [end] ${rest}`);
+    // The name is finished by a right click on another item, and the menu is about that one.
+    await type("extra");
+    await item("calm").click({ button: "right" });
+    await become(tree, `Publications Book start extra storm [calm] part inside end ${rest}`);
+    await choice("Rename…").click();
+    await expect(field()).toHaveValue("calm");
+    await press(Key.Escape);
+    // After a click in the tree has finished a name, the keys are for the tree.
+    const text = fs.readFileSync(path.join(book, "storm.md"), "utf8");
+    await item("storm").click();
+    await expectMarkdown(text);
+    await choose("storm", "Rename…");
+    await type("wind");
+    await clickWith(Key.Ctrl, "extra");
+    await become(tree, `Publications Book start [extra] [wind] calm part inside end ${rest}`);
+    await become(focused, "extra");
+    await clickWith(Key.Ctrl, "wind");
+    await press(Key.Delete);
+    await expect($("dialog #ask-title")).toHaveText("Delete extra?");
+    await press(Key.Enter);
+    await become(row, "[wind] calm inside");
+    await expectMarkdown(text);
+    await choose("wind", "Rename…");
+    await type("storm");
+    await press(Key.Enter);
+    await become(tree, `Publications Book start [storm] calm part inside end ${rest}`);
+    // As the next test needs it.
+    await $("[data-tab]*=inside").click();
+    await become(tree, `Publications Book start storm calm part [inside] end ${rest}`);
+    for (const name of ["inside", "start", "storm", "end"]) await clickWith(Key.Ctrl, name);
+    await become(tree, `Publications Book [start] [storm] calm part inside [end] ${rest}`);
+    emptyBin();
+  });
+
   it("archives them together and puts them back", async () => {
     await choose("storm", "Move to Archive");
     await become(tree, `Publications Book [calm] part inside ${rest}`);

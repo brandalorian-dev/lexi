@@ -160,6 +160,12 @@ export class Projects {
   private changing = false;
   /** The files clicked in the tree and the operations on it, one after the other. */
   private opening: Promise<void> = Promise.resolve();
+  /** Where the clicked files are that wait in it; null if one is gone. */
+  private readonly waiting = new Set<{ place: string | null }>();
+  /** Goes up when the user selects something, which nothing may change that began before. */
+  private selects = 0;
+  /** A menu about the selected items is open. */
+  private held = false;
 
   constructor(
     private readonly tabs: ProjectTabs,
@@ -321,7 +327,13 @@ export class Projects {
   }
 
   select(path: string, how: Selecting = "alone"): void {
+    this.selects++;
     this.set({ selection: selecting(this.state.selection, how, path, this.rows()) });
+  }
+
+  /** While a menu about the selected items is open, nothing else gets selected. */
+  holdSelection(held: boolean): void {
+    this.held = held;
   }
 
   private rows(project = this.state.project, open = this.state.open): Row[] {
@@ -343,9 +355,15 @@ export class Projects {
     this.dismissMessage();
     const { project } = this.state;
     if (!project || !canOpen(item)) return Promise.resolve();
-    const path = fullPath(project.root, item.path);
-    // The second click of a double click comes while the first one still reads the file.
-    this.opening = this.opening.then(() => this.tabs.openNamed(path, !stays));
+    const clicked: { place: string | null } = { place: item.path };
+    this.waiting.add(clicked);
+    // The second click of a double click comes while the first one still reads the file. An
+    // operation that runs before may move the file.
+    this.opening = this.opening.then(async () => {
+      this.waiting.delete(clicked);
+      if (clicked.place === null || this.state.project?.root !== project.root) return;
+      await this.tabs.openNamed(fullPath(project.root, clicked.place), !stays);
+    });
     return this.opening;
   }
 
@@ -384,7 +402,8 @@ export class Projects {
   }
 
   private reveal(path: string): void {
-    const selection = selecting(this.state.selection, "alone", path, []);
+    const { selection: old } = this.state;
+    const selection = this.held ? old : selecting(old, "alone", path, []);
     this.set({ selection, open: this.withOpen(foldersAbove(path)) });
   }
 
@@ -439,11 +458,15 @@ export class Projects {
     if (naming && naming.what !== "file" && !away) this.focusTree();
   }
 
-  /** Makes the file or folder, or gives the item its name. A blank name does nothing. */
+  /**
+   * Makes the file or folder, or gives the item its name. A blank name does nothing. What is
+   * new gets selected and a file opens, unless the user has selected something else meanwhile.
+   */
   finishNaming(typed: string, away = false): Promise<void> {
     return this.command(async () => {
       const { project, naming } = this.state;
       if (!project || !naming) return;
+      const { selects } = this;
       const name = typed.trim();
       const { what, place } = naming;
       const item = typeof what === "string" ? null : what;
@@ -456,15 +479,25 @@ export class Projects {
         else if (what === "file") {
           const path = this.made(await this.backend.createFile(project.root, place, name));
           await this.refresh();
-          if (path !== null) await this.tabs.openNamed(fullPath(project.root, path));
+          if (path !== null && this.selects === selects) await this.tabs.openNamed(fullPath(project.root, path));
         } else {
           const path = this.made(await this.backend.createFolder(project.root, place, name));
-          if (path !== null) this.reveal(path);
+          if (path !== null && this.selects === selects) this.reveal(path);
           await this.refresh();
-          if (!away) this.focusTree();
+          if (!away && this.selects === selects) this.focusTree();
         }
       } catch (error) {
         const exists = error instanceof FileError && error.kind === "exists";
+        if (!exists && !item) await this.refresh();
+        const { items } = this.state.project ?? project;
+        const at = item?.path ?? place.folder;
+        if (at !== "" && !findItem(items, at)) {
+          // Another program has removed it, and the field with it.
+          const failed = item ? `${item.name} could not be renamed` : `The ${what} could not be made`;
+          this.set({ naming: null, message: because(failed, error) });
+          if (!away) this.focusTree();
+          return;
+        }
         const why = exists ? "There is something with this name already." : reason(error);
         this.set({ naming: { ...naming, error: why } });
       }
@@ -501,10 +534,11 @@ export class Projects {
   restore(): Promise<void> {
     return this.command(async () => {
       if (!this.possible.restore) return;
+      const { selects } = this;
       const done = await this.perform("restored", this.chosen, (root, paths) => this.backend.restore(root, paths));
       const places = done?.moved.map(([, to]) => to) ?? [];
       const [first = null] = places;
-      if (!done?.failed && first !== null) {
+      if (!done?.failed && first !== null && this.selects === selects) {
         // The user wants to see where they went.
         this.set({
           open: this.withOpen(places.flatMap(foldersAbove)),
@@ -580,6 +614,7 @@ export class Projects {
   ): Promise<Done | null> {
     const { project } = this.state;
     if (!project) return null;
+    const { selects } = this;
     const paths = items.map((i) => i.path);
     const full = (path: string): string => fullPath(project.root, path);
     let done: Done | null = null;
@@ -595,7 +630,14 @@ export class Projects {
             read = await this.backend.read(project.root).catch(() => null);
             return new Map(result.moved.map(([from, to]) => [full(from), to === "" ? null : full(to)]));
           },
-          () => done && this.set({ ...this.after(done, paths, read ?? project), ...then }),
+          () => {
+            if (!done) return;
+            for (const clicked of this.waiting) {
+              if (clicked.place !== null) clicked.place = placeAfter(done, clicked.place);
+            }
+            const stays = this.held || this.selects !== selects;
+            this.set({ ...this.after(done, paths, read ?? project, stays), ...then });
+          },
         );
       } finally {
         this.changing = false;
@@ -615,8 +657,11 @@ export class Projects {
     return done;
   }
 
-  /** How the tree is after an operation on the items at `paths`. */
-  private after(done: Done, paths: readonly string[], project: ProjectData): Partial<ProjectsState> {
+  /**
+   * How the tree is after an operation on the items at `paths`. `stays`: the user has
+   * selected something since, so nothing else gets selected.
+   */
+  private after(done: Done, paths: readonly string[], project: ProjectData, stays: boolean): Partial<ProjectsState> {
     const follow = (path: string | null): string | null => (path === null ? null : placeAfter(done, path));
     const isPlace = (path: string | null): path is string => path !== null;
     const { selection, open } = this.state;
@@ -626,7 +671,7 @@ export class Projects {
       { items: new Set([...selection.items].map(follow).filter(isPlace)), current: follow(selection.current), anchor: follow(selection.anchor) },
       rows,
     );
-    if (next.current === null || paths.some((p) => parentOf(follow(p) ?? "") !== parentOf(p))) {
+    if (!stays && (next.current === null || paths.some((p) => parentOf(follow(p) ?? "") !== parentOf(p)))) {
       // They went somewhere else. What could not is still selected, or else what was next to them.
       const gone = done.moved.map(([from]) => from);
       const left = paths.filter((p) => !gone.includes(p));

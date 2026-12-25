@@ -44,8 +44,14 @@ export class FakeView implements TabDocument {
     this.revision++;
     this.onChange?.();
   }
-  focus(): void {}
-  returnFocus(): void {}
+  /** How often it was given the focus. */
+  focused = 0;
+  focus(): void {
+    this.focused++;
+  }
+  returnFocus(): void {
+    this.focused++;
+  }
   markdown(): string {
     if (this.crashed) throw new Error("recursive use of an object");
     return this.text;
@@ -74,6 +80,8 @@ export class FakeDisk implements FileBackend {
   reads: string[] = [];
   fail: FileError | null = null;
   picked: string | null = null;
+  /** Links to other files. */
+  links = new Map<string, string>();
   /** Runs while a file operation is under way. */
   during: (() => void) | null = null;
 
@@ -92,7 +100,7 @@ export class FakeDisk implements FileBackend {
   }
   /** Two spellings of a path lead to the same file. */
   async identity(path: string): Promise<string> {
-    return path.toLowerCase();
+    return (this.links.get(path) ?? path).toLowerCase();
   }
   async check(path: string, version: string): Promise<void> {
     await this.pass();

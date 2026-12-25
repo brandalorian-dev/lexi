@@ -251,17 +251,23 @@ export class Tabs<D extends TabDocument> {
     let ran = false;
     let failure: { error: unknown } | undefined;
     await this.command(async () => {
-      const identities = await Promise.all(paths.map((p) => this.backend.identity(p)));
+      const identities = await Promise.all(paths.map((p) => this.identityOfItem(p)));
+      const placeOf = (tab: Tab<D>): { at: string; rest: string } | null => {
+        for (const [i, at] of paths.entries()) {
+          const rest = tab.file.within(at, identities[i] ?? at);
+          if (rest !== null) return { at, rest };
+        }
+        return null;
+      };
       const held: Array<{ tab: Tab<D>; at: string; rest: string }> = [];
       try {
         for (const tab of this.tabs) {
-          for (const [i, at] of paths.entries()) {
-            const rest = tab.file.within(at, identities[i] ?? at);
-            if (rest === null) continue;
-            if (!(await tab.file.hold())) return;
-            held.push({ tab, at, rest });
-            break;
-          }
+          if (!placeOf(tab)) continue;
+          if (!(await tab.file.hold())) return;
+          // Asked again: the user may have saved the text as another file.
+          const place = placeOf(tab);
+          if (place) held.push({ tab, ...place });
+          else tab.file.release();
         }
         ran = true;
         const moves = await run();
@@ -283,6 +289,12 @@ export class Tabs<D extends TabDocument> {
     }, false);
     if (failure) throw failure.error;
     return ran;
+  }
+
+  /** The identity of a file or folder itself: that of a link is what it points to. */
+  private async identityOfItem(path: string): Promise<string> {
+    const name = fileName(path);
+    return fullPath(await this.backend.identity(path.slice(0, path.length - name.length)), name);
   }
 
   // These need no waiting.
