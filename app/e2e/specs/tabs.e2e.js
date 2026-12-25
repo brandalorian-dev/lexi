@@ -27,7 +27,7 @@ async function expectRow(expected) {
   });
 }
 
-const scrollTop = () => browser.execute(() => document.querySelector(".desk").scrollTop);
+const scrollTop = () => browser.execute(() => document.querySelector(".current .desk").scrollTop);
 
 describe("Tabs", () => {
   it("starts with the file in a tab", async () => {
@@ -90,9 +90,9 @@ describe("Tabs", () => {
 
   it("gives text of an input method to the document it was written in", async () => {
     await browser.execute(() => {
-      const host = document.querySelector('[aria-label="Document"]');
+      const host = document.querySelector('.current .editor');
       host.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
-      host.querySelector("[data-block-id]").append(document.createTextNode("日本"));
+      host.querySelector(".current [data-block-id]").append(document.createTextNode("日本"));
     });
     await tab("chapter.md").click();
     await expectRow("[chapter.md] Untitled");
@@ -105,10 +105,10 @@ describe("Tabs", () => {
     await tab("chapter.md").click();
     await $("button=50,000 words").click();
     await expectRow("chapter.md [Untitled 2] Untitled");
-    await browser.waitUntil(async () => (await $('[aria-label="Document"]').getText()).length > 1_000, {
+    await browser.waitUntil(async () => (await $('.current .editor').getText()).length > 1_000, {
       timeout: 20_000,
     });
-    await browser.execute(() => (document.querySelector(".desk").scrollTop = 20_000));
+    await browser.execute(() => (document.querySelector(".current .desk").scrollTop = 20_000));
     const before = await scrollTop();
     expect(before).toBe(20_000);
     await press(Key.Tab, { ctrl: true });
@@ -125,14 +125,14 @@ describe("Tabs", () => {
     await browser.execute(() => {
       const data = new DataTransfer();
       data.setData("text/plain", "\nA line".repeat(150));
-      const host = document.querySelector('[aria-label="Document"]');
+      const host = document.querySelector('.current .editor');
       host.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
     });
     const text = onDisk();
     fs.writeFileSync(process.env.LEXI_OPEN, "Theirs\n");
     const choose = $("button=Choose what to do…");
     await choose.waitForDisplayed({ timeout: 10_000 });
-    await browser.execute(() => (document.querySelector(".desk").scrollTop = 1_500));
+    await browser.execute(() => (document.querySelector(".current .desk").scrollTop = 1_500));
     for (let i = 0; i < 3; i++) {
       await press(Key.Tab, { ctrl: true });
       await expectRow("chapter.md [Untitled 2] Untitled");

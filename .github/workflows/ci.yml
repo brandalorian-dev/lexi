@@ -62,13 +62,15 @@ jobs:
         # msedgedriver's remote-debugging switch in an elevated app, and GitHub's
         # Windows runners run as administrator, so the input tests cannot start a
         # session on windows-latest (tauri-apps/wry#1782, actions/runner-images#14738).
-        # On Linux the input tests are slow, so two jobs share them.
+        # On Linux the input tests are slow, so three jobs share them.
         include:
           - os: windows-2022
           - os: ubuntu-24.04
-            shard: 1/2
+            shard: 1/3
           - os: ubuntu-24.04
-            shard: 2/2
+            shard: 2/3
+          - os: ubuntu-24.04
+            shard: 3/3
     runs-on: ${{ matrix.os }}
     defaults:
       run:

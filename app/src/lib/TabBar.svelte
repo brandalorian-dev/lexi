@@ -1,6 +1,19 @@
+<script lang="ts" module>
+  /** Where a tab goes in a row of tabs: as many go before it as have their middle left of the mouse. */
+  export function indexAt(row: Element, id: number, x: number): number {
+    const others = Array.from(row.querySelectorAll<HTMLElement>("[data-tab]")).filter((t) => t.dataset.tab !== String(id));
+    return others.filter((t) => {
+      const box = t.getBoundingClientRect();
+      return box.left + box.width / 2 < x;
+    }).length;
+  }
+</script>
+
 <script lang="ts">
-  // The row of tabs above the page (M3_PLAN section 3.3). The rules are in tabs.ts.
-  import { CLOSE_TAB } from "./commands";
+  // The row of tabs above the page of a half (M3_PLAN sections 3.3 and 3.9). The rules are in
+  // tabs.ts.
+  import { CLOSE_TAB, MOVE_ACROSS } from "./commands";
+  import { watchDrag } from "./drag";
   import Menu from "./Menu.svelte";
   import type { TabState } from "./tabs";
 
@@ -14,14 +27,33 @@
     /** Makes a temporary tab one that stays. */
     onkeep: (id: number) => void;
     onmove: (id: number, index: number) => void;
+    /** The half is the one that is used. */
+    current: boolean;
+    canMoveAcross: (id: number) => boolean;
+    onmoveacross: (id: number) => void;
+    /** A tab is dragged over this point. True if it would go to the other half there. */
+    ondrag: (id: number, x: number, y: number) => boolean;
+    /** It was let go there, or the drag was cancelled. True if it goes to the other half. */
+    ondragend: (id: number, at: { x: number; y: number } | null) => boolean;
     /** Ends what an input method is writing, before the list takes the keys. */
     endInput: () => Promise<void>;
   }
 
-  let { tabs, active, nameOf, onshow, onclose, onkeep, onmove, endInput }: Props = $props();
-
-  /** The mouse must move this far before a press becomes a drag, in pixels. */
-  const DRAG_AFTER = 5;
+  let {
+    tabs,
+    active,
+    nameOf,
+    onshow,
+    onclose,
+    onkeep,
+    onmove,
+    current,
+    canMoveAcross,
+    onmoveacross,
+    ondrag,
+    ondragend,
+    endInput,
+  }: Props = $props();
 
   let row: HTMLDivElement | undefined = $state();
   let width = $state(0);
@@ -29,7 +61,10 @@
   let list: Menu | undefined = $state();
   let listButton: HTMLButtonElement | undefined = $state();
   let listShown = $state(false);
-  let dragged: { id: number; from: number; moving: boolean } | null = $state(null);
+  let dragged: number | null = $state(null);
+  let tabMenu: Menu | undefined = $state();
+  let cancelDrag: (() => void) | undefined;
+  $effect(() => () => cancelDrag?.());
 
   $effect(() => {
     void tabs;
@@ -69,26 +104,46 @@
   }
 
   function onPointerDown(e: PointerEvent, tab: TabState): void {
-    if (e.button === 0) dragged = { id: tab.id, from: e.clientX, moving: false };
+    const { id } = tab;
+    let at = { x: e.clientX, y: e.clientY };
+    let dropped = false;
+    cancelDrag = watchDrag(e, {
+      start() {
+        dragged = id;
+        return true;
+      },
+      over(x, y) {
+        at = { x, y };
+        if (!ondrag(id, x, y) && row) onmove(id, indexAt(row, id, x));
+      },
+      drop: () => (dropped = true),
+      end() {
+        dragged = null;
+        if (!ondragend(id, dropped ? at : null) && dropped) onshow(id);
+      },
+    });
   }
 
-  function onPointerMove(e: PointerEvent): void {
-    if (!dragged || !row) return;
-    // The button was let go outside the window.
-    if (!(e.buttons & 1)) {
-      dragged = null;
-      return;
-    }
-    if (!dragged.moving && Math.abs(e.clientX - dragged.from) < DRAG_AFTER) return;
-    dragged.moving = true;
-    const { id } = dragged;
-    // As many tabs go before it as have their middle left of the mouse.
-    const others = Array.from(row.querySelectorAll<HTMLElement>("[data-tab]")).filter((t) => t.dataset.tab !== String(id));
-    const index = others.filter((t) => {
-      const box = t.getBoundingClientRect();
-      return box.left + box.width / 2 < e.clientX;
-    }).length;
-    onmove(id, index);
+  async function openMenu(e: MouseEvent & { currentTarget: HTMLElement }, { id }: TabState): Promise<void> {
+    const box = e.currentTarget.getBoundingClientRect();
+    await endInput();
+    const items = [
+      {
+        name: MOVE_ACROSS.name,
+        label: MOVE_ACROSS.label,
+        // The key is for the tab that shows.
+        keys: id === activeId ? MOVE_ACROSS.keys[0] : undefined,
+        disabled: !canMoveAcross(id),
+        run: () => onmoveacross(id),
+      },
+      {
+        name: CLOSE_TAB.name,
+        label: CLOSE_TAB.label,
+        keys: id === activeId ? CLOSE_TAB.keys[0] : undefined,
+        run: () => onclose(id),
+      },
+    ];
+    await tabMenu?.open([items], box.left, box.bottom);
   }
 
   function onKeyDown(e: KeyboardEvent): void {
@@ -127,14 +182,13 @@
   }
 </script>
 
-<svelte:window onpointermove={onPointerMove} onpointerup={() => (dragged = null)} />
-
 {#if tabs.length > 0}
   <div class="bar">
     <div
       class="row"
       role="tablist"
       aria-label="Open files"
+      data-tab-row
       tabindex="-1"
       bind:this={row}
       bind:clientWidth={width}
@@ -143,12 +197,13 @@
     >
       {#each tabs as tab (tab.id)}
         <div
-          class={["tab", { active: tab.id === activeId, dragged: dragged?.moving && dragged.id === tab.id }]}
+          class={["tab", { active: tab.id === activeId, current, dragged: dragged === tab.id }]}
           role="presentation"
           data-tab={tab.id}
           title={tooltip(tab)}
           onpointerdown={(e) => onPointerDown(e, tab)}
           onmousedown={keepFocus}
+          oncontextmenu={(e) => openMenu(e, tab)}
           onauxclick={(e) => {
             if (e.button === 1) onclose(tab.id);
           }}
@@ -196,6 +251,7 @@
       >
     {/if}
     <Menu bind:this={list} bind:shown={listShown} label="All open files" opener={listButton} />
+    <Menu bind:this={tabMenu} label="Tab" />
   </div>
 {/if}
 
@@ -234,6 +290,10 @@
   .tab.active {
     background: var(--desk);
     color: var(--text);
+    box-shadow: inset 0 2px 0 var(--border);
+  }
+
+  .tab.active.current {
     box-shadow: inset 0 2px 0 var(--accent);
   }
 

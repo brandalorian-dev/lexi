@@ -6,15 +6,38 @@ import { Key } from "webdriverio";
 
 export { Key };
 
-export const editor = () => $('[aria-label="Document"]');
+export const editor = () => $('.current .editor');
 
 /** Waits for the engine, opens an empty document and puts the caret in it. */
 export async function emptyDocument() {
   const empty = await $("button=Empty");
   await empty.waitForClickable({ timeout: 30_000 });
+  if (process.env.LEXI_E2E_HALF === "right") await splitWindow();
   await empty.click();
   await editor().click();
   await expectMarkdown("");
+}
+
+/** The label of what has the focus; "Document" for the page of either half. */
+export const focused = () =>
+  browser.execute(() => document.activeElement?.getAttribute("aria-label")?.replace(/^(Document) in .*/, "$1") ?? null);
+
+/** Goes on in the right half of the window, for the suites in specs/right. */
+async function splitWindow() {
+  const isSplit = () => browser.execute(() => document.querySelector('.half.current[data-half="1"]') !== null);
+  if (await isSplit()) return;
+  const tabs = () => browser.execute(() => document.querySelectorAll("[data-tab]").length);
+  for (const count of [1, 2]) {
+    await press("n", { ctrl: true });
+    await browser.waitUntil(async () => (await tabs()) === count);
+  }
+  await press(Key.F4);
+  await browser.waitUntil(isSplit);
+  // Room for the page. Not to be kept for the suites after this one.
+  const isHidden = () => browser.execute(() => document.querySelector(".explorer").getClientRects().length === 0);
+  if (!(await isHidden())) await press(Key.F8);
+  await browser.waitUntil(isHidden);
+  await browser.execute(() => localStorage.removeItem("lexi.pane.explorer"));
 }
 
 const graphemes = new Intl.Segmenter("en", { granularity: "grapheme" });
@@ -38,7 +61,7 @@ export async function type(text) {
  */
 export async function insertText(text) {
   await browser.execute((data) => {
-    const host = document.querySelector('[aria-label="Document"]');
+    const host = document.querySelector('.current .editor');
     host?.dispatchEvent(
       new InputEvent("beforeinput", { inputType: "insertText", data, bubbles: true, cancelable: true }),
     );
@@ -121,7 +144,7 @@ export async function expectMarkdown(expected) {
 export async function commitComposition(data, { start = false, beforeinput = true } = {}) {
   await browser.execute(
     (data, start, beforeinput) => {
-      const host = document.querySelector('[aria-label="Document"]');
+      const host = document.querySelector('.current .editor');
       if (!host) throw new Error("no editor");
       if (start) host.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
       if (beforeinput) {

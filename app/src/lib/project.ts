@@ -256,6 +256,8 @@ export function chosenItems(rows: readonly Row[], { items }: Selection): Project
 
 /** What can be done with the selected items, by the names of the commands. */
 export interface Possible {
+  /** It is a file that Lexi can open. */
+  readonly openAcross: boolean;
   readonly rename: boolean;
   readonly moveTo: boolean;
   readonly moveUp: boolean;
@@ -268,6 +270,7 @@ export interface Possible {
 }
 
 export const NOTHING_POSSIBLE: Possible = {
+  openAcross: false,
   rename: false,
   moveTo: false,
   moveUp: false,
@@ -285,6 +288,7 @@ export function possible(items: readonly ProjectItem[], chosen: readonly Project
   if (chosen.some((i) => i.fixed)) return { ...NOTHING_POSSIBLE, sort };
   const archive = fixedFolder(items, "Archive")?.path;
   return {
+    openAcross: chosen.length === 1 && canOpen(first),
     rename: chosen.length === 1,
     moveTo: true,
     moveUp: stepTo(items, chosen, "up") !== null,

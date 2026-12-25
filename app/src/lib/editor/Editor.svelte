@@ -9,9 +9,11 @@
     /** Called with the view once the engine has loaded. */
     onready: (view: EditorView) => void;
     stats?: ViewStats;
+    /** What a screen reader calls the page. */
+    label?: string;
   }
 
-  let { onready, stats = $bindable(NO_STATS) }: Props = $props();
+  let { onready, stats = $bindable(NO_STATS), label = "Document" }: Props = $props();
 
   let host: HTMLDivElement;
   let caret: HTMLDivElement;
@@ -42,7 +44,7 @@
     spellcheck="false"
     role="textbox"
     aria-multiline="true"
-    aria-label="Document"
+    aria-label={label}
     tabindex="0"
   ></div>
   <div class="caret" bind:this={caret} hidden aria-hidden="true"></div>

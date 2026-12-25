@@ -56,6 +56,8 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
     closeTab: vi.fn(),
     nextTab: vi.fn(),
     previousTab: vi.fn(),
+    canMoveAcross: true,
+    moveAcross: vi.fn(),
   };
   const toggleDebugPanel = vi.fn();
   const focusToolbar = vi.fn();
@@ -106,6 +108,17 @@ describe("the keys for tabs", () => {
     // Also when no tab shows, as after a file that could not be read.
     handleKey(press("Ctrl+Tab"), COMMANDS, { ...context, view: undefined }, "elsewhere");
     expect(file.nextTab).toHaveBeenCalledTimes(3);
+  });
+
+  it("move a tab to the other half, if that is possible", () => {
+    const { file, send, layout } = setup();
+    send(press("F4"));
+    file.canMoveAcross = false;
+    expect(send(press("F4"))).toBe(true);
+    file.canMoveAcross = true;
+    layout.focusMode = true;
+    send(press("F4"));
+    expect(file.moveAcross).toHaveBeenCalledOnce();
   });
 
   it("work as WebKitGTK sends them", () => {
@@ -172,6 +185,7 @@ describe("the keys of the Explorer", () => {
     const t = setup();
     const explorer = {
       possible: { ...NOTHING_POSSIBLE, rename: true, moveUp: true, archive: true, remove: true },
+      openAcross: vi.fn(),
       newFolder: vi.fn(),
       rename: vi.fn(),
       archive: vi.fn(),

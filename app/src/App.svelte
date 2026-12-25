@@ -2,7 +2,7 @@
   import { invoke, isTauri } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { flushSync, onMount } from "svelte";
+  import { flushSync, onMount, untrack } from "svelte";
   import AskDialog from "./lib/AskDialog.svelte";
   import { readClipboard } from "./lib/clipboardBackend";
   import {
@@ -20,11 +20,11 @@
   import ContextMenu from "./lib/ContextMenu.svelte";
   import { engineVersion, loadEngine, type StyleValues } from "./lib/engine";
   import DebugPanel from "./lib/editor/DebugPanel.svelte";
-  import Editor from "./lib/editor/Editor.svelte";
   import { OpenDocument } from "./lib/editor/document";
   import { NO_STATS, type EditorView, type ViewStats } from "./lib/editor/view";
   import Explorer from "./lib/Explorer.svelte";
   import FindBar from "./lib/FindBar.svelte";
+  import Half from "./lib/Half.svelte";
   import { tauriFiles } from "./lib/fileBackend";
   import { NO_FILE, windowTitle, type FileState, type News } from "./lib/files";
   import { handleKey, keepsContextMenu, keepsMiddlePaste, placeOf } from "./lib/shortcuts";
@@ -38,12 +38,12 @@
   import { NO_PROJECTS, Projects, type ProjectsState } from "./lib/projects";
   import { forgetCopy, foundCopies, tauriCopies, type FoundCopy } from "./lib/recovery";
   import RecoveryDialog from "./lib/RecoveryDialog.svelte";
-  import { paneWidth, widestPane, type PaneName } from "./lib/settings";
+  import { paneWidth, SPLIT_LIMITS, widestPane, type PaneName } from "./lib/settings";
   import { settings } from "./lib/settingsState.svelte";
   import StartScreen from "./lib/StartScreen.svelte";
   import StylePanel from "./lib/StylePanel.svelte";
-  import TabBar from "./lib/TabBar.svelte";
-  import { NO_TABS, Tabs, type TabsState } from "./lib/tabs";
+  import { indexAt } from "./lib/TabBar.svelte";
+  import { NO_TABS, Tabs, type Half as HalfName, type TabsState } from "./lib/tabs";
   import { THEME_PREFERENCES, type ThemePreference } from "./lib/theme";
   import { themeState } from "./lib/themeState.svelte";
   import Toolbar from "./lib/Toolbar.svelte";
@@ -70,13 +70,22 @@
 
   /** The WebAssembly engine version once it has loaded, or the load error. */
   let engine = $state("loading");
-  let view: EditorView | undefined = $state();
+  const HALVES = [0, 1] as const;
+  /** The pages of the two halves. */
+  let views: readonly [EditorView, EditorView] | undefined = $state.raw();
+  /** Those that have loaded, until both have. */
+  const loaded: EditorView[] = [];
   // Raw, and the style on its own, so that the style panel hears of a change of style
   // and not of every key press: it drops its message then.
-  let stats: ViewStats = $state.raw(NO_STATS);
-  const style = $derived(stats.style);
+  let allStats: readonly [ViewStats, ViewStats] = $state.raw([NO_STATS, NO_STATS]);
   let tabs: Tabs<OpenDocument> | undefined = $state.raw();
   let tabsState: TabsState = $state.raw(NO_TABS);
+  /** The page of the half that is used, and what the toolbar and the like show about it. */
+  const view = $derived(views?.[tabsState.half]);
+  const stats = $derived(allStats[tabsState.half]);
+  const style = $derived(stats.style);
+  const isSplit = (state: TabsState): boolean => state.halves[1].tabs.length > 0;
+  const split = $derived(isSplit(tabsState));
   /** The file that is shown, if there is one. */
   const shownFile = $derived(tabsState.active?.file ?? null);
   let projects: Projects | undefined = $state.raw();
@@ -97,6 +106,9 @@
   let windowWidth = $state(window.innerWidth);
   let explorerPane: HTMLElement;
   let mainPane: HTMLElement;
+  let mainWidth = $state(1);
+  /** The half that a dragged tab would go to. */
+  let dropping: HalfName | null = $state(null);
   let informationPane: HTMLElement;
   const widthOf = (name: PaneName): number => paneWidth(settings.panes[name].width, windowWidth);
   const columns = $derived.by(() => {
@@ -125,6 +137,8 @@
         closeTab: goOn(() => t.closeTab()),
         nextTab: goOn(() => t.nextTab()),
         previousTab: goOn(() => t.previousTab()),
+        canMoveAcross: shownFile !== null && t.canMoveAcross(),
+        moveAcross: goOn(() => t.moveAcross()),
       };
     },
     get projects() {
@@ -142,6 +156,7 @@
       const p = projects;
       return {
         possible: p.possible,
+        openAcross: () => p.openAcross(),
         newFolder: () => p.newFolder(),
         rename: () => p.rename(),
         moveTo: () => {
@@ -195,7 +210,7 @@
       change();
       flushSync();
     };
-    if (view) view.keepPlace(run);
+    if (views) views[0].keepPlace(() => views?.[1].keepPlace(run));
     else run();
     // What had the focus may have gone, and nothing else has taken it.
     const isGone = (e: Element | null): boolean => e === null || !isDisplayed(e);
@@ -234,25 +249,85 @@
   }
 
   function nextPane(by: 1 | -1): void {
-    const main: Pane = {
-      element: mainPane,
-      focus() {
-        if (!shownFile || !view) return focusFirst(mainPane, "button");
-        view.focus();
-        return true;
-      },
-    };
+    const halves = HALVES.map((half): Pane => {
+      const element = mainPane.querySelector<HTMLElement>(`[data-half="${half}"]`) ?? mainPane;
+      return {
+        element,
+        focus() {
+          tabs?.use(half);
+          if (!tabsState.halves[half].active || !views) return focusFirst(element, "button");
+          views[half].focus();
+          return true;
+        },
+      };
+    });
     const panes: Pane[] = [
       {
         element: explorerPane,
         // The tree has one row for the Tab key once something is selected.
         focus: () => ['[role=treeitem][tabindex="0"]', "[role=treeitem], button"].some((s) => focusFirst(explorerPane, s)),
       },
-      main,
+      ...halves,
       { element: informationPane, focus: () => focusFirst(informationPane, "input:not([type=radio]:not(:checked)), select, button") },
     ];
-    goToPane(panes.filter((p) => isDisplayed(p.element)), main, by);
+    goToPane(panes.filter((p) => isDisplayed(p.element)), halves[tabsState.half] ?? halves[0]!, by);
   }
+
+  // The two halves (M3_PLAN section 3.9)
+
+  function setStats(half: HalfName, value: ViewStats): void {
+    // A page can tell of itself inside an effect, which must not run again for that.
+    const [left, right] = untrack(() => allStats);
+    allStats = half === 0 ? [value, right] : [left, value];
+  }
+
+  /** The half that a tab goes to when it is dropped at a point of the window, if not its own. */
+  function halfFor(id: number, x: number, y: number): HalfName | null {
+    const own = tabsState.tabs.find((t) => t.id === id)?.half;
+    const under = document.elementFromPoint(x, y);
+    if (own === undefined || !under || !mainPane.contains(under) || !tabs?.canMoveAcross(id)) return null;
+    if (split) {
+      const half = under.closest("[data-half]")?.getAttribute("data-half") === "1" ? 1 : 0;
+      return half === own ? null : half;
+    }
+    // The right half opens there.
+    const box = mainPane.getBoundingClientRect();
+    return x > box.left + box.width / 2 && !under.closest("[data-tab-row]") ? 1 : null;
+  }
+
+  function dropWidth(half: HalfName): number {
+    if (!split) return 50;
+    return half === 0 ? settings.split : 100 - settings.split;
+  }
+
+  const tabBar = {
+    nameOf,
+    onshow: (id: number) => {
+      projects?.dismissMessage();
+      void tabs?.show(id);
+    },
+    onclose: (id: number) => void tabs?.closeTab(id),
+    onkeep: (id: number) => tabs?.keep(id),
+    onmove: (id: number, index: number) => tabs?.move(id, index),
+    canMoveAcross: (id: number) => tabs?.canMoveAcross(id) ?? false,
+    onmoveacross: (id: number) => void tabs?.moveAcross(id),
+    ondrag(id: number, x: number, y: number) {
+      dropping = halfFor(id, x, y);
+      return dropping !== null;
+    },
+    ondragend(id: number, at: { x: number; y: number } | null) {
+      dropping = null;
+      if (!at || halfFor(id, at.x, at.y) === null) return false;
+      const row = document.elementFromPoint(at.x, at.y)?.closest("[data-tab-row]");
+      void tabs?.moveAcross(id, row ? indexAt(row, id, at.x) : undefined);
+      return true;
+    },
+    endInput: async () => {
+      if (!view?.composing) return;
+      await view.finishComposition();
+      view.focus();
+    },
+  };
 
   /** The style for what a file does not set, or a text without a file: its project's. */
   function defaultsFor(path: string | null): StyleValues {
@@ -264,21 +339,32 @@
     return project !== null && (path === null || placeIn(project.root, path) !== null);
   }
 
+  function onready(half: HalfName, view: EditorView): void {
+    loaded[half] = view;
+    const [left, right] = loaded;
+    if (left && right) void start([left, right]);
+  }
+
   /** The engine has loaded: open what was named at start, or show the start screen. */
-  async function onReady(ready: EditorView): Promise<void> {
+  async function start(ready: readonly [EditorView, EditorView]): Promise<void> {
     const opened = new Tabs<OpenDocument>(
       ready,
       () => new OpenDocument(),
       tauriFiles,
       (question) => askDialog.ask(question),
       (state) => {
-        const uncover = tabsState.picking && !state.picking;
-        const switched = tabsState.active?.id !== state.active?.id;
-        tabsState = state;
-        // At once, so that the page can take the focus back.
-        if (uncover || switched) flushSync();
-        // A notice above the page came or went with the other file, and moved the text.
-        if (switched) ready.returnToPlace();
+        const before = tabsState;
+        const uncover = before.picking && !state.picking;
+        const switched = HALVES.filter((h) => before.halves[h].active?.id !== state.halves[h].active?.id);
+        if (isSplit(before) !== isSplit(state)) changeLayout(() => (tabsState = state));
+        else {
+          tabsState = state;
+          // At once, so that the page can take the focus back.
+          if (uncover || switched.length > 0) flushSync();
+        }
+        // A notice above the page came or went with the other file, and moved the text. A half
+        // that did not show until now had no place at all.
+        for (const half of switched) ready[half].returnToPlace();
         projects?.tabsChanged(state);
         if (state.tabs.length === 0) setFocusMode(false);
       },
@@ -290,7 +376,7 @@
         : undefined,
       defaultsFor,
     );
-    view = ready;
+    views = ready;
     tabs = opened;
     projects = new Projects(
       opened,
@@ -325,18 +411,20 @@
     return (await tabs?.restoreCopy(copy)) ?? false;
   }
 
-  $effect(() => view?.setZoom(settings.zoom / 100));
+  $effect(() => views?.forEach((v) => v.setZoom(settings.zoom / 100)));
   $effect(() => {
-    if (view) view.typingAids = settings.typingAids;
+    for (const v of views ?? []) v.typingAids = settings.typingAids;
   });
 
   /** Each on its own, so that none hides that a file is not being saved. */
-  const messages = $derived(
-    [
-      { from: "project", text: projectsState.message, dismiss: () => projects?.dismissMessage() },
-      { from: "file", text: tabsState.message ?? shownFile?.message, dismiss: () => tabs?.dismissMessage() },
-    ].filter((m) => m.text),
-  );
+  function messagesOf(half: HalfName) {
+    const isUsed = tabsState.half === half;
+    const ofFile = tabsState.halves[half].active?.file.message;
+    return [
+      { from: "project", text: isUsed ? projectsState.message : null, dismiss: () => projects?.dismissMessage() },
+      { from: "file", text: (isUsed ? tabsState.message : null) ?? ofFile, dismiss: () => tabs?.dismissMessage() },
+    ].filter((m) => m.text);
+  }
 
   /** What a file is called: in a project as the Explorer shows it. */
   function nameOf({ path, name }: FileState): string {
@@ -506,6 +594,7 @@
   {#if settings.panes.explorer.shown && !focusMode}
     <PaneEdge
       label="Width of the Project Explorer"
+      area="explorer-edge"
       pane="left"
       width={widthOf("explorer")}
       max={widestPane(windowWidth)}
@@ -513,67 +602,62 @@
     />
   {/if}
 
-  <main class="main" bind:this={mainPane}>
-    <div class="tabs">
-      <TabBar
-        tabs={tabsState.tabs}
-        active={tabsState.active}
-        {nameOf}
-        onshow={(id) => {
-          projects?.dismissMessage();
-          void tabs?.show(id);
-        }}
-        onclose={(id) => void tabs?.closeTab(id)}
-        onkeep={(id) => tabs?.keep(id)}
-        onmove={(id, index) => tabs?.move(id, index)}
-        endInput={async () => {
-          if (!view?.composing) return;
-          await view.finishComposition();
-          view.focus();
-        }}
-      />
-    </div>
-    <div class="pane desk">
-      <div class="document">
-        {#if shownFile?.conflict}
-          <div class="notice" role="alert">
-            <span>
-              {shownFile.name}
-              {shownFile.conflict === "changed" ? "was changed by another program." : "was moved or deleted."}
-              Your changes are not being saved.
-            </span>
-            <button type="button" onclick={() => tabs?.resolve()}>Choose what to do…</button>
+  <main class="main" bind:this={mainPane} bind:clientWidth={mainWidth}>
+    {#each HALVES as half (half)}
+      {#if half === 1 && split && !focusMode}
+        <PaneEdge
+          label="Width of the left half"
+          pane="left"
+          width={Math.round((mainWidth * settings.split) / 100)}
+          min={Math.round((mainWidth * SPLIT_LIMITS.min) / 100)}
+          max={Math.round((mainWidth * SPLIT_LIMITS.max) / 100)}
+          onresize={(width, done) => changeLayout(() => settings.changeSplit((width / mainWidth) * 100, done))}
+        />
+      {/if}
+      <Half
+        {half}
+        state={tabsState.halves[half]}
+        current={tabsState.half === half}
+        {split}
+        {focusMode}
+        share={half === 0 ? settings.split : 100 - settings.split}
+        messages={messagesOf(half)}
+        bar={tabBar}
+        onuse={(half) => tabs?.use(half)}
+        onresolve={() => void tabs?.resolve()}
+        {onready}
+        bind:stats={() => allStats[half], (value) => setStats(half, value)}
+      >
+        {#if half === 0}
+          <div class="debug" data-debug>
+            <DebugPanel {view} {stats} file={tabs} fileState={shownFile ?? NO_FILE} shown={debugShown} />
           </div>
         {/if}
-        {#each messages as { from, text, dismiss } (from)}
-          <div class="notice" role="alert">
-            <span>{text}</span>
-            <button type="button" onclick={dismiss}>Close</button>
-          </div>
-        {/each}
-        <DebugPanel {view} {stats} file={tabs} fileState={shownFile ?? NO_FILE} shown={debugShown} />
-        {#if started && !projectsState.project && tabsState.tabs.length === 0}
+        {#if started && half === 0 && !projectsState.project && tabsState.tabs.length === 0}
           <StartScreen
             projects={projectsState}
             context={commandContext}
             onopen={(root) => void projects?.open(root)}
             onforget={(root) => void projects?.forget(root)}
           />
-        {:else if started && !shownFile}
+        {:else if started && (half === 0 || split) && !tabsState.halves[half].active}
           <p class="nothing">
             No file is open. {projectsState.project ? "Choose one in the project on the left. " : ""}{#each FILE_COMMANDS.slice(0, 2) as command, i (command.name)}{i > 0 ? " and " : ""}<kbd
                 >{command.keys[0]}</kbd
               > {command.name === "newFile" ? "starts a new one" : "opens one"}{/each}.
           </p>
         {/if}
-        <Editor onready={onReady} bind:stats />
-      </div>
-    </div>
+      </Half>
+    {/each}
+    {#if dropping !== null}
+      <div class={["drop", dropping === 0 ? "left" : "right"]} style:width={`${dropWidth(dropping)}%`}></div>
+    {/if}
   </main>
 
   {#if settings.panes.information.shown && !focusMode}
     <PaneEdge
       label="Width of the information pane"
+      area="information-edge"
       pane="right"
       width={widthOf("information")}
       max={widestPane(windowWidth)}
@@ -687,8 +771,7 @@
   }
 
   .focused > :is(.header, .pane, .status-bar),
-  .focused .tools,
-  .focused .tabs {
+  .focused .tools {
     display: none;
   }
 
@@ -717,8 +800,7 @@
     gap: 0.25rem;
   }
 
-  .file-commands button,
-  .notice button {
+  .file-commands button {
     font: inherit;
     font-size: 0.85rem;
     padding: 0.2rem 0.6rem;
@@ -727,25 +809,6 @@
     background: var(--paper);
     color: var(--text);
     cursor: pointer;
-  }
-
-  .notice {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-    box-sizing: border-box;
-    width: 100%;
-    max-width: 8.5in;
-    margin: 0 auto;
-    padding: 0.4rem 0.75rem;
-    background: var(--paper);
-    border: 1px solid #b3261e;
-    border-radius: 6px;
-  }
-
-  .notice button {
-    flex-shrink: 0;
   }
 
   .news {
@@ -842,27 +905,37 @@
 
   .main {
     grid-area: main;
+    position: relative;
     display: flex;
-    flex-direction: column;
     min-width: 0;
     min-height: 0;
   }
 
-  .desk {
-    flex: 1;
-    background: var(--desk);
-    padding: 2rem 1rem;
+  /* Where a dragged tab would go. */
+  .drop {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    pointer-events: none;
+  }
+
+  .drop.left {
+    left: 0;
+  }
+
+  .drop.right {
+    right: 0;
+  }
+
+  /* Its parts stand in the column above the page. */
+  .debug {
+    display: contents;
   }
 
   .nothing {
     margin: 4rem auto;
     color: var(--muted);
-  }
-
-  .document {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
   }
 
   .information {

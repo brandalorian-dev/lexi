@@ -88,7 +88,7 @@ export const config = {
       process.env.LEXI_OPEN = path.join(folder, "chapter.md");
       // A byte order mark and Windows line endings, which saving must keep.
       fs.writeFileSync(process.env.LEXI_OPEN, "\ufeffFirst\r\n\r\nSecond\r\n");
-    } else if (specs.some((spec) => /(explorer|layout|move|watch|recovery)\.e2e/.test(spec))) {
+    } else if (specs.some((spec) => /(explorer|layout|move|split|watch|recovery)\.e2e/.test(spec))) {
       process.env.LEXI_OPEN = sampleProject();
     } else {
       process.env.LEXI_OPEN = "";

@@ -79,7 +79,7 @@ describe("Files", () => {
 
   it("keeps blank paragraphs when the file is opened again", async () => {
     const before = onDisk();
-    const blocks = () => browser.execute(() => document.querySelectorAll("[data-block-id]").length);
+    const blocks = () => browser.execute(() => document.querySelectorAll(".current [data-block-id]").length);
     await editor().click();
     await press(Key.Home, { ctrl: true });
     await press(Key.End);
@@ -186,9 +186,9 @@ describe("Files", () => {
     await expectMarkdown("");
     // As an input method does it, without the end (see commitComposition).
     await browser.execute(() => {
-      const host = document.querySelector('[aria-label="Document"]');
+      const host = document.querySelector('.current .editor');
       host.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
-      host.querySelector("[data-block-id]").prepend(document.createTextNode("日本"));
+      host.querySelector(".current [data-block-id]").prepend(document.createTextNode("日本"));
     });
     await requestClose();
     await discard.waitForDisplayed();

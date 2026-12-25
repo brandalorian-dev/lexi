@@ -1,7 +1,7 @@
 // The find bar and the marks over the text (M2_PLAN section 3.9).
 
 import { browser, expect, $ } from "@wdio/globals";
-import { editor, emptyDocument, expectMarkdown, insertText, Key, press, selectedText, type } from "../helpers.js";
+import { editor, emptyDocument, expectMarkdown, focused, insertText, Key, press, selectedText, type } from "../helpers.js";
 
 const bar = () => $('[role="search"]');
 const field = () => $('input[aria-label="Find"]');
@@ -19,8 +19,6 @@ async function expectMarked(kind, texts) {
     timeoutMsg: `${kind}: expected ${JSON.stringify(texts)}`,
   });
 }
-
-const focused = () => browser.execute(() => document.activeElement?.getAttribute("aria-label"));
 
 async function write(...paragraphs) {
   for (const [i, text] of paragraphs.entries()) {
@@ -149,12 +147,12 @@ describe("Find", () => {
     // What changes by itself: the field's caret, and the scrollbar, which fades out.
     await browser.execute(() => {
       document.activeElement.style.caretColor = "transparent";
-      document.querySelector(".desk").style.overflow = "hidden";
+      for (const desk of document.querySelectorAll(".desk")) desk.style.overflow = "hidden";
     });
     // Draws the page from nothing, which must look the same.
     const redraw = () =>
       browser.execute(async () => {
-        const page = document.querySelector('[aria-label="Document"]');
+        const page = document.querySelector('.current .editor');
         const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
         page.style.visibility = "hidden";
         await frames();
@@ -177,7 +175,9 @@ describe("Find", () => {
     const none = await picture();
     await redraw();
     expect((await picture()) === none).toBe(true);
-    await browser.execute(() => (document.querySelector(".desk").style.overflow = ""));
+    await browser.execute(() => {
+      for (const desk of document.querySelectorAll(".desk")) desk.style.overflow = "";
+    });
   });
 
   it("shows the count again for the next search after replacing all", async () => {
@@ -204,7 +204,7 @@ describe("Find", () => {
     await editor().click();
     // As an input method does it, without the end (see commitComposition).
     await browser.execute(() => {
-      const host = document.querySelector('[aria-label="Document"]');
+      const host = document.querySelector('.current .editor');
       host.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
     });
     await bar().$('[aria-label="Next match"]').click();
@@ -238,7 +238,7 @@ describe("Find", () => {
     await $("button=100,000 words").click();
     await browser.waitUntil(async () => (await editor().getText()).length > 100_000, { timeout: 30_000 });
     // The mouse has been used in the page, which must not count later.
-    await $('[aria-label="Document"] p:first-of-type').click();
+    await $('.current .editor p:first-of-type').click();
     await press("f", { ctrl: true });
     await type("the");
     await expectMessage(/^[\d,]+ of [\d,]+$/);
@@ -252,7 +252,7 @@ describe("Find", () => {
     await browser.waitUntil(isShown);
     expect((await marked("find")).length).toBeLessThan(500);
     // Back in the page the match is still on the screen, and selected.
-    const place = () => browser.execute(() => document.querySelector(".desk").scrollTop);
+    const place = () => browser.execute(() => document.querySelector(".current .desk").scrollTop);
     const before = await place();
     expect(before).toBeGreaterThan(1_000);
     await press(Key.Escape);

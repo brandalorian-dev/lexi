@@ -86,7 +86,7 @@ describe("Typing in the editor", () => {
   it("draws the caret on its own line at the ends of a line", async () => {
     const caret = () =>
       browser.execute(() => {
-        const { left, top, height } = document.querySelector(".caret").getBoundingClientRect();
+        const { left, top, height } = document.querySelector(".current .caret").getBoundingClientRect();
         return { left, top, height };
       });
     /** Presses the key and returns the caret, once the page has drawn it. */
@@ -238,7 +238,7 @@ describe("Typing in the editor", () => {
     await press(Key.ArrowLeft, { shift: true, times: 3 });
     await browser.execute(() => {
       document
-        .querySelector('[aria-label="Document"]')
+        .querySelector('.current .editor')
         ?.dispatchEvent(new CompositionEvent("compositionstart", { data: "", bubbles: true }));
     });
     // Longer than the pause that ends an undo step.
@@ -308,7 +308,7 @@ describe("Typing in the editor", () => {
       const press = (keyCode) => {
         const e = new KeyboardEvent("keydown", { key: "Tab", code: "Tab", bubbles: true, cancelable: true });
         Object.defineProperty(e, "keyCode", { value: keyCode });
-        document.querySelector('[aria-label="Document"]')?.dispatchEvent(e);
+        document.querySelector('.current .editor')?.dispatchEvent(e);
         return e.defaultPrevented;
       };
       return [press(9), press(229)];

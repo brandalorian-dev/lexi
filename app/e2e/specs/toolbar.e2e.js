@@ -1,7 +1,7 @@
 // The toolbar above the page (M2_PLAN section 3.4).
 
 import { browser, expect, $ } from "@wdio/globals";
-import { commitComposition, editor, emptyDocument, expectMarkdown, Key, press, selectedText, type } from "../helpers.js";
+import { commitComposition, editor, emptyDocument, expectMarkdown, focused, Key, press, selectedText, type } from "../helpers.js";
 
 const button = (label) => $(`[role="toolbar"] [aria-label="${label}"]`);
 const styles = () => button("Paragraph style");
@@ -10,8 +10,6 @@ const expectPressed = (label, value) => expect(button(label)).toHaveAttribute("a
 const expectStyle = (value) => expect(styles()).toHaveValue(value);
 
 /** The label of the control with the focus. */
-const focused = () => browser.execute(() => document.activeElement?.getAttribute("aria-label"));
-
 /**
  * Chooses from the style list as its menu does. The menu itself belongs to the
  * system, where no driver can click.
@@ -149,7 +147,7 @@ describe("Toolbar", () => {
     await press(Key.Enter);
     await type("text");
     const { x, y } = await browser.execute(() => {
-      const first = document.querySelector('[aria-label="Document"]').firstElementChild.getBoundingClientRect();
+      const first = document.querySelector('.current .editor').firstElementChild.getBoundingClientRect();
       return { x: Math.round(first.x + 15), y: Math.round(first.y + first.height / 2) };
     });
     await browser.action("pointer").move({ x, y }).down().up().down().up().down().up().perform();

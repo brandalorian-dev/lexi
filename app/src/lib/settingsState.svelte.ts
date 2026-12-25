@@ -2,14 +2,17 @@
 
 import {
   loadPane,
+  loadSplit,
   loadTypingAids,
   loadUnit,
   loadZoom,
   nextZoom,
   savePane,
+  saveSplit,
   saveTypingAids,
   saveUnit,
   saveZoom,
+  splitWithin,
   type LengthUnit,
   type PaneLayout,
   type PaneName,
@@ -23,6 +26,9 @@ class SettingsState {
   typingAids = $state(loadTypingAids());
 
   panes: Record<PaneName, PaneLayout> = $state({ explorer: loadPane("explorer"), information: loadPane("information") });
+
+  /** How much of the room for both halves the left one has, in percent. */
+  split = $state(loadSplit());
 
   changeZoom(change: ZoomChange): void {
     this.zoom = nextZoom(this.zoom, change);
@@ -38,6 +44,11 @@ class SettingsState {
   changePane(name: PaneName, change: Partial<PaneLayout>, keep = true): void {
     this.panes[name] = { ...this.panes[name], ...change };
     if (keep) savePane(name, this.panes[name]);
+  }
+
+  changeSplit(percent: number, keep = true): void {
+    this.split = splitWithin(percent);
+    if (keep) saveSplit(this.split);
   }
 
   chooseUnit(unit: LengthUnit): void {

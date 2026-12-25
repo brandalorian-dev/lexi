@@ -154,10 +154,10 @@ describe("selecting", () => {
     expect(can()).toBe("");
     expect(can("Research")).toBe("");
     expect(can("Publications/One")).toBe("rename moveTo archive remove sort");
-    expect(can(START)).toBe("rename moveTo moveDown archive remove");
+    expect(can(START)).toBe("openAcross rename moveTo moveDown archive remove");
     expect(can(START, PART)).toBe("moveTo moveDown archive remove");
     expect(can(START, "Research")).toBe("");
-    expect(can("Archive/Old.md")).toBe("rename moveTo restore remove");
+    expect(can("Archive/Old.md")).toBe("openAcross rename moveTo restore remove");
     // In the Archive nothing has a place of its own.
     const archived = [folder("Archive", [text("Archive/A.md"), text("Archive/B.md")], true)];
     const both = possible(archived, archived[0]?.items.slice(1) ?? []);
@@ -212,10 +212,11 @@ describe("a kept session", () => {
     const spot = { caret: { block: 3, offset: 4 }, top: { block: 1, part: 0.5, gap: -8 } };
     const session = {
       tabs: [
-        { path: "/Saga/Research/a.md", temporary: true, spot },
-        { path: "/b.md", temporary: false, spot: null },
+        { path: "/Saga/Research/a.md", half: 0 as const, temporary: true, spot },
+        { path: "/b.md", half: 1 as const, temporary: false, spot: null },
       ],
-      active: 0, folders: ["Research"],
+      active: 0,
+      beside: 1, folders: ["Research"],
     };
     const kept = JSON.stringify(storedSession(session, "/Saga"));
     expect(readSession(JSON.parse(kept), "/Saga")).toEqual(session);
@@ -233,9 +234,10 @@ describe("a kept session", () => {
     }, "/");
     expect(read).toEqual({
       tabs: [
-        { path: "/a", temporary: false, spot: { caret: { block: 0, offset: 0 }, top: { block: 0, part: 0, gap: 0 } } },
+        { path: "/a", half: 0, temporary: false, spot: { caret: { block: 0, offset: 0 }, top: { block: 0, part: 0, gap: 0 } } },
       ],
       active: -1,
+      beside: -1,
       folders: ["a"],
     });
   });

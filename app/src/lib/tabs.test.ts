@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StyleValues } from "./engine";
 import { AUTOSAVE_IDLE_MS, AUTOSAVE_LATEST_MS, COPY_AFTER_MS, FileError, type Question } from "./files";
 import { FakeCopies, FakeDisk, FakeView } from "./files.fakes";
-import { LOOK_AGAIN_MS, NO_TABS, Tabs, type TabsState } from "./tabs";
+import { LOOK_AGAIN_MS, NO_TABS, Tabs, type HalfState, type TabsState } from "./tabs";
 
 function setup(defaultsFor?: (path: string | null) => StyleValues) {
   const disk = new FakeDisk();
@@ -10,10 +10,10 @@ function setup(defaultsFor?: (path: string | null) => StyleValues) {
   const asked: Array<{ question: Question; shown: string | undefined }> = [];
   const answers: Array<string | null> = [];
   const made: FakeView[] = [];
-  let shown: FakeView | null = null;
+  const pages: [FakeView | null, FakeView | null] = [null, null];
   let state: TabsState = NO_TABS;
   const tabs = new Tabs<FakeView>(
-    { show: (document) => (shown = document) },
+    [{ show: (document) => (pages[0] = document) }, { show: (document) => (pages[1] = document) }],
     () => {
       const view = new FakeView();
       made.push(view);
@@ -30,21 +30,24 @@ function setup(defaultsFor?: (path: string | null) => StyleValues) {
     defaultsFor,
   );
   const view = (): FakeView => {
+    const shown = pages[state.half];
     if (!shown) throw new Error("no document is shown");
     return shown;
   };
   /** The names in the row, the shown one in brackets and a temporary one with a ~. */
   const row = (): string =>
-    state.tabs
+    state.halves.map(rowOf).filter(Boolean).join(" | ");
+  const rowOf = ({ tabs, active }: HalfState): string =>
+    tabs
       .map((t) => (t.temporary ? "~" : "") + t.file.name)
-      .map((name, i) => (state.tabs[i] === state.active ? `[${name}]` : name))
+      .map((name, i) => (tabs[i] === active ? `[${name}]` : name))
       .join(" ");
   const id = (name: string): number => state.tabs.find((t) => t.file.name === name)?.id ?? -1;
   for (const name of ["a", "b", "c"]) disk.files.set(`/${name}.md`, `text of ${name}`);
   const open = async (...names: string[]): Promise<void> => {
     for (const name of names) await tabs.openNamed(`/${name}.md`);
   };
-  return { disk, copies, tabs, asked, answers, made, view, row, id, open, state: () => state, page: () => shown };
+  return { disk, copies, tabs, asked, answers, made, view, row, id, open, state: () => state, page: () => pages[state.half], pages };
 }
 
 beforeEach(() => {
@@ -53,6 +56,155 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe("the two halves", () => {
+  /** What each page shows is what the state says. */
+  const texts = (t: ReturnType<typeof setup>): Array<string | undefined> => t.pages.map((page) => page?.text);
+
+  it("open with a file for the other one, and are used one at a time", async () => {
+    const t = setup();
+    await t.open("a");
+    await t.tabs.openNamed("/b.md", false, true);
+    expect(t.row()).toBe("[a.md] | [b.md]");
+    expect(t.state().half).toBe(1);
+    expect(texts(t)).toEqual(["text of a", "text of b"]);
+    // What opens now goes to the half that is used.
+    await t.open("c");
+    expect(t.row()).toBe("[a.md] | b.md [c.md]");
+    t.tabs.use(0);
+    expect(t.state().active?.file.name).toBe("a.md");
+    await t.tabs.newFile();
+    expect(t.row()).toBe("a.md [Untitled] | b.md [c.md]");
+    // Each has its own row for the keys.
+    await t.tabs.nextTab();
+    expect(t.row()).toBe("[a.md] Untitled | b.md [c.md]");
+  });
+
+  it("have a file only once", async () => {
+    const t = setup();
+    await t.open("a");
+    await t.tabs.openNamed("/b.md", false, true);
+    t.tabs.use(0);
+    await t.open("b");
+    expect(t.row()).toBe("[a.md] | [b.md]");
+    expect(t.state().half).toBe(1);
+    // Asked for in the other half, it goes there. The left one is empty then.
+    await t.open("c");
+    await t.tabs.openNamed("/c.md", false, true);
+    expect(t.row()).toBe("a.md [c.md] | [b.md]");
+    expect(texts(t)).toEqual(["text of c", "text of b"]);
+  });
+
+  it("move a tab with its text and undo", async () => {
+    const t = setup();
+    await t.open("a");
+    expect(t.tabs.canMoveAcross()).toBe(false);
+    await t.tabs.moveAcross();
+    expect(t.row()).toBe("[a.md]");
+    await t.open("b", "c");
+    t.view().type("!");
+    const document = t.view();
+    await t.tabs.moveAcross();
+    expect(t.row()).toBe("a.md [b.md] | [c.md]");
+    expect(t.pages[1]).toBe(document);
+    expect(t.state().half).toBe(1);
+    // One that does not show, to a place in the row.
+    await t.tabs.moveAcross(t.id("a.md"), 0);
+    expect(t.row()).toBe("[b.md] | [a.md] c.md");
+    expect(texts(t)).toEqual(["text of b", "text of a"]);
+  });
+
+  it("become one when the last tab of either goes", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    await t.tabs.moveAcross();
+    await t.tabs.closeTab(t.id("a.md"));
+    expect(t.row()).toBe("[b.md]");
+    expect(t.state()).toMatchObject({ half: 0, active: { half: 0 } });
+    expect(texts(t)).toEqual(["text of b", undefined]);
+    await t.open("a");
+    await t.tabs.moveAcross();
+    await t.tabs.closeTab();
+    expect(t.row()).toBe("[b.md]");
+    expect(t.state().half).toBe(0);
+    await t.open("a");
+    await t.tabs.moveAcross(t.id("b.md"));
+    await t.tabs.moveAcross(t.id("a.md"));
+    expect(t.row()).toBe("b.md [a.md]");
+    expect(texts(t)).toEqual(["text of a", undefined]);
+  });
+
+  it("have a temporary tab each, which stays once it is moved", async () => {
+    const t = setup();
+    await t.open("a");
+    await t.tabs.openNamed("/b.md", true);
+    await t.tabs.moveAcross();
+    expect(t.row()).toBe("[a.md] | [b.md]");
+    await t.tabs.openNamed("/c.md", true);
+    t.tabs.use(0);
+    t.disk.files.set("/d.md", "d");
+    t.disk.files.set("/e.md", "e");
+    await t.tabs.openNamed("/d.md", true);
+    await t.tabs.openNamed("/e.md", true);
+    expect(t.row()).toBe("a.md [~e.md] | b.md [~c.md]");
+  });
+
+  it("give a value still being typed to the text it is about", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    await t.tabs.moveAcross();
+    const b = t.view();
+    b.field = "14";
+    t.tabs.use(0);
+    expect(b.text).toBe("text of b14");
+    expect(t.view().text).toBe("text of a");
+  });
+
+  it("ask about a text in the half that it is in", async () => {
+    const t = setup();
+    await t.open("a");
+    await t.tabs.newFile();
+    t.view().type("new");
+    await t.tabs.moveAcross();
+    t.tabs.use(0);
+    t.answers.push("cancel");
+    expect(await t.tabs.mayClose()).toBe(false);
+    expect(t.asked[0]?.shown).toBe("Untitled");
+    expect(t.state().half).toBe(1);
+  });
+
+  it("come back as they were", async () => {
+    const t = setup();
+    await t.open("a", "b", "c");
+    await t.tabs.moveAcross();
+    await t.tabs.moveAcross(t.id("b.md"));
+    t.tabs.use(0);
+    const records = t.tabs.records();
+    expect(records).toMatchObject({ active: 0, beside: 2 });
+    const again = setup();
+    await again.tabs.restore(records);
+    expect(again.row()).toBe(t.row());
+    expect(again.state().half).toBe(0);
+    expect(texts(again)).toEqual(texts(t));
+    // What is left goes to the left if nothing else is there.
+    const right = setup();
+    right.disk.files.delete("/a.md");
+    await right.tabs.restore(records);
+    expect(right.row()).toBe("c.md [b.md]");
+    expect(right.state().half).toBe(0);
+  });
+
+  it("go when an operation removes their files", async () => {
+    const t = setup();
+    await t.open("a", "b", "c");
+    await t.tabs.moveAcross();
+    await t.tabs.moveAcross(t.id("b.md"));
+    const gone = new Map<string, null>([["/a.md", null], ["/b.md", null]]);
+    await t.tabs.relocate(["/a.md", "/b.md"], async () => gone, () => {});
+    expect(t.row()).toBe("[c.md]");
+    expect(texts(t)).toEqual(["text of c", undefined]);
+  });
 });
 
 describe("the style that the files follow", () => {
@@ -302,11 +454,11 @@ describe("closing a tab", () => {
 
 describe("tabs of an earlier time", () => {
   const spot = (block: number) => ({ caret: { block, offset: 1 }, top: null });
-  const record = (name: string, block = 0) => ({ path: `/${name}.md`, temporary: false, spot: spot(block) });
+  const record = (name: string, block = 0) => ({ path: `/${name}.md`, half: 0 as const, temporary: false, spot: spot(block) });
 
   it("come back, and read their file when they show", async () => {
     const t = setup();
-    await t.tabs.restore({ tabs: [record("a", 1), { ...record("b", 2), temporary: true }, record("c", 3)], active: 1 });
+    await t.tabs.restore({ tabs: [record("a", 1), { ...record("b", 2), temporary: true }, record("c", 3)], active: 1, beside: -1 });
     expect(t.row()).toBe("a.md [~b.md] c.md");
     expect(t.disk.reads).toEqual(["/b.md"]);
     expect(t.view()).toMatchObject({ text: "text of b", spot: spot(2) });
@@ -314,6 +466,7 @@ describe("tabs of an earlier time", () => {
     expect(t.tabs.records()).toEqual({
       tabs: [record("a", 1), { ...record("b", 2), temporary: true }, record("c", 3)],
       active: 1,
+      beside: -1,
     });
     await t.tabs.nextTab();
     expect(t.view()).toMatchObject({ text: "text of c", spot: spot(3) });
@@ -325,17 +478,17 @@ describe("tabs of an earlier time", () => {
 
   it("go if their file is gone, and the next one shows", async () => {
     const t = setup();
-    await t.tabs.restore({ tabs: [record("a"), record("x"), record("y")], active: 2 });
+    await t.tabs.restore({ tabs: [record("a"), record("x"), record("y")], active: 2, beside: -1 });
     expect(t.row()).toBe("[a.md]");
     expect(t.state().message).toContain("x.md could not be opened");
-    await t.tabs.restore({ tabs: [record("a"), record("b")], active: 0 });
+    await t.tabs.restore({ tabs: [record("a"), record("b")], active: 0, beside: -1 });
     expect(t.row()).toBe("[a.md] b.md");
   });
 
   it("stay if their drive is away, and can be tried again", async () => {
     const t = setup();
     t.disk.fail = new FileError("other", "no drive");
-    await t.tabs.restore({ tabs: [record("a"), record("b")], active: 1 });
+    await t.tabs.restore({ tabs: [record("a"), record("b")], active: 1, beside: -1 });
     expect(t.row()).toBe("a.md b.md");
     expect(t.page()).toBeNull();
     t.disk.fail = null;
@@ -354,7 +507,7 @@ describe("tabs of an earlier time", () => {
       if (path === "/b.md") throw new FileError("notText", "not text");
       return read.call(t.disk, path);
     };
-    await t.tabs.restore({ tabs: [record("a"), record("b"), record("c")], active: 0 });
+    await t.tabs.restore({ tabs: [record("a"), record("b"), record("c")], active: 0, beside: -1 });
     await t.tabs.closeTab();
     expect(t.row()).toBe("b.md [c.md]");
     await t.tabs.closeTab();
@@ -363,7 +516,7 @@ describe("tabs of an earlier time", () => {
 
   it("close without being read, all together", async () => {
     const t = setup();
-    await t.tabs.restore({ tabs: [record("a"), record("b")], active: 0 });
+    await t.tabs.restore({ tabs: [record("a"), record("b")], active: 0, beside: -1 });
     t.view().type("!");
     await t.tabs.newFile();
     t.view().type("draft");
@@ -510,10 +663,11 @@ describe("operations on open files", () => {
     t.disk.files.set("/A.md", "text of a");
     await t.tabs.restore({
       tabs: [
-        { path: "/b.md", temporary: false, spot: null },
-        { path: "/A.md", temporary: false, spot: null },
+        { path: "/b.md", half: 0, temporary: false, spot: null },
+        { path: "/A.md", half: 0, temporary: false, spot: null },
       ],
       active: 1,
+      beside: -1,
     });
     await t.tabs.relocate(["/a.md", "/b.md"], async () => new Map([["/a.md", "/x/a.md"], ["/b.md", "/x/b.md"]]), nothing);
     expect(t.state().tabs.map((tab) => tab.file.path)).toEqual(["/x/b.md", "/x/a.md"]);
@@ -671,8 +825,8 @@ describe("changes by another program", () => {
 
   it("leave files alone that have not been read yet", async () => {
     const t = setup();
-    const record = (name: string) => ({ path: `/${name}.md`, temporary: false, spot: null });
-    await t.tabs.restore({ tabs: [record("a"), record("b")], active: 0 });
+    const record = (name: string) => ({ path: `/${name}.md`, half: 0 as const, temporary: false, spot: null });
+    await t.tabs.restore({ tabs: [record("a"), record("b")], active: 0, beside: -1 });
     t.disk.files.set("/b.md", "new b");
     await t.tabs.look([]);
     expect(t.disk.reads).toEqual(["/a.md"]);
@@ -766,8 +920,8 @@ describe("a crash", () => {
 
   it("puts the text in the tab that its file has already", async () => {
     const t = setup();
-    const record = (name: string) => ({ path: `/${name}.md`, temporary: false, spot: null });
-    await t.tabs.restore({ tabs: [record("a"), record("b")], active: 1 });
+    const record = (name: string) => ({ path: `/${name}.md`, half: 0 as const, temporary: false, spot: null });
+    await t.tabs.restore({ tabs: [record("a"), record("b")], active: 1, beside: -1 });
     // One that has not been read, and one that has.
     await t.tabs.restoreCopy(ofA);
     expect(t.row()).toBe("[a.md] b.md");

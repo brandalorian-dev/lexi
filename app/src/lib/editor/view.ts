@@ -177,7 +177,10 @@ export class EditorView implements DocumentPage {
       this.selectionBehind = false;
       this.updateCaret();
     });
-    this.listen(host, "blur", () => {
+    this.listen(host, "blur", (e) => {
+      // To the page of the other half, which takes the webview's only selection along.
+      const { relatedTarget } = e as FocusEvent;
+      if (relatedTarget instanceof HTMLElement && relatedTarget.isContentEditable) this.selectionBehind = true;
       this.enterStartedHere = false;
       // The press is over; the next focus may come from the keyboard.
       this.page.pressed = false;
@@ -226,9 +229,10 @@ export class EditorView implements DocumentPage {
 
   /**
    * Shows a document as it was left, with its caret and place, or none. An input method
-   * must have ended (`finishComposition`), or its text could be lost.
+   * must have ended (`finishComposition`), or its text could be lost. Without `focuses` the
+   * focus stays where it is, in the other half.
    */
-  show(next: OpenDocument | null): void {
+  show(next: OpenDocument | null, focuses = true): void {
     const old = this.document;
     if (next === (old ?? null)) return;
     const t0 = performance.now();
@@ -268,7 +272,11 @@ export class EditorView implements DocumentPage {
       this.showStyle(next);
       this.goTo(next.place);
       this.finder.searchAll();
-      this.focus();
+      if (focuses) this.focus();
+      else {
+        this.selectionBehind = true;
+        this.updateCaret();
+      }
     } catch (error) {
       console.error("lexi: the document could not be shown", error);
     }
@@ -302,7 +310,9 @@ export class EditorView implements DocumentPage {
 
   /** Scrolls to where the document was left, once more after `show` if things above the page changed. */
   returnToPlace(): void {
-    if (this.document) this.goTo(this.document.place);
+    if (!this.document) return;
+    this.goTo(this.document.place);
+    this.updateCaret();
   }
 
   /**

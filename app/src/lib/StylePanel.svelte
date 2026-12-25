@@ -3,7 +3,7 @@
   // where every change is one undo step and is saved with the file, or that of the project,
   // which its files follow in what they do not set.
   import { invoke, isTauri } from "@tauri-apps/api/core";
-  import { onMount } from "svelte";
+  import { flushSync, onMount } from "svelte";
   import type { EditorView } from "./editor/view";
   import { styleFrom, type StyleData, type StyleSetting } from "./engine";
   import type { ProjectStyle, StyleChanges } from "./project";
@@ -90,6 +90,9 @@
       if (view.composing) await view.finishComposition();
       message = "";
       if (value !== "") error = view.setStyle(setting, value + unit);
+      // The page of the other half may come next in the same moment. Without this step between
+      // them the field would not notice, and go on showing what was typed.
+      flushSync();
     }
     // The other style may show by now, which has its own values.
     if (error === null || isForProject !== isProject) return;

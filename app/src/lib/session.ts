@@ -29,14 +29,18 @@ export function followSpot(spot: Spot, before: readonly string[], after: readonl
 export interface TabRecord {
   /** The file on disk. */
   readonly path: string;
+  /** The half of the window it is in. */
+  readonly half: 0 | 1;
   readonly temporary: boolean;
   readonly spot: Spot | null;
 }
 
 export interface TabRecords {
   readonly tabs: readonly TabRecord[];
-  /** The tab that was shown, or -1. */
+  /** The tab that was shown in the half that was used, or -1. */
   readonly active: number;
+  /** The one in the other half, or -1. */
+  readonly beside: number;
 }
 
 export interface Session extends TabRecords {
@@ -50,16 +54,18 @@ export interface Session extends TabRecords {
 export interface StoredSession {
   readonly tabs: ReadonlyArray<Omit<TabRecord, "path"> & ({ place: string } | { path: string })>;
   readonly active: number;
+  readonly beside: number;
   readonly folders: readonly string[];
 }
 
-export function storedSession({ tabs, active, folders }: Session, root: string): StoredSession {
+export function storedSession({ tabs, active, beside, folders }: Session, root: string): StoredSession {
   return {
     tabs: tabs.map(({ path, ...rest }) => {
       const place = placeIn(root, path);
       return { ...rest, ...(place === null ? { path } : { place }) };
     }),
     active,
+    beside,
     folders,
   };
 }
@@ -83,15 +89,16 @@ function readSpot(value: unknown): Spot | null {
 
 /** The session of the project in `root` as it was kept, or null if there is none. */
 export function readSession(value: unknown, root: string): Session | null {
-  const { tabs, active, folders } = fieldsOf(value);
+  const { tabs, active, beside, folders } = fieldsOf(value);
   if (!Array.isArray(folders)) return null;
   const pathOf = ({ place, path }: Fields): unknown => (typeof place === "string" ? fullPath(root, place) : path);
   const read = listOf(tabs).map(fieldsOf).map((t): Fields => ({ ...t, path: pathOf(t) }));
   return {
     tabs: read
       .filter((t): t is Fields & { path: string } => typeof t.path === "string")
-      .map((t) => ({ path: t.path, temporary: t.temporary === true, spot: readSpot(t.spot) })),
+      .map((t) => ({ path: t.path, half: t.half === 1 ? 1 : 0, temporary: t.temporary === true, spot: readSpot(t.spot) })),
     active: typeof active === "number" ? active : -1,
+    beside: typeof beside === "number" ? beside : -1,
     folders: folders.filter((f): f is string => typeof f === "string"),
   };
 }
