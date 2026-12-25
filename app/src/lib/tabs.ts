@@ -18,6 +18,7 @@ import {
 } from "./files";
 import { fullPath } from "./project";
 import { NO_COPIES, type Copy, type CopyStore } from "./recovery";
+import type { StyleValues } from "./engine";
 import type { Spot, TabRecord, TabRecords } from "./session";
 
 /** What is needed from an open document. */
@@ -28,6 +29,8 @@ export interface TabDocument extends DocumentView {
   readonly spot: Spot | null;
   /** Goes there when it shows next. */
   comeBackTo(spot: Spot): void;
+  /** The style for what the file does not set. No change of the document. */
+  setDefaults(values: StyleValues): void;
   destroy(): void;
 }
 
@@ -96,6 +99,8 @@ export class Tabs<D extends TabDocument> {
     private readonly onState: (state: TabsState) => void,
     /** For after a crash. */
     private readonly copies: CopyStore = NO_COPIES,
+    /** The style that a file follows, or a text without one. */
+    private readonly defaultsFor: (path: string | null) => StyleValues = () => ({}),
   ) {}
 
   destroy(): void {
@@ -390,6 +395,15 @@ export class Tabs<D extends TabDocument> {
     this.emit();
   }
 
+  /** To call when the style that the files follow may have changed. */
+  restyle(): void {
+    for (const tab of this.tabs) this.setDefaults(tab);
+  }
+
+  private setDefaults({ document, state }: Tab<D>): void {
+    document.setDefaults(this.defaultsFor(state.path));
+  }
+
   dismissMessage(): void {
     if (this.message !== null) {
       this.message = null;
@@ -540,6 +554,7 @@ export class Tabs<D extends TabDocument> {
 
   private display(tab: Tab<D> | null): void {
     this.active = tab;
+    if (tab) this.setDefaults(tab);
     this.page.show(tab?.document ?? null);
     this.emit();
   }
@@ -633,6 +648,8 @@ export class Tabs<D extends TabDocument> {
   }
 
   private emit(): void {
+    // A file may have gone into the project or out of it.
+    this.restyle();
     const states = new Map(this.tabs.map((t) => [t, { id: t.id, file: t.state, temporary: t.temporary }]));
     this.onState({
       tabs: [...states.values()],

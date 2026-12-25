@@ -9,6 +9,7 @@
     COMMANDS,
     FILE_COMMANDS,
     isAvailable,
+    LAYOUT_COMMANDS,
     TYPING_AIDS,
     UNDO_OPERATION,
     ZOOM_IN,
@@ -17,7 +18,7 @@
     type CommandContext,
   } from "./lib/commands";
   import ContextMenu from "./lib/ContextMenu.svelte";
-  import { engineVersion, loadEngine } from "./lib/engine";
+  import { engineVersion, loadEngine, type StyleValues } from "./lib/engine";
   import DebugPanel from "./lib/editor/DebugPanel.svelte";
   import Editor from "./lib/editor/Editor.svelte";
   import { OpenDocument } from "./lib/editor/document";
@@ -30,11 +31,14 @@
   import MoveDialog from "./lib/MoveDialog.svelte";
   import NewProjectDialog from "./lib/NewProjectDialog.svelte";
   import PickingNotice from "./lib/PickingNotice.svelte";
+  import PaneEdge from "./lib/PaneEdge.svelte";
+  import { focusFirst, goToPane, isDisplayed, type Pane } from "./lib/panes";
   import { findItem, placeIn } from "./lib/project";
   import { tauriProjects } from "./lib/projectBackend";
   import { NO_PROJECTS, Projects, type ProjectsState } from "./lib/projects";
   import { forgetCopy, foundCopies, tauriCopies, type FoundCopy } from "./lib/recovery";
   import RecoveryDialog from "./lib/RecoveryDialog.svelte";
+  import { paneWidth, widestPane, type PaneName } from "./lib/settings";
   import { settings } from "./lib/settingsState.svelte";
   import StartScreen from "./lib/StartScreen.svelte";
   import StylePanel from "./lib/StylePanel.svelte";
@@ -43,11 +47,19 @@
   import { THEME_PREFERENCES, type ThemePreference } from "./lib/theme";
   import { themeState } from "./lib/themeState.svelte";
   import Toolbar from "./lib/Toolbar.svelte";
+  import { wordsText } from "./lib/words";
 
   const labels: Record<ThemePreference, string> = {
     system: "System",
     light: "Light",
     dark: "Dark",
+  };
+
+  /** Pictures for the buttons for the layout, as lines on a 16 by 16 grid. */
+  const LAYOUT_ICONS: Record<string, string> = {
+    explorerPane: "M2 3h12v10H2zM6 3v10",
+    informationPane: "M2 3h12v10H2zM10 3v10",
+    focusMode: "M2 6V2.5h3.5M10.5 2.5H14V6M14 10v3.5h-3.5M5.5 13.5H2V10",
   };
 
   const NEWS: Record<News, string> = {
@@ -80,6 +92,17 @@
   let contextMenu: ContextMenu;
   let findBar: FindBar;
   let debugShown = $state(false);
+  /** Only the page shows, over the whole screen. */
+  let focusMode = $state(false);
+  let windowWidth = $state(window.innerWidth);
+  let explorerPane: HTMLElement;
+  let mainPane: HTMLElement;
+  let informationPane: HTMLElement;
+  const widthOf = (name: PaneName): number => paneWidth(settings.panes[name].width, windowWidth);
+  const columns = $derived.by(() => {
+    const width = (name: PaneName): string => (settings.panes[name].shown ? `${widthOf(name)}px` : "0");
+    return `${width("explorer")} auto minmax(0, 1fr) auto ${width("information")}`;
+  });
 
   const commandContext: CommandContext = {
     get view() {
@@ -139,6 +162,18 @@
     get selection() {
       return stats.selection;
     },
+    layout: {
+      get focusMode() {
+        return focusMode;
+      },
+      toggleFocusMode: () => setFocusMode(!focusMode),
+      get findBarShown() {
+        return findBar.isShown();
+      },
+      isPaneShown: (pane) => settings.panes[pane].shown,
+      togglePane: (pane) => showPane(pane, !settings.panes[pane].shown),
+      goToPane: nextPane,
+    },
     paste: (plain) => void pasteFromClipboard(plain),
     zoom: (change) => settings.changeZoom(change),
     find: (replace) => void findBar.open(replace),
@@ -150,6 +185,67 @@
     focusToolbar: () => toolbar.focus(),
     toggleDebugPanel: () => (debugShown = !debugShown),
   };
+
+  // The layout (M3_PLAN section 3.8)
+
+  /** Changes what shows around the page, or how wide it is. The reader stays where they are. */
+  function changeLayout(change: () => void): void {
+    const now = (): void => {
+      change();
+      flushSync();
+    };
+    if (view) view.keepPlace(now);
+    else now();
+    // What had the focus may have gone.
+    const focused = document.activeElement;
+    if (shownFile && focused !== document.body && focused && !isDisplayed(focused)) view?.focus();
+  }
+
+  function showPane(name: PaneName, shown: boolean): void {
+    if (settings.panes[name].shown !== shown) changeLayout(() => settings.changePane(name, { shown }));
+  }
+
+  function resizePane(name: PaneName, wanted: number, done: boolean): void {
+    const width = paneWidth(wanted, windowWidth);
+    changeLayout(() => settings.changePane(name, { width }, done));
+  }
+
+  function setFocusMode(on: boolean): void {
+    if (on === focusMode) return;
+    changeLayout(() => (focusMode = on));
+    if (isTauri()) getCurrentWindow().setFullscreen(on).catch(console.error);
+  }
+
+  function nextPane(by: 1 | -1): void {
+    const main: Pane = {
+      element: mainPane,
+      focus() {
+        if (!shownFile || !view) return focusFirst(mainPane, "button");
+        view.focus();
+        return true;
+      },
+    };
+    const panes: Pane[] = [
+      {
+        element: explorerPane,
+        // The tree has one row for the Tab key once something is selected.
+        focus: () => ['[role=treeitem][tabindex="0"]', "[role=treeitem], button"].some((s) => focusFirst(explorerPane, s)),
+      },
+      main,
+      { element: informationPane, focus: () => focusFirst(informationPane, "input:not([type=radio]:not(:checked)), select, button") },
+    ];
+    goToPane(panes.filter((p) => isDisplayed(p.element)), main, by);
+  }
+
+  /** The style for what a file does not set, or a text without a file: its project's. */
+  function defaultsFor(path: string | null): StyleValues {
+    return isInProject(path) ? (projectsState.project?.style.settings ?? {}) : {};
+  }
+
+  function isInProject(path: string | null): boolean {
+    const { project } = projectsState;
+    return project !== null && (path === null || placeIn(project.root, path) !== null);
+  }
 
   /** The engine has loaded: open what was named at start, or show the start screen. */
   async function onReady(ready: EditorView): Promise<void> {
@@ -167,6 +263,7 @@
         // A notice above the page came or went with the other file, and moved the text.
         if (switched) ready.returnToPlace();
         projects?.tabsChanged(state);
+        if (state.tabs.length === 0) setFocusMode(false);
       },
       isTauri()
         ? tauriCopies((path) => {
@@ -174,6 +271,7 @@
             return root === null || path === null || placeIn(root, path) !== null ? root : null;
           })
         : undefined,
+      defaultsFor,
     );
     view = ready;
     tabs = opened;
@@ -181,7 +279,17 @@
       opened,
       tauriProjects,
       (question) => askDialog.ask(question),
-      (state) => (projectsState = state),
+      (state) => {
+        const isAsking = state.naming !== null && projectsState.naming === null;
+        const styled = projectsState.project !== state.project;
+        projectsState = state;
+        if (styled) opened.restyle();
+        // The field for the name is in the tree.
+        if (isAsking) {
+          setFocusMode(false);
+          showPane("explorer", true);
+        }
+      },
     );
     const named = isTauri()
       ? await invoke<{ project: string | null; file: string | null }>("startup")
@@ -281,6 +389,8 @@
       const win = getCurrentWindow();
       win
         .onCloseRequested(async (e) => {
+          // A value being typed for the project is taken even if no file shows.
+          view?.commitField();
           if (tabs && !(await tabs.mayClose(async () => projects?.keep()))) e.preventDefault();
         })
         .then((s) => (stopClose = s), console.error);
@@ -304,6 +414,7 @@
 
 <!-- Not every change on disk is told of: on a network drive, or outside a project. -->
 <svelte:window
+  bind:innerWidth={windowWidth}
   onkeydown={onKeyDown}
   onmouseup={onMouseUp}
   oncontextmenu={onContextMenu}
@@ -311,7 +422,7 @@
   onfocus={() => projects?.windowFocused()}
 />
 
-<div class="shell">
+<div class={["shell", focusMode && "focused"]} style:grid-template-columns={focusMode ? undefined : columns}>
   <header class="header">
     <div class="file-commands">
       <span class="app-name">Lexi</span>
@@ -323,6 +434,21 @@
           onclick={() => command.run(commandContext)}
         >
           {command.label}
+        </button>
+      {/each}
+    </div>
+    <div class="layout" role="group" aria-label="Layout">
+      {#each LAYOUT_COMMANDS as command (command.name)}
+        <button
+          type="button"
+          aria-label={command.label}
+          title={`${command.label} (${command.keys[0]})`}
+          aria-pressed={command.coverage && command.coverage(commandContext) === "all"}
+          disabled={!isAvailable(command, commandContext)}
+          onmousedown={(e) => e.preventDefault()}
+          onclick={() => command.run(commandContext)}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d={LAYOUT_ICONS[command.name]} /></svg>
         </button>
       {/each}
     </div>
@@ -341,11 +467,15 @@
   </header>
 
   <div class="formatting">
-    <Toolbar bind:this={toolbar} context={commandContext} />
+    <div class="tools"><Toolbar bind:this={toolbar} context={commandContext} /></div>
     <FindBar bind:this={findBar} {view} found={stats.find} revision={stats.revision} />
   </div>
 
-  <nav class="pane explorer" aria-label="Project Explorer">
+  <nav
+    class={["pane", "explorer", !settings.panes.explorer.shown && "hidden"]}
+    aria-label="Project Explorer"
+    bind:this={explorerPane}
+  >
     <Explorer
       projects={projectsState}
       context={commandContext}
@@ -359,25 +489,36 @@
       ondrop={(to) => void projects?.moveTo(to)}
     />
   </nav>
-
-  <main class="main">
-    <TabBar
-      tabs={tabsState.tabs}
-      active={tabsState.active}
-      {nameOf}
-      onshow={(id) => {
-        projects?.dismissMessage();
-        void tabs?.show(id);
-      }}
-      onclose={(id) => void tabs?.closeTab(id)}
-      onkeep={(id) => tabs?.keep(id)}
-      onmove={(id, index) => tabs?.move(id, index)}
-      endInput={async () => {
-        if (!view?.composing) return;
-        await view.finishComposition();
-        view.focus();
-      }}
+  {#if settings.panes.explorer.shown && !focusMode}
+    <PaneEdge
+      label="Width of the Project Explorer"
+      pane="left"
+      width={widthOf("explorer")}
+      max={widestPane(windowWidth)}
+      onresize={(width, done) => resizePane("explorer", width, done)}
     />
+  {/if}
+
+  <main class="main" bind:this={mainPane}>
+    <div class="tabs">
+      <TabBar
+        tabs={tabsState.tabs}
+        active={tabsState.active}
+        {nameOf}
+        onshow={(id) => {
+          projects?.dismissMessage();
+          void tabs?.show(id);
+        }}
+        onclose={(id) => void tabs?.closeTab(id)}
+        onkeep={(id) => tabs?.keep(id)}
+        onmove={(id, index) => tabs?.move(id, index)}
+        endInput={async () => {
+          if (!view?.composing) return;
+          await view.finishComposition();
+          view.focus();
+        }}
+      />
+    </div>
     <div class="pane desk">
       <div class="document">
         {#if shownFile?.conflict}
@@ -416,9 +557,28 @@
     </div>
   </main>
 
-  <aside class="pane information" aria-label="Information">
+  {#if settings.panes.information.shown && !focusMode}
+    <PaneEdge
+      label="Width of the information pane"
+      pane="right"
+      width={widthOf("information")}
+      max={widestPane(windowWidth)}
+      onresize={(width, done) => resizePane("information", width, done)}
+    />
+  {/if}
+  <aside
+    class={["pane", "information", !settings.panes.information.shown && "hidden"]}
+    aria-label="Information"
+    bind:this={informationPane}
+  >
     <h2>Information</h2>
-    <StylePanel view={shownFile ? view : undefined} {style} />
+    <StylePanel
+      view={shownFile ? view : undefined}
+      {style}
+      follows={shownFile !== null && isInProject(shownFile.path)}
+      project={projectsState.project?.style ?? null}
+      onproject={async (changes) => (await projects?.setStyle(changes)) ?? null}
+    />
     <p class="muted">Metadata and vocabulary appear here.</p>
   </aside>
 
@@ -440,7 +600,7 @@
         >
       {/if}
     </span>
-    <span>Words: 0</span>
+    {#if stats.words}<span class="words">{wordsText(stats.words)}</span>{/if}
     <span class="muted">Engine {engine}</span>
     <button
       type="button"
@@ -492,14 +652,30 @@
 <style>
   .shell {
     display: grid;
-    grid-template-columns: minmax(180px, 240px) 1fr minmax(200px, 280px);
     grid-template-rows: auto auto 1fr auto;
     grid-template-areas:
-      "header header header"
-      "formatting formatting formatting"
-      "explorer main information"
-      "status status status";
+      "header header header header header"
+      "formatting formatting formatting formatting formatting"
+      "explorer explorer-edge main information-edge information"
+      "status status status status status";
     height: 100vh;
+  }
+
+  .hidden {
+    display: none;
+  }
+
+  /* Only the page. The find bar still opens above it. */
+  .shell.focused {
+    grid-template-rows: auto 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "formatting" "main";
+  }
+
+  .focused > :is(.header, .pane, .status-bar),
+  .focused .tools,
+  .focused .tabs {
+    display: none;
   }
 
   .formatting {
@@ -569,6 +745,47 @@
     white-space: nowrap;
   }
 
+  .layout {
+    display: flex;
+    gap: 0.25rem;
+    margin-left: auto;
+    margin-right: 0.75rem;
+  }
+
+  .layout button {
+    display: flex;
+    padding: 0.25rem 0.35rem;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  .layout button[aria-pressed="true"] {
+    color: var(--text);
+    border-color: var(--border);
+    background: var(--paper);
+  }
+
+  .layout button:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+
+  .layout svg {
+    width: 1.1rem;
+    height: 1.1rem;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.4;
+  }
+
+  .words {
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+  }
+
   .theme-choice {
     display: flex;
     border: 1px solid var(--border);
@@ -607,7 +824,6 @@
   .explorer {
     grid-area: explorer;
     background: var(--chrome);
-    border-right: 1px solid var(--border);
   }
 
   .main {
@@ -638,7 +854,6 @@
   .information {
     grid-area: information;
     background: var(--chrome);
-    border-left: 1px solid var(--border);
   }
 
   .muted {

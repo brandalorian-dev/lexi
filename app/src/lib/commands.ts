@@ -2,7 +2,7 @@
 // keys and what it does. Shortcuts, the toolbar and the right-click menu read it, so a
 // command behaves the same from every place.
 
-import type { ZoomChange } from "./settings";
+import type { PaneName, ZoomChange } from "./settings";
 import type { Align, BlockKind, Coverage, MarkName, SelectionState } from "./engine";
 import type { Possible } from "./project";
 
@@ -69,6 +69,18 @@ export interface CommandFile {
   previousTab(): Promise<void>;
 }
 
+/** What the commands need from the layout of the window. */
+export interface CommandLayout {
+  /** Only the page shows, over the whole screen. */
+  readonly focusMode: boolean;
+  toggleFocusMode(): void;
+  readonly findBarShown: boolean;
+  isPaneShown(pane: PaneName): boolean;
+  togglePane(pane: PaneName): void;
+  /** Puts the focus in the next pane that shows (1), or the one before (-1). */
+  goToPane(by: 1 | -1): void;
+}
+
 export interface CommandContext {
   /** The editor view, while it shows a document. */
   readonly view: CommandView | undefined;
@@ -79,6 +91,7 @@ export interface CommandContext {
   readonly projects: CommandProjects | undefined;
   /** The Explorer, while a project is open. */
   readonly explorer: CommandExplorer | undefined;
+  readonly layout: CommandLayout;
   /** Pastes what is on the clipboard, without its formatting if `plain`. */
   paste(plain: boolean): void;
   zoom(change: ZoomChange): void;
@@ -108,6 +121,8 @@ export interface Command {
   readonly movesFocus?: true;
   /** The webview acts on the keys and sends an event that the view handles. */
   readonly webviewKeys?: true;
+  /** The keys are only the command's when it can run and nothing else has used them. */
+  readonly leavesKeys?: true;
   /** Holding the keys down runs it only once. */
   readonly once?: boolean;
   run(context: CommandContext): void;
@@ -369,6 +384,60 @@ export const TYPING_AIDS: Command = {
   coverage: ({ typingAids }) => (typingAids ? "all" : "none"),
 };
 
+function paneCommand(pane: PaneName, name: string, label: string, key: string): Command {
+  return {
+    name,
+    label,
+    keys: [key],
+    scope: "window",
+    once: true,
+    run: ({ layout }) => layout.togglePane(pane),
+    isAvailable: ({ layout }) => !layout.focusMode,
+    coverage: ({ layout }) => (layout.isPaneShown(pane) ? "all" : "none"),
+  };
+}
+
+export const FOCUS_MODE: Command = {
+  name: "focusMode",
+  label: "Focus mode: only the page, over the whole screen",
+  keys: ["F11"],
+  scope: "window",
+  once: true,
+  run: ({ layout }) => layout.toggleFocusMode(),
+  isAvailable: ({ layout, view }) => layout.focusMode || view !== undefined,
+};
+
+/** The buttons for the layout in the window's header. */
+export const LAYOUT_COMMANDS: readonly Command[] = [
+  paneCommand("explorer", "explorerPane", "Show the Project Explorer", "F8"),
+  paneCommand("information", "informationPane", "Show the information pane", "F9"),
+  FOCUS_MODE,
+];
+
+/** Escape is for the find bar first, which also closes from the page. */
+const LEAVE_FOCUS_MODE: Command = {
+  name: "leaveFocusMode",
+  label: "Leave focus mode",
+  keys: ["Escape"],
+  scope: "window",
+  leavesKeys: true,
+  once: true,
+  run: ({ layout }) => layout.toggleFocusMode(),
+  isAvailable: ({ layout }) => layout.focusMode && !layout.findBarShown,
+};
+
+function goToPane(name: string, label: string, key: string, by: 1 | -1): Command {
+  return {
+    name,
+    label,
+    keys: [key],
+    scope: "window",
+    movesFocus: true,
+    run: ({ layout }) => layout.goToPane(by),
+    isAvailable: ({ layout }) => !layout.focusMode,
+  };
+}
+
 /** The first part of the right-click menu. */
 export const CLIPBOARD_COMMANDS: readonly Command[] = [
   {
@@ -449,6 +518,10 @@ export const COMMANDS: readonly Command[] = [
   ZOOM_RESET,
   ZOOM_IN,
   TYPING_AIDS,
+  ...LAYOUT_COMMANDS,
+  LEAVE_FOCUS_MODE,
+  goToPane("nextPane", "Next pane", "F6", 1),
+  goToPane("previousPane", "Previous pane", "Shift+F6", -1),
   {
     // Tab does nothing in the page, so the keyboard needs another way to the toolbar.
     name: "toolbar",
@@ -456,6 +529,7 @@ export const COMMANDS: readonly Command[] = [
     keys: ["F10"],
     scope: "window",
     run: (context) => context.focusToolbar(),
+    isAvailable: ({ layout }) => !layout.focusMode,
   },
   {
     name: "debugPanel",

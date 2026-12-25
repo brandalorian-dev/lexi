@@ -5,7 +5,6 @@
 use std::fmt::Write;
 
 use lexi_core::markdown::{HeaderProblem, HeaderStyle, RawKind};
-use lexi_core::style::Setting;
 use lexi_core::{Align, Block, BlockContent, BlockKind, Coverage, Marks, SelectionState, Style};
 
 use crate::convert::to_utf16;
@@ -98,21 +97,23 @@ pub fn selection_state(out: &mut String, state: &SelectionState, can_undo: bool,
     let _ = write!(out, "],\"canUndo\":{can_undo},\"canRedo\":{can_redo}}}");
 }
 
-/// Appends the style of a file as a JSON object: `{"font","size","indent":{"value",
-/// "unit","points"},"lineSpacing","paragraphSpacing","isDefault","unusable":[names],
-/// "problem":"invalid"|"notEntries"|null}`. Size and paragraph spacing are in points.
+/// Appends the style of a file, with `defaults` for what it does not set, as a JSON object:
+/// `{"font","size","indent":{"value","unit","points"},"lineSpacing","paragraphSpacing",
+/// "isDefault","unusable":[names],"problem":"invalid"|"notEntries"|null}`. Size and paragraph spacing are in points.
 /// `unusable` names settings whose value in the header Lexi cannot use; `problem` is
-/// set when the header's style can be neither read nor changed.
-pub fn style(out: &mut String, style: &Style, header: &HeaderStyle) {
-    let indent = style.indent();
+/// set when the header's style can be neither read nor changed. `isDefault`: the file sets
+/// nothing.
+pub fn style(out: &mut String, style: &Style, defaults: &Style, header: &HeaderStyle) {
     // A setting that was changed since no longer has the value in the header.
     let unusable: Vec<String> = header
         .unusable
         .iter()
-        .filter(|s| style.text(**s).is_none())
+        .filter(|s| style.text(**s).is_none() && !style.is_dropped(**s))
         .map(|s| format!("\"{}\"", s.key()))
         .collect();
-    let is_default = unusable.is_empty() && Setting::ALL.iter().all(|s| style.is_default(*s));
+    let is_default = unusable.is_empty() && style.is_empty();
+    let style = style.over(defaults);
+    let indent = style.indent();
     let problem = match header.problem {
         None => "null",
         Some(HeaderProblem::Invalid) => "\"invalid\"",

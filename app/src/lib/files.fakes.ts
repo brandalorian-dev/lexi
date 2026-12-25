@@ -1,5 +1,6 @@
 // Stand-ins for a document and the disk, for the tests of files.ts and tabs.ts.
 
+import type { StyleValues } from "./engine";
 import { FileError, type Expect, type FileBackend } from "./files";
 import type { Copy, CopyStore } from "./recovery";
 import type { Spot } from "./session";
@@ -34,6 +35,10 @@ export class FakeView implements TabDocument {
   spot: Spot | null = null;
   comeBackTo(spot: Spot): void {
     this.spot = spot;
+  }
+  defaults: StyleValues = {};
+  setDefaults(values: StyleValues): void {
+    this.defaults = values;
   }
   destroyed = false;
   destroy(): void {

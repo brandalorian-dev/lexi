@@ -131,7 +131,7 @@ impl Editor {
     }
 
     /// Sets a setting of the style by its name in the YAML header (ADR-0012), from
-    /// its text, such as "14pt". Without a value it sets the default.
+    /// its text, such as "14pt". Without a value the file follows the defaults.
     #[wasm_bindgen(js_name = setStyle)]
     pub fn set_style(
         &mut self,
@@ -142,7 +142,20 @@ impl Editor {
         js(self.session.set_style(name, value.as_deref(), now))
     }
 
-    /// Sets every setting of the style to its default.
+    /// Sets what a setting is where the file does not set it: the project's value, or Lexi's
+    /// own without one. No change of the document. Returns whether Lexi can use the value.
+    #[wasm_bindgen(js_name = setDefault)]
+    pub fn set_default(&mut self, name: &str, value: Option<String>) -> bool {
+        self.session.set_default(name, value.as_deref())
+    }
+
+    /// The number of words, and of those selected if text is: `[all]` or `[all, selected]`.
+    /// As of the last `takeChanges`.
+    pub fn words(&self) -> Vec<f64> {
+        self.session.words()
+    }
+
+    /// Takes every setting of the style out of the file.
     #[wasm_bindgen(js_name = resetStyle)]
     pub fn reset_style(&mut self, now: f64) -> Result<(), JsError> {
         js(self.session.reset_style(now))

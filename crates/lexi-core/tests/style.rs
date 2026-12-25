@@ -1,18 +1,18 @@
 //! Tests for the style in the YAML header (ADR-0012).
 
-use lexi_core::markdown::{HeaderProblem, read, write};
+use lexi_core::markdown::{HeaderProblem, read, with_yaml_style, write, yaml_style};
 use lexi_core::style::Setting;
 use lexi_core::{Editor, Style};
 use proptest::prelude::*;
 
-/// Reads `text`, sets these settings (`None` chooses the default) and writes it.
+/// Reads `text`, sets these settings (`None` drops it) and writes it.
 fn change(text: &str, settings: &[(Setting, Option<&str>)]) -> String {
     let file = read(text);
     let mut style = file.document.style().clone();
     for (setting, value) in settings {
         match value {
             Some(value) => assert!(style.set(*setting, value), "{value}"),
-            None => style.choose_default(*setting),
+            None => style.drop_setting(*setting),
         }
     }
     file.source.check_style(&style).unwrap();
@@ -104,11 +104,6 @@ fn a_new_header_comes_and_goes() {
     let back = [(Setting::Size, None)];
     assert_eq!(change(&format!("{header}\nOne\n"), &back), "One\n");
     assert_eq!(change(header, &back), "");
-    // A default is not written.
-    assert_eq!(
-        change("One\n", &[(Setting::Indent, Some("14.4pt"))]),
-        "One\n"
-    );
     // Without its header, a file must not start with what looks like one.
     assert_eq!(
         change(&format!("{header}\n---\n\nOne\n\n---\n"), &back),
@@ -207,6 +202,28 @@ fn a_header_that_cannot_be_read_is_left_alone() {
 }
 
 #[test]
+fn a_yaml_file_can_hold_a_style() {
+    let text = "format: 1\nname: Mine # so far";
+    let read = yaml_style(text);
+    assert_eq!((&read.style, read.problem), (&Style::default(), None));
+    let mut style = Style::default();
+    assert!(style.set(Setting::Size, "14pt"));
+    let written = with_yaml_style(text, &read, &style).unwrap();
+    assert_eq!(written, format!("{text}\nstyle:\n  size: 14pt\n"));
+    let read = yaml_style(&written);
+    assert_eq!(read.style, style);
+    assert_eq!(with_yaml_style(&written, &read, &style).unwrap(), written);
+    style.drop_setting(Setting::Size);
+    let back = with_yaml_style(&written, &read, &style).unwrap();
+    assert_eq!(back, format!("{text}\n"));
+    let bad = yaml_style("name: a: b\n");
+    assert_eq!(bad.problem, Some(HeaderProblem::Invalid));
+    let mut style = Style::default();
+    assert!(style.set(Setting::Size, "14pt"));
+    assert!(with_yaml_style("name: a: b\n", &bad, &style).is_err());
+}
+
+#[test]
 fn a_style_change_is_one_undo_step_and_is_reported() {
     let mut ed = Editor::new(read("One\n").document);
     let mut style = Style::default();
@@ -293,14 +310,19 @@ proptest! {
         for (setting, value) in &settings {
             match value {
                 Some(value) => { let _ = style.set(*setting, value); }
-                None => style.choose_default(*setting),
+                None => style.drop_setting(*setting),
             }
         }
         let allowed = file.source.check_style(&style);
         let mut ed = Editor::new(file.document.clone());
         ed.set_style(style.clone(), 0.0).unwrap();
         let written = write(ed.document(), &file.source);
-        if allowed.is_err() || style == *file.document.style() {
+        let old = file.document.style();
+        let unusable = &file.source.header_style().unusable;
+        let is_same = |s: &Setting| {
+            style.text(*s) == old.text(*s) && !(style.is_dropped(*s) && unusable.contains(s))
+        };
+        if allowed.is_err() || Setting::ALL.iter().all(is_same) {
             prop_assert_eq!(written, text);
             return Ok(());
         }
@@ -308,13 +330,7 @@ proptest! {
         prop_assert!(again.document.same_content(&file.document), "{}", written);
         prop_assert_eq!(again.source.header_style().problem, None);
         for setting in Setting::ALL {
-            if style.text(setting) == file.document.style().text(setting) {
-                prop_assert_eq!(again.document.style().text(setting), style.text(setting));
-            } else if style.is_default(setting) {
-                prop_assert!(again.document.style().is_default(setting));
-            } else {
-                prop_assert_eq!(again.document.style().text(setting), style.text(setting));
-            }
+            prop_assert_eq!(again.document.style().text(setting), style.text(setting));
         }
         // The lines outside the style are all there, in order.
         let mut left = written.lines();

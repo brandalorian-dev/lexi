@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { StyleValues } from "./engine";
 import { AUTOSAVE_IDLE_MS, AUTOSAVE_LATEST_MS, COPY_AFTER_MS, FileError, type Question } from "./files";
 import { FakeCopies, FakeDisk, FakeView } from "./files.fakes";
 import { LOOK_AGAIN_MS, NO_TABS, Tabs, type TabsState } from "./tabs";
 
-function setup() {
+function setup(defaultsFor?: (path: string | null) => StyleValues) {
   const disk = new FakeDisk();
   const copies = new FakeCopies();
   const asked: Array<{ question: Question; shown: string | undefined }> = [];
@@ -26,6 +27,7 @@ function setup() {
     },
     (s) => (state = s),
     copies,
+    defaultsFor,
   );
   const view = (): FakeView => {
     if (!shown) throw new Error("no document is shown");
@@ -51,6 +53,24 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe("the style that the files follow", () => {
+  it("depends on where the file is", async () => {
+    let size = "14pt";
+    const t = setup((path) => (path === "/a.md" || path === null ? { size } : {}));
+    await t.open("a", "b");
+    await t.tabs.newFile();
+    const defaults = () => t.made.map((d) => d.defaults);
+    expect(defaults()).toEqual([{ size: "14pt" }, {}, { size: "14pt" }]);
+    size = "15pt";
+    t.tabs.restyle();
+    expect(defaults()).toEqual([{ size: "15pt" }, {}, { size: "15pt" }]);
+    // Saved outside the project.
+    t.disk.picked = "/c2.md";
+    await t.tabs.saveAs();
+    expect(t.view().defaults).toEqual({});
+  });
 });
 
 describe("opening", () => {

@@ -36,6 +36,8 @@ export function watchDrag(press: PointerEvent, dragging: Dragging): () => void {
   const options = { capture: true, signal: listeners.signal };
 
   function finish(dropped: boolean): void {
+    // Cancelled after it was over, when what was dragged goes away.
+    if (listeners.signal.aborted) return;
     listeners.abort();
     clearInterval(timer);
     if (!moving) return;

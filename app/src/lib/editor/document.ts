@@ -2,7 +2,7 @@
 // selection, and what the page needs to show it again as it was. It lives as long as its
 // tab; the page (view.ts) shows one document at a time.
 
-import { blocks, Editor, selection, takeChanges, type StyleData } from "../engine";
+import { blocks, Editor, selection, setDefaults, takeChanges, type StyleData, type StyleValues } from "../engine";
 import type { DocumentView } from "../files";
 import { followSpot, type Spot } from "../session";
 import type { Drawing } from "./page";
@@ -17,6 +17,8 @@ export interface DocumentPage extends Pick<
   loaded(t0: number): void;
   /** The same for another version of its text: goes to `comingBack`, and leaves the focus alone. */
   reloaded(t0: number): void;
+  /** The document follows another style: draws it in that. */
+  restyled(): void;
   /** The blocks as they show, in order, and where the reader is. */
   blockElements(): HTMLElement[];
   placeNow(): Place | null;
@@ -48,6 +50,8 @@ export class OpenDocument implements DocumentView {
   onChange: (() => void) | null = null;
   /** The style of the file, once it was drawn. */
   style: StyleData | null = null;
+  /** The style for what the file does not set. */
+  private defaults: StyleValues = {};
   /** The page elements and the place while the document is not shown. */
   drawing: Drawing | null = null;
   place: Place | null = null;
@@ -79,6 +83,7 @@ export class OpenDocument implements DocumentView {
     const t0 = performance.now();
     const next = Editor.fromMarkdown(markdown);
     takeChanges(next);
+    setDefaults(next, this.defaults);
     this.free();
     this.editor = next;
     this.style = null;
@@ -87,6 +92,21 @@ export class OpenDocument implements DocumentView {
     this.changed();
     this.loadMs = performance.now() - t0;
     return t0;
+  }
+
+  setDefaults(values: StyleValues): void {
+    const names = Object.keys({ ...this.defaults, ...values }) as Array<keyof StyleValues>;
+    // Called often, and mostly nothing has changed.
+    if (names.every((name) => this.defaults[name] === values[name])) return;
+    this.defaults = values;
+    if (!this.editor) return;
+    try {
+      setDefaults(this.editor, values);
+      this.style = null;
+      this.page?.restyled();
+    } catch (error) {
+      console.error("lexi: the style could not be shown", error);
+    }
   }
 
   /** The document as Markdown, as saving would write it. */

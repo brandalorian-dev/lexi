@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AUTOSAVE_IDLE_MS, FileError, type Question } from "./files";
 import { FakeDisk, FakeView } from "./files.fakes";
 import { findItem, isIn, parentOf, type Done, type ProjectData, type ProjectItem } from "./project";
-import { folder, sampleItems, text } from "./project.fakes";
+import { folder, NO_STYLE, sampleItems, text } from "./project.fakes";
 import { KEEP_AFTER_MS, NEW_FOR_MS, NO_PROJECTS, Projects, type ProjectBackend, type ProjectsState } from "./projects";
 import type { StoredSession } from "./session";
 import { NO_TABS, Tabs, type TabsState } from "./tabs";
@@ -16,7 +16,7 @@ function setup() {
   const watched: Array<string | null> = [];
   const released: string[] = [];
   const add = (root: string, items: ProjectItem[] = sampleItems()): void => {
-    projects.set(root, { root, name: root.slice(1), readable: true, items, problems: [] });
+    projects.set(root, { root, name: root.slice(1), readable: true, style: NO_STYLE, items, problems: [] });
     const addFiles = (of: readonly ProjectItem[]): void => {
       for (const item of of) {
         if (item.kind === "text") disk.files.set(`${root}/${item.path}`, `text of ${item.name}`);
@@ -138,6 +138,14 @@ function setup() {
         projects.set(root, { ...get(root), items: into(get(root).items) });
         return did([]);
       }),
+    async setStyle(root, changes) {
+      if (changes.size === "bad") throw new FileError("other", "Lexi cannot use this value");
+      const old = get(root).style;
+      const settings = Object.fromEntries(Object.entries({ ...old.settings, ...changes }).filter(([, value]) => value !== null));
+      const style = { ...old, settings };
+      projects.set(root, { ...get(root), style });
+      return style;
+    },
     async undo(root, undo) {
       const before = undo as { project: ProjectData; files: Map<string, string> };
       // All or nothing.
@@ -209,6 +217,45 @@ afterEach(() => {
 
 const START = "Publications/One/Start.md";
 const END = "Publications/One/End.md";
+
+describe("the style of a project", () => {
+  it("changes one setting after the other", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    const all = [t.p.setStyle({ size: "14pt" }), t.p.setStyle({ font: "Arial" }), t.p.setStyle({ size: null })];
+    expect(await Promise.all(all)).toEqual([null, null, null]);
+    expect(t.state().project?.style.settings).toEqual({ font: "Arial" });
+  });
+
+  it("says why it could not be changed", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    expect(await t.p.setStyle({ size: "bad" })).toBe(
+      "The style of the project could not be changed: Lexi cannot use this value.",
+    );
+    expect(t.state()).toMatchObject({ message: null, project: { style: NO_STYLE } });
+    // The next one is not held up.
+    expect(await t.p.setStyle({ size: "14pt" })).toBeNull();
+  });
+
+  it("is written before the project is left, and does not come into the next one", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    const change = t.p.setStyle({ size: "14pt" });
+    await t.p.open("/Other");
+    await change;
+    expect(t.state().project).toMatchObject({ root: "/Other", style: NO_STYLE });
+    expect(t.projects.get("/Saga")?.style.settings).toEqual({ size: "14pt" });
+  });
+
+  it("follows what another program writes", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    t.projects.set("/Saga", { ...t.projects.get("/Saga")!, style: { ...NO_STYLE, settings: { indent: "1cm" } } });
+    await t.p.diskChanged();
+    expect(t.state().project?.style.settings).toEqual({ indent: "1cm" });
+  });
+});
 
 describe("opening a project", () => {
   it("shows its tree and brings back its tabs", async () => {
@@ -368,7 +415,7 @@ describe("a new file", () => {
 
   it("says so if there is no place for it", async () => {
     const t = setup();
-    t.projects.set("/Bare", { root: "/Bare", name: "Bare", readable: true, items: [], problems: [] });
+    t.projects.set("/Bare", { root: "/Bare", name: "Bare", readable: true, style: NO_STYLE, items: [], problems: [] });
     await t.p.open("/Bare");
     await t.p.newFile();
     expect(t.state().naming).toBeNull();

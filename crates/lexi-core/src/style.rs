@@ -160,7 +160,7 @@ pub const DEFAULT_PARAGRAPH_SPACING: Length = Length::pt(0);
 /// The longest font name accepted, in characters (Claude's choice).
 const MAX_FONT_NAME: usize = 200;
 
-/// What a file sets of its style. `None` means the default.
+/// What a file, or a project for its files, sets of the style. `None` means the default.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Style {
     font: Option<String>,
@@ -168,6 +168,8 @@ pub struct Style {
     indent: Option<Length>,
     line_spacing: Option<Decimal>,
     paragraph_spacing: Option<Length>,
+    /// The settings that were taken out, in the order of [`Setting::ALL`].
+    dropped: [bool; 5],
 }
 
 impl Style {
@@ -197,6 +199,12 @@ impl Style {
     /// nothing, if Lexi cannot use the value.
     #[must_use]
     pub fn set(&mut self, setting: Setting, text: &str) -> bool {
+        let usable = self.set_value(setting, text);
+        self.dropped[setting as usize] &= !usable;
+        usable
+    }
+
+    fn set_value(&mut self, setting: Setting, text: &str) -> bool {
         let length = |min: f64, max: f64| {
             // The tolerance lets a metric length equal a limit given in inches.
             Length::parse(text).filter(|l| (min - 0.01..=max + 0.01).contains(&l.points()))
@@ -233,28 +241,63 @@ impl Style {
         }
     }
 
-    /// Sets a setting to its default, as a value that was chosen: unlike a setting
-    /// that was never set, it replaces what the header holds.
-    pub fn choose_default(&mut self, setting: Setting) {
+    /// Takes a setting out of the file, so that it follows the defaults: unlike one that
+    /// was never set, this replaces what the header holds.
+    pub fn drop_setting(&mut self, setting: Setting) {
         match setting {
-            Setting::Font => self.font = Some(DEFAULT_FONT.to_owned()),
-            Setting::Size => self.size = Some(DEFAULT_SIZE),
-            Setting::Indent => self.indent = Some(DEFAULT_INDENT),
-            Setting::LineSpacing => self.line_spacing = Some(DEFAULT_LINE_SPACING),
-            Setting::ParagraphSpacing => self.paragraph_spacing = Some(DEFAULT_PARAGRAPH_SPACING),
+            Setting::Font => self.font = None,
+            Setting::Size => self.size = None,
+            Setting::Indent => self.indent = None,
+            Setting::LineSpacing => self.line_spacing = None,
+            Setting::ParagraphSpacing => self.paragraph_spacing = None,
+        }
+        self.dropped[setting as usize] = true;
+    }
+
+    /// Whether [`Style::drop_setting`] took the setting out.
+    pub fn is_dropped(&self, setting: Setting) -> bool {
+        self.dropped[setting as usize]
+    }
+
+    /// Whether nothing is set.
+    pub fn is_empty(&self) -> bool {
+        Setting::ALL.iter().all(|s| self.text(*s).is_none())
+    }
+
+    /// This style with the settings of `defaults` where it has none of its own.
+    #[must_use]
+    pub fn over(&self, defaults: &Self) -> Self {
+        Self {
+            font: self.font.clone().or_else(|| defaults.font.clone()),
+            size: self.size.or(defaults.size),
+            indent: self.indent.or(defaults.indent),
+            line_spacing: self.line_spacing.or(defaults.line_spacing),
+            paragraph_spacing: self.paragraph_spacing.or(defaults.paragraph_spacing),
+            dropped: [false; 5],
         }
     }
 
-    /// Whether a setting has its default value, set or not.
-    pub fn is_default(&self, setting: Setting) -> bool {
+    /// Whether a setting has the same value in both, set or not, and in any unit.
+    pub fn is_same(&self, other: &Self, setting: Setting) -> bool {
         let same = |a: Length, b: Length| (a.points() - b.points()).abs() < 1e-6;
         match setting {
-            Setting::Font => self.font() == DEFAULT_FONT,
-            Setting::Size => same(self.size(), DEFAULT_SIZE),
-            Setting::Indent => same(self.indent(), DEFAULT_INDENT),
-            Setting::LineSpacing => self.line_spacing() == DEFAULT_LINE_SPACING,
-            Setting::ParagraphSpacing => same(self.paragraph_spacing(), DEFAULT_PARAGRAPH_SPACING),
+            Setting::Font => self.font() == other.font(),
+            Setting::Size => same(self.size(), other.size()),
+            Setting::Indent => same(self.indent(), other.indent()),
+            Setting::LineSpacing => self.line_spacing() == other.line_spacing(),
+            Setting::ParagraphSpacing => same(self.paragraph_spacing(), other.paragraph_spacing()),
         }
+    }
+
+    /// Sets a setting as [`Style::set`] does, or drops it if that is its value in
+    /// `defaults` anyway (ADR-0012).
+    #[must_use]
+    pub fn choose(&mut self, setting: Setting, text: &str, defaults: &Self) -> bool {
+        let usable = self.set(setting, text);
+        if usable && self.is_same(defaults, setting) {
+            self.drop_setting(setting);
+        }
+        usable
     }
 }
 
@@ -324,16 +367,31 @@ mod tests {
     }
 
     #[test]
-    fn a_default_is_known_in_any_unit() {
+    fn a_default_is_known_in_any_unit_and_not_kept() {
         let mut style = Style::default();
-        assert!(Setting::ALL.iter().all(|s| style.is_default(*s)));
-        assert!(style.set(Setting::Indent, "14.4pt"));
-        assert!(style.is_default(Setting::Indent));
-        assert!(style.set(Setting::Indent, "0.51cm"));
-        assert!(!style.is_default(Setting::Indent));
-        for setting in Setting::ALL {
-            style.choose_default(setting);
-            assert!(style.is_default(setting) && style.text(setting).is_some());
-        }
+        let mut project = Style::default();
+        assert!(style.choose(Setting::Indent, "14.4pt", &project));
+        assert!(style.text(Setting::Indent).is_none() && style.is_dropped(Setting::Indent));
+        assert!(style.choose(Setting::Indent, "0.51cm", &project));
+        assert!(!style.is_dropped(Setting::Indent));
+        assert_eq!(style.text(Setting::Indent).as_deref(), Some("0.51cm"));
+        // Lexi's default is a value like any other where the project has its own.
+        assert!(project.set(Setting::Size, "14pt"));
+        assert!(style.choose(Setting::Size, "12pt", &project));
+        assert_eq!(style.text(Setting::Size).as_deref(), Some("12pt"));
+        assert!(style.choose(Setting::Size, "14pt", &project));
+        assert!(style.is_dropped(Setting::Size));
+        assert!(!style.choose(Setting::Size, "big", &project));
+    }
+
+    #[test]
+    fn a_style_lies_over_the_defaults() {
+        let (mut style, mut project) = (Style::default(), Style::default());
+        assert!(style.is_empty() && project.set(Setting::Font, "Arial"));
+        assert!(project.set(Setting::Size, "14pt") && style.set(Setting::Size, "9pt"));
+        let shown = style.over(&project);
+        assert_eq!((shown.font(), shown.size()), ("Arial", Length::pt(9000)));
+        assert_eq!(shown.indent(), DEFAULT_INDENT);
+        assert!(!style.is_empty());
     }
 }

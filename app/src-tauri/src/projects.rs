@@ -1,9 +1,12 @@
 //! The interface's project commands: `lexi_project::project` and its operations behind
 //! Tauri's IPC, and what Lexi remembers about projects (memory.rs).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use lexi_core::markdown::{HeaderProblem, HeaderStyle};
+use lexi_core::style::Setting;
 use lexi_project::file::FileError;
 use lexi_project::operations::{Done, Notice, OperationError, Place, Undo};
 use lexi_project::project::{Content, Folder, FolderProblem, Item, Project, ProjectError};
@@ -21,6 +24,7 @@ impl From<ProjectError> for CommandError {
             ProjectError::NotAProject => "notAProject",
             ProjectError::Newer => "newer",
             ProjectError::Exists => "exists",
+            ProjectError::BadValue | ProjectError::Damaged => "other",
             ProjectError::File(e) => return e.into(),
         };
         Self::new(kind, &e)
@@ -91,8 +95,32 @@ pub struct ProjectData {
     name: String,
     /// `lexi.yaml` could be understood.
     readable: bool,
+    style: StyleData,
     items: Vec<ItemData>,
     problems: Vec<&'static str>,
+}
+
+/// `ProjectStyle` in `project.ts`: the settings under `style` in `lexi.yaml`.
+#[derive(Debug, Serialize)]
+pub struct StyleData {
+    settings: BTreeMap<&'static str, String>,
+    /// Those with a value that Lexi cannot use.
+    unusable: Vec<&'static str>,
+    problem: Option<&'static str>,
+}
+
+impl From<&HeaderStyle> for StyleData {
+    fn from(read: &HeaderStyle) -> Self {
+        let text = |s: Setting| Some((s.key(), read.style.text(s)?));
+        Self {
+            settings: Setting::ALL.into_iter().filter_map(text).collect(),
+            unusable: read.unusable.iter().map(|s| s.key()).collect(),
+            problem: read.problem.map(|problem| match problem {
+                HeaderProblem::Invalid => "invalid",
+                HeaderProblem::NotEntries | HeaderProblem::NotWritable => "notEntries",
+            }),
+        }
+    }
 }
 
 impl From<&Project> for ProjectData {
@@ -102,6 +130,7 @@ impl From<&Project> for ProjectData {
             root: project.root().to_owned(),
             name: project.name().to_owned(),
             readable: project.is_readable(),
+            style: project.style().into(),
             problems: problems(&tree),
             items: tree.items.into_iter().map(ItemData::from).collect(),
         }
@@ -231,6 +260,24 @@ pub fn release_project(locks: State<'_, Locks>, root: &Path) {
 #[tauri::command(async)]
 pub fn read_project(root: &Path) -> Result<ProjectData, CommandError> {
     Ok(ProjectData::from(&Project::open(root)?))
+}
+
+/// Changes settings of the default style of the project's files; one without a value goes
+/// back to Lexi's default. Returns the style as it is now.
+#[tauri::command(async)]
+pub fn set_project_style(
+    root: &Path,
+    changes: BTreeMap<String, Option<String>>,
+) -> Result<StyleData, CommandError> {
+    let mut wanted = Vec::new();
+    for (name, value) in &changes {
+        let setting = Setting::from_key(name)
+            .ok_or_else(|| CommandError::new("other", &format!("unknown setting {name:?}")))?;
+        wanted.push((setting, value.as_deref()));
+    }
+    let mut project = Project::open(root)?;
+    project.set_style(&wanted)?;
+    Ok(project.style().into())
 }
 
 /// The watcher of the open project.

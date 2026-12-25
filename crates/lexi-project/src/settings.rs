@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use lexi_core::Style;
+use lexi_core::markdown::{HeaderStyle, with_yaml_style, yaml_style};
 use lexi_core::yaml::{self, Value, YamlProblem};
 
 use crate::file::{self, Expect, FileError, Version};
@@ -63,6 +65,21 @@ impl Settings {
     /// The file cannot be changed safely; it stays as it was.
     pub fn set(&mut self, key: &str, value: Option<&Value>) -> Result<(), YamlProblem> {
         self.text = yaml::set(&self.text, key, value)?;
+        Ok(())
+    }
+
+    /// The settings under `style` (ADR-0012).
+    #[must_use]
+    pub fn style(&self) -> HeaderStyle {
+        yaml_style(&self.text)
+    }
+
+    /// Changes the settings under `style` that differ, and leaves the rest as it is.
+    ///
+    /// # Errors
+    /// The file cannot be changed safely; it stays as it was.
+    pub fn set_style(&mut self, style: &Style) -> Result<(), YamlProblem> {
+        self.text = with_yaml_style(&self.text, &self.style(), style)?;
         Ok(())
     }
 

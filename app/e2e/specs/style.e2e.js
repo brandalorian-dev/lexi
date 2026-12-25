@@ -38,6 +38,16 @@ const caret = () =>
     return { left: Math.round(box.left - page.left - padding), top: Math.round(box.top), height: Math.round(box.height) };
   });
 
+/** The block at the top of the view, and how much of it is above. */
+const top = () =>
+  browser.execute(() => {
+    const y = document.querySelector(".desk").getBoundingClientRect().top;
+    const blocks = [...document.querySelectorAll('[aria-label="Document"] > *')];
+    const at = blocks.findIndex((b) => b.getBoundingClientRect().bottom > y);
+    const box = blocks[at].getBoundingClientRect();
+    return at + (y - box.top) / box.height;
+  });
+
 /** What has the focus: the field's id, or the label. */
 const focused = () =>
   browser.execute(() => document.activeElement?.id || document.activeElement?.getAttribute("aria-label"));
@@ -227,19 +237,32 @@ describe("Style", () => {
     await press("0", { ctrl: true });
     expect(Math.abs((await caret()).top - before.top)).toBeLessThan(4);
 
-    /** The block at the top of the view, and how much of it is above. */
-    const top = () =>
-      browser.execute(() => {
-        const y = document.querySelector(".desk").getBoundingClientRect().top;
-        const blocks = [...document.querySelectorAll('[aria-label="Document"] > *')];
-        const at = blocks.findIndex((b) => b.getBoundingClientRect().bottom > y);
-        const box = blocks[at].getBoundingClientRect();
-        return at + (y - box.top) / box.height;
-      });
     // With the focus in the panel there is no caret to go by.
     const place = await top();
     expect(place).toBeGreaterThan(10);
     await fill("#style-size", "18");
     expect(Math.abs((await top()) - place)).toBeLessThan(0.1);
+  });
+
+  it("keeps the reader's place when the panes go and in focus mode", async () => {
+    await $("button=50,000 words").click();
+    // So large that the lines change with the width of the page.
+    await press("=", { ctrl: true, times: 7 });
+    await browser.execute(() => {
+      const pane = document.querySelector(".desk");
+      pane.scrollTop = pane.scrollHeight / 2;
+      document.querySelector("#style-size").focus();
+    });
+    const place = await top();
+    const width = () => browser.execute(() => document.querySelector('[aria-label="Document"]').clientWidth);
+    const narrow = await width();
+    for (const key of [Key.F8, Key.F11, Key.Escape, Key.F8]) {
+      await press(key);
+      // The window can take a while to fill the screen.
+      await browser.pause(500);
+      expect(Math.abs((await top()) - place)).toBeLessThan(0.1);
+      if (key === Key.F11) expect(await width()).toBeGreaterThan(narrow);
+    }
+    await press("0", { ctrl: true });
   });
 });

@@ -5,6 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use lexi_core::markdown::HeaderProblem;
+use lexi_core::style::Setting;
 use lexi_core::yaml::Value;
 use lexi_project::file::FileError;
 use lexi_project::project::{Content, Folder, FolderProblem, Project, ProjectError};
@@ -278,6 +280,49 @@ fn opens_a_project_whose_file_is_damaged() {
     let opened = Project::open(project.root()).unwrap();
     assert!(opened.is_readable());
     assert_eq!(opened.name(), "My Series");
+}
+
+#[test]
+fn keeps_a_style_for_all_files() {
+    let temp = Temp::new();
+    let mut project = temp.project();
+    let file = project.root().join("lexi.yaml");
+    let plain = fs::read_to_string(&file).unwrap() + "kinds: [a, b] # mine\n";
+    fs::write(&file, &plain).unwrap();
+    let on_disk = || fs::read_to_string(&file).unwrap();
+
+    let changes = [(Setting::Size, Some("14")), (Setting::Indent, Some("5mm"))];
+    project.set_style(&changes).unwrap();
+    let styled = format!("{plain}style:\n  size: 14pt\n  indent: 5mm\n");
+    assert_eq!(on_disk(), styled);
+    let size = |p: &Project| p.style().style.text(Setting::Size);
+    assert_eq!(size(&project).as_deref(), Some("14pt"));
+    assert_eq!(
+        size(&Project::open(project.root()).unwrap()),
+        size(&project)
+    );
+
+    // One value that Lexi cannot use: nothing is written.
+    let changes = [(Setting::Size, Some("15")), (Setting::Indent, Some("9in"))];
+    let refused = project.set_style(&changes);
+    assert!(matches!(refused, Err(ProjectError::BadValue)));
+    assert_eq!(on_disk(), styled);
+
+    // Lexi's own default is not written.
+    let changes = [(Setting::Size, Some("12pt")), (Setting::Indent, None)];
+    project.set_style(&changes).unwrap();
+    assert_eq!(on_disk(), plain);
+
+    fs::write(&file, "name: a: b\n").unwrap();
+    let refused = project.set_style(&[(Setting::Size, Some("14pt"))]);
+    assert!(matches!(refused, Err(ProjectError::Damaged)));
+    assert_eq!(on_disk(), "name: a: b\n");
+    let problem = Project::open(project.root()).unwrap().style().problem;
+    assert_eq!(problem, Some(HeaderProblem::Invalid));
+    fs::remove_file(&file).unwrap();
+    let refused = project.set_style(&[(Setting::Size, Some("14pt"))]);
+    assert!(matches!(refused, Err(ProjectError::NotAProject)));
+    assert!(!file.exists());
 }
 
 #[test]

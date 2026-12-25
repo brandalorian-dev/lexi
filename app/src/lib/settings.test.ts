@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
   inUnit,
+  loadPane,
   loadTypingAids,
   loadUnit,
   loadZoom,
   nextZoom,
+  paneWidth,
+  savePane,
   saveTypingAids,
   saveUnit,
   saveZoom,
@@ -18,6 +21,34 @@ function storage() {
     setItem: (key: string, value: string) => void values.set(key, value),
   };
 }
+
+describe("a pane", () => {
+  it("keeps its width and whether it shows", () => {
+    const s = storage();
+    expect(loadPane("explorer", s)).toEqual({ width: 240, shown: true });
+    savePane("explorer", { width: 312, shown: false }, s);
+    expect(loadPane("explorer", s)).toEqual({ width: 312, shown: false });
+    expect(loadPane("information", s)).toEqual({ width: 280, shown: true });
+    savePane("explorer", { width: 312, shown: true }, s);
+    expect(loadPane("explorer", s)).toEqual({ width: 312, shown: true });
+  });
+
+  it("does not believe any width", () => {
+    const s = storage();
+    for (const text of ["", "wide", "5", "9000", "300.5", "-300"]) {
+      s.setItem("lexi.pane.information", text);
+      expect(loadPane("information", s)).toEqual({ width: 280, shown: true });
+    }
+  });
+
+  it("leaves the page the larger part of the window", () => {
+    expect(paneWidth(500, 2000)).toBe(500);
+    expect(paneWidth(500, 1000)).toBe(350);
+    expect(paneWidth(5000, 5000)).toBe(600);
+    expect(paneWidth(10, 1000)).toBe(160);
+    expect(paneWidth(300, 100)).toBe(160);
+  });
+});
 
 describe("zoom", () => {
   it("moves by steps and stops at the ends", () => {

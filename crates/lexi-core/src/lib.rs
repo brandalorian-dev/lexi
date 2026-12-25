@@ -39,6 +39,7 @@ mod step;
 pub mod style;
 mod transaction;
 mod typing;
+pub mod words;
 pub mod yaml;
 
 pub use block::{Align, Block, BlockContent, BlockId, BlockKind};

@@ -79,6 +79,9 @@ export interface SelectionState extends Record<MarkName, Coverage> {
 /** The settings of a file's style, by their names in the YAML header (ADR-0012). */
 export type StyleSetting = "font" | "size" | "indent" | "line-spacing" | "paragraph-spacing";
 
+/** Values for some settings, as text such as "14pt". */
+export type StyleValues = Partial<Record<StyleSetting, string>>;
+
 export interface StyleData {
   font: string;
   /** In points. */
@@ -89,11 +92,20 @@ export interface StyleData {
   lineSpacing: number;
   /** In points. */
   paragraphSpacing: number;
+  /** The file sets nothing. */
   isDefault: boolean;
   /** Settings whose value in the file Lexi cannot use; they show their default. */
   unusable: StyleSetting[];
   /** Why the style can be neither read nor changed, if so. */
   problem: "invalid" | "notEntries" | null;
+}
+
+const STYLE_SETTINGS: readonly StyleSetting[] = ["font", "size", "indent", "line-spacing", "paragraph-spacing"];
+
+export interface WordCount {
+  total: number;
+  /** Null if nothing is selected. */
+  selected: number | null;
 }
 
 /** What to find. */
@@ -139,6 +151,28 @@ export function takeChanges(editor: Editor): Changes {
 
 export function fileStyle(editor: Editor): StyleData {
   return JSON.parse(editor.style()) as StyleData;
+}
+
+/** Sets the style for what a file does not set. Lexi's own is there for the rest. */
+export function setDefaults(editor: Editor, values: StyleValues): void {
+  for (const setting of STYLE_SETTINGS) editor.setDefault(setting, values[setting]);
+}
+
+/** How a text looks that has no style of its own. */
+export function styleFrom(values: StyleValues): StyleData {
+  const editor = Editor.fromMarkdown("");
+  try {
+    setDefaults(editor, values);
+    return fileStyle(editor);
+  } finally {
+    editor.free();
+  }
+}
+
+/** The number of words in the document, and in the selection if there is one. */
+export function words(editor: Editor): WordCount {
+  const [total = 0, selected = null] = editor.words();
+  return { total, selected };
 }
 
 export function typingMarks(editor: Editor): Marks {

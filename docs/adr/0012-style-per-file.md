@@ -54,6 +54,7 @@ style:
 - **No change, no difference:** a header is written back exactly as read unless a setting was changed. A file without `style` uses the defaults and gets no header.
 - **A changed setting** changes only its own value. Everything else keeps its bytes, comments and order included. If `style` is written in another form, such as `{font: Georgia}`, that entry alone is rewritten in the form above.
 - **A setting put back to its default** is removed from the file. So is `style` when nothing is left in it, and the header when nothing is left in that.
+- **With a project style** (M3 step 9), "default" here means what the file would have without the setting: the project's value, or Lexi's where the project has none. The project's settings are under `style` in its `lexi.yaml`, read and written by the same rules.
 - **A new header** is written at the top of the file, followed by a blank line. In an existing header, `style` is added at the end.
 - **Checked writing,** as in ADR-0010: the new header is read again before it is used. If the style is not the one intended, or any other entry differs, the header stays as it was and Lexi says so.
 - **Undo:** the style belongs to the document in the engine, so a change is one undo step, like formatting.
@@ -76,5 +77,5 @@ Decided here because it follows from the settings; built in M6.
 - `lexi-core` gains a dependency and owns reading and changing the style, so export (M6) uses the same code.
 - Files without a `style` look different after this step: indented, with no space between paragraphs. Their contents do not change.
 - Obsidian shows `style` as a property it cannot edit in its property view, and keeps it.
-- A default changed later changes how every file without that setting looks. Project-wide defaults (M3) come between the file and these defaults.
+- A default changed later changes how every file without that setting looks. Project-wide defaults (since M3 step 9) come between the file and these defaults.
 - Whether indent and spacing are also needed per paragraph is still decided at the end of M2 (ADR-0007).

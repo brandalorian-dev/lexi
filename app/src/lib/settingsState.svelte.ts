@@ -1,14 +1,18 @@
 // The app's settings as reactive state shared by the interface (settings.ts).
 
 import {
+  loadPane,
   loadTypingAids,
   loadUnit,
   loadZoom,
   nextZoom,
+  savePane,
   saveTypingAids,
   saveUnit,
   saveZoom,
   type LengthUnit,
+  type PaneLayout,
+  type PaneName,
   type ZoomChange,
 } from "./settings";
 
@@ -18,6 +22,8 @@ class SettingsState {
   unit = $state<LengthUnit>(loadUnit());
   typingAids = $state(loadTypingAids());
 
+  panes: Record<PaneName, PaneLayout> = $state({ explorer: loadPane("explorer"), information: loadPane("information") });
+
   changeZoom(change: ZoomChange): void {
     this.zoom = nextZoom(this.zoom, change);
     saveZoom(this.zoom);
@@ -26,6 +32,12 @@ class SettingsState {
   toggleTypingAids(): void {
     this.typingAids = !this.typingAids;
     saveTypingAids(this.typingAids);
+  }
+
+  /** `keep`: false while the width is still changing. */
+  changePane(name: PaneName, change: Partial<PaneLayout>, keep = true): void {
+    this.panes[name] = { ...this.panes[name], ...change };
+    if (keep) savePane(name, this.panes[name]);
   }
 
   chooseUnit(unit: LengthUnit): void {

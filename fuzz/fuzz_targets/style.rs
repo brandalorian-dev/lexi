@@ -10,7 +10,7 @@ use libfuzzer_sys::fuzz_target;
 
 #[derive(Arbitrary, Debug)]
 struct Input<'a> {
-    /// Setting and new value; `None` chooses the default.
+    /// Setting and new value; `None` drops it.
     settings: [Option<(u8, Option<&'a str>)>; 3],
     header: &'a str,
 }
@@ -27,7 +27,7 @@ fuzz_target!(|input: Input| {
             Some(value) => {
                 let _ = style.set(setting, value);
             }
-            None => style.choose_default(setting),
+            None => style.drop_setting(setting),
         }
     }
 
@@ -35,7 +35,11 @@ fuzz_target!(|input: Input| {
     let mut ed = Editor::new(file.document.clone());
     ed.set_style(style.clone(), 0.0).unwrap();
     let written = write(ed.document(), &file.source);
-    if allowed.is_err() || style == old {
+    let unusable = &file.source.header_style().unusable;
+    let is_same = |s: &Setting| {
+        style.text(*s) == old.text(*s) && !(style.is_dropped(*s) && unusable.contains(s))
+    };
+    if allowed.is_err() || Setting::ALL.iter().all(is_same) {
         assert_eq!(written, before);
         return;
     }
@@ -44,11 +48,7 @@ fuzz_target!(|input: Input| {
     assert_eq!(again.source.header_style().problem, None);
     let new = again.document.style();
     for setting in Setting::ALL {
-        if style.text(setting) != old.text(setting) && style.is_default(setting) {
-            assert!(new.is_default(setting));
-        } else {
-            assert_eq!(new.text(setting), style.text(setting));
-        }
+        assert_eq!(new.text(setting), style.text(setting));
     }
     // Without a style before, the new lines come at the end of the header.
     let header = file.source.header().unwrap_or_default();

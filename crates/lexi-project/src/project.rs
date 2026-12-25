@@ -6,6 +6,9 @@ use std::fs::{self, DirEntry, File};
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
+use lexi_core::Style;
+use lexi_core::markdown::{HeaderProblem, HeaderStyle};
+use lexi_core::style::Setting;
 use lexi_core::yaml::{self, Value};
 
 use crate::file::{self, Expect, FileError};
@@ -53,6 +56,10 @@ pub enum ProjectError {
     Newer,
     /// There is something with this name already.
     Exists,
+    /// Lexi cannot use the value for this setting of the style.
+    BadValue,
+    /// `lexi.yaml` cannot be understood, or not be changed without changing something else.
+    Damaged,
     File(FileError),
 }
 
@@ -62,6 +69,8 @@ impl fmt::Display for ProjectError {
             Self::NotAProject => f.write_str("the folder is not a Lexi project"),
             Self::Newer => f.write_str("the project was made by a newer version of Lexi"),
             Self::Exists => f.write_str("there is a file or folder with this name already"),
+            Self::BadValue => f.write_str("Lexi cannot use this value"),
+            Self::Damaged => f.write_str("the project's lexi.yaml cannot be changed safely"),
             Self::File(e) => e.fmt(f),
         }
     }
@@ -87,6 +96,7 @@ pub struct Project {
     root: PathBuf,
     name: String,
     readable: bool,
+    style: HeaderStyle,
 }
 
 /// What a folder or file in the project is.
@@ -222,6 +232,14 @@ impl Project {
             }),
             root: root.to_owned(),
             readable,
+            style: if is_text {
+                settings.style()
+            } else {
+                HeaderStyle {
+                    problem: Some(HeaderProblem::Invalid),
+                    ..HeaderStyle::default()
+                }
+            },
         })
     }
 
@@ -245,6 +263,51 @@ impl Project {
     #[must_use]
     pub fn is_readable(&self) -> bool {
         self.readable
+    }
+
+    /// The default style of the project's files, under `style` in `lexi.yaml`.
+    #[must_use]
+    pub fn style(&self) -> &HeaderStyle {
+        &self.style
+    }
+
+    /// Changes settings of the default style, each from its text, such as "14pt"; `None`
+    /// takes it out of `lexi.yaml`, and so does Lexi's own default. If another program
+    /// changes the file meanwhile, it is done again.
+    ///
+    /// # Errors
+    /// [`ProjectError::BadValue`], [`ProjectError::Damaged`] or why the file could not be
+    /// written. Nothing has changed then.
+    pub fn set_style(&mut self, changes: &[(Setting, Option<&str>)]) -> Result<(), ProjectError> {
+        const TRIES: usize = 3;
+        let path = self.root.join(PROJECT_FILE);
+        for left in (0..TRIES).rev() {
+            let mut settings = Settings::read(&path)?;
+            if !settings.exists() {
+                return Err(ProjectError::NotAProject);
+            }
+            let before = settings.clone();
+            let mut style = settings.style().style;
+            for (setting, value) in changes {
+                match value {
+                    Some(value) if style.choose(*setting, value, &Style::default()) => {}
+                    Some(_) => return Err(ProjectError::BadValue),
+                    None => style.drop_setting(*setting),
+                }
+            }
+            settings
+                .set_style(&style)
+                .map_err(|_| ProjectError::Damaged)?;
+            if settings != before {
+                match settings.write(&path) {
+                    Err(FileError::Changed) if left > 0 => continue,
+                    written => written?,
+                }
+            }
+            self.style = settings.style();
+            break;
+        }
+        Ok(())
     }
 
     /// Reads the whole tree. What cannot be read is marked in it, so that one bad
