@@ -56,6 +56,28 @@ describe("the view", () => {
     expect(view.markdown()).toBe(text);
   });
 
+  it("stays at the caret when another version of the text is loaded, without taking the focus", () => {
+    const doc = new OpenDocument("one\n\ntwo\n\nthree\n\nfour\n");
+    view.show(doc);
+    doc.comeBackTo({ caret: { block: 2, offset: 3 }, top: null });
+    view.show(null);
+    view.show(doc);
+    host.blur();
+    doc.reload("new\n\none\n\nchanged\n\nthree\n\nfour\n");
+    expect(document.activeElement).not.toBe(host);
+    expect(doc.spot?.caret).toEqual({ block: 3, offset: 3 });
+    view.paste({ html: "", text: "!" });
+    expect(view.markdown()).toBe("new\n\none\n\nchanged\n\nthr!ee\n\nfour\n");
+    view.undo();
+    view.undo();
+    expect(view.markdown()).toBe("new\n\none\n\nchanged\n\nthree\n\nfour\n");
+    // Also while it does not show.
+    view.show(null);
+    doc.reload("three\n");
+    view.show(doc);
+    expect(doc.spot?.caret.block).toBe(0);
+  });
+
   it("takes the focus without an error after the engine crashed", () => {
     vi.spyOn(Editor.prototype, "selection").mockImplementation(() => {
       throw new Error("recursive use of an object");

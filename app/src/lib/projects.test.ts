@@ -3,7 +3,7 @@ import { AUTOSAVE_IDLE_MS, FileError, type Question } from "./files";
 import { FakeDisk, FakeView } from "./files.fakes";
 import { findItem, isIn, parentOf, type Done, type ProjectData, type ProjectItem } from "./project";
 import { folder, sampleItems, text } from "./project.fakes";
-import { KEEP_AFTER_MS, NO_PROJECTS, Projects, type ProjectBackend, type ProjectsState } from "./projects";
+import { KEEP_AFTER_MS, NEW_FOR_MS, NO_PROJECTS, Projects, type ProjectBackend, type ProjectsState } from "./projects";
 import type { StoredSession } from "./session";
 import { NO_TABS, Tabs, type TabsState } from "./tabs";
 
@@ -13,6 +13,7 @@ function setup() {
   const projects = new Map<string, ProjectData>();
   const sessions = new Map<string, StoredSession>();
   const opened: string[] = [];
+  const watched: Array<string | null> = [];
   const add = (root: string, items: ProjectItem[] = sampleItems()): void => {
     projects.set(root, { root, name: root.slice(1), readable: true, items, problems: [] });
     const addFiles = (of: readonly ProjectItem[]): void => {
@@ -81,6 +82,7 @@ function setup() {
       return { project, session: JSON.parse(JSON.stringify(sessions.get(root) ?? null)) };
     },
     read: async (root) => get(root),
+    watch: async (root) => void watched.push(root),
     async create(parent, name, manuscript) {
       if (projects.has(`${parent}${name}`)) throw new FileError("exists", "exists");
       add(`${parent}${name}`, sampleItems());
@@ -192,7 +194,7 @@ function setup() {
       .join(" ");
   const view = (): FakeView => (tabs as unknown as { active: { document: FakeView } }).active.document;
   const selected = (): string[] => [...state.selection.items];
-  return { p, tabs, disk, projects, sessions, answers, asked, fail, backend, item, row, view, selected, state: () => state };
+  return { p, tabs, disk, projects, sessions, answers, asked, fail, backend, move, put, watched, item, row, view, selected, state: () => state };
 }
 
 beforeEach(() => {
@@ -813,5 +815,257 @@ describe("work in the Explorer", () => {
     t.p.select(END);
     t.p.toggle("Publications");
     expect(t.state().selection).toMatchObject({ items: new Set(), current: "Publications" });
+  });
+});
+
+describe("changes by another program", () => {
+  const NEW = "Publications/One/New.md";
+  /** Opens the project, and lets it look at the disk once the watcher has started. */
+  const opened = async (t: ReturnType<typeof setup>): Promise<void> => {
+    await t.p.open("/Saga");
+    await vi.advanceTimersByTimeAsync(0);
+  };
+
+  it("are watched for in the open project", async () => {
+    const t = setup();
+    await opened(t);
+    await t.p.open("/Other");
+    await t.p.close();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.watched).toEqual(["/Saga", "/Other", null]);
+  });
+
+  it("show in the tree, and the selection stays", async () => {
+    const t = setup();
+    await opened(t);
+    t.p.select(START);
+    t.put("/Saga", "Publications/One", text(NEW));
+    await t.p.diskChanged();
+    expect(t.item(NEW)).toBeTruthy();
+    expect(t.selected()).toEqual([START]);
+    t.move("/Saga", START, "");
+    await t.p.diskChanged();
+    expect(t.selected()).toEqual([]);
+  });
+
+  it("leave everything as it is if nothing has changed", async () => {
+    const t = setup();
+    await opened(t);
+    const before = t.state();
+    t.projects.set("/Saga", structuredClone(t.projects.get("/Saga")!));
+    await t.p.diskChanged();
+    expect(t.state()).toBe(before);
+  });
+
+  it("rename an open file: its tab follows, also if the new one comes first", async () => {
+    const t = setup();
+    await opened(t);
+    await t.p.openItem(t.item(START), true);
+    // A copy, and only later the old one goes.
+    t.disk.files.set(`/Saga/${NEW}`, t.disk.files.get(`/Saga/${START}`)!);
+    t.put("/Saga", "Publications/One", text(NEW));
+    await t.p.diskChanged();
+    expect(t.row()).toBe("[Start.md]");
+    t.move("/Saga", START, "");
+    await t.p.diskChanged();
+    expect(t.row()).toBe("[New.md]");
+    expect(t.selected()).toEqual([NEW]);
+  });
+
+  it("rename an open file there and back", async () => {
+    const t = setup();
+    await opened(t);
+    await t.p.openItem(t.item(START), true);
+    for (const [from, to] of [[START, NEW], [NEW, START], [START, NEW]] as const) {
+      t.move("/Saga", from, to);
+      await t.p.diskChanged();
+      expect(t.row()).toBe(`[${to.split("/").pop()}]`);
+    }
+  });
+
+  it("delete an open file: long ago made files are not it", async () => {
+    const t = setup();
+    await opened(t);
+    await t.p.openItem(t.item(START), true);
+    t.disk.files.set(`/Saga/${NEW}`, t.disk.files.get(`/Saga/${START}`)!);
+    t.put("/Saga", "Publications/One", text(NEW));
+    await t.p.diskChanged();
+    await vi.advanceTimersByTimeAsync(NEW_FOR_MS);
+    t.move("/Saga", START, "");
+    await t.p.diskChanged();
+    expect(t.row()).toBe("[Start.md]");
+  });
+
+  it("wait for an operation, whose tree they do not replace", async () => {
+    const t = setup();
+    await opened(t);
+    await t.p.openItem(t.item(START), true);
+    const { rename } = t.backend;
+    let looking: Promise<void> | undefined;
+    t.backend.rename = async (...args) => {
+      const done = await rename(...args);
+      looking = t.p.diskChanged();
+      await looking;
+      return done;
+    };
+    t.p.select(START);
+    t.p.rename();
+    await t.p.finishNaming("First");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.row()).toBe("[First.md]");
+    expect(t.selected()).toEqual(["Publications/One/First.md"]);
+    expect(looking).toBeDefined();
+  });
+
+  it("do not bring back an older tree that was read slowly", async () => {
+    const t = setup();
+    await opened(t);
+    const { read } = t.backend;
+    let slow = (): void => {};
+    t.backend.read = async (root) => {
+      const old = await read(root);
+      await new Promise<void>((resolve) => (slow = resolve));
+      return old;
+    };
+    const first = t.p.refresh();
+    await vi.advanceTimersByTimeAsync(0);
+    t.backend.read = read;
+    t.put("/Saga", "Publications/One", text(NEW));
+    await t.p.refresh();
+    slow();
+    await first;
+    expect(t.item(NEW)).toBeTruthy();
+  });
+
+  it("take the field for a name along, or away with its folder", async () => {
+    const t = setup();
+    await opened(t);
+    t.p.select(START);
+    await t.p.newFile();
+    t.move("/Saga", START, "");
+    await t.p.diskChanged();
+    expect(t.state().naming?.place).toEqual({ folder: "Publications/One", after: null });
+    t.move("/Saga", "Publications/One", "");
+    await t.p.diskChanged();
+    expect(t.state().naming).toBeNull();
+  });
+
+  it("make the project unreadable for a while", async () => {
+    const t = setup();
+    await opened(t);
+    const project = t.projects.get("/Saga")!;
+    t.projects.delete("/Saga");
+    await t.p.diskChanged();
+    expect(t.state().message).toMatch(/could not be read again/);
+    expect(t.state().project).not.toBeNull();
+    t.projects.set("/Saga", project);
+    await t.p.diskChanged();
+    expect(t.state().message).toBeNull();
+  });
+
+  it("reach files outside a project too", async () => {
+    const t = setup();
+    t.disk.files.set("/x.md", "one");
+    await t.tabs.openNamed("/x.md");
+    t.disk.files.set("/x.md", "two");
+    await t.p.diskChanged();
+    expect(t.view().text).toBe("two");
+  });
+
+  it("show if they came while the project was opening", async () => {
+    const t = setup();
+    const { watch } = t.backend;
+    t.backend.watch = async (root) => {
+      if (!t.watched.includes(root)) t.put("/Saga", "Publications/One", text(NEW));
+      await watch(root);
+    };
+    await opened(t);
+    expect(t.item(NEW)).toBeTruthy();
+  });
+
+  it("are watched for again when the folder was away or could not be watched", async () => {
+    const t = setup();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { watch } = t.backend;
+    t.backend.watch = () => Promise.reject(new FileError("other", "no"));
+    await opened(t);
+    t.backend.watch = watch;
+    await t.p.diskChanged();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.watched).toEqual(["/Saga"]);
+    const project = t.projects.get("/Saga")!;
+    t.projects.delete("/Saga");
+    await t.p.diskChanged();
+    t.projects.set("/Saga", project);
+    await t.p.diskChanged();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.watched).toEqual(["/Saga", "/Saga"]);
+    vi.restoreAllMocks();
+  });
+
+  it("rename an open file while an operation runs", async () => {
+    const t = setup();
+    await opened(t);
+    await t.p.openItem(t.item(START), true);
+    const { archive } = t.backend;
+    t.backend.archive = async (...args) => {
+      const done = await archive(...args);
+      t.move("/Saga", START, NEW);
+      return done;
+    };
+    t.p.select(END);
+    await t.p.archive();
+    await t.p.diskChanged();
+    expect(t.row()).toBe("[New.md]");
+  });
+
+  it("rename an open .txt file", async () => {
+    const t = setup();
+    const notes = { ...text("Publications/One/notes.txt"), kind: "other" as const };
+    t.put("/Saga", "Publications/One", notes);
+    t.disk.files.set("/Saga/Publications/One/notes.txt", "notes");
+    await opened(t);
+    await t.p.openItem(t.item(notes.path), true);
+    t.move("/Saga", notes.path, "Publications/One/ideas.txt");
+    await t.p.diskChanged();
+    expect(t.row()).toBe("[ideas.txt]");
+  });
+
+  it("rename the shown file: what else is selected stays selected", async () => {
+    const t = setup();
+    await opened(t);
+    await t.p.openItem(t.item(START), true);
+    t.p.select(END);
+    t.move("/Saga", START, NEW);
+    await t.p.diskChanged();
+    expect(t.row()).toBe("[New.md]");
+    expect(t.selected()).toEqual([END]);
+    // Selected together.
+    t.p.select(NEW, "toggle");
+    t.move("/Saga", NEW, START);
+    await t.p.diskChanged();
+    expect(t.selected().sort()).toEqual([END, START].sort());
+  });
+
+  it("are watched for afresh when the window gets the focus, once at a time", async () => {
+    const t = setup();
+    t.p.windowFocused();
+    await opened(t);
+    expect(t.watched).toEqual(["/Saga"]);
+    const { watch } = t.backend;
+    let start = (): void => {};
+    t.backend.watch = async (root) => {
+      await new Promise<void>((resolve) => (start = resolve));
+      await watch(root);
+    };
+    t.put("/Saga", "Publications/One", text(NEW));
+    t.p.windowFocused();
+    t.p.windowFocused();
+    await vi.advanceTimersByTimeAsync(0);
+    // The tree does not wait for the watcher.
+    expect(t.item(NEW)).toBeTruthy();
+    start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.watched).toEqual(["/Saga", "/Saga"]);
   });
 });

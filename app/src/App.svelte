@@ -1,5 +1,6 @@
 <script lang="ts">
   import { invoke, isTauri } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { flushSync, onMount } from "svelte";
   import AskDialog from "./lib/AskDialog.svelte";
@@ -24,7 +25,7 @@
   import Explorer from "./lib/Explorer.svelte";
   import FindBar from "./lib/FindBar.svelte";
   import { tauriFiles } from "./lib/fileBackend";
-  import { NO_FILE, windowTitle, type FileState } from "./lib/files";
+  import { NO_FILE, windowTitle, type FileState, type News } from "./lib/files";
   import { handleKey, keepsContextMenu, keepsMiddlePaste, placeOf } from "./lib/shortcuts";
   import MoveDialog from "./lib/MoveDialog.svelte";
   import NewProjectDialog from "./lib/NewProjectDialog.svelte";
@@ -45,6 +46,11 @@
     system: "System",
     light: "Light",
     dark: "Dark",
+  };
+
+  const NEWS: Record<News, string> = {
+    readAgain: "Read again, as another program changed the file",
+    followed: "Another program moved or renamed the file",
   };
 
   /** The WebAssembly engine version once it has loaded, or the load error. */
@@ -242,11 +248,13 @@
   onMount(() => {
     let stop: (() => void) | undefined;
     let stopClose: (() => void) | undefined;
+    let stopWatch: (() => void) | undefined;
     themeState.start().then((s) => (stop = s));
     if (isTauri()) {
       invoke<boolean>("debug_panel_wanted")
         .then((wanted) => (debugShown ||= wanted))
         .catch(console.error);
+      listen("project-changed", () => void projects?.diskChanged()).then((s) => (stopWatch = s), console.error);
       const win = getCurrentWindow();
       win
         .onCloseRequested(async (e) => {
@@ -264,13 +272,21 @@
     return () => {
       stop?.();
       stopClose?.();
+      stopWatch?.();
       projects?.destroy();
       tabs?.destroy();
     };
   });
 </script>
 
-<svelte:window onkeydown={onKeyDown} onmouseup={onMouseUp} oncontextmenu={onContextMenu} onblur={() => void projects?.keep()} />
+<!-- Not every change on disk is told of: on a network drive, or outside a project. -->
+<svelte:window
+  onkeydown={onKeyDown}
+  onmouseup={onMouseUp}
+  oncontextmenu={onContextMenu}
+  onblur={() => void projects?.keep()}
+  onfocus={() => projects?.windowFocused()}
+/>
 
 <div class="shell">
   <header class="header">
@@ -387,7 +403,8 @@
     <span class="path" title={shownFile?.path}>
       {shownFile ? (shownFile.path ?? "Not saved to a file yet") : "No file is open"}{shownFile?.dirty ? " · Unsaved changes" : ""}
     </span>
-    <!-- Always there, so that screen readers notice when something comes in. -->
+    <!-- Both always there, so that screen readers notice when something comes in. -->
+    <span class="news" role="status">{shownFile?.news ? NEWS[shownFile.news] : ""}</span>
     <span class="last" role="status">
       {#if projectsState.last}
         <span class="what" title={projectsState.last.text}>{projectsState.last.text}</span>
@@ -509,6 +526,11 @@
 
   .notice button {
     flex-shrink: 0;
+  }
+
+  .news {
+    flex-shrink: 0;
+    color: var(--text);
   }
 
   .path {

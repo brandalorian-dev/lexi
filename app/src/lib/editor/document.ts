@@ -2,9 +2,9 @@
 // selection, and what the page needs to show it again as it was. It lives as long as its
 // tab; the page (view.ts) shows one document at a time.
 
-import { Editor, selection, takeChanges, type StyleData } from "../engine";
+import { blocks, Editor, selection, takeChanges, type StyleData } from "../engine";
 import type { DocumentView } from "../files";
-import type { Spot } from "../session";
+import { followSpot, type Spot } from "../session";
 import type { Drawing } from "./page";
 import { BLOCK_ATTR, blockId } from "./render";
 
@@ -15,6 +15,8 @@ export interface DocumentPage extends Pick<
 > {
   /** The document has another text since `t0`: draws it. */
   loaded(t0: number): void;
+  /** The same for another version of its text: goes to `comingBack`, and leaves the focus alone. */
+  reloaded(t0: number): void;
   /** The blocks as they show, in order, and where the reader is. */
   blockElements(): HTMLElement[];
   placeNow(): Place | null;
@@ -30,6 +32,11 @@ export interface Place {
 
 /** Counted for all documents together, so that a revision also tells them apart. */
 let revisions = 0;
+
+/** What is in each block, to compare them. */
+function contents(editor: Editor): string[] {
+  return blocks(editor).map((block) => JSON.stringify({ ...block, id: 0 }));
+}
 
 export class OpenDocument implements DocumentView {
   editor: Editor | undefined;
@@ -55,6 +62,20 @@ export class OpenDocument implements DocumentView {
 
   /** Opens another text. If the engine throws, the document stays as it was. */
   load(markdown: string): void {
+    const t0 = this.replace(markdown);
+    this.page?.loaded(t0);
+  }
+
+  reload(markdown: string): void {
+    const { spot, editor } = this;
+    const before = editor ? contents(editor) : [];
+    const t0 = this.replace(markdown);
+    this.comingBack = spot && this.editor ? followSpot(spot, before, contents(this.editor)) : spot;
+    this.page?.reloaded(t0);
+  }
+
+  /** Returns when it began. */
+  private replace(markdown: string): number {
     const t0 = performance.now();
     const next = Editor.fromMarkdown(markdown);
     takeChanges(next);
@@ -65,7 +86,7 @@ export class OpenDocument implements DocumentView {
     this.place = null;
     this.changed();
     this.loadMs = performance.now() - t0;
-    this.page?.loaded(t0);
+    return t0;
   }
 
   /** The document as Markdown, as saving would write it. */

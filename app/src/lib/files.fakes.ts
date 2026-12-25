@@ -64,6 +64,13 @@ export class FakeView implements TabDocument {
     this.text = title + bare(this.text);
     return true;
   }
+  /** How often it was loaded again. */
+  reloads = 0;
+  reload(text: string): void {
+    if (this.crashed) throw new Error("recursive use of an object");
+    this.reloads++;
+    this.load(text);
+  }
   load(text: string): void {
     this.crashed = false;
     this.preedit = "";
@@ -101,6 +108,10 @@ export class FakeDisk implements FileBackend {
   /** Two spellings of a path lead to the same file. */
   async identity(path: string): Promise<string> {
     return (this.links.get(path) ?? path).toLowerCase();
+  }
+  async findSame(paths: readonly string[], version: string): Promise<string[]> {
+    await this.pass();
+    return paths.filter((p) => this.files.get(p) === version);
   }
   async check(path: string, version: string): Promise<void> {
     await this.pass();

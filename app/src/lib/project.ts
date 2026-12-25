@@ -78,6 +78,11 @@ export function canOpen(item: ProjectItem): boolean {
   return item.kind === "text" || (item.kind === "other" && /\.txt$/i.test(item.path));
 }
 
+/** The places of all files that Lexi can open. */
+export function filesIn(items: readonly ProjectItem[]): string[] {
+  return items.flatMap((i) => (canOpen(i) ? [i.path] : filesIn(i.items)));
+}
+
 /**
  * One of the project's folders. On disk its name can be in other upper or lower case, it
  * can be a link that Lexi does not follow, and a file can have taken its name.

@@ -8,6 +8,7 @@ mod files;
 mod fonts;
 mod memory;
 mod projects;
+mod watch;
 
 use std::time::Duration;
 
@@ -55,6 +56,7 @@ fn frontend_ready(app: tauri::AppHandle, engine: String) {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(projects::Watching::default())
         .setup(|_app| {
             if smoke_mode() {
                 std::thread::spawn(|| {
@@ -74,10 +76,12 @@ fn main() {
             files::read_file,
             files::write_file,
             files::check_file,
+            files::find_same,
             files::file_identity,
             projects::startup,
             projects::open_project,
             projects::read_project,
+            projects::watch_project,
             projects::create_project,
             projects::create_project_file,
             projects::create_project_folder,

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AUTOSAVE_IDLE_MS, AUTOSAVE_LATEST_MS, FileError, type Question } from "./files";
 import { FakeDisk, FakeView } from "./files.fakes";
-import { NO_TABS, Tabs, type TabsState } from "./tabs";
+import { LOOK_AGAIN_MS, NO_TABS, Tabs, type TabsState } from "./tabs";
 
 function setup() {
   const disk = new FakeDisk();
@@ -607,5 +607,102 @@ describe("operations on open files", () => {
     await t.tabs.relocate(["/a.md"], async () => new Map([["/a.md", null]]), nothing);
     expect(t.row()).toBe("");
     expect(t.page()).toBeNull();
+  });
+});
+
+describe("changes by another program", () => {
+  it("reach every tab, also those behind", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    t.disk.files.set("/a.md", "new a");
+    t.disk.files.set("/b.md", "new b");
+    await t.tabs.look([]);
+    expect(t.made.map((v) => v.text)).toEqual(["new a", "new b"]);
+    expect(t.row()).toBe("a.md [b.md]");
+  });
+
+  it("wait for the running command", async () => {
+    const t = setup();
+    await t.open("a");
+    await t.tabs.undisturbed(async () => {
+      t.disk.files.set("/a.md", "new a");
+      await t.tabs.look([]);
+      expect(t.view().text).toBe("text of a");
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.view().text).toBe("new a");
+  });
+
+  it("do not make two tabs follow the same file", async () => {
+    const t = setup();
+    t.disk.files.set("/b.md", "text of a");
+    await t.open("a", "b");
+    t.disk.files.delete("/a.md");
+    t.disk.files.delete("/b.md");
+    t.disk.files.set("/new.md", "text of a");
+    await t.tabs.look(["/new.md"]);
+    expect(t.state().tabs.map((tab) => [tab.file.name, tab.file.conflict])).toEqual([
+      ["new.md", null],
+      ["b.md", "missing"],
+    ]);
+  });
+
+  it("leave files alone that have not been read yet", async () => {
+    const t = setup();
+    const record = (name: string) => ({ path: `/${name}.md`, temporary: false, spot: null });
+    await t.tabs.restore({ tabs: [record("a"), record("b")], active: 0 });
+    t.disk.files.set("/b.md", "new b");
+    await t.tabs.look([]);
+    expect(t.disk.reads).toEqual(["/a.md"]);
+    await t.tabs.nextTab();
+    expect(t.view().text).toBe("new b");
+  });
+
+  it("are looked at once an input method is done", async () => {
+    const t = setup();
+    await t.open("a");
+    t.view().preedit = "日本";
+    t.disk.files.set("/a.md", "new a");
+    await t.tabs.look([]);
+    await vi.advanceTimersByTimeAsync(LOOK_AGAIN_MS);
+    expect(t.view().text).toBe("text of a");
+    t.view().preedit = "";
+    await vi.advanceTimersByTimeAsync(LOOK_AGAIN_MS);
+    expect(t.view().text).toBe("new a");
+  });
+
+  it("follow a file however long a command made them wait", async () => {
+    const t = setup();
+    await t.open("a");
+    await t.tabs.undisturbed(async () => {
+      t.disk.files.delete("/a.md");
+      t.disk.files.set("/new.md", "text of a");
+      await t.tabs.look(["/new.md"]);
+      // Later it is no longer among the latest.
+      await t.tabs.look([]);
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.row()).toBe("[new.md]");
+  });
+
+  it("stop for a command that begins meanwhile", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    const checked: string[] = [];
+    const { check } = t.disk;
+    let command: Promise<void> | undefined;
+    let done = (): void => {};
+    t.disk.check = async (path, version) => {
+      checked.push(path);
+      command ??= t.tabs.undisturbed(() => new Promise<void>((resolve) => (done = resolve)));
+      return check.call(t.disk, path, version);
+    };
+    await t.tabs.look([]);
+    await vi.advanceTimersByTimeAsync(LOOK_AGAIN_MS);
+    expect(checked).toEqual(["/a.md"]);
+    done();
+    await command;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(checked).toEqual(["/a.md", "/a.md", "/b.md"]);
   });
 });
