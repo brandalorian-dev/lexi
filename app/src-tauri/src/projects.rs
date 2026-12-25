@@ -2,16 +2,18 @@
 //! Tauri's IPC, and what Lexi remembers about projects (memory.rs).
 
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use lexi_project::file::FileError;
 use lexi_project::operations::{Done, Notice, OperationError, Place, Undo};
 use lexi_project::project::{Content, Folder, FolderProblem, Item, Project, ProjectError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::files::CommandError;
 use crate::memory::Memory;
+use crate::watch::Watcher;
 
 impl From<ProjectError> for CommandError {
     fn from(e: ProjectError) -> Self {
@@ -212,6 +214,29 @@ pub fn open_project(app: AppHandle, root: &Path) -> Result<OpenedProject, Comman
 #[tauri::command(async)]
 pub fn read_project(root: &Path) -> Result<ProjectData, CommandError> {
     Ok(ProjectData::from(&Project::open(root)?))
+}
+
+/// The watcher of the open project.
+#[derive(Default)]
+pub struct Watching(Mutex<Option<Watcher>>);
+
+/// Sends `project-changed` from now on after something changes in the folder `root`, and
+/// not for the one before any more. Without a folder it only ends that.
+#[tauri::command(async)]
+pub fn watch_project(
+    app: AppHandle,
+    watching: State<'_, Watching>,
+    root: Option<&Path>,
+) -> Result<(), CommandError> {
+    let mut watching = watching.0.lock().unwrap_or_else(PoisonError::into_inner);
+    *watching = None;
+    let Some(root) = root else { return Ok(()) };
+    let changed = move || {
+        // It fails only while Lexi closes.
+        let _ = app.emit("project-changed", ());
+    };
+    *watching = Some(Watcher::new(root, changed).map_err(|e| CommandError::new("other", &e))?);
+    Ok(())
 }
 
 #[tauri::command(async)]

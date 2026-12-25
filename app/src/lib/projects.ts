@@ -29,6 +29,7 @@ import {
   selecting,
   selectionIn,
   stepTo,
+  textsIn,
   type Destination,
   type Done,
   type MoveTo,
@@ -53,6 +54,8 @@ export interface ProjectBackend {
   /** Opens the project in a folder, or the one the folder is in. */
   open(root: string): Promise<{ project: ProjectData; session: unknown }>;
   read(root: string): Promise<ProjectData>;
+  /** Tells of changes in that folder from now on (`Projects.diskChanged`), or of none any more. */
+  watch(root: string | null): Promise<void>;
   /** Returns the project's folder and the place of its first file. */
   create(parent: string, name: string, manuscript: string | null): Promise<{ root: string; first: string | null }>;
   // Operations on what is in the project. Paths are places in it.
@@ -87,6 +90,7 @@ export interface ProjectTabs {
   records(): TabRecords;
   closeAll(before: () => void): Promise<boolean>;
   relocate(paths: readonly string[], run: () => Promise<Moves>, settled: () => void): Promise<boolean>;
+  look(appeared: readonly string[]): Promise<void>;
 }
 
 /** A name is being typed: of a new file or folder, or another one for an item. */
@@ -144,8 +148,18 @@ export const NO_PROJECTS: ProjectsState = {
 /** How long after a change the open tabs and folders are kept, for when Lexi crashes. */
 export const KEEP_AFTER_MS = 1_000;
 
+/**
+ * A program that moves a file can make the new one a while before the old one goes. For so
+ * long a file counts as new.
+ */
+export const NEW_FOR_MS = 10_000;
+
+const UNREADABLE = "The project could not be read again";
+
 /** What the operations are called when they fail. */
 type Verb = "moved" | "archived" | "restored" | "deleted";
+
+const NOTHING_DONE: Done = { moved: [], failed: null, unordered: [], untitled: [], undo: null };
 
 /** What an operation is called afterwards. */
 type Said = (done: Done, project: ProjectData) => string;
@@ -197,6 +211,16 @@ export class Projects {
   private selects = 0;
   /** A menu about the selected items is open. */
   private held = false;
+  /** How often the tree was read, and which of these it shows: a slow one must not replace a later one. */
+  private reads = 0;
+  private shownRead = 0;
+  /** The full paths of the files that other programs have made, and when. */
+  private readonly appeared = new Map<string, number>();
+  /** The disk is being looked at. */
+  private looking = false;
+  /** That is to be done again. */
+  private lookAfter = false;
+  private watching: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly tabs: ProjectTabs,
@@ -236,6 +260,7 @@ export class Projects {
     return this.command(async () => {
       if (!this.state.project || !(await this.leave())) return;
       this.set({ project: null, open: new Set(), selection: NOTHING, naming: null, last: null });
+      this.watch(null);
       await this.loadRecent();
     });
   }
@@ -285,6 +310,7 @@ export class Projects {
       return;
     }
     const { project } = opened;
+    this.shownRead = ++this.reads;
     if (project.root === this.state.project?.root) this.set({ project });
     else {
       if (!(await this.leave())) return;
@@ -296,8 +322,10 @@ export class Projects {
         naming: null,
         last: null,
       });
+      this.appeared.clear();
       if (session) await this.tabs.restore(session);
     }
+    this.watch(project.root);
     if (first !== null) await this.tabs.openNamed(fullPath(project.root, first));
   }
 
@@ -403,13 +431,62 @@ export class Projects {
   async refresh(): Promise<void> {
     const { project } = this.state;
     if (!project) return;
+    const turn = ++this.reads;
+    let read;
     try {
-      const read = await this.backend.read(project.root);
-      if (this.state.project?.root !== project.root) return;
-      this.set({ project: read, selection: selectionIn(this.state.selection, this.rows(read)) });
+      read = await this.backend.read(project.root);
     } catch (error) {
-      this.set({ message: `The project could not be read again: ${reason(error)}` });
+      if (this.state.project?.root === project.root) this.set({ message: `${UNREADABLE}: ${reason(error)}` });
+      return;
     }
+    const shown = this.state.project;
+    if (shown?.root !== project.root || turn < this.shownRead) return;
+    if (this.changing) {
+      // The operation has its own tree, which the tabs and the selection follow.
+      this.lookAfter = true;
+      return;
+    }
+    this.shownRead = turn;
+    if (this.state.message?.startsWith(UNREADABLE)) this.set({ message: null });
+    // Mostly it was Lexi itself that changed something.
+    if (JSON.stringify(read) === JSON.stringify(shown)) return;
+    const before = new Set(textsIn(shown.items));
+    for (const path of textsIn(read.items)) {
+      if (!before.has(path)) this.appeared.set(fullPath(read.root, path), Date.now());
+    }
+    this.set({
+      project: read,
+      selection: selectionIn(this.state.selection, this.rows(read)),
+      naming: this.namingAfter(NOTHING_DONE, read),
+    });
+  }
+
+  /**
+   * To call when another program may have changed something on disk. The tree is read again,
+   * and then the open files are looked at.
+   */
+  async diskChanged(): Promise<void> {
+    this.lookAfter = true;
+    if (this.looking) return;
+    this.looking = true;
+    try {
+      while (this.lookAfter && !this.changing) {
+        this.lookAfter = false;
+        await this.refresh();
+        for (const [path, at] of this.appeared) if (Date.now() - at >= NEW_FOR_MS) this.appeared.delete(path);
+        await this.tabs.look([...this.appeared.keys()]);
+      }
+    } finally {
+      this.looking = false;
+    }
+  }
+
+  /** One after the other, so that the last one counts. */
+  private watch(root: string | null): void {
+    this.watching = this.watching
+      .then(() => this.backend.watch(root))
+      // Lexi still looks when its window gets the focus.
+      .catch((error: unknown) => console.error("lexi: the project cannot be watched", error));
   }
 
   /** To call with every state of the tabs. */
@@ -769,6 +846,7 @@ export class Projects {
           },
           () => {
             if (!done) return;
+            this.shownRead = ++this.reads;
             for (const clicked of this.waiting) {
               if (clicked.place !== null) clicked.place = placeAfter(done, clicked.place);
             }
@@ -784,6 +862,7 @@ export class Projects {
         );
       } finally {
         this.changing = false;
+        if (this.lookAfter) void this.diskChanged();
       }
     };
     const before = this.opening;

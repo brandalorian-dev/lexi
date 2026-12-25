@@ -15,6 +15,7 @@ const moveArgs = ({ folder, place }: MoveTo) => ({
 export const tauriProjects: ProjectBackend = {
   open: (root) => call("open_project", { root }),
   read: (root) => call("read_project", { root }),
+  watch: (root) => call("watch_project", { root }),
   create: (parent, name, manuscript) => call("create_project", { parent, name, manuscript }),
   createFile: (root, place, name) => call("create_project_file", { root, name, ...placeArgs(place) }),
   createFolder: (root, place, name) => call("create_project_folder", { root, name, ...placeArgs(place) }),

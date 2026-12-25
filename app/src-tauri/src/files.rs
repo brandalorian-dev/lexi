@@ -80,6 +80,15 @@ pub fn check_file(path: &Path, version: String) -> Result<(), CommandError> {
     Ok(file::check(path, &version.into())?)
 }
 
+/// Those of the files that have the contents of that version.
+#[tauri::command(async)]
+pub fn find_same(paths: Vec<PathBuf>, version: String) -> Vec<PathBuf> {
+    let version = version.into();
+    let mut same = paths;
+    same.retain(|path| file::check(path, &version).is_ok());
+    same
+}
+
 /// A name for the file that is the same whatever path leads to it.
 #[tauri::command(async)]
 pub fn file_identity(path: &Path) -> String {

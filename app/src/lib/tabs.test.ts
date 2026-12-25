@@ -609,3 +609,52 @@ describe("operations on open files", () => {
     expect(t.page()).toBeNull();
   });
 });
+
+describe("changes by another program", () => {
+  it("reach every tab, also those behind", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    t.disk.files.set("/a.md", "new a");
+    t.disk.files.set("/b.md", "new b");
+    await t.tabs.look([]);
+    expect(t.made.map((v) => v.text)).toEqual(["new a", "new b"]);
+    expect(t.row()).toBe("a.md [b.md]");
+  });
+
+  it("wait for the running command", async () => {
+    const t = setup();
+    await t.open("a");
+    await t.tabs.undisturbed(async () => {
+      t.disk.files.set("/a.md", "new a");
+      await t.tabs.look([]);
+      expect(t.view().text).toBe("text of a");
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.view().text).toBe("new a");
+  });
+
+  it("do not make two tabs follow the same file", async () => {
+    const t = setup();
+    t.disk.files.set("/b.md", "text of a");
+    await t.open("a", "b");
+    t.disk.files.delete("/a.md");
+    t.disk.files.delete("/b.md");
+    t.disk.files.set("/new.md", "text of a");
+    await t.tabs.look(["/new.md"]);
+    expect(t.state().tabs.map((tab) => [tab.file.name, tab.file.conflict])).toEqual([
+      ["new.md", null],
+      ["b.md", "missing"],
+    ]);
+  });
+
+  it("leave files alone that have not been read yet", async () => {
+    const t = setup();
+    const record = (name: string) => ({ path: `/${name}.md`, temporary: false, spot: null });
+    await t.tabs.restore({ tabs: [record("a"), record("b")], active: 0 });
+    t.disk.files.set("/b.md", "new b");
+    await t.tabs.look([]);
+    expect(t.disk.reads).toEqual(["/a.md"]);
+    await t.tabs.nextTab();
+    expect(t.view().text).toBe("new b");
+  });
+});

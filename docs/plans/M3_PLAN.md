@@ -1,6 +1,6 @@
 # M3 plan: Projects and Explorer (0.1)
 
-Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 6 done; step 7 is next. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 7 done; step 8 is next. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -207,6 +207,17 @@ This is the step with the most risk for what already works. Apart from the tabs 
 - **It is a hint, not the truth.** An event makes Lexi read the folder again. Lexi also does this whenever its window gets the focus, because watching does not work everywhere: network drives, and Windows folders seen from WSL.
 - **An open file changed by another program:** without unsaved text it is reloaded, the place on the screen stays and a short notice says so (owner's decision). Its undo history starts afresh. With unsaved text the question from M2 applies. Lexi recognises its own writes by content, as in M2.
 - **An open file renamed or moved by another program** is followed if exactly one new file has the same content; otherwise it counts as missing, as in M2.
+
+**As built in step 7** (choices are Claude's):
+
+- **Library:** only `notify` (CC0-1.0), without `notify-debouncer-full`. Lexi needs to know that something has changed, not what, so `watch.rs` waits by itself until nothing has happened for 0.2 seconds, or 1 second at most. Hidden names, such as `.lexi` and Lexi's temporary files, do not count.
+- **Where:** in the app shell (`app/src-tauri`), not in `lexi-project`. Only the app watches, and Smart App Control blocks the build script of `notify`, so the crates and `lexi pack` could no longer be built natively on the owner's Windows computer.
+- **What happens then:** the tree is read again and replaced only if it is different; then every open file is compared with the one on disk. Both wait while an operation, a question or a file dialog is open. Files outside the project are not watched; they are compared when the window gets the focus.
+- **Reading a file again** keeps the caret and the place on the screen in the same paragraph, also if others were added or removed before it. The focus stays where it is.
+- **The notice** is in the status bar, until the text is changed: above the page it would move the text, and it would be out of sight further down. A conflict still shows above the page, as in M2.
+- **Following a renamed or moved file:** a file counts as new for 10 seconds, as some programs make the new one well before the old one goes. Unsaved text goes along. Empty files are not followed, as they are all the same, nor are files that leave the project.
+- **A conflict ends by itself** if the file on disk is again what Lexi knew, for example when a drive comes back. Autosave then goes on.
+- **If the system cannot watch the folder,** Lexi says nothing and relies on the focus.
 
 ### 3.7 Crash recovery (step 8)
 

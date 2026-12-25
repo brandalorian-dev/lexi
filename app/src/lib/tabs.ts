@@ -75,6 +75,12 @@ export class Tabs<D extends TabDocument> {
   private message: string | null = null;
   /** A command is running, perhaps waiting for an answer. Others are ignored. */
   private busy = false;
+  /** The open files are being compared with those on disk. */
+  private looking = false;
+  /** That is to be done again. */
+  private lookAfter = false;
+  /** The files that other programs have made lately. */
+  private appeared: readonly string[] = [];
 
   constructor(
     private readonly page: TabPage<D>,
@@ -289,6 +295,29 @@ export class Tabs<D extends TabDocument> {
     }, false);
     if (failure) throw failure.error;
     return ran;
+  }
+
+  /**
+   * To call when another program may have changed something on disk: the open files go along
+   * (`DocumentFile.look`), after the running command if there is one. `appeared` are the
+   * files that other programs have made lately.
+   */
+  async look(appeared: readonly string[]): Promise<void> {
+    this.appeared = appeared;
+    this.lookAfter = true;
+    if (this.looking) return;
+    this.looking = true;
+    try {
+      while (this.lookAfter && !this.busy) {
+        this.lookAfter = false;
+        // Those not read yet are when they show.
+        for (const tab of this.tabs.filter((t) => !t.asleep)) {
+          if (!(await tab.file.look(this.appeared))) this.lookAfter = true;
+        }
+      }
+    } finally {
+      this.looking = false;
+    }
   }
 
   /** The identity of a file or folder itself: that of a link is what it points to. */
@@ -542,6 +571,7 @@ export class Tabs<D extends TabDocument> {
         if (this.active === shown) shown?.document.returnFocus();
         else this.active?.document.focus();
       }
+      if (this.lookAfter) void this.look(this.appeared);
     }
   }
 

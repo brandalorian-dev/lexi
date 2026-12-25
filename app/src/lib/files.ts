@@ -40,6 +40,8 @@ export interface FileBackend {
   write(path: string, text: string, expect: Expect): Promise<Version>;
   /** Throws if the file is no longer `version`. */
   check(path: string, version: Version): Promise<void>;
+  /** Those of the files that have the contents of that version. */
+  findSame(paths: readonly string[], version: Version): Promise<string[]>;
   /** A name for the file that is the same whatever path leads to it, also if it is not there. */
   identity(path: string): Promise<string>;
   /** The file the user picked, or null. */
@@ -59,6 +61,8 @@ export interface DocumentView {
   commitField(): void;
   markdown(): string;
   load(markdown: string): void;
+  /** Loads another version of the same text: the place in it stays, and the focus where it is. */
+  reload(markdown: string): void;
   /**
    * Takes over a title that was changed in the file on disk, from the text `before` to
    * `after`, with the undo history kept. False if something else changed too.
@@ -95,6 +99,8 @@ export interface FileState {
   picking: boolean;
   /** The last failure, until something succeeds or the user closes it. */
   message: string | null;
+  /** What another program did to the file and Lexi went along with, until the text changes. */
+  news: string | null;
   /** From choosing the file to the document drawn, in ms. */
   openMs: number | null;
   /** From the save command to the file replaced on disk, in ms. */
@@ -108,6 +114,7 @@ export const NO_FILE: FileState = {
   conflict: null,
   picking: false,
   message: null,
+  news: null,
   openMs: null,
   saveMs: null,
 };
@@ -172,6 +179,7 @@ export class DocumentFile {
   private heldText: string | null = null;
   /** The running command has put another document in the page. */
   private replaced = false;
+  private destroyed = false;
 
   constructor(
     private readonly view: DocumentView,
@@ -189,6 +197,7 @@ export class DocumentFile {
   }
 
   destroy(): void {
+    this.destroyed = true;
     clearTimeout(this.timer);
   }
 
@@ -352,8 +361,98 @@ export class DocumentFile {
     if (this.view.revision === this.seenRevision) return;
     this.seenRevision = this.view.revision;
     if (this.seenRevision === this.savedRevision) return;
-    this.set({ dirty: true });
+    this.set({ dirty: true, news: null });
     this.schedule();
+  }
+
+  // What other programs do
+
+  /**
+   * Looks whether another program has changed, moved or removed the file. A changed one is
+   * read again, unless there is unsaved text: then it is a conflict, as when saving finds it.
+   * One that is gone is followed if exactly one of the files that have `appeared` lately has
+   * the same contents. False while a command runs: then it is to be called again.
+   */
+  async look(appeared: readonly string[]): Promise<boolean> {
+    // Again if the file was saved meanwhile: what was found may have been before that.
+    for (let tries = 0; tries < 3; tries++) {
+      if (this.autosaving) await this.autosaving;
+      if (this.busy) return false;
+      const { version } = this;
+      const { path } = this.state;
+      if (this.destroyed || path === null || version === null) return true;
+      const goAlong = await this.compare(path, version, appeared);
+      if (this.busy) return false;
+      if (this.destroyed) return true;
+      if (this.autosaving || this.version !== version || this.state.path !== path) continue;
+      goAlong();
+      return true;
+    }
+    return true;
+  }
+
+  /** Compares the file with the version on disk. Returns what is to be done about it. */
+  private async compare(path: string, version: Version, appeared: readonly string[]): Promise<() => void> {
+    const nothing = (): void => {};
+    try {
+      await this.backend.check(path, version);
+      return () => {
+        // It is back as it was: autosave goes on.
+        this.set({ conflict: null });
+        this.resume();
+      };
+    } catch (error) {
+      const found = conflictOf(error);
+      // A drive that is away, perhaps. Saving says so.
+      if (!found) return nothing;
+      if (found === "missing") return this.findAgain(version, appeared);
+    }
+    try {
+      const now = await this.backend.read(path);
+      return () => this.readAgain(now);
+    } catch (error) {
+      const isText = !(error instanceof FileError && error.kind === "notText");
+      return isText ? nothing : () => this.set({ conflict: "changed" });
+    }
+  }
+
+  private async findAgain(version: Version, appeared: readonly string[]): Promise<() => void> {
+    const missing = (): void => this.set({ conflict: "missing" });
+    // Empty files are all the same.
+    if (appeared.length === 0 || this.savedText === "") return missing;
+    try {
+      const [path, another] = await this.backend.findSame(appeared, version);
+      if (path === undefined || another !== undefined) return missing;
+      const identity = await this.backend.identity(path);
+      return () => {
+        if (this.isOpenElsewhere(identity)) return missing();
+        this.identity = identity;
+        const news = "Another program moved or renamed the file";
+        this.set({ path, name: fileName(path), conflict: null, news });
+        this.resume();
+      };
+    } catch {
+      return missing;
+    }
+  }
+
+  private readAgain({ text, version }: { text: string; version: Version }): void {
+    // Saving finds the conflict, if the text of the input method stays.
+    if (this.view.composing) return;
+    try {
+      if (this.hasUnsaved()) {
+        this.set({ conflict: "changed" });
+        return;
+      }
+      this.view.reload(text);
+    } catch (error) {
+      console.error("lexi: the changed file could not be loaded", error);
+      this.set({ conflict: "changed" });
+      return;
+    }
+    this.version = version;
+    this.set({ conflict: null, message: null, news: "Read again, as another program changed the file" });
+    this.markSaved(this.view.markdown(), this.view.revision);
   }
 
   // Autosave
@@ -421,7 +520,7 @@ export class DocumentFile {
     const revision = this.view.revision;
     const text = this.view.markdown();
     this.version = await this.backend.write(path, text, expect);
-    this.set({ path, name: fileName(path), conflict: null, message: null, saveMs: performance.now() - t0 });
+    this.set({ path, name: fileName(path), conflict: null, message: null, news: null, saveMs: performance.now() - t0 });
     this.markSaved(text, revision);
   }
 
@@ -618,7 +717,7 @@ export class DocumentFile {
     const { text, version } = await this.backend.read(path);
     this.view.load(text);
     this.version = version;
-    this.set({ path, name: fileName(path), conflict: null, message: null });
+    this.set({ path, name: fileName(path), conflict: null, message: null, news: null });
     this.markSaved(this.view.markdown(), this.view.revision);
   }
 

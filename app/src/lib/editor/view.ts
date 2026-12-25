@@ -317,6 +317,28 @@ export class EditorView implements DocumentPage {
     this.afterFrame(t0, (ms) => (this.openMs = ms));
   }
 
+  /** Draws another version of the document's text where the reader was, wherever the focus is. */
+  reloaded(t0: number): void {
+    const doc = this.document;
+    if (!doc?.editor) return;
+    doc.loadMs = 0;
+    this.composition.reset();
+    this.core.heldEnd = null;
+    this.caret.hint = null;
+    this.caret.column = null;
+    this.page.renderAll(doc.editor);
+    this.comeBack(doc);
+    this.showStyle(doc);
+    this.goTo(doc.place);
+    this.finder.searchAll();
+    this.loads++;
+    // Setting the selection would move the focus to the page.
+    this.selectionBehind = document.activeElement !== this.host;
+    if (!this.selectionBehind) syncDomSelection(doc.editor, this.page);
+    this.updateCaret();
+    this.afterFrame(t0, (ms) => (this.openMs = ms));
+  }
+
   /** The document as Markdown, as saving would write it. */
   markdown(): string {
     return this.document?.markdown() ?? "";

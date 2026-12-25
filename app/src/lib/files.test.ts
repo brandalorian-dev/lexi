@@ -434,3 +434,162 @@ describe("letting the text go", () => {
     expect(t.asked).toHaveLength(1);
   });
 });
+
+describe("another program", () => {
+  it("changes the file: it is read again if there is no unsaved text", async () => {
+    const t = setup();
+    await t.openFile();
+    t.disk.files.set("/a.md", "theirs");
+    expect(await t.file.look([])).toBe(true);
+    expect(t.view).toMatchObject({ text: "theirs", reloads: 1, focused: 0 });
+    expect(t.state()).toMatchObject({ dirty: false, conflict: null, message: null });
+    expect(t.state().news).toMatch(/^Read again/);
+    // The next save knows the new version.
+    t.type("!");
+    expect(t.state().news).toBeNull();
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(t.disk.files.get("/a.md")).toBe("theirs!");
+    // Lexi's own version is nothing new.
+    await t.file.look([]);
+    expect(t.view.reloads).toBe(1);
+  });
+
+  it("changes the file: unsaved text stays, and it is a conflict", async () => {
+    const t = setup();
+    await t.openFile();
+    t.type("!");
+    t.disk.files.set("/a.md", "theirs");
+    await t.file.look([]);
+    expect(t.view.text).toBe("old!");
+    expect(t.state()).toMatchObject({ dirty: true, conflict: "changed", news: null });
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(t.disk.files.get("/a.md")).toBe("theirs");
+    // It changes the file back: autosave goes on.
+    t.disk.files.set("/a.md", "old");
+    await t.file.look([]);
+    expect(t.state().conflict).toBeNull();
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(t.disk.files.get("/a.md")).toBe("old!");
+  });
+
+  it("keeps what is typed while the changed file is read", async () => {
+    const t = setup();
+    await t.openFile();
+    t.disk.files.set("/a.md", "theirs");
+    const { read } = t.disk;
+    t.disk.read = async (path) => {
+      const now = await read.call(t.disk, path);
+      t.type("!");
+      return now;
+    };
+    await t.file.look([]);
+    expect(t.view.text).toBe("old!");
+    expect(t.state().conflict).toBe("changed");
+  });
+
+  it("leaves text of an input method alone", async () => {
+    const t = setup();
+    await t.openFile();
+    t.view.preedit = "日本";
+    t.disk.files.set("/a.md", "theirs");
+    await t.file.look([]);
+    expect(t.view).toMatchObject({ text: "old", preedit: "日本" });
+    expect(t.state().conflict).toBeNull();
+  });
+
+  it("waits for an autosave, and compares again if one came between", async () => {
+    const t = setup();
+    await t.openFile();
+    t.type("!");
+    let saving: Promise<unknown> | undefined;
+    const { check } = t.disk;
+    t.disk.check = async (path, version) => {
+      if (!saving) {
+        saving = vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+        await saving;
+      }
+      return check.call(t.disk, path, version);
+    };
+    await t.file.look([]);
+    expect(t.state()).toMatchObject({ dirty: false, conflict: null, news: null });
+    expect(t.view.reloads).toBe(0);
+    expect(t.disk.files.get("/a.md")).toBe("old!");
+  });
+
+  it("moves the file: it is followed, with its unsaved text", async () => {
+    const t = setup();
+    await t.openFile();
+    t.type("!");
+    t.disk.files.delete("/a.md");
+    t.disk.files.set("/b/new.md", "old");
+    await t.file.look(["/b/other.md", "/b/new.md"]);
+    expect(t.state()).toMatchObject({ path: "/b/new.md", name: "new.md", conflict: null, dirty: true });
+    expect(t.state().news).toMatch(/moved or renamed/);
+    expect(t.file.has("/b/new.md")).toBe(true);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect([...t.disk.files]).toEqual([["/b/new.md", "old!"]]);
+  });
+
+  it("removes the file: not followed if it is not clear where to", async () => {
+    const t = setup();
+    await t.openFile();
+    t.disk.files.delete("/a.md");
+    t.disk.files.set("/b.md", "old");
+    t.disk.files.set("/c.md", "old");
+    await t.file.look(["/b.md", "/c.md"]);
+    expect(t.state()).toMatchObject({ path: "/a.md", conflict: "missing" });
+    // One of them goes: now it is.
+    t.disk.files.delete("/c.md");
+    await t.file.look(["/b.md", "/c.md"]);
+    expect(t.state()).toMatchObject({ path: "/b.md", conflict: null });
+  });
+
+  it("removes an empty file, which is like any other", async () => {
+    const t = setup();
+    await t.openFile("");
+    t.disk.files.delete("/a.md");
+    t.disk.files.set("/b.md", "");
+    await t.file.look(["/b.md"]);
+    expect(t.state()).toMatchObject({ path: "/a.md", conflict: "missing" });
+  });
+
+  it("puts something in its place that is not text", async () => {
+    const t = setup();
+    await t.openFile();
+    t.disk.files.set("/a.md", "picture");
+    t.disk.read = () => Promise.reject(new FileError("notText", "no"));
+    await t.file.look([]);
+    expect(t.view.text).toBe("old");
+    expect(t.state().conflict).toBe("changed");
+  });
+
+  it("does nothing about a drive that is away", async () => {
+    const t = setup();
+    await t.openFile();
+    t.disk.fail = new FileError("other", "away");
+    await t.file.look([]);
+    expect(t.state()).toMatchObject({ conflict: null, message: null });
+  });
+
+  it("waits while a command runs", async () => {
+    const t = setup();
+    await t.openFile();
+    t.disk.files.set("/a.md", "theirs");
+    let looked: boolean | undefined;
+    await t.file.undisturbed(async () => void (looked = await t.file.look([])));
+    expect(looked).toBe(false);
+    expect(t.view.text).toBe("old");
+  });
+
+  it("changes the file after the engine crashed: the text stays to be copied", async () => {
+    const t = setup();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await t.openFile();
+    t.view.crashed = true;
+    t.disk.files.set("/a.md", "theirs");
+    await t.file.look([]);
+    expect(t.view.text).toBe("old");
+    expect(t.state().conflict).toBe("changed");
+    vi.restoreAllMocks();
+  });
+});

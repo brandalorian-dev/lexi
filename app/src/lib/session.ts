@@ -11,6 +11,21 @@ export interface Spot {
   readonly top: { readonly block: number; readonly part: number; readonly gap: number } | null;
 }
 
+/**
+ * The same place after the text was changed elsewhere. `before` and `after` are the contents
+ * of the blocks: in those that are the same at the start or the end, it stays in its block.
+ */
+export function followSpot(spot: Spot, before: readonly string[], after: readonly string[]): Spot {
+  const most = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < most && before[start] === after[start]) start++;
+  let end = 0;
+  while (end < most - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
+  const follow = <T extends { readonly block: number }>(at: T): T =>
+    at.block >= before.length - end ? { ...at, block: at.block + after.length - before.length } : at;
+  return { caret: follow(spot.caret), top: spot.top && follow(spot.top) };
+}
+
 export interface TabRecord {
   /** The file on disk. */
   readonly path: string;

@@ -19,6 +19,7 @@ Lexi is a free, open-source, single-user desktop word processor for large creati
 - Shortcuts, toolbar buttons and menu items come from the command table, `app/src/lib/commands.ts`; do not handle a command's key anywhere else.
 - Files are written only through `lexi_project::file::write` (safe replace, changed-on-disk check). Opening, switching and closing documents goes through `Tabs` in `app/src/lib/tabs.ts`, and anything that replaces a document's text through its `DocumentFile` in `app/src/lib/files.ts`, never straight to `load`, or autosave could write it over the user's file. Opening and leaving a project goes through `Projects` in `app/src/lib/projects.ts`.
 - Files and folders in a project are created, renamed, moved, archived and deleted only through the operations in `crates/lexi-project/src/operations.rs`. Each change to the disk there has `before_change()` in front of it, so the tests can stop at it. An operation that can be undone runs inside `undoable` (`operations/undo.rs`), with all folders whose order it can change. The interface runs them through `Projects`, and those that touch existing items inside `Tabs.relocate`, which saves the open files first, holds autosave and lets the tabs follow.
+- What other programs change on disk comes in through `Projects.diskChanged` (from the watcher, `app/src-tauri/src/watch.rs`, and when the window gets the focus): it reads the tree again and calls `Tabs.look`, which compares each open file (`DocumentFile.look`). An event only says that something changed; never act on what it says.
 - Dragging with the mouse goes through `app/src/lib/drag.ts` (pointer events), not the webview's drag and drop.
 - Text files use LF line endings (`.gitattributes`). Files written by Windows tools must be converted back to LF before committing.
 - No network access from the app, except opening a saved web page in Research. No telemetry.
@@ -28,12 +29,12 @@ Lexi is a free, open-source, single-user desktop word processor for large creati
 ```
 crates/lexi-core     document model, edits, undo, Markdown dialect; pure Rust, no file or network access
 crates/lexi-wasm     WebAssembly binding of lexi-core for the editor view
-crates/lexi-project  project folders, ordering, index, file watcher, snapshots, search
+crates/lexi-project  project folders, ordering, index, snapshots, search
 crates/lexi-export   compile to TXT, ODT, EPUB, PDF
 crates/lexi-import   import Markdown, text, ODT, DOCX
 crates/lexi-vocab    vocabulary datapacks and the bundled dictionary
 crates/lexi-cli      `lexi` command-line tool (pack authoring, checks)
-app/src-tauri        Tauri 2 shell and commands
+app/src-tauri        Tauri 2 shell, commands and file watcher
 app/src              Svelte 5 + TypeScript interface; app/src/lib/editor is the editor view
 packs/sample         a vocabulary pack with every feature of the format; the guide is docs/packs.md
 scripts/             development scripts (Node)
