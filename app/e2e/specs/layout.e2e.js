@@ -100,6 +100,42 @@ describe("The layout", () => {
     await expect($('[aria-label="Show the information pane"]')).toHaveAttribute("aria-pressed", "true");
   });
 
+  it("shows the field for a name again when that is asked again", async () => {
+    await press("n", { ctrl: true });
+    await expect(field()).toBeFocused();
+    // The field stays in the tree without the focus.
+    await press(Key.F8);
+    await become(pane, "Document");
+    await press("n", { ctrl: true });
+    await expect(field()).toBeFocused();
+    await press(Key.F11);
+    await become(chrome, "");
+    await press("n", { ctrl: true });
+    await expect(field()).toBeFocused();
+    await become(chrome, ALL);
+    await press(Key.Escape);
+    // Hidden before focus mode began.
+    await editor().click();
+    await press(Key.F8);
+    await press(Key.F11);
+    await become(chrome, "");
+    await press("n", { ctrl: true });
+    await expect(field()).toBeFocused();
+    await become(chrome, ALL);
+    await press(Key.Escape);
+  });
+
+  it("gives the page the focus when an edge that had it goes", async () => {
+    for (const [key, back] of [[Key.F8, Key.F8], [Key.F11, Key.F11]]) {
+      await browser.execute((e) => e.focus(), await edge("Project Explorer"));
+      await become(pane, "Width of the Project Explorer");
+      await press(key);
+      await become(pane, "Document");
+      await press(back);
+      await become(chrome, ALL);
+    }
+  });
+
   it("changes the width of a pane with the mouse and with the keys, and keeps it", async () => {
     const drag = async (name, by, end) => {
       let action = browser.action("pointer").move({ origin: await edge(name) }).down();

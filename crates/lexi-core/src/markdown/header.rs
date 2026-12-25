@@ -45,6 +45,10 @@ pub(super) fn with_style(
     if inner.trim().is_empty() && (header.is_none() || !original.trim().is_empty()) {
         return Ok(None);
     }
+    // A line that looks like the end of the header would cut it short.
+    if inner.lines().any(|l| matches!(l.trim_end(), "---" | "...")) {
+        return Err(HeaderProblem::NotWritable);
+    }
     Ok(Some(format!("{open}{inner}{close}")))
 }
 
@@ -76,7 +80,29 @@ pub fn with_yaml_style(
     if !whole.is_empty() && !whole.ends_with('\n') {
         whole.push('\n');
     }
-    Ok(changed(&whole, read, to)?.unwrap_or_else(|| text.to_owned()))
+    // A line of three dots ends the YAML: what is added goes before it.
+    let is_end = |line: &str| {
+        line.strip_prefix("...")
+            .is_some_and(|rest| rest.trim_start().len() < rest.len() || rest.is_empty())
+    };
+    let mut end = 0;
+    for line in whole.split_inclusive('\n') {
+        if is_end(line) {
+            break;
+        }
+        end += line.len();
+    }
+    let (body, tail) = whole.split_at(end);
+    let Some(body) = changed(body, read, to)? else {
+        return Ok(text.to_owned());
+    };
+    let written = format!("{body}{tail}");
+    let again = yaml_style(&written);
+    let is_same = |s: Setting| again.style.text(s) == to.text(s);
+    if again.problem.is_some() || !Setting::ALL.into_iter().all(is_same) {
+        return Err(HeaderProblem::NotWritable);
+    }
+    Ok(written)
 }
 
 /// The lines of a header with the settings of `to` that differ from `read`; `None` if none do.
@@ -264,9 +290,7 @@ fn check(before: &str, after: &str, to: &Style, changed: &[Setting]) -> Result<(
     let as_wanted = changed
         .iter()
         .all(|s| !unusable.contains(s) && style.text(*s) == to.text(*s));
-    // A line that looks like the end of the header would cut it short.
-    let ends_early = after.lines().any(|l| matches!(l.trim_end(), "---" | "..."));
-    if as_wanted && !ends_early && old.others(changed)? == new.others(changed).map_err(refused)? {
+    if as_wanted && old.others(changed)? == new.others(changed).map_err(refused)? {
         Ok(())
     } else {
         Err(HeaderProblem::NotWritable)

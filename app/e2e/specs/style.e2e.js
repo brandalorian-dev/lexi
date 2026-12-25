@@ -244,6 +244,30 @@ describe("Style", () => {
     expect(Math.abs((await top()) - place)).toBeLessThan(0.1);
   });
 
+  it("does not move the page on a resize after a paragraph became shorter", async () => {
+    await $("button=50,000 words").click();
+    const scrolled = () => browser.execute(() => document.querySelector(".desk").scrollTop);
+    // The top of the window cuts a paragraph of several lines in the middle.
+    const at = await browser.execute(() => {
+      const pane = document.querySelector(".desk");
+      const blocks = [...document.querySelectorAll('[aria-label="Document"] > p')];
+      const block = blocks.slice(blocks.length / 2).find((b) => b.clientHeight > 100);
+      const top = pane.getBoundingClientRect().top;
+      pane.scrollTop += block.getBoundingClientRect().top + block.clientHeight / 2 - top;
+      const box = block.getBoundingClientRect();
+      return { x: Math.round(box.left + box.width / 2), y: Math.round(top + 30) };
+    });
+    await browser.pause(200);
+    await browser.action("pointer").move(at).down().up().perform();
+    await press(Key.Enter);
+    await browser.pause(200);
+    const before = await scrolled();
+    expect(before).toBeGreaterThan(1000);
+    await browser.execute(() => window.dispatchEvent(new Event("resize")));
+    await browser.pause(200);
+    expect(Math.abs((await scrolled()) - before)).toBeLessThan(2);
+  });
+
   it("keeps the reader's place when the panes go and in focus mode", async () => {
     await $("button=50,000 words").click();
     // So large that the lines change with the width of the page.

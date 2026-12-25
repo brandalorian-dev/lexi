@@ -106,7 +106,7 @@ export class EditorView implements DocumentPage {
   private selected: SelectionState | null = null;
   private found: FindState | null = null;
   private counted: WordCount | null = null;
-  /** Where the reader was when the page last scrolled; undefined if that is not known. */
+  /** Where the reader was after the last scroll or change; undefined if that is not known. */
   private lastPlace: Place | null | undefined;
   /** The right button was pressed in the page, and the menu for it has not opened yet. */
   private rightPressed = false;
@@ -624,6 +624,7 @@ export class EditorView implements DocumentPage {
       // From the very start, the top of the page stays in view as long as the caret does.
       if (!atStart || !inView(caretNow)) pane.scrollTop += caretNow.top - caret.top;
     } else if (place) this.goTo(place);
+    this.lastPlace = this.placeNow();
   }
 
   /** Where the reader is, or null at the very start. */
@@ -796,6 +797,8 @@ export class EditorView implements DocumentPage {
       // Reading layout here forces it, so the time includes it.
       void this.host.offsetHeight;
       record(performance.now() - t0);
+      // What changed may have another height now.
+      this.lastPlace = this.placeNow();
       this.emitStats();
     });
   }

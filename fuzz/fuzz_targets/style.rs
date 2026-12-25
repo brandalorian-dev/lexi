@@ -3,7 +3,7 @@
 #![no_main]
 
 use lexi_core::Editor;
-use lexi_core::markdown::{read, write};
+use lexi_core::markdown::{read, with_yaml_style, write, yaml_style};
 use lexi_core::style::Setting;
 use libfuzzer_sys::arbitrary::{self, Arbitrary};
 use libfuzzer_sys::fuzz_target;
@@ -28,6 +28,24 @@ fuzz_target!(|input: Input| {
                 let _ = style.set(setting, value);
             }
             None => style.drop_setting(setting),
+        }
+    }
+
+    // The same text as `lexi.yaml`, whose settings are its own.
+    let project = yaml_style(input.header);
+    let mut wanted = project.style.clone();
+    for setting in Setting::ALL {
+        if let Some(value) = style.text(setting) {
+            let _ = wanted.set(setting, &value);
+        }
+    }
+    if let Ok(written) = with_yaml_style(input.header, &project, &wanted)
+        && written != input.header
+    {
+        let again = yaml_style(&written);
+        assert_eq!(again.problem, None);
+        for setting in Setting::ALL {
+            assert_eq!(again.style.text(setting), wanted.text(setting));
         }
     }
 

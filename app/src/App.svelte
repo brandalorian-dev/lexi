@@ -190,15 +190,17 @@
 
   /** Changes what shows around the page, or how wide it is. The reader stays where they are. */
   function changeLayout(change: () => void): void {
-    const now = (): void => {
+    const focused = document.activeElement;
+    const run = (): void => {
       change();
       flushSync();
     };
-    if (view) view.keepPlace(now);
-    else now();
-    // What had the focus may have gone.
-    const focused = document.activeElement;
-    if (shownFile && focused !== document.body && focused && !isDisplayed(focused)) view?.focus();
+    if (view) view.keepPlace(run);
+    else run();
+    // What had the focus may have gone, and nothing else has taken it.
+    const isGone = (e: Element | null): boolean => e === null || !isDisplayed(e);
+    const now = document.activeElement;
+    if (shownFile && isGone(focused) && (now === document.body || isGone(now))) view?.focus();
   }
 
   function showPane(name: PaneName, shown: boolean): void {
@@ -213,7 +215,22 @@
   function setFocusMode(on: boolean): void {
     if (on === focusMode) return;
     changeLayout(() => (focusMode = on));
+    fillScreen(on);
+  }
+
+  function fillScreen(on: boolean): void {
     if (isTauri()) getCurrentWindow().setFullscreen(on).catch(console.error);
+  }
+
+  /** Shows the tree, where a name is typed. At once, or the field could not take the focus. */
+  function showTree(): void {
+    const wasFocusMode = focusMode;
+    if (!wasFocusMode && settings.panes.explorer.shown) return;
+    changeLayout(() => {
+      focusMode = false;
+      settings.changePane("explorer", { shown: true });
+    });
+    if (wasFocusMode) fillScreen(false);
   }
 
   function nextPane(by: 1 | -1): void {
@@ -280,15 +297,12 @@
       tauriProjects,
       (question) => askDialog.ask(question),
       (state) => {
-        const isAsking = state.naming !== null && projectsState.naming === null;
+        // Also asked again for a name while the field is still there.
+        const isAsking = state.naming !== null && state.naming.asked !== projectsState.naming?.asked;
         const styled = projectsState.project !== state.project;
         projectsState = state;
         if (styled) opened.restyle();
-        // The field for the name is in the tree.
-        if (isAsking) {
-          setFocusMode(false);
-          showPane("explorer", true);
-        }
+        if (isAsking) showTree();
       },
     );
     const named = isTauri()

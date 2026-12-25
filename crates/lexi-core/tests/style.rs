@@ -224,6 +224,30 @@ fn a_yaml_file_can_hold_a_style() {
 }
 
 #[test]
+fn a_yaml_file_can_have_lines_that_start_and_end_it() {
+    let mut style = Style::default();
+    assert!(style.set(Setting::Size, "14pt"));
+    for (start, end) in [
+        ("---\nformat: 1\n", ""),
+        ("# mine\n---\nformat: 1\n", "...\n"),
+        ("format: 1\n", "... # the end\n# really\n"),
+    ] {
+        let text = format!("{start}{end}");
+        let written = with_yaml_style(&text, &yaml_style(&text), &style).unwrap();
+        assert_eq!(written, format!("{start}style:\n  size: 14pt\n{end}"));
+        let mut back = style.clone();
+        back.drop_setting(Setting::Size);
+        let back = with_yaml_style(&written, &yaml_style(&written), &back).unwrap();
+        assert_eq!(back, text);
+    }
+    // Two texts in one, which Lexi leaves alone.
+    let text = "...\n---\nformat: 1\n";
+    if let Ok(written) = with_yaml_style(text, &yaml_style(text), &style) {
+        assert_eq!(yaml_style(&written).style, style);
+    }
+}
+
+#[test]
 fn a_style_change_is_one_undo_step_and_is_reported() {
     let mut ed = Editor::new(read("One\n").document);
     let mut style = Style::default();
