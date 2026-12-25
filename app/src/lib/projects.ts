@@ -558,14 +558,17 @@ export class Projects {
     else if (!away) this.focusTree();
   }
 
-  /** What the selected items are called. */
-  get chosenNames(): string {
-    return nameItems(this.chosen);
-  }
-
-  /** The folders that the selected items can go to. */
-  destinations(): Destination[] {
-    return destinations(this.state.project?.items ?? [], this.chosen);
+  /**
+   * For the window that asks where the selected items go: what they are called, the folders
+   * there are, and what moves them. Another item can be selected before the user is done.
+   */
+  get moving(): { names: string; folders: Destination[]; move: (folder: string) => Promise<void> } {
+    const { chosen } = this;
+    return {
+      names: nameItems(chosen),
+      folders: destinations(this.state.project?.items ?? [], chosen),
+      move: (folder) => this.command(() => this.moveItems(chosen, { folder, place: null })),
+    };
   }
 
   /** Moves the selected items to another folder, or to another place in theirs. */
@@ -583,7 +586,7 @@ export class Projects {
   }
 
   private async moveItems(items: readonly ProjectItem[], to: MoveTo): Promise<void> {
-    if (!this.possible.moveTo) return;
+    if (items.length === 0 || items.some((i) => i.fixed)) return;
     const { selects } = this;
     const same = items.every((i) => parentOf(i.path) === to.folder);
     const said: Said = (done, project) => {
@@ -623,8 +626,10 @@ export class Projects {
         if (done?.failed) {
           const { path, error } = done.failed;
           const name = findItem(this.state.project?.items ?? [], path)?.name ?? path;
-          const count = last.paths.length > 1 ? ` ${done.moved.length} of ${last.paths.length} items were put back.` : "";
-          this.set({ message: `${because(`${name} could not be put back`, errorOf(error))}${count}` });
+          // All or nothing, but bringing the others back can fail too.
+          const count = `${done.moved.length > 0 ? done.moved.length : "None"} of the ${last.paths.length} items`;
+          const others = last.paths.length > 1 ? ` ${count} ${done.moved.length === 1 ? "was" : "were"} put back.` : "";
+          this.set({ message: `${because(`${name} could not be put back`, errorOf(error))}${others}` });
         } else if (done && done.moved.length > 0) this.showMoved(done, selects);
       } catch (error) {
         this.set({ message: because("It could not be undone", error) });
@@ -770,7 +775,10 @@ export class Projects {
             const stays = this.held || this.selects !== selects;
             const now = read ?? project;
             const { undo, moved } = done;
-            const last = said && undo ? { text: said(done, now), paths: moved.map(([, to]) => to), undo } : null;
+            let last: LastOperation | null =
+              said && undo ? { text: said(done, now), paths: moved.map(([, to]) => to), undo } : null;
+            // Nothing has changed, so what was before can still be undone.
+            if (done.failed && moved.length === 0) last = this.state.last;
             this.set({ ...this.after(done, paths, now, stays), last, ...then });
           },
         );
@@ -815,7 +823,26 @@ export class Projects {
       const items = new Set(left.length > 0 ? left : current === null ? [] : [current]);
       next = selectionIn({ items, current, anchor: current }, rows);
     }
-    return { project, open: folders, selection: next, message: noticeOf(done, project.items) };
+    const naming = this.namingAfter(done, project);
+    return { project, open: folders, selection: next, naming, message: noticeOf(done, project.items) };
+  }
+
+  /** The field for a name goes along with its item or folder, and goes if that is gone. */
+  private namingAfter(done: Done, { items }: ProjectData): Naming | null {
+    const { naming } = this.state;
+    if (!naming) return null;
+    const { what, place } = naming;
+    const folder = placeAfter(done, place.folder);
+    const after = place.after === null ? null : placeAfter(done, place.after);
+    const item = typeof what === "string" ? null : findItem(items, placeAfter(done, what.path) ?? "");
+    if (typeof what !== "string") {
+      // It is in the row of the item, wherever that is.
+      return item && { ...naming, what: item, place: { folder: parentOf(item.path), after: item.path } };
+    }
+    if (folder === null || (folder !== "" && !findItem(items, folder))) return null;
+    // Behind an item that went somewhere else there is no place for it: then it is last.
+    const isThere = after !== null && parentOf(after) === folder && findItem(items, after) !== null;
+    return { ...naming, place: { folder, after: isThere ? after : null } };
   }
 
   private focusTree(): void {

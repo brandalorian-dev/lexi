@@ -57,7 +57,8 @@ struct Before {
 
 impl Project {
     /// Runs an operation on `paths` that changes the order of no other folders than
-    /// `folders`, and notes how to undo it.
+    /// `folders`, and notes how to undo it. If it fails at the first item, nothing has
+    /// changed.
     pub(super) fn undoable(
         &self,
         paths: &[&str],
@@ -81,6 +82,12 @@ impl Project {
         let steps = std::mem::take(&mut done.moved);
         done.moved = joined(&steps);
         done.undo = self.undo_of(before, steps, &done.moved);
+        if done.failed.is_some() && done.moved.is_empty() {
+            // Names and records were written for items that did not come.
+            if let Some(undo) = done.undo.take() {
+                let _ = self.put_back(&undo);
+            }
+        }
         Ok(done)
     }
 
@@ -93,8 +100,8 @@ impl Project {
         let items: Vec<Step> = steps
             .into_iter()
             .zip(moved)
-            .map(|((from, to), (_, now))| {
-                let title = before.titles.iter().find(|(path, _)| *path == from);
+            .map(|((from, to), (start, now))| {
+                let title = before.titles.iter().find(|(path, _)| path == start);
                 let title = title.and_then(|(_, title)| title.clone());
                 Step {
                     retitled: self.title(now) != title,
@@ -119,35 +126,62 @@ impl Project {
         })
     }
 
-    /// Puts everything back to how it was before an operation. An item stays where it is
-    /// if another program has made something with its old name since.
+    /// Puts everything back to how it was before an operation, or nothing: if one item
+    /// cannot be put back, the others stay too, and it can be tried again. That happens
+    /// if another program holds it, or has made something with its old name since.
     ///
     /// # Errors
-    /// Nothing was moved. What fails later is in [`Done::failed`].
+    /// Nothing was moved. The item that cannot be put back is in [`Done::failed`].
     pub fn undo(&self, undo: &Undo) -> Result<Done> {
-        let mut done = Done::default();
-        // As in the operations: records and names are there before the items are.
-        if let Some(records) = &undo.archived {
-            self.records_back(records)?;
-        }
-        for order in &undo.folders {
-            // A folder may only get its old path back below.
-            let _ = self.order_back(order);
-        }
         let steps: Vec<_> = undo
             .items
             .iter()
             .map(|i| (i.from.clone(), i.to.clone()))
             .collect();
         let now = joined(&steps);
-        for (item, (_, now)) in undo.items.iter().zip(now).rev() {
+        let paths: Vec<&str> = now.iter().map(|(_, now)| now.as_str()).collect();
+        let folders: Vec<&str> = undo
+            .folders
+            .iter()
+            .map(|f| f.folder.as_str())
+            .chain(paths.iter().map(|p| split(p).0))
+            .collect();
+        let mut done = self.undoable(&paths, &folders, || self.put_back(undo))?;
+        let again = done.undo.take();
+        if let Some((failed, _)) = &mut done.failed {
+            // Under the path that the caller knows.
+            if let Some(i) = undo.items.iter().position(|i| i.to == *failed) {
+                failed.clone_from(&now[i].1);
+            }
+            if let Some(again) = again
+                && self.put_back(&again).is_ok_and(|d| d.failed.is_none())
+            {
+                done.moved.clear();
+                done.notices.clear();
+            }
+        }
+        // In the order of the operation.
+        done.moved.reverse();
+        Ok(done)
+    }
+
+    fn put_back(&self, undo: &Undo) -> Result<Done> {
+        let mut done = Done::default();
+        // As in the operations: records and names are there before the items are.
+        if let Some(records) = &undo.archived {
+            self.records_back(records, true)?;
+        }
+        for order in &undo.folders {
+            // A folder may only get its old path back below.
+            let _ = self.order_back(order);
+        }
+        for item in undo.items.iter().rev() {
             if let Err(e) = self.step_back(item, &mut done) {
-                done.failed = Some((now, e));
+                done.failed = Some((item.to.clone(), e));
                 break;
             }
-            done.moved.push((now, item.from.clone()));
+            done.moved.push((item.to.clone(), item.from.clone()));
         }
-        done.moved.reverse();
         let moves = undo.items.iter().any(|i| i.from != i.to);
         if done.failed.is_none() {
             for order in &undo.folders {
@@ -161,7 +195,7 @@ impl Project {
         }
         if let Some(records) = &undo.archived {
             // Without those of items that are no longer there. They do no harm.
-            let _ = self.records_back(records);
+            let _ = self.records_back(records, done.failed.is_some());
         }
         Ok(done)
     }
@@ -235,14 +269,14 @@ impl Project {
         })
     }
 
-    /// Gives the Archive its records back, and keeps newer ones of items that are there.
-    fn records_back(&self, before: &[Record]) -> Result<()> {
+    /// Gives the Archive its records back. `keep` keeps newer ones of items that are there.
+    fn records_back(&self, before: &[Record], keep: bool) -> Result<()> {
         let archive = self.archive_folder();
         let folder = self.folder(&archive)?;
         self.edit_archive(|list| {
             let newer = |r: &Record| {
                 field(r, "name").is_some_and(|name| {
-                    !before.iter().any(|b| is_called(b, name))
+                    keep && !before.iter().any(|b| is_called(b, name))
                         && is_plain(name)
                         && folder.join(name).symlink_metadata().is_ok()
                 })
@@ -263,14 +297,21 @@ impl Undo {
 }
 
 /// Moves one after the other, as if at once: an item that was put into a folder which
-/// was moved later is where that folder is now.
+/// was moved later is where that folder is now, and one that was taken out of a folder
+/// which was moved before comes from where that was.
 fn joined(steps: &[(String, String)]) -> Vec<(String, String)> {
     let mut moved: Vec<(String, String)> = Vec::new();
-    for (from, to) in steps {
+    for (i, (from, to)) in steps.iter().enumerate() {
+        let mut start = from.clone();
+        for (from, to) in steps[..i].iter().rev() {
+            if same_or_in(&start, to) {
+                start = format!("{from}{}", &start[to.len()..]);
+            }
+        }
         for (_, now) in moved.iter_mut().filter(|(_, now)| same_or_in(now, from)) {
             *now = format!("{to}{}", &now[from.len()..]);
         }
-        moved.push((from.clone(), to.clone()));
+        moved.push((start, to.clone()));
     }
     moved
 }

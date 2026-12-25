@@ -4,12 +4,6 @@
   import { tick } from "svelte";
   import type { Destination } from "./project";
 
-  interface Props {
-    onmove: (folder: string) => void;
-  }
-
-  let { onmove }: Props = $props();
-
   let dialog: HTMLDialogElement;
   let list: HTMLDivElement | undefined = $state();
   let typed = $state("");
@@ -17,6 +11,7 @@
   /** What is to be moved, in words. */
   let what = $state("");
   let chosen: string | null = $state(null);
+  let move: (folder: string) => void = () => {};
 
   const wanted = $derived(typed.trim().toLowerCase());
   const shown = $derived(folders.filter((f) => f.name.toLowerCase().includes(wanted)));
@@ -26,10 +21,12 @@
     usable.find((f) => f.path === chosen) ?? (wanted === "" ? undefined : usable[0]),
   );
 
-  export function open(items: string, destinations: readonly Destination[]): void {
+  /** `onmove` gets the folder that the user chose. */
+  export function open(items: string, destinations: readonly Destination[], onmove: (folder: string) => void): void {
     if (dialog.open) return;
     what = items;
     folders = destinations;
+    move = onmove;
     typed = "";
     chosen = null;
     dialog.showModal();
@@ -40,7 +37,7 @@
     if (!active) return;
     const { path } = active;
     dialog.close();
-    onmove(path);
+    move(path);
   }
 
   function onKeyDown(e: KeyboardEvent): void {

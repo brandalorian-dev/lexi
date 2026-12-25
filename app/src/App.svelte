@@ -111,7 +111,10 @@
         possible: p.possible,
         newFolder: () => p.newFolder(),
         rename: () => p.rename(),
-        moveTo: () => moveDialog.open(p.chosenNames, p.destinations()),
+        moveTo: () => {
+          const { names, folders, move } = p.moving;
+          moveDialog.open(names, folders, (folder) => void move(folder));
+        },
         moveUp: () => p.step("up"),
         moveDown: () => p.step("down"),
         archive: () => p.archive(),
@@ -433,7 +436,7 @@
   {projects}
   onmade={(root, first) => void projects?.open(root, first)}
 />
-<MoveDialog bind:this={moveDialog} onmove={(folder) => void projects?.moveTo({ folder, place: null })} />
+<MoveDialog bind:this={moveDialog} />
 <ContextMenu bind:this={contextMenu} context={commandContext} />
 {#if tabsState.picking || projectsState.picking}
   <PickingNotice />

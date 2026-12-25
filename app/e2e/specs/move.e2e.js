@@ -24,11 +24,16 @@ async function pointOf(name, part, left = 75) {
   return { x: Math.round(at.x + left), y: Math.round(at.y + size.height * part) };
 }
 
+/**
+ * One mouse for all steps of a drag. Without a name each step has a new one, whose button
+ * is not pressed: on Windows its moves would end the drag.
+ */
+const mouse = () => browser.action("pointer", { id: "mouse", parameters: { pointerType: "mouse" } });
+
 /** Presses the mouse on an item and moves it over another one, without letting go. */
 async function dragOver(from, to, part, left) {
   const [a, b] = [await pointOf(from, 0.5), await pointOf(to, part, left)];
-  await browser
-    .action("pointer")
+  await mouse()
     .move(a)
     .down()
     .move({ x: a.x + 3, y: a.y + 6, duration: 30 })
@@ -36,7 +41,7 @@ async function dragOver(from, to, part, left) {
     .perform(true);
 }
 
-const letGo = () => browser.action("pointer").up().perform();
+const letGo = () => mouse().up().perform();
 
 /** Selects these items and no others, with Ctrl+click, which opens no file. */
 async function selectOnly(...names) {
@@ -93,7 +98,7 @@ describe("Moving in the Explorer", () => {
     // It opens after a moment, without another move of the mouse.
     await become(tree, `Publications Book [start] storm [calm] part inside end ${rest}`);
     const at = await pointOf("inside", 0.8);
-    await browser.action("pointer").move({ ...at, duration: 50 }).perform(true);
+    await mouse().move({ ...at, duration: 50 }).perform(true);
     await become(target, "below inside");
     await letGo();
     await become(tree, `Publications Book storm part inside [start] [calm] end ${rest}`);

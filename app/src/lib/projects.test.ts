@@ -136,7 +136,8 @@ function setup() {
       }),
     async undo(root, undo) {
       const before = undo as { project: ProjectData; files: Map<string, string> };
-      if (fail.at !== null) return each([fail.at], () => "");
+      // All or nothing.
+      if (fail.at !== null) return did([], { path: fail.at, error: { kind: fail.kind, message: "it is in use" } });
       projects.set(root, before.project);
       const back = state.last?.paths.map((now, i) => [now, lastMoved[i] ?? now] as const) ?? [];
       disk.files = new Map(before.files);
@@ -654,8 +655,8 @@ describe("work in the Explorer", () => {
     const t = await setupOpen(START, END);
     t.p.select(START);
     t.p.select(END, "toggle");
-    expect(t.p.chosenNames).toBe("2 files");
-    expect(t.p.destinations().filter((d) => !d.isHere).map((d) => d.path)).toEqual(["Publications", PART, "Research"]);
+    expect(t.p.moving.names).toBe("2 files");
+    expect(t.p.moving.folders.filter((d) => !d.isHere).map((d) => d.path)).toEqual(["Publications", PART, "Research"]);
     await t.p.moveTo({ folder: PART, place: null });
     expect(t.state().last?.text).toBe("Moved 2 files to Part");
     expect(t.selected()).toEqual([`${PART}/Start.md`, `${PART}/End.md`]);
@@ -735,18 +736,71 @@ describe("work in the Explorer", () => {
     t.fail.at = END;
     await t.p.moveTo({ folder: PART, place: null });
     expect(t.state().message).toBe("End? could not be moved: it is in use.");
+    // Still the one before: this one has moved nothing.
+    expect(t.state().last?.text).toBe("Moved Start to Part as Start 2");
     expect(t.selected()).toEqual([END]);
   });
 
-  it("says what could not be put back", async () => {
+  it("moves what its window named, whatever is selected since", async () => {
+    const t = await setupOpen();
+    t.p.select(END);
+    const { names, move } = t.p.moving;
+    // A file that was clicked before opens only now.
+    await t.p.openItem(t.item(START), false);
+    expect(t.selected()).toEqual([START]);
+    expect(names).toBe("End?");
+    await move(PART);
+    expect(t.state().last?.text).toBe("Moved End? to Part");
+    expect(t.disk.files.has(`/Saga/${START}`)).toBe(true);
+  });
+
+  it("takes the field for a name along, or away with its folder", async () => {
+    const t = await setupOpen();
+    t.p.select(PART);
+    t.p.rename();
+    await t.p.finishNaming("P2");
+    const renamed = "Publications/One/P2";
+    t.p.select(renamed);
+    await t.p.newFile();
+    expect(t.state().naming?.place.folder).toBe(renamed);
+    await t.p.undo(true);
+    expect(t.state().naming).toMatchObject({ what: "file", place: { folder: PART, after: null } });
+    t.p.cancelNaming();
+    // The item that is to get a name goes back too.
+    t.p.select(END);
+    await t.p.moveTo({ folder: PART, place: null });
+    t.p.rename();
+    await t.p.undo(true);
+    expect(t.state().naming).toMatchObject({ what: { path: END }, place: { folder: "Publications/One", after: END } });
+    t.p.cancelNaming();
+    // Of a folder that goes, nothing is left to name.
+    t.p.select(PART);
+    await t.p.newFile();
+    t.answers.push("delete");
+    await t.p.remove();
+    expect(t.state().naming).toBeNull();
+  });
+
+  it("says what could not be put back, and offers it again", async () => {
     const t = await setupOpen();
     t.p.select(START);
     t.p.select(END, "toggle");
     await t.p.archive();
     t.fail.at = "Archive/Start.md";
     await t.p.undo();
-    expect(t.state().message).toBe("Start could not be put back: it is in use. 0 of 2 items were put back.");
+    expect(t.state().message).toBe("Start could not be put back: it is in use. None of the 2 items were put back.");
+    expect(t.state().last?.text).toBe("Moved 2 files to the Archive");
+    // Nor does an operation that did nothing take the offer away.
+    t.p.toggle("Archive");
+    t.p.select("Archive/Start.md");
+    t.answers.push("delete");
+    await t.p.remove();
+    expect(t.state().message).toContain("could not be deleted");
+    expect(t.state().last?.text).toBe("Moved 2 files to the Archive");
+    t.fail.at = null;
+    await t.p.undo();
     expect(t.state().last).toBeNull();
+    expect(t.disk.files.has(`/Saga/${START}`)).toBe(true);
   });
 
   it("drops from the selection what no longer shows", async () => {

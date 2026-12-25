@@ -309,7 +309,8 @@ function moveInFront(
 
 /**
  * One place up or down in their folder. Several items that are apart come together first.
- * Null if they are at the end already, or in different folders.
+ * Null if they are at the end already, in different folders or in the Archive, where
+ * nothing has a place of its own.
  */
 export function stepTo(
   items: readonly ProjectItem[],
@@ -319,6 +320,8 @@ export function stepTo(
   const paths = chosen.map((i) => i.path);
   const folder = parentOf(paths[0] ?? "");
   if (paths.length === 0 || chosen.some((i) => i.fixed || parentOf(i.path) !== folder)) return null;
+  const archive = fixedFolder(items, "Archive");
+  if (archive && isIn(folder, archive.path)) return null;
   const there = movableIn(items, folder);
   const at = paths.map((path) => there.indexOf(path));
   const index = way === "up" ? Math.max(0, Math.min(...at) - 1) : Math.max(...at) + 2;

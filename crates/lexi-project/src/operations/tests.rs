@@ -724,18 +724,81 @@ fn undoing_replaces_nothing() {
     put_file(&project, &b, "new\n");
     put_file(&project, &format!("{BOOK}/d.md"), "new\n");
     let undo = done.undo.unwrap();
+    let before = contents(project.root());
     let done = project.undo(&undo).unwrap();
     let (path, e) = done.failed.unwrap();
     assert_eq!(path, "Research/b.md");
     assert!(matches!(e, OperationError::Exists));
-    assert_eq!(done.moved, [("Research/c.md".to_owned(), c)]);
-    assert_eq!(text(&project, &b), "new\n");
-    assert_eq!(text(&project, "Research/b.md"), format!("text of {b}\n"));
+    // Nor is anything half undone, and it can be tried again.
+    assert_eq!(done.moved, []);
+    assert_eq!(contents(project.root()), before);
+    fs::remove_file(project.root().join(&b)).unwrap();
+    let done = project.undo(&undo).unwrap();
+    assert!(done.failed.is_none());
+    assert_eq!(done.moved.len(), 3);
+    assert_eq!(shown(&project, BOOK), ["c", "a", "Part", "d", "b"]);
+    new_paths(project.move_items(&[&b], "Research", None).unwrap());
     // Paths that lead out of the project come to nothing.
     let done = project.rename("Research/b.md", "e").unwrap();
     let undo = done.undo.unwrap().with_first_path("Research/../../e.md");
     let failed = project.undo(&undo).unwrap().failed.unwrap();
     assert!(matches!(failed.1, OperationError::NotInProject));
+}
+
+#[test]
+fn a_failed_undo_leaves_the_archive_usable() {
+    let temp = Temp::new();
+    let project = book(&temp);
+    let part = "Publications/Book/Part";
+    new_paths(project.archive(&[&format!("{part}/x.md")]).unwrap());
+    let done = project.rename(part, "Part Two").unwrap();
+    // Something has the old name again, so the folder cannot have it back.
+    fs::create_dir(project.root().join(part)).unwrap();
+    let done = project.undo(&done.undo.unwrap()).unwrap();
+    assert_eq!(done.failed.unwrap().0, format!("{part} Two"));
+    let restored = project.restore(&["Archive/x.md"]);
+    assert_eq!(new_paths(restored), [format!("{part} Two/x.md")]);
+}
+
+#[test]
+fn a_failed_undo_of_nested_items_changes_nothing() {
+    let temp = Temp::new();
+    let project = book(&temp);
+    let part = "Publications/Book/Part";
+    put_file(&project, &format!("{part}/y.md"), "text of y\n");
+    new_paths(project.rename(&format!("{part}/x.md"), "Who?").unwrap());
+    new_paths(project.archive(&[&format!("{part}/Who.md")]).unwrap());
+    new_paths(project.archive(&[part]).unwrap());
+    let done = project.restore(&["Archive/Who.md", "Archive/Part"]);
+    assert!(done.failed.is_none());
+    put_file(&project, "Archive/Who.md", "new\n");
+    let before = contents(project.root());
+    let undone = project.undo(&done.undo.unwrap()).unwrap();
+    assert_eq!(undone.failed.unwrap().0, format!("{part}/Who.md"));
+    assert_eq!(undone.moved, []);
+    assert_eq!(contents(project.root()), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_move_that_fails_at_once_changes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = Temp::new();
+    let project = book(&temp);
+    let part = project.root().join("Publications/Book/Part");
+    let allow = |mode| fs::set_permissions(&part, fs::Permissions::from_mode(mode)).unwrap();
+    let before = contents(project.root());
+    // Nothing can be taken out of this folder.
+    allow(0o555);
+    let x = "Publications/Book/Part/x.md";
+    let done = project.move_items(&[x], "Research", Some(&Place::First));
+    allow(0o755);
+    let done = done.unwrap();
+    // Unless the tests run as root.
+    if done.failed.is_some() {
+        assert_eq!(done.undo, None);
+        assert_eq!(contents(project.root()), before);
+    }
 }
 
 // Any series of operations, stopped anywhere

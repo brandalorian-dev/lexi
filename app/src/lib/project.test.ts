@@ -158,6 +158,10 @@ describe("selecting", () => {
     expect(can(START, PART)).toBe("moveTo moveDown archive remove");
     expect(can(START, "Research")).toBe("");
     expect(can("Archive/Old.md")).toBe("rename moveTo restore remove");
+    // In the Archive nothing has a place of its own.
+    const archived = [folder("Archive", [text("Archive/A.md"), text("Archive/B.md")], true)];
+    const both = possible(archived, archived[0]?.items.slice(1) ?? []);
+    expect(both).toMatchObject({ moveTo: true, moveUp: false, moveDown: false });
     expect(can("Archive/Old.md", START)).toBe("moveTo remove");
   });
 
