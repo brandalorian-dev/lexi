@@ -171,7 +171,7 @@ function setup() {
   let state: ProjectsState = NO_PROJECTS;
   const answers: Array<string | null> = [];
   const tabs: Tabs<FakeView> = new Tabs<FakeView>(
-    { show: () => {} },
+    [{ show: () => {} }, { show: () => {} }],
     () => new FakeView(),
     disk,
     async () => answers.shift() as never,

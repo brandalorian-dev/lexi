@@ -1,7 +1,7 @@
 <script lang="ts">
   // Find and replace in the open file (M2_PLAN section 3.9): a bar between the toolbar and
   // the page, so that it covers no text. It stays open while the user writes.
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { FIND_NEXT, FIND_PREVIOUS } from "./commands";
   import type { FindState, Direction } from "./editor/find";
   import type { EditorView } from "./editor/view";
@@ -33,6 +33,18 @@
     const count = found.count.toLocaleString("en");
     if (found.current !== null) return `${found.current.toLocaleString("en")} of ${count}`;
     return found.count === 0 ? "No matches" : found.count === 1 ? "1 match" : `${count} matches`;
+  });
+
+  // The user goes on in the other half of the window: the bar looks there from now on.
+  $effect(() => {
+    const v = view;
+    untrack(() => {
+      done = null;
+      if (shown) v?.find(query, false);
+    });
+    return () => {
+      if (untrack(() => shown)) v?.find(null);
+    };
   });
 
   /** Opens the bar with the selected text, or what was looked for last, to type over. */

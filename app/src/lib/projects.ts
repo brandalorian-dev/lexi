@@ -90,7 +90,7 @@ export interface ProjectBackend {
 /** What is needed from the tabs. */
 export interface ProjectTabs {
   newFile(): Promise<void>;
-  openNamed(path: string, temporary?: boolean): Promise<void>;
+  openNamed(path: string, temporary?: boolean, across?: boolean): Promise<void>;
   restore(records: TabRecords): Promise<void>;
   records(): TabRecords;
   closeAll(before: () => void): Promise<boolean>;
@@ -468,8 +468,17 @@ export class Projects {
     return possible(this.state.project?.items ?? [], this.chosen);
   }
 
-  /** Shows a file of the tree, in the temporary tab unless it is to stay. */
-  openItem(item: ProjectItem, stays: boolean): Promise<void> {
+  /** Shows the selected file in the half of the window that is not used now. */
+  openAcross(): Promise<void> {
+    const [item] = this.chosen;
+    return item && this.possible.openAcross ? this.openItem(item, true, true) : Promise.resolve();
+  }
+
+  /**
+   * Shows a file of the tree, in the temporary tab unless it is to stay. `across`: in the half
+   * that is not used now.
+   */
+  openItem(item: ProjectItem, stays: boolean, across = false): Promise<void> {
     this.select(item.path);
     this.dismissMessage();
     const { project } = this.state;
@@ -481,7 +490,7 @@ export class Projects {
     this.opening = this.opening.then(async () => {
       this.waiting.delete(clicked);
       if (clicked.place === null || this.state.project?.root !== project.root) return;
-      await this.tabs.openNamed(fullPath(project.root, clicked.place), !stays);
+      await this.tabs.openNamed(fullPath(project.root, clicked.place), !stays, across);
     });
     return this.opening;
   }
@@ -597,7 +606,7 @@ export class Projects {
         if (!findItem(project.items, place)) void this.refresh();
       }
     }
-    const key = JSON.stringify([active?.id, tabs.map((t) => [t.file.path, t.temporary])]);
+    const key = JSON.stringify([active?.id, tabs.map((t) => [t.file.path, t.temporary, t.half])]);
     if (key !== this.tabsKey) {
       this.tabsKey = key;
       this.keepSoon();

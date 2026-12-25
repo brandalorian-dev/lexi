@@ -87,7 +87,7 @@ describe("A scene break or raw block that starts the text", () => {
   /** A point above the scene break, and one at the end of the text below it. */
   const places = () =>
     browser.execute(() => {
-      const el = document.querySelector(".block.sceneBreak");
+      const el = document.querySelector(".current .block.sceneBreak");
       el.scrollIntoView({ block: "center" });
       const { x, y, width } = el.getBoundingClientRect();
       const text = el.nextElementSibling.getBoundingClientRect();
@@ -96,7 +96,7 @@ describe("A scene break or raw block that starts the text", () => {
         end: { x: Math.round(text.right - 10), y: Math.round(text.y + text.height / 2) },
       };
     });
-  const blocks = () => browser.execute(() => document.querySelectorAll(".block").length);
+  const blocks = () => browser.execute(() => document.querySelectorAll(".current .block").length);
 
   it("gets text before it with a click above it", async () => {
     const { above } = await places();
@@ -123,7 +123,7 @@ describe("A scene break or raw block that starts the text", () => {
       // Backspace held down since before stops here.
       await browser.execute(() => {
         const e = { key: "Backspace", repeat: true, bubbles: true, cancelable: true };
-        document.querySelector('[aria-label="Document"]').dispatchEvent(new KeyboardEvent("keydown", e));
+        document.querySelector('.current .editor').dispatchEvent(new KeyboardEvent("keydown", e));
       });
       expect(await blocks()).toBe(3);
       await press(key);
@@ -148,7 +148,7 @@ describe("A scene break or raw block that starts the text", () => {
     await press(Key.Home, { ctrl: true });
     await browser.execute(() => {
       const e = { key: "ArrowUp", repeat: true, bubbles: true, cancelable: true };
-      document.querySelector('[aria-label="Document"]').dispatchEvent(new KeyboardEvent("keydown", e));
+      document.querySelector('.current .editor').dispatchEvent(new KeyboardEvent("keydown", e));
     });
     await press(Key.ArrowUp, { shift: true });
     expect(await onBreak()).toBe("Scene break");

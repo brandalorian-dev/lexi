@@ -89,6 +89,11 @@ function focusIsKept(): boolean {
   return document.activeElement?.closest(KEEPS_FOCUS) != null;
 }
 
+/** Whether an element is the page of one of the halves. */
+function isPage(element: Element | null): boolean {
+  return element instanceof HTMLElement && element.isContentEditable;
+}
+
 export class EditorView implements DocumentPage {
   /** The document it shows. */
   private document: OpenDocument | undefined;
@@ -98,8 +103,8 @@ export class EditorView implements DocumentPage {
   private readonly core: ViewCore;
   private readonly finder: Finder;
   private readonly marking: MarkingLayer;
-  /** The engine's selection moved while the find bar had the focus. */
-  private selectionBehind = false;
+  /** The page gets the focus from here, not from the keyboard or the mouse. */
+  private takingFocus = false;
   private loads = 0;
   private lastInputMs: number | null = null;
   private openMs: number | null = null;
@@ -172,9 +177,11 @@ export class EditorView implements DocumentPage {
     this.listen(host, "drop", (e) => e.preventDefault());
     this.listen(host, "dragstart", (e) => e.preventDefault());
     this.listen(host, "focus", () => {
-      // Not with the mouse, which sets its own.
-      if (this.selectionBehind && this.editor && !this.page.pressed) syncDomSelection(this.editor, this.page);
-      this.selectionBehind = false;
+      // The webview has one selection for the window. It may have been elsewhere meanwhile, and
+      // the engine's may have moved. Not with the mouse, which sets its own, nor for
+      // `takeFocus`: WebKitGTK would scroll to what is selected here.
+      const isByKeyboard = !this.page.pressed && !this.takingFocus;
+      if (this.editor && !this.composing && isByKeyboard) syncDomSelection(this.editor, this.page);
       this.updateCaret();
     });
     this.listen(host, "blur", () => {
@@ -215,6 +222,7 @@ export class EditorView implements DocumentPage {
       get editor() {
         return view.editor;
       },
+      takeFocus: () => this.takeFocus(),
       run: (t0, command) => this.run(t0, command),
       type: (text, t0) => {
         if (this.typingAids) this.editor?.typeText(text, t0);
@@ -226,9 +234,10 @@ export class EditorView implements DocumentPage {
 
   /**
    * Shows a document as it was left, with its caret and place, or none. An input method
-   * must have ended (`finishComposition`), or its text could be lost.
+   * must have ended (`finishComposition`), or its text could be lost. Without `focuses` the
+   * focus stays where it is, in the other half.
    */
-  show(next: OpenDocument | null): void {
+  show(next: OpenDocument | null, focuses = true): void {
     const old = this.document;
     if (next === (old ?? null)) return;
     const t0 = performance.now();
@@ -246,7 +255,6 @@ export class EditorView implements DocumentPage {
     this.core.heldEnd = null;
     this.caret.hint = null;
     this.caret.column = null;
-    this.selectionBehind = false;
     this.document = next ?? undefined;
     this.loads++;
     this.lastPlace = undefined;
@@ -268,7 +276,8 @@ export class EditorView implements DocumentPage {
       this.showStyle(next);
       this.goTo(next.place);
       this.finder.searchAll();
-      this.focus();
+      if (focuses) this.focus();
+      else this.updateCaret();
     } catch (error) {
       console.error("lexi: the document could not be shown", error);
     }
@@ -302,7 +311,9 @@ export class EditorView implements DocumentPage {
 
   /** Scrolls to where the document was left, once more after `show` if things above the page changed. */
   returnToPlace(): void {
-    if (this.document) this.goTo(this.document.place);
+    if (!this.document) return;
+    this.goTo(this.document.place);
+    this.updateCaret();
   }
 
   /**
@@ -324,7 +335,7 @@ export class EditorView implements DocumentPage {
     this.finder.searchAll();
     this.showStyle(doc);
     this.loads++;
-    this.host.focus();
+    this.takeFocus(false);
     syncDomSelection(doc.editor, this.page);
     this.updateCaret();
     this.afterFrame(t0, (ms) => (this.openMs = ms));
@@ -346,8 +357,7 @@ export class EditorView implements DocumentPage {
     this.finder.searchAll();
     this.loads++;
     // Setting the selection would move the focus to the page.
-    this.selectionBehind = document.activeElement !== this.host;
-    if (!this.selectionBehind) syncDomSelection(doc.editor, this.page);
+    if (document.activeElement === this.host) syncDomSelection(doc.editor, this.page);
     this.updateCaret();
     this.afterFrame(t0, (ms) => (this.openMs = ms));
   }
@@ -378,8 +388,7 @@ export class EditorView implements DocumentPage {
    * closed and replaced through here, which must work after the engine has crashed.
    */
   focus(): void {
-    // Chromium would scroll to where it puts its own caret first.
-    this.host.focus({ preventScroll: true });
+    this.takeFocus();
     if (!this.editor || this.composing) return;
     try {
       syncDomSelection(this.editor, this.page);
@@ -387,6 +396,13 @@ export class EditorView implements DocumentPage {
     } catch (error) {
       console.error("lexi: the selection could not be shown", error);
     }
+  }
+
+  /** `preventScroll`: Chromium would scroll to where it puts its own caret first. */
+  private takeFocus(preventScroll = true): void {
+    this.takingFocus = true;
+    this.host.focus({ preventScroll });
+    this.takingFocus = false;
   }
 
   /** Gives the focus back to the page after a command, unless the find bar has it. */
@@ -485,7 +501,6 @@ export class EditorView implements DocumentPage {
     setSelection(ed, sel);
     this.caret.hint = null;
     if (document.activeElement === this.host) syncDomSelection(ed, this.page);
-    else this.selectionBehind = true;
     this.updateCaret();
     const pane = scrollPane(this.host);
     const box = this.page.range(sel.head.block, [sel.anchor.offset, sel.head.offset])?.getBoundingClientRect();
@@ -695,7 +710,7 @@ export class EditorView implements DocumentPage {
     const pos = { block, offset };
     setSelection(ed, { anchor: pos, head: pos });
     this.caret.hint = null;
-    this.host.focus();
+    this.takeFocus(false);
     syncDomSelection(ed, this.page);
     this.updateCaret();
     this.page.element(block)?.scrollIntoView({ block: "center" });
@@ -729,10 +744,11 @@ export class EditorView implements DocumentPage {
       }
       doc.changed();
       // Setting the selection moves the focus to the page. A change of style alone
-      // must not take it from the style panel.
+      // must not take it from the style panel, and no change from the page of the other half:
+      // the text of an input method comes after the click that went there.
       const redrawn = changes.updated.length > 0 || changes.removed.length > 0 || changes.order !== null;
-      if (redrawn && focusIsKept()) this.selectionBehind = true;
-      else if (redrawn || document.activeElement === this.host) syncDomSelection(ed, this.page);
+      const isAway = focusIsKept() || isPage(document.activeElement);
+      if (document.activeElement === this.host || (redrawn && !isAway)) syncDomSelection(ed, this.page);
     }
     this.updateCaret();
     doc?.onChange?.();

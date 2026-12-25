@@ -97,6 +97,23 @@ export function savePane(name: PaneName, pane: PaneLayout, storage: Pick<Storage
   storage.setItem(paneKey(name), `${pane.width}${pane.shown ? "" : " hidden"}`);
 }
 
+const SPLIT_KEY = "lexi.split";
+/** The least and the most that the left half can have of the room for both, in percent. */
+export const SPLIT_LIMITS = { min: 20, max: 80 } as const;
+
+export function splitWithin(percent: number): number {
+  return Math.max(SPLIT_LIMITS.min, Math.min(SPLIT_LIMITS.max, percent));
+}
+
+export function loadSplit(storage: Pick<Storage, "getItem"> = localStorage): number {
+  const percent = Number(storage.getItem(SPLIT_KEY) ?? "");
+  return percent >= SPLIT_LIMITS.min && percent <= SPLIT_LIMITS.max ? percent : 50;
+}
+
+export function saveSplit(percent: number, storage: Pick<Storage, "setItem"> = localStorage): void {
+  storage.setItem(SPLIT_KEY, String(Math.round(percent * 10) / 10));
+}
+
 /** A length in points as a number in `unit`, with at most two places. */
 export function inUnit(points: number, unit: LengthUnit): number {
   return Math.round((points / POINTS[unit]) * 100) / 100;

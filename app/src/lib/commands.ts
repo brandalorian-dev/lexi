@@ -42,6 +42,8 @@ export interface CommandProjects {
 /** What the commands need from the Explorer: they are about the selected items. */
 export interface CommandExplorer {
   readonly possible: Possible;
+  /** Shows the file in the half of the window that is not used now. */
+  openAcross(): Promise<void>;
   newFolder(): void;
   rename(): void;
   /** Asks for the folder. */
@@ -67,6 +69,9 @@ export interface CommandFile {
   closeTab(): Promise<void>;
   nextTab(): Promise<void>;
   previousTab(): Promise<void>;
+  /** Whether the shown tab can go to the other half of the window. */
+  readonly canMoveAcross: boolean;
+  moveAcross(): Promise<void>;
 }
 
 /** What the commands need from the layout of the window. */
@@ -180,7 +185,7 @@ function align(name: string, label: string, key: string, value: Align): Command 
 }
 
 /** `needsFile`: it is about the document that is shown. */
-function fileCommand(name: keyof CommandFile, label: string, key: string, needsFile = true): Command {
+function fileCommand(name: Exclude<keyof CommandFile, "canMoveAcross" | "moveAcross">, label: string, key: string, needsFile = true): Command {
   return {
     name,
     label,
@@ -208,8 +213,19 @@ export const FILE_COMMANDS: readonly Command[] = [
 
 export const CLOSE_TAB = fileCommand("closeTab", "Close tab", "Ctrl+W");
 
+export const MOVE_ACROSS: Command = {
+  name: "moveAcross",
+  label: "Move to the other half",
+  keys: ["F4"],
+  scope: "window",
+  once: true,
+  run: ({ file }) => void file?.moveAcross(),
+  isAvailable: ({ file, layout }) => (file?.canMoveAcross ?? false) && !layout.focusMode,
+};
+
 export const TAB_COMMANDS: readonly Command[] = [
   CLOSE_TAB,
+  MOVE_ACROSS,
   fileCommand("nextTab", "Next tab", "Ctrl+Tab", false),
   fileCommand("previousTab", "Previous tab", "Ctrl+Shift+Tab", false),
 ];
@@ -257,6 +273,7 @@ function explorerCommand(
   };
 }
 
+export const OPEN_ACROSS = explorerCommand("openAcross", "Open in the other half");
 export const NEW_FOLDER = explorerCommand("newFolder", "New folder…");
 export const RENAME = explorerCommand("rename", "Rename…", ["F2"]);
 export const MOVE_TO = explorerCommand("moveTo", "Move to…");
@@ -491,6 +508,7 @@ export const COMMANDS: readonly Command[] = [
   NEW_PROJECT,
   OPEN_PROJECT,
   CLOSE_PROJECT,
+  OPEN_ACROSS,
   NEW_FOLDER,
   RENAME,
   MOVE_TO,

@@ -206,7 +206,7 @@ describe("Blocks Lexi cannot edit", () => {
     await browser.execute(() => {
       const e = new KeyboardEvent("keydown", { key: "Process", bubbles: true, cancelable: true });
       Object.defineProperty(e, "keyCode", { value: 229 });
-      document.querySelector('[aria-label="Document"]').dispatchEvent(e);
+      document.querySelector('.current .editor').dispatchEvent(e);
     });
     await commitComposition("日本", { start: true });
     await expectMarkdown(NOTE.replace(TABLE, `${TABLE}\n\n日本`));
@@ -298,7 +298,7 @@ describe("Blocks Lexi cannot edit", () => {
     await press(Key.ArrowDown);
     await press(Key.Delete);
     expect(await on()).toBe(kept("Table"));
-    const blocks = () => browser.execute(() => document.querySelectorAll("[data-block-id]").length);
+    const blocks = () => browser.execute(() => document.querySelectorAll(".current [data-block-id]").length);
     const before = await blocks();
     await press(Key.Enter);
     expect(await blocks()).toBe(before + 1);
@@ -339,7 +339,7 @@ describe("Blocks Lexi cannot edit", () => {
     await press(Key.ArrowDown);
     const [caret, first] = await browser.execute(() => {
       const paragraph = document.querySelector(".sceneBreak + .paragraph").getBoundingClientRect();
-      return [document.querySelector(".caret").getBoundingClientRect(), paragraph].map((box) => box.top);
+      return [document.querySelector(".current .caret").getBoundingClientRect(), paragraph].map((box) => box.top);
     });
     expect(Math.abs(caret - first)).toBeLessThan(12);
   });

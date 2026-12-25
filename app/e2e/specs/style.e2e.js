@@ -1,7 +1,7 @@
 // The style of a file and the zoom (M2_PLAN section 3.5, ADR-0012).
 
 import { browser, expect, $ } from "@wdio/globals";
-import { editor, emptyDocument, expectMarkdown, Key, press, type } from "../helpers.js";
+import { editor, emptyDocument, expectMarkdown, focused, Key, press, type } from "../helpers.js";
 
 const field = (name) => $(`#style-${name}`);
 
@@ -22,7 +22,7 @@ async function fill(selector, value) {
 /** The computed first-line indent, size, line height and space after of each block, in px. */
 const layout = () =>
   browser.execute(() =>
-    Array.from(document.querySelectorAll('[aria-label="Document"] > *'), (el) => {
+    Array.from(document.querySelectorAll('.current .editor > *'), (el) => {
       const style = getComputedStyle(el);
       const px = (name) => Math.round(parseFloat(style[name]) * 10) / 10;
       return [px("textIndent"), px("fontSize"), px("lineHeight"), px("marginBottom")];
@@ -31,9 +31,9 @@ const layout = () =>
 
 const caret = () =>
   browser.execute(() => {
-    const box = document.querySelector(".caret").getBoundingClientRect();
-    const page = document.querySelector('[aria-label="Document"]').getBoundingClientRect();
-    const padding = parseFloat(getComputedStyle(document.querySelector('[aria-label="Document"]')).paddingLeft);
+    const box = document.querySelector(".current .caret").getBoundingClientRect();
+    const page = document.querySelector('.current .editor').getBoundingClientRect();
+    const padding = parseFloat(getComputedStyle(document.querySelector('.current .editor')).paddingLeft);
     // From where the lines start.
     return { left: Math.round(box.left - page.left - padding), top: Math.round(box.top), height: Math.round(box.height) };
   });
@@ -41,16 +41,15 @@ const caret = () =>
 /** The block at the top of the view, and how much of it is above. */
 const top = () =>
   browser.execute(() => {
-    const y = document.querySelector(".desk").getBoundingClientRect().top;
-    const blocks = [...document.querySelectorAll('[aria-label="Document"] > *')];
+    const y = document.querySelector(".current .desk").getBoundingClientRect().top;
+    const blocks = [...document.querySelectorAll('.current .editor > *')];
     const at = blocks.findIndex((b) => b.getBoundingClientRect().bottom > y);
     const box = blocks[at].getBoundingClientRect();
     return at + (y - box.top) / box.height;
   });
 
 /** What has the focus: the field's id, or the label. */
-const focused = () =>
-  browser.execute(() => document.activeElement?.id || document.activeElement?.getAttribute("aria-label"));
+const focusedField = async () => (await browser.execute(() => document.activeElement?.id)) || (await focused());
 
 describe("Style", () => {
   beforeEach(async () => {
@@ -157,16 +156,16 @@ describe("Style", () => {
     await type("a");
     await field("size").click();
     await press(Key.ArrowUp, { times: 2 });
-    expect(await focused()).toBe("style-size");
+    expect(await focusedField()).toBe("style-size");
     await expect(field("size")).toHaveValue("14");
     // Undo reaches the document from a field whose value is taken, and leaves the focus.
     await press("z", { ctrl: true });
     await expect(field("size")).toHaveValue("13");
-    expect(await focused()).toBe("style-size");
+    expect(await focusedField()).toBe("style-size");
     await press("a", { ctrl: true });
     await type("20");
     await press(Key.Tab);
-    expect(await focused()).toBe("style-indent");
+    expect(await focusedField()).toBe("style-indent");
     await expectMarkdown("---\nstyle:\n  size: 20pt\n---\n\na\n");
   });
 
@@ -175,7 +174,7 @@ describe("Style", () => {
     await fill("#style-size", "20");
     await $("button=Use the defaults").click();
     await expectMarkdown("a\n");
-    expect(await focused()).toBe("Document");
+    expect(await focusedField()).toBe("Document");
     await press("z", { ctrl: true });
     await expectMarkdown("---\nstyle:\n  size: 20pt\n---\n\na\n");
     await fill("#style-font", "Gelasio");
@@ -204,7 +203,7 @@ describe("Style", () => {
   it("gives the lines the room of the margins when the page fills the pane", async () => {
     const width = () =>
       browser.execute(() => {
-        const page = document.querySelector('[aria-label="Document"]');
+        const page = document.querySelector('.current .editor');
         const style = getComputedStyle(page);
         return page.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
       });
@@ -227,7 +226,7 @@ describe("Style", () => {
   it("keeps the reader's place when the size or the zoom changes", async () => {
     await $("button=50,000 words").click();
     await browser.execute(() => {
-      const pane = document.querySelector(".desk");
+      const pane = document.querySelector(".current .desk");
       pane.scrollTop = pane.scrollHeight / 2;
     });
     await editor().click();
@@ -246,11 +245,11 @@ describe("Style", () => {
 
   it("does not move the page on a resize after a paragraph became shorter", async () => {
     await $("button=50,000 words").click();
-    const scrolled = () => browser.execute(() => document.querySelector(".desk").scrollTop);
+    const scrolled = () => browser.execute(() => document.querySelector(".current .desk").scrollTop);
     // The top of the window cuts a paragraph of several lines in the middle.
     const at = await browser.execute(() => {
-      const pane = document.querySelector(".desk");
-      const blocks = [...document.querySelectorAll('[aria-label="Document"] > p')];
+      const pane = document.querySelector(".current .desk");
+      const blocks = [...document.querySelectorAll('.current .editor > p')];
       const block = blocks.slice(blocks.length / 2).find((b) => b.clientHeight > 100);
       const top = pane.getBoundingClientRect().top;
       pane.scrollTop += block.getBoundingClientRect().top + block.clientHeight / 2 - top;
@@ -273,12 +272,12 @@ describe("Style", () => {
     // So large that the lines change with the width of the page.
     await press("=", { ctrl: true, times: 7 });
     await browser.execute(() => {
-      const pane = document.querySelector(".desk");
+      const pane = document.querySelector(".current .desk");
       pane.scrollTop = pane.scrollHeight / 2;
       document.querySelector("#style-size").focus();
     });
     const place = await top();
-    const width = () => browser.execute(() => document.querySelector('[aria-label="Document"]').clientWidth);
+    const width = () => browser.execute(() => document.querySelector('.current .editor').clientWidth);
     const narrow = await width();
     for (const key of [Key.F8, Key.F11, Key.Escape, Key.F8]) {
       await press(key);

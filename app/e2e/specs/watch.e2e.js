@@ -74,10 +74,10 @@ describe("Another program", () => {
     fs.writeFileSync(file("extra"), `${lines}\n`);
     await item("extra").doubleClick();
     await become(row, "start [extra]");
-    await browser.execute(() => (document.querySelector(".desk").scrollTop = 2_000));
+    await browser.execute(() => (document.querySelector(".current .desk").scrollTop = 2_000));
     const place = () =>
       browser.execute(() => {
-        const line = Array.from(document.querySelectorAll("[data-block-id]")).find((b) => b.textContent === "Line 100");
+        const line = Array.from(document.querySelectorAll(".current [data-block-id]")).find((b) => b.textContent === "Line 100");
         return line ? Math.round(line.getBoundingClientRect().top) : null;
       });
     const before = await place();
@@ -85,7 +85,7 @@ describe("Another program", () => {
     await browser.waitUntil(async () => (await news()).includes("Read again"));
     expect(Math.abs((await place()) - before)).toBeLessThan(3);
     // Not from where it was saved, but on the screen.
-    expect(await browser.execute(() => document.querySelector(".desk").scrollTop)).toBeGreaterThan(2_000);
+    expect(await browser.execute(() => document.querySelector(".current .desk").scrollTop)).toBeGreaterThan(2_000);
   });
 
   it("renames the open file, and its tab goes along", async () => {
@@ -133,7 +133,7 @@ describe("Another program", () => {
     await press(Key.Tab, { ctrl: true });
     await press(Key.Tab, { ctrl: true });
     await become(row, "start [more]");
-    await browser.waitUntil(() => browser.execute(() => document.activeElement.matches('[aria-label="Document"]')));
+    await browser.waitUntil(() => browser.execute(() => document.activeElement.matches('.current .editor')));
     fs.writeFileSync(file("another"), "Another\n");
     await item("another").waitForExist();
     await press(Key.End, { ctrl: true });

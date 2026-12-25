@@ -34,16 +34,16 @@ const pasteEvent = (html, text = "") =>
       if (html) clipboardData.setData("text/html", html);
       if (text) clipboardData.setData("text/plain", text);
       const e = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
-      document.querySelector('[aria-label="Document"]').dispatchEvent(e);
+      document.querySelector('.current .editor').dispatchEvent(e);
     },
     html,
     text,
   );
 
-/** The middle of the first word of a block. */
+/** The middle of the first word of a block in the half that is used. */
 const pointIn = (selector) =>
   browser.execute((selector) => {
-    const el = document.querySelector(selector);
+    const el = document.querySelector(`.current ${selector}`);
     el.scrollIntoView({ block: "center" });
     const range = document.createRange();
     range.selectNodeContents(el);
@@ -271,7 +271,7 @@ describe("The right-click menu", () => {
       browser.execute((key) => {
         const e = new KeyboardEvent("keydown", { key, repeat: true, bubbles: true, cancelable: true });
         let reached = false;
-        const host = document.querySelector('[aria-label="Document"]');
+        const host = document.querySelector('.current .editor');
         host.addEventListener("keydown", () => (reached = true), { once: true });
         host.dispatchEvent(e);
         return e.defaultPrevented && !reached;
@@ -295,14 +295,14 @@ describe("The right-click menu", () => {
     await press(Key.Enter, { times: 60 });
     const openByKey = () =>
       browser.execute(async () => {
-        const host = document.querySelector('[aria-label="Document"]');
+        const host = document.querySelector('.current .editor');
         host.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
         await new Promise((r) => setTimeout(r, 100));
         const box = document.querySelector('[role="menu"]').getBoundingClientRect();
         return box.top >= 0 && box.bottom <= window.innerHeight;
       });
     const scrollTo = (selector) =>
-      browser.execute((s) => document.querySelector(s).scrollIntoView(), selector);
+      browser.execute((s) => document.querySelector(`.current ${s}`).scrollIntoView(), selector);
     await scrollTo("p.block:first-of-type");
     expect(await openByKey()).toBe(true);
     await press(Key.Escape);

@@ -2,12 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   inUnit,
   loadPane,
+  loadSplit,
   loadTypingAids,
   loadUnit,
   loadZoom,
   nextZoom,
   paneWidth,
   savePane,
+  saveSplit,
   saveTypingAids,
   saveUnit,
   saveZoom,
@@ -48,6 +50,17 @@ describe("a pane", () => {
     expect(paneWidth(10, 1000)).toBe(160);
     expect(paneWidth(300, 100)).toBe(160);
   });
+});
+
+it("keeps how the two halves share the room", () => {
+  const s = storage();
+  expect(loadSplit(s)).toBe(50);
+  saveSplit(33.333, s);
+  expect(loadSplit(s)).toBe(33.3);
+  for (const text of ["", "half", "5", "95"]) {
+    s.setItem("lexi.split", text);
+    expect(loadSplit(s)).toBe(50);
+  }
 });
 
 describe("zoom", () => {

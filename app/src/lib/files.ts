@@ -374,12 +374,11 @@ export class DocumentFile {
     this.set({ message: null });
   }
 
-  /** Whether the text may go. Saves or asks first; false while a command runs. */
-  mayClose(): Promise<boolean> {
-    return this.settled(true);
-  }
-
-  private async settled(focuses: boolean): Promise<boolean> {
+  /**
+   * Whether the text may go. Saves or asks first; false while a command runs. Does not give
+   * the page the focus back: it may not be the page that the user is in.
+   */
+  async mayClose(): Promise<boolean> {
     let may = false;
     await this.command(async () => {
       do {
@@ -387,7 +386,7 @@ export class DocumentFile {
         may = await this.settle();
         // Something may have been started during the write.
       } while (may && this.view.composing);
-    }, focuses);
+    }, false);
     return may;
   }
 
@@ -442,7 +441,7 @@ export class DocumentFile {
    * cancelled, or while a command runs.
    */
   async hold(): Promise<boolean> {
-    if (this.busy || !(await this.settled(false))) return false;
+    if (this.busy || !(await this.mayClose())) return false;
     this.busy = true;
     this.heldText = null;
     const { path, conflict } = this.state;

@@ -11,6 +11,7 @@
     NEW_FILE,
     NEW_FOLDER,
     NEW_PROJECT,
+    OPEN_ACROSS,
     OPEN_PROJECT,
     RENAME,
     RESTORE,
@@ -138,6 +139,7 @@
     const box = row.getBoundingClientRect();
     const groups = [
       newEntries(),
+      [entry(OPEN_ACROSS)],
       [entry(RENAME), entry(MOVE_TO), entry(isAvailable(RESTORE, context) ? RESTORE : ARCHIVE)],
       [entry(DELETE)],
       [entry(SORT)],

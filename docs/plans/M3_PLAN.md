@@ -1,6 +1,6 @@
 # M3 plan: Projects and Explorer (0.1)
 
-Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 9 done; step 10 is next. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 10 done; step 11 is next. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -260,6 +260,15 @@ This is the step with the most risk for what already works. Apart from the tabs 
 - **The same file in both halves is left out** until after 1.0 (owner's decision): choosing a file that is already shown goes to it. Two pages on one document would need every edit drawn twice and two selections in the engine.
 - **To solve:** the marks of the find bar belong to the whole window in both webviews (`CSS.highlights`), so the two halves must share them; and only the half with the focus shows a caret.
 
+**As built in step 10** (choices are Claude's):
+
+- **Opening and closing it:** the right half shows only while it has tabs. A tab goes there with F4 ("Move to the other half"), from the new right-click menu of a tab, or by dragging it over the other half; while there is one page, over the right half of it. "Open in the other half" is in the menu of the Explorer. When a half loses its last tab there is one page again, and tabs left in the right half move to the left one. The only open file cannot be moved.
+- **The half that is used** is the one that was clicked or had the focus last. Its shown tab has a line in the accent color, that of the other half a grey one. A right click on a tab of the other half, or a drag that is cancelled, does not change it. All commands are about it, also Ctrl+Tab, which stays in its tabs. F6 goes from the Explorer to the left half, the right half and the information pane.
+- **Tabs:** each half can have a temporary tab. One that is moved to the other half stays. On a touchscreen a finger drags tabs too.
+- **Focus mode** shows only the half that is used, and leaves the other as it is.
+- **The edge** gives the left half 20 to 80% of the room. That is kept for all projects; the tabs of each half are kept with the project.
+- **The find bar** looks in the half that is used, and starts there again when the user goes to the other one.
+
 ### 3.10 Version 0.1 (step 12)
 
 - The version becomes 0.1.0, is tagged, and is published on GitHub as a pre-release **for Linux only** (owner's decision). The Windows app is not published until it has been checked by hand.
@@ -279,7 +288,7 @@ This is the step with the most risk for what already works. Apart from the tabs 
 
 Not covered by automatic tests: the system's folder dialog, and the recycle bin beyond "the file is gone from the project and in the bin".
 
-CI takes longer with each suite. In step 1 the app job on Linux went beyond its 15 minutes, so two jobs share its suites since then.
+CI takes longer with each suite. In step 1 the app job on Linux went beyond its 15 minutes, so two jobs share its suites since then, and four since step 10, which runs the suites for writing in the right half too.
 
 ## 5. Acceptance (step 12)
 

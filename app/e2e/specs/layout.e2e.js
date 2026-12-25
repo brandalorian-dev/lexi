@@ -10,7 +10,7 @@ import { editor, expectMarkdown, Key, press, type } from "../helpers.js";
 const settings = path.join(root, "lexi.yaml");
 const edge = (name) => $(`[role=separator][aria-label="Width of the ${name}"]`);
 const words = () => browser.execute(() => document.querySelector(".words")?.textContent ?? null);
-const pageSize = () => browser.execute(() => getComputedStyle(document.querySelector('[aria-label="Document"] > *')).fontSize);
+const pageSize = () => browser.execute(() => getComputedStyle(document.querySelector('.current .editor > *')).fontSize);
 const width = (selector) => browser.execute((s) => Math.round(document.querySelector(s).getBoundingClientRect().width), selector);
 const height = () => browser.execute(() => window.innerHeight);
 const isFullscreen = () =>
@@ -24,11 +24,11 @@ const pane = () =>
 /** What shows around the page. */
 const chrome = () =>
   browser.execute(() =>
-    [".header", ".tools", ".explorer", ".tabs", ".information", ".status-bar", "[role=separator]", "[role=search]"]
+    [".header", ".tools", ".explorer", "[data-tab-row]", ".information", ".status-bar", "[role=separator]", "[role=search]"]
       .filter((s) => document.querySelector(s)?.getClientRects().length > 0)
       .join(" "),
   );
-const ALL = ".header .tools .explorer .tabs .information .status-bar [role=separator]";
+const ALL = ".header .tools .explorer [data-tab-row] .information .status-bar [role=separator]";
 
 describe("The layout", () => {
   before(async () => {
@@ -89,7 +89,7 @@ describe("The layout", () => {
     // What had the focus goes: the page has it now.
     await press(Key.F8);
     await become(pane, "Document");
-    await become(chrome, ".header .tools .tabs .status-bar");
+    await become(chrome, ".header .tools [data-tab-row] .status-bar");
     // A new file asks for its name in the tree.
     await press("n", { ctrl: true });
     await expect(field()).toBeFocused();

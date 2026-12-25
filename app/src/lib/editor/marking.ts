@@ -3,6 +3,9 @@
 // has the look of each kind of mark. Find uses it; keyword links (M4) and spelling (M5)
 // will too.
 //
+// The webview has one set of highlights for the whole window. The pages of both halves share
+// it: each layer gives its ranges, and one highlight of each kind has those of all.
+//
 // Only what is near the screen is marked, so a long document costs no more than a short one.
 
 import type { Page } from "./page";
@@ -31,6 +34,9 @@ function firstOf(count: number, fits: (i: number) => boolean): number {
   return low;
 }
 
+/** The layers with something marked. */
+const marked = new Map<MarkingLayer, ReadonlyMap<MarkKind, readonly Range[]>>();
+
 export class MarkingLayer {
   private readonly sources = new Map<MarkKind, MarkSource>();
   private frame: number | undefined;
@@ -52,7 +58,7 @@ export class MarkingLayer {
 
   /** Marks again before the next frame: the text, its place or the sources have changed. */
   refresh(): void {
-    if (this.sources.size === 0 && !this.highlights?.size) return;
+    if (this.sources.size === 0 && !marked.has(this)) return;
     this.frame ??= requestAnimationFrame(() => this.paint());
   }
 
@@ -65,9 +71,15 @@ export class MarkingLayer {
     const { top, bottom } = this.view();
     const [from, to] = [top - (bottom - top) / 2, bottom + (bottom - top) / 2];
     const blocks = this.sources.size > 0 ? this.page.blocksBetween(from, to) : [];
+    const own = new Map<MarkKind, readonly Range[]>();
+    for (const [kind, source] of this.sources) {
+      const ranges = blocks.flatMap((id) => this.nearRanges(id, source(id), from, to));
+      if (ranges.length > 0) own.set(kind, ranges);
+    }
+    if (own.size > 0) marked.set(this, own);
+    else marked.delete(this);
     ORDER.forEach((kind, priority) => {
-      const source = this.sources.get(kind);
-      const ranges = source ? blocks.flatMap((id) => this.nearRanges(id, source(id), from, to)) : [];
+      const ranges = [...marked.values()].flatMap((of) => of.get(kind) ?? []);
       // WebKitGTK redraws the old places only when the ranges are taken out one by one or
       // with `clear`, not when the highlight is replaced or deleted.
       this.highlights?.get(kind)?.clear();
