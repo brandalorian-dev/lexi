@@ -26,6 +26,10 @@ use crate::project::{
 use crate::recycle_bin;
 use crate::settings::Settings;
 
+mod undo;
+
+pub use undo::Undo;
+
 /// How often a `folder.yaml` that another program changes meanwhile is read again.
 const TRIES: usize = 3;
 
@@ -109,6 +113,8 @@ pub struct Done {
     /// The item that failed. Those after it were left alone.
     pub failed: Option<(String, OperationError)>,
     pub notices: Vec<Notice>,
+    /// How to undo it, if it has changed something that can be.
+    pub undo: Option<Undo>,
 }
 
 type Result<T, E = OperationError> = std::result::Result<T, E>;
@@ -175,6 +181,10 @@ impl Project {
     /// # Errors
     /// [`OperationError::Exists`] if the name is taken, or why it could not be renamed.
     pub fn rename(&self, path: &str, name: &str) -> Result<Done> {
+        self.undoable(&[path], &[split(path).0], || self.rename_as(path, name))
+    }
+
+    fn rename_as(&self, path: &str, name: &str) -> Result<Done> {
         let from = self.item(path)?;
         let (folder, old) = split(path);
         let is_folder = is_folder(&from);
@@ -231,7 +241,10 @@ impl Project {
     /// # Errors
     /// Nothing was moved. What fails later is in [`Done::failed`].
     pub fn move_items(&self, paths: &[&str], folder: &str, place: Option<&Place>) -> Result<Done> {
-        self.move_as(paths, folder, place, None)
+        let folders: Vec<&str> = std::iter::once(folder)
+            .chain(paths.iter().map(|p| split(p).0))
+            .collect();
+        self.undoable(paths, &folders, || self.move_as(paths, folder, place, None))
     }
 
     /// Moves items. If there is only one, it can get another name on the way.
@@ -365,6 +378,15 @@ impl Project {
 
     /// Moves items that are directly in the Archive back to where they came from.
     pub fn restore(&self, paths: &[&str]) -> Done {
+        let archive = self.archive_folder();
+        let records = self.records().unwrap_or_default();
+        let from = records.iter().filter_map(|r| field(r, "from"));
+        let folders: Vec<&str> = std::iter::once(archive.as_str()).chain(from).collect();
+        let done = self.undoable(paths, &folders, || Ok(self.restore_each(paths)));
+        done.unwrap_or_default()
+    }
+
+    fn restore_each(&self, paths: &[&str]) -> Done {
         let mut done = Done::default();
         for path in outermost(paths) {
             match self.restore_one(path) {
@@ -481,7 +503,14 @@ impl Project {
     ///
     /// # Errors
     /// Why `folder.yaml` could not be written.
-    pub fn sort_by_name(&self, folder: &str) -> Result<()> {
+    pub fn sort_by_name(&self, folder: &str) -> Result<Done> {
+        self.undoable(&[], &[folder], || {
+            self.sort(folder)?;
+            Ok(Done::default())
+        })
+    }
+
+    fn sort(&self, folder: &str) -> Result<()> {
         self.folder(folder)?;
         if self.in_publications(folder) {
             return self.edit_order(folder, true, |list| {
@@ -726,22 +755,24 @@ impl Project {
         if old.as_deref() == title || (title.is_none() && !counts(was) && !counts(stem)) {
             return;
         }
-        let written = if is_folder {
-            self.edit_folder_file(path, |settings| {
+        let written = self.write_title(path, title);
+        done.note(written, Notice::Title(path.to_owned()));
+    }
+
+    fn write_title(&self, path: &str, title: Option<&str>) -> Result<()> {
+        let disk = self.root().join(path);
+        if is_folder(&disk) {
+            return self.edit_folder_file(path, |settings| {
                 let value = title.map(|t| Value::Text(t.to_owned()));
                 let set = settings.set("title", value.as_ref());
                 set.map_err(|_| OperationError::Damaged)
-            })
-        } else {
-            (|| {
-                let (text, version) = file::read(&disk)?;
-                let text = with_title(&text, title).map_err(|_| OperationError::Damaged)?;
-                before_change();
-                file::write(&disk, &text, &Expect::Same(version))?;
-                Ok(())
-            })()
-        };
-        done.note(written, Notice::Title(path.to_owned()));
+            });
+        }
+        let (text, version) = file::read(&disk)?;
+        let text = with_title(&text, title).map_err(|_| OperationError::Damaged)?;
+        before_change();
+        file::write(&disk, &text, &Expect::Same(version))?;
+        Ok(())
     }
 
     // `folder.yaml`
@@ -796,29 +827,8 @@ impl Project {
             if !shown.own_order && !own {
                 return Ok(());
             }
-            let names: Vec<&str> = shown
-                .items
-                .iter()
-                .filter(|i| !i.fixed)
-                .map(|i| i.name.as_str())
-                .collect();
             let written = order(settings)?;
-            let mut list: Vec<String> = Vec::new();
-            for name in &written {
-                let exact = names.iter().find(|n| *n == name);
-                // A file that is listed itself is not the one meant here.
-                let is_other = |n: &&&str| same_name(n, name) && !written.iter().any(|w| w == **n);
-                let there = exact.or_else(|| names.iter().find(is_other));
-                let name = there.map_or(name.as_str(), |n| *n);
-                if !list.iter().any(|n| n == name) {
-                    list.push(name.to_owned());
-                }
-            }
-            for name in names {
-                if !list.iter().any(|n| n == name) {
-                    list.push(name.to_owned());
-                }
-            }
+            let mut list = all_names(&shown, &written);
             change(&mut list);
             if list == written && (!list.is_empty() || shown.own_order) {
                 return Ok(());
@@ -1102,6 +1112,34 @@ fn set_field(record: &mut Record, key: &str, value: &str) {
     if let Some((_, old)) = record.iter_mut().find(|(k, _)| k == key) {
         value.clone_into(old);
     }
+}
+
+/// The names in the order of a folder as it is shown, with those in `written` that are
+/// not there kept in their places.
+fn all_names(shown: &Folder, written: &[String]) -> Vec<String> {
+    let names: Vec<&str> = shown
+        .items
+        .iter()
+        .filter(|i| !i.fixed)
+        .map(|i| i.name.as_str())
+        .collect();
+    let mut list: Vec<String> = Vec::new();
+    for name in written {
+        let exact = names.iter().find(|n| *n == name);
+        // A file that is listed itself is not the one meant here.
+        let is_other = |n: &&&str| same_name(n, name) && !written.iter().any(|w| w == **n);
+        let there = exact.or_else(|| names.iter().find(is_other));
+        let name = there.map_or(name.as_str(), |n| *n);
+        if !list.iter().any(|n| n == name) {
+            list.push(name.to_owned());
+        }
+    }
+    for name in names {
+        if !list.iter().any(|n| n == name) {
+            list.push(name.to_owned());
+        }
+    }
+    list
 }
 
 /// Puts `names` together at a place in the list, out of any they had.

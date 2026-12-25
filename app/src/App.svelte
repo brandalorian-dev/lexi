@@ -9,6 +9,7 @@
     FILE_COMMANDS,
     isAvailable,
     TYPING_AIDS,
+    UNDO_OPERATION,
     ZOOM_IN,
     ZOOM_OUT,
     ZOOM_RESET,
@@ -25,6 +26,7 @@
   import { tauriFiles } from "./lib/fileBackend";
   import { NO_FILE, windowTitle, type FileState } from "./lib/files";
   import { handleKey, keepsContextMenu, keepsMiddlePaste, placeOf } from "./lib/shortcuts";
+  import MoveDialog from "./lib/MoveDialog.svelte";
   import NewProjectDialog from "./lib/NewProjectDialog.svelte";
   import PickingNotice from "./lib/PickingNotice.svelte";
   import { findItem, placeIn } from "./lib/project";
@@ -62,6 +64,8 @@
   let started = $state(false);
   let askDialog: AskDialog;
   let newProjectDialog: NewProjectDialog;
+  let moveDialog: MoveDialog;
+  let undoButton: HTMLButtonElement | undefined = $state();
   let toolbar: Toolbar;
   let contextMenu: ContextMenu;
   let findBar: FindBar;
@@ -107,9 +111,19 @@
         possible: p.possible,
         newFolder: () => p.newFolder(),
         rename: () => p.rename(),
+        moveTo: () => {
+          const { names, folders, move } = p.moving;
+          moveDialog.open(names, folders, (folder) => void move(folder));
+        },
+        moveUp: () => p.step("up"),
+        moveDown: () => p.step("down"),
         archive: () => p.archive(),
         restore: () => p.restore(),
         remove: () => p.remove(),
+        sort: () => p.sort(),
+        canUndo: projectsState.last !== null,
+        // The button goes, so its focus must go somewhere. A click leaves the focus alone.
+        undo: () => p.undo(document.activeElement !== undoButton),
       };
     },
     get selection() {
@@ -302,6 +316,8 @@
       onname={(name, away) => void projects?.finishNaming(name, away)}
       oncancelname={(away) => projects?.cancelNaming(away)}
       onmenu={(open) => projects?.holdSelection(open)}
+      ondrag={(dragging) => projects?.holdSelection(dragging)}
+      ondrop={(to) => void projects?.moveTo(to)}
     />
   </nav>
 
@@ -371,6 +387,19 @@
     <span class="path" title={shownFile?.path}>
       {shownFile ? (shownFile.path ?? "Not saved to a file yet") : "No file is open"}{shownFile?.dirty ? " · Unsaved changes" : ""}
     </span>
+    <!-- Always there, so that screen readers notice when something comes in. -->
+    <span class="last" role="status">
+      {#if projectsState.last}
+        <span class="what" title={projectsState.last.text}>{projectsState.last.text}</span>
+        ·
+        <button
+          type="button"
+          bind:this={undoButton}
+          onmousedown={(e) => e.preventDefault()}
+          onclick={() => UNDO_OPERATION.run(commandContext)}>{UNDO_OPERATION.label}</button
+        >
+      {/if}
+    </span>
     <span>Words: 0</span>
     <span class="muted">Engine {engine}</span>
     <button
@@ -407,6 +436,7 @@
   {projects}
   onmade={(root, first) => void projects?.open(root, first)}
 />
+<MoveDialog bind:this={moveDialog} />
 <ContextMenu bind:this={contextMenu} context={commandContext} />
 {#if tabsState.picking || projectsState.picking}
   <PickingNotice />
@@ -567,6 +597,26 @@
     display: flex;
   }
 
+  .last {
+    display: flex;
+    gap: 0.3rem;
+    /* The path gives way first. */
+    flex-shrink: 0;
+    max-width: 50%;
+    white-space: nowrap;
+  }
+
+  .last .what {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .last button {
+    padding: 0;
+    text-decoration: underline;
+  }
+
+  .last button,
   .typing-aids,
   .zoom button {
     font: inherit;
@@ -578,6 +628,7 @@
     font-variant-numeric: tabular-nums;
   }
 
+  .last button:hover,
   .typing-aids:hover,
   .zoom button:hover {
     color: var(--text);

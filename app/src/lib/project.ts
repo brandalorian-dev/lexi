@@ -234,25 +234,198 @@ export function chosenItems(rows: readonly Row[], { items }: Selection): Project
   return chosen;
 }
 
-/** What can be done with the selected items. */
+/** What can be done with the selected items, by the names of the commands. */
 export interface Possible {
   readonly rename: boolean;
+  readonly moveTo: boolean;
+  readonly moveUp: boolean;
+  readonly moveDown: boolean;
   readonly archive: boolean;
   readonly restore: boolean;
   readonly remove: boolean;
+  /** Puts what is in the selected folder in the order of the names. */
+  readonly sort: boolean;
 }
 
-export const NOTHING_POSSIBLE: Possible = { rename: false, archive: false, restore: false, remove: false };
+export const NOTHING_POSSIBLE: Possible = {
+  rename: false,
+  moveTo: false,
+  moveUp: false,
+  moveDown: false,
+  archive: false,
+  restore: false,
+  remove: false,
+  sort: false,
+};
 
 export function possible(items: readonly ProjectItem[], chosen: readonly ProjectItem[]): Possible {
-  if (chosen.length === 0 || chosen.some((i) => i.fixed)) return NOTHING_POSSIBLE;
+  const [first] = chosen;
+  if (!first) return NOTHING_POSSIBLE;
+  const sort = chosen.length === 1 && first.items.filter((i) => !i.fixed).length > 1;
+  if (chosen.some((i) => i.fixed)) return { ...NOTHING_POSSIBLE, sort };
   const archive = fixedFolder(items, "Archive")?.path;
   return {
     rename: chosen.length === 1,
+    moveTo: true,
+    moveUp: stepTo(items, chosen, "up") !== null,
+    moveDown: stepTo(items, chosen, "down") !== null,
     archive: !chosen.some((i) => archive !== undefined && isIn(i.path, archive)),
     restore: chosen.every((i) => parentOf(i.path) === archive),
     remove: true,
+    sort,
   };
+}
+
+// Moving
+
+/** Where moved items go. */
+export interface MoveTo {
+  readonly folder: string;
+  /** In front of the others or behind one of them; null: last, or where their names put them. */
+  readonly place: "first" | { readonly after: string } | null;
+}
+
+/** The items in a folder that can be moved, by their places. The fixed ones are in front of them. */
+function movableIn(items: readonly ProjectItem[], folder: string): string[] {
+  const inside = folder === "" ? items : (findItem(items, folder)?.items ?? []);
+  return inside.filter((i) => !i.fixed).map((i) => i.path);
+}
+
+/** Puts `moved` in front of the item number `index` in a folder. Null if that changes nothing. */
+function moveInFront(
+  items: readonly ProjectItem[],
+  moved: readonly string[],
+  folder: string,
+  index: number,
+): MoveTo | null {
+  const there = movableIn(items, folder);
+  const stay = (paths: string[]): string[] => paths.filter((p) => !moved.includes(p));
+  const [front, behind] = [stay(there.slice(0, index)), stay(there.slice(index))];
+  const after = [...front, ...moved, ...behind];
+  if (after.length === there.length && after.every((path, i) => path === there[i])) return null;
+  const last = front.at(-1);
+  return { folder, place: last === undefined ? "first" : { after: last } };
+}
+
+/**
+ * One place up or down in their folder. Several items that are apart come together first.
+ * Null if they are at the end already, in different folders or in the Archive, where
+ * nothing has a place of its own.
+ */
+export function stepTo(
+  items: readonly ProjectItem[],
+  chosen: readonly ProjectItem[],
+  way: "up" | "down",
+): MoveTo | null {
+  const paths = chosen.map((i) => i.path);
+  const folder = parentOf(paths[0] ?? "");
+  if (paths.length === 0 || chosen.some((i) => i.fixed || parentOf(i.path) !== folder)) return null;
+  const archive = fixedFolder(items, "Archive");
+  if (archive && isIn(folder, archive.path)) return null;
+  const there = movableIn(items, folder);
+  const at = paths.map((path) => there.indexOf(path));
+  const index = way === "up" ? Math.max(0, Math.min(...at) - 1) : Math.max(...at) + 2;
+  return moveInFront(items, paths, folder, index);
+}
+
+/** Where the mouse is while items are dragged over the tree. */
+export interface DragPoint {
+  /** The item under it. */
+  readonly path: string;
+  /** How far down in its row, from 0 to 1. */
+  readonly part: number;
+  /** The level it is at, going by the indents. */
+  readonly level: number;
+}
+
+/** Where dragged items would land. */
+export interface Drop {
+  readonly to: MoveTo;
+  /** The edge of the row where a line shows it; null if they go into the folder at `path`. */
+  readonly line: { readonly edge: "above" | "below"; readonly level: number } | null;
+  readonly path: string;
+}
+
+/**
+ * Where items land that are dropped: between two others, or in the folder under the mouse.
+ * Behind the last item of a folder, the mouse further left puts them behind the folder.
+ * In the Archive they get no place of their own. Null if nothing would change.
+ */
+export function dropAt(
+  items: readonly ProjectItem[],
+  rows: readonly Row[],
+  moved: readonly string[],
+  { path, part, level }: DragPoint,
+): Drop | null {
+  const shown = rows.filter((r): r is ItemRow => r.item !== null);
+  const index = shown.findIndex((r) => r.item.path === path);
+  const row = shown[index];
+  if (!row) return null;
+  const { item } = row;
+  const isMoved = (folder: string): boolean => moved.some((m) => isIn(folder, m));
+  const into = (folder: string): Drop | null =>
+    isMoved(folder) || moved.every((m) => parentOf(m) === folder)
+      ? null
+      : { to: { folder, place: null }, line: null, path: folder };
+  const between = (folder: string, at: number, edge: "above" | "below", level: number): Drop | null => {
+    const to = isMoved(folder) ? null : moveInFront(items, moved, folder, at);
+    return to && { to, line: { edge, level }, path };
+  };
+  const archive = fixedFolder(items, "Archive");
+  if (archive && isIn(path, archive.path)) return into(archive.path);
+
+  const isFolder = item.kind === "folder";
+  if (item.fixed) {
+    // Its own items can still go in front of the others.
+    const first = part > 0.75 && row.open === true && movableIn(items, path).length === item.items.length;
+    return first && item.items.length > 0 ? between(path, 0, "below", row.level + 1) : into(path);
+  }
+  const numberOf = (of: string): number => movableIn(items, parentOf(of)).indexOf(of);
+  if (part < (isFolder ? 0.25 : 0.5)) return between(parentOf(path), numberOf(path), "above", row.level);
+  if (isFolder && part <= 0.75) return into(path);
+  if (row.open && item.items.length > 0) return between(path, 0, "below", row.level + 1);
+  // Behind this one, or behind a folder that ends with it.
+  const lowest = Math.max(shown[index + 1]?.level ?? 1, 1);
+  let at = Math.min(Math.max(level, lowest), row.level);
+  const above = (n: number): string => path.split("/").slice(0, n).join("/");
+  while (at < row.level && findItem(items, above(at))?.fixed) at++;
+  return between(parentOf(above(at)), numberOf(above(at)) + 1, "below", at);
+}
+
+/** A folder that items can be moved to. */
+export interface Destination {
+  readonly path: string;
+  readonly name: string;
+  readonly level: number;
+  /** The names of the folders it is in. */
+  readonly within: string;
+  /** They are there already. */
+  readonly isHere: boolean;
+}
+
+/** The folders for "Move to…". The Archive has a command of its own. */
+export function destinations(items: readonly ProjectItem[], chosen: readonly ProjectItem[]): Destination[] {
+  const archive = fixedFolder(items, "Archive");
+  const found: Destination[] = [];
+  const add = (inside: readonly ProjectItem[], level: number, within: string): void => {
+    for (const item of inside) {
+      if (item.kind !== "folder" || item === archive || chosen.some((c) => c.path === item.path)) continue;
+      const isHere = chosen.every((c) => parentOf(c.path) === item.path);
+      found.push({ path: item.path, name: item.name, level, within, isHere });
+      add(item.items, level + 1, within === "" ? item.name : `${within} › ${item.name}`);
+    }
+  };
+  add(items, 1, "");
+  return found;
+}
+
+/** What to call items: by name if there is only one. */
+export function nameItems(items: readonly ProjectItem[]): string {
+  const [first] = items;
+  if (items.length === 1 && first) return first.name;
+  const isFolder = (i: ProjectItem): boolean => i.kind === "folder" || i.kind === "folderLink";
+  const what = items.every(isFolder) ? "folders" : items.some(isFolder) ? "items" : "files";
+  return `${items.length} ${what}`;
 }
 
 /** The item to go to when others are gone: the next in the same folder, or the one before. */
@@ -280,11 +453,15 @@ export interface Done {
   readonly unordered: readonly string[];
   /** The items whose full name could not be written. */
   readonly untitled: readonly string[];
+  /** What the backend needs to undo it, or null if nothing has changed that can be undone. */
+  readonly undo: unknown;
 }
 
 /** Where something is after an operation, or null if it is gone. */
 export function placeAfter({ moved }: Done, path: string): string | null {
-  const move = moved.find(([from]) => from !== "" && isIn(path, from));
+  // An item can go out of a folder that moves too: the nearest one counts.
+  const moves = moved.filter(([from]) => from !== "" && isIn(path, from));
+  const [move] = moves.sort(([a], [b]) => b.length - a.length);
   if (!move) return path;
   const [from, to] = move;
   return to === "" ? null : to + path.slice(from.length);

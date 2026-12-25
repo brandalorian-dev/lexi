@@ -7,23 +7,31 @@
     CLOSE_PROJECT,
     DELETE,
     isAvailable,
+    MOVE_TO,
     NEW_FILE,
     NEW_FOLDER,
     NEW_PROJECT,
     OPEN_PROJECT,
     RENAME,
     RESTORE,
+    SORT,
     type Command,
     type CommandContext,
   } from "./commands";
+  import { watchDrag } from "./drag";
   import type { MenuItem } from "./menu";
   import Menu from "./Menu.svelte";
   import {
     canOpen,
+    chosenItems,
+    dropAt,
+    isIn,
     problemText,
     rowsOf,
     treeStep,
+    type Drop,
     type ItemRow,
+    type MoveTo,
     type ProjectItem,
     type Selecting,
   } from "./project";
@@ -41,9 +49,13 @@
     oncancelname: (away: boolean) => void;
     /** The menu about the selected items opens or closes. */
     onmenu: (open: boolean) => void;
+    /** The selected items are being dragged, or no longer. */
+    ondrag: (dragging: boolean) => void;
+    /** The selected items were dropped there. */
+    ondrop: (to: MoveTo) => void;
   }
 
-  let { projects, context, onselect, ontoggle, onopen, onname, oncancelname, onmenu }: Props = $props();
+  let { projects, context, onselect, ontoggle, onopen, onname, oncancelname, onmenu, ondrag, ondrop }: Props = $props();
 
   const project = $derived(projects.project);
   // Each on its own, so that a mere change of the selection leaves the rows alone.
@@ -82,7 +94,13 @@
 
   const focusAsked = $derived(projects.focus);
   $effect(() => {
-    if (focusAsked > 0) void tick().then(() => rowOf(current)?.focus());
+    if (focusAsked === 0) return;
+    void tick().then(() => {
+      const row = rowOf(current);
+      row?.focus();
+      // It may have had the focus already and be somewhere else now.
+      row?.scrollIntoView({ block: "nearest" });
+    });
   });
 
   const entry = (command: Command, label = command.label): MenuItem => ({
@@ -118,7 +136,12 @@
     onmenu(true);
     row.focus();
     const box = row.getBoundingClientRect();
-    const groups = [newEntries(), [entry(RENAME), entry(isAvailable(RESTORE, context) ? RESTORE : ARCHIVE)], [entry(DELETE)]];
+    const groups = [
+      newEntries(),
+      [entry(RENAME), entry(MOVE_TO), entry(isAvailable(RESTORE, context) ? RESTORE : ARCHIVE)],
+      [entry(DELETE)],
+      [entry(SORT)],
+    ];
     void itemMenu.open(groups, byMouse ? e.clientX : box.left + 16, byMouse ? e.clientY : box.bottom);
   }
 
@@ -127,6 +150,83 @@
     if (!e.shiftKey) return;
     e.preventDefault();
     e.currentTarget.focus();
+  }
+
+  // Dragging
+
+  /** How long the mouse rests on a closed folder until that opens. */
+  const OPENS_AFTER_MS = 700;
+  /** The places of the dragged items. */
+  let dragged: readonly string[] | null = $state.raw(null);
+  let drop: Drop | null = $state.raw(null);
+  let cancelDrag: (() => void) | undefined;
+  $effect(() => () => cancelDrag?.());
+
+  function onPointerDown(e: PointerEvent, item: ProjectItem): void {
+    /** The closed folder under the mouse, and since when. */
+    let resting = { path: "", since: 0 };
+    cancelDrag = watchDrag(e, {
+      scroller: tree?.closest(".pane"),
+      start() {
+        if (item.fixed || e.ctrlKey || e.shiftKey || e.metaKey) return false;
+        // The items of the selection go together, any other one goes alone.
+        if (!selected.has(item.path)) onselect(item.path, "alone");
+        const chosen = chosenItems(rows, projects.selection);
+        if (chosen.length === 0 || chosen.some((i) => i.fixed)) return false;
+        dragged = chosen.map((i) => i.path);
+        ondrag(true);
+        return true;
+      },
+      over(x, y) {
+        const at = pointAt(x, y);
+        drop = at && items && dragged ? dropAt(items, rows, dragged, at) : null;
+        const folder = rows.find((r) => r.item?.path === at?.path);
+        const closed = folder?.item && "open" in folder && folder.open === false ? folder.item.path : "";
+        const isDragged = dragged?.some((d) => isIn(closed, d)) ?? false;
+        if (closed === "" || isDragged || drop?.line) resting = { path: "", since: 0 };
+        else if (closed !== resting.path) resting = { path: closed, since: performance.now() };
+        else if (performance.now() - resting.since > OPENS_AFTER_MS) {
+          resting = { path: "", since: 0 };
+          ontoggle(closed);
+        }
+      },
+      drop() {
+        const to = drop?.to;
+        ondrag(false);
+        if (to) ondrop(to);
+      },
+      end() {
+        ondrag(false);
+        dragged = null;
+        drop = null;
+      },
+    });
+  }
+
+  /** The row at a point of the window; below the tree it is the last one. */
+  function pointAt(x: number, y: number): { path: string; part: number; level: number } | null {
+    const pane = tree?.closest(".pane")?.getBoundingClientRect();
+    if (!tree || !pane || x < pane.left || x > pane.right || y < pane.top || y > pane.bottom) return null;
+    const shown = tree.querySelectorAll<HTMLElement>("[data-path]");
+    const last = shown[shown.length - 1];
+    const under = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-path]");
+    const row = under ?? (last && y >= last.getBoundingClientRect().bottom ? last : null);
+    if (row?.dataset.path === undefined) return null;
+    const box = row.getBoundingClientRect();
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    // As the rows are indented below.
+    const level = 1 + Math.floor((x - box.left - 0.25 * rem) / (0.9 * rem));
+    return { path: row.dataset.path, part: Math.min(1, (y - box.top) / box.height), level };
+  }
+
+  function dropClasses(path: string): Record<string, boolean> {
+    const at = drop?.path === path ? drop : null;
+    return {
+      dragged: dragged?.includes(path) ?? false,
+      into: at !== null && at.line === null,
+      above: at?.line?.edge === "above",
+      below: at?.line?.edge === "below",
+    };
   }
 
   function onClick(e: MouseEvent, item: ProjectItem): void {
@@ -247,7 +347,7 @@
 
 {#snippet itemRow(row: ItemRow, item: ProjectItem)}
   <div
-    class={["row", item.kind, { selected: selected.has(item.path), closed: !canOpen(item) }]}
+    class={["row", item.kind, { selected: selected.has(item.path), closed: !canOpen(item) }, dropClasses(item.path)]}
     role="treeitem"
     aria-level={row.level}
     aria-posinset={row.position}
@@ -258,7 +358,9 @@
     data-path={item.path}
     title={tooltip(item)}
     style:--level={row.level}
+    style:--line-level={drop?.path === item.path ? drop.line?.level : undefined}
     onmousedown={onRowMouseDown}
+    onpointerdown={(e) => onPointerDown(e, item)}
     onclick={(e) => onClick(e, item)}
     ondblclick={(e) => onDoubleClick(e, item)}
     onkeydown={() => {}}
@@ -375,6 +477,7 @@
   }
 
   .row {
+    position: relative;
     display: flex;
     align-items: center;
     cursor: pointer;
@@ -388,6 +491,38 @@
 
   .row.selected {
     background: color-mix(in srgb, var(--accent) 22%, transparent);
+  }
+
+  .row.dragged {
+    opacity: 0.5;
+  }
+
+  .row.into {
+    background: color-mix(in srgb, var(--accent) 40%, transparent);
+  }
+
+  /* Where dragged items land. */
+  .row.above::after,
+  .row.below::after {
+    position: absolute;
+    right: 0.5rem;
+    left: calc(0.25rem + (var(--line-level) - 1) * 0.9rem);
+    height: 2px;
+    background: var(--accent);
+    content: "";
+    pointer-events: none;
+  }
+
+  .row.above::after {
+    top: -1px;
+  }
+
+  .row.below::after {
+    bottom: -1px;
+  }
+
+  :global(html.dragging *) {
+    cursor: grabbing !important;
   }
 
   .row:focus {

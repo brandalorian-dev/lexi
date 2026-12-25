@@ -4,9 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use lexi_project::file::FileError;
-use lexi_project::operations::{Done, Notice, OperationError, Place};
+use lexi_project::operations::{Done, Notice, OperationError, Place, Undo};
 use lexi_project::project::{Content, Folder, FolderProblem, Item, Project, ProjectError};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
@@ -137,6 +137,8 @@ pub struct DoneData {
     unordered: Vec<String>,
     /// The items whose full name could not be written.
     untitled: Vec<String>,
+    /// For `undo_operation`; the interface only keeps it.
+    undo: Option<Undo>,
 }
 
 #[derive(Debug, Serialize)]
@@ -163,6 +165,7 @@ impl From<Done> for DoneData {
             failed,
             unordered,
             untitled,
+            undo: done.undo,
         }
     }
 }
@@ -264,6 +267,42 @@ pub fn create_project_folder(
 #[tauri::command(async)]
 pub fn rename_item(root: &Path, path: &str, name: &str) -> Result<DoneData, CommandError> {
     Ok(Project::open(root)?.rename(path, name)?.into())
+}
+
+/// Where moved items go in their new folder.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlaceData {
+    First,
+    After(String),
+}
+
+/// Moves items into `folder`, or to another place in it. Without a place they come last,
+/// or where their names put them.
+#[tauri::command(async)]
+pub fn move_items(
+    root: &Path,
+    paths: Vec<String>,
+    folder: &str,
+    place: Option<PlaceData>,
+) -> Result<DoneData, CommandError> {
+    let place = place.map(|place| match place {
+        PlaceData::First => Place::First,
+        PlaceData::After(name) => Place::After(name),
+    });
+    let done = Project::open(root)?.move_items(&refs(&paths), folder, place.as_ref())?;
+    Ok(done.into())
+}
+
+#[tauri::command(async)]
+pub fn sort_folder(root: &Path, folder: &str) -> Result<DoneData, CommandError> {
+    Ok(Project::open(root)?.sort_by_name(folder)?.into())
+}
+
+/// Undoes the last operation: `undo` is what came with it.
+#[tauri::command(async)]
+pub fn undo_operation(root: &Path, undo: Undo) -> Result<DoneData, CommandError> {
+    Ok(Project::open(root)?.undo(&undo)?.into())
 }
 
 #[tauri::command(async)]

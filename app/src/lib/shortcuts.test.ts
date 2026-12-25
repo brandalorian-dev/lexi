@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vitest";
+import { NOTHING_POSSIBLE } from "./project";
 import { COMMANDS, isAvailable, type CommandContext, type CommandView } from "./commands";
 import type { SelectionState } from "./engine";
 import { handleKey, isWebviewKey, keepsContextMenu, keepsMiddlePaste, matchesShortcut, placeOf, type KeyPlace, type KeyPress } from "./shortcuts";
@@ -119,12 +120,18 @@ describe("the keys of the Explorer", () => {
   it("work only in its tree, and only if they can do something", () => {
     const t = setup();
     const explorer = {
-      possible: { rename: true, archive: true, restore: false, remove: true },
+      possible: { ...NOTHING_POSSIBLE, rename: true, moveUp: true, archive: true, remove: true },
       newFolder: vi.fn(),
       rename: vi.fn(),
       archive: vi.fn(),
       restore: vi.fn(),
       remove: vi.fn(),
+      moveTo: vi.fn(),
+      moveUp: vi.fn(),
+      moveDown: vi.fn(),
+      sort: vi.fn(),
+      canUndo: false,
+      undo: vi.fn(),
     };
     const send = (keys: string, place: KeyPlace, context = { ...t.context, explorer }): boolean =>
       handleKey(press(keys), COMMANDS, context, place);
@@ -139,6 +146,12 @@ describe("the keys of the Explorer", () => {
     const possible = { ...explorer.possible, remove: false };
     send("Delete", "explorer", { ...t.context, explorer: { ...explorer, possible } });
     expect(explorer.remove).toHaveBeenCalledOnce();
+    expect(send("Alt+ArrowUp", "page")).toBe(false);
+    expect(send("Alt+ArrowUp", "explorer")).toBe(true);
+    // At the end of the folder the keys still do nothing else.
+    expect(send("Alt+ArrowDown", "explorer")).toBe(true);
+    expect(explorer.moveUp).toHaveBeenCalledOnce();
+    expect(explorer.moveDown).not.toHaveBeenCalled();
     // The keys for the page do nothing there.
     send("Ctrl+b", "explorer");
     expect(t.toggleMark).not.toHaveBeenCalled();

@@ -38,6 +38,9 @@ export type KeyPress = Pick<
 /** What the keys named "Plus" and "Minus" send, as the sign may need Shift. */
 const SIGN_KEYS: Record<string, readonly string[]> = { Plus: ["+", "="], Minus: ["-", "_"] };
 
+/** What the arrow keys send, by their names in the command table. */
+const ARROW_KEYS: Record<string, string> = { Up: "ArrowUp", Down: "ArrowDown" };
+
 /**
  * Whether a key press is `shortcut`, written as in the command table ("Ctrl+Shift+Z").
  * "Plus" and "Minus" are the keys with those signs, with or without Shift.
@@ -52,7 +55,7 @@ export function matchesShortcut(e: KeyPress, shortcut: string): boolean {
     return sign.includes(e.key) && (e.ctrlKey || e.metaKey) === parts.includes("Ctrl") && !e.altKey;
   }
   return (
-    (e.key.toLowerCase() === key.toLowerCase() ||
+    (e.key.toLowerCase() === (ARROW_KEYS[key] ?? key).toLowerCase() ||
       (/^\d$/.test(key) && e.code === `Digit${key}`) ||
       (key === "Tab" && e.code === "Tab")) &&
     (e.ctrlKey || e.metaKey) === parts.includes("Ctrl") &&

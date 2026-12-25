@@ -11,10 +11,12 @@ import {
   canOpen,
   chosenItems,
   deleteQuestion,
+  destinations,
   findItem,
   foldersAbove,
   foldersOpenAtFirst,
   fullPath,
+  nameItems,
   neighbourOf,
   noticeOf,
   NOTHING,
@@ -26,7 +28,10 @@ import {
   rowsOf,
   selecting,
   selectionIn,
+  stepTo,
+  type Destination,
   type Done,
+  type MoveTo,
   type NewPlace,
   type Possible,
   type ProjectData,
@@ -54,6 +59,11 @@ export interface ProjectBackend {
   createFile(root: string, place: NewPlace, name: string): Promise<Done>;
   createFolder(root: string, place: NewPlace, name: string): Promise<Done>;
   rename(root: string, path: string, name: string): Promise<Done>;
+  move(root: string, paths: readonly string[], to: MoveTo): Promise<Done>;
+  /** Puts what is in a folder in the order of the names. */
+  sort(root: string, folder: string): Promise<Done>;
+  /** Undoes the last operation. `undo` came with it. */
+  undo(root: string, undo: unknown): Promise<Done>;
   archive(root: string, paths: readonly string[]): Promise<Done>;
   restore(root: string, paths: readonly string[]): Promise<Done>;
   /** Puts them in the system's recycle bin. */
@@ -89,6 +99,16 @@ export interface Naming {
   readonly asked: number;
 }
 
+/** The last operation, which can be undone. */
+export interface LastOperation {
+  /** What was done, for the user. */
+  readonly text: string;
+  /** Where the items are that it was about. */
+  readonly paths: readonly string[];
+  /** What the backend needs to undo it. */
+  readonly undo: unknown;
+}
+
 export interface ProjectsState {
   readonly project: ProjectData | null;
   /** The places of the folders that are open in the tree. */
@@ -97,6 +117,8 @@ export interface ProjectsState {
   /** Goes up when the tree is to take the focus, at the current item. */
   readonly focus: number;
   readonly naming: Naming | null;
+  /** The last operation, until the next one. */
+  readonly last: LastOperation | null;
   readonly recent: readonly RecentProject[];
   /** The recent projects that are no longer where they were. */
   readonly gone: ReadonlySet<string>;
@@ -112,6 +134,7 @@ export const NO_PROJECTS: ProjectsState = {
   selection: NOTHING,
   focus: 0,
   naming: null,
+  last: null,
   recent: [],
   gone: new Set(),
   picking: false,
@@ -122,7 +145,10 @@ export const NO_PROJECTS: ProjectsState = {
 export const KEEP_AFTER_MS = 1_000;
 
 /** What the operations are called when they fail. */
-type Verb = "renamed" | "archived" | "restored" | "deleted";
+type Verb = "moved" | "archived" | "restored" | "deleted";
+
+/** What an operation is called afterwards. */
+type Said = (done: Done, project: ProjectData) => string;
 
 function errorOf({ kind, message }: { kind: string; message: string }): FileError {
   return new FileError(kind as FileErrorKind, message);
@@ -146,6 +172,11 @@ function openingFailed(root: string, error: unknown): string {
     default:
       return `${name} could not be opened: ${reason(error)}`;
   }
+}
+
+/** Those of the items that an operation got to. */
+function movedOf(items: readonly ProjectItem[], { moved }: Done): ProjectItem[] {
+  return items.filter((i) => moved.some(([from]) => from === i.path));
 }
 
 export class Projects {
@@ -204,7 +235,7 @@ export class Projects {
   close(): Promise<void> {
     return this.command(async () => {
       if (!this.state.project || !(await this.leave())) return;
-      this.set({ project: null, open: new Set(), selection: NOTHING, naming: null });
+      this.set({ project: null, open: new Set(), selection: NOTHING, naming: null, last: null });
       await this.loadRecent();
     });
   }
@@ -263,6 +294,7 @@ export class Projects {
         open: new Set(session?.folders ?? foldersOpenAtFirst(project.items)),
         selection: NOTHING,
         naming: null,
+        last: null,
       });
       if (session) await this.tabs.restore(session);
     }
@@ -507,20 +539,114 @@ export class Projects {
   /** The place of a new item. The field for its name goes. */
   private made(done: Done): string | null {
     const { items } = this.state.project ?? { items: [] };
-    this.set({ naming: null, message: noticeOf(done, items) });
+    this.set({ naming: null, last: null, message: noticeOf(done, items) });
     return done.moved[0]?.[1] ?? null;
   }
 
   // Operations on the selected items
 
   private async renameTo(item: ProjectItem, name: string, away: boolean): Promise<void> {
-    const done = await this.change([item], (root, [path = ""]) => this.backend.rename(root, path, name), {
-      naming: null,
-    });
+    const done = await this.change(
+      [item.path],
+      (root, [path = ""]) => this.backend.rename(root, path, name),
+      (done, { items }) => `Renamed ${item.name} to ${findItem(items, done.moved[0]?.[1] ?? "")?.name ?? name}`,
+      { naming: null },
+    );
     // Without it the user cancelled, and the name is still there to go on with.
     const { naming } = this.state;
     if (!done && naming) this.set({ naming: { ...naming, asked: naming.asked + 1 } });
     else if (!away) this.focusTree();
+  }
+
+  /**
+   * For the window that asks where the selected items go: what they are called, the folders
+   * there are, and what moves them. Another item can be selected before the user is done.
+   */
+  get moving(): { names: string; folders: Destination[]; move: (folder: string) => Promise<void> } {
+    const { chosen } = this;
+    return {
+      names: nameItems(chosen),
+      folders: destinations(this.state.project?.items ?? [], chosen),
+      move: (folder) => this.command(() => this.moveItems(chosen, { folder, place: null })),
+    };
+  }
+
+  /** Moves the selected items to another folder, or to another place in theirs. */
+  moveTo(to: MoveTo): Promise<void> {
+    return this.command(() => this.moveItems(this.chosen, to));
+  }
+
+  /** Moves the selected items one place up or down in their folder. */
+  step(way: "up" | "down"): Promise<void> {
+    return this.command(async () => {
+      const { chosen } = this;
+      const to = stepTo(this.state.project?.items ?? [], chosen, way);
+      if (to) await this.moveItems(chosen, to);
+    });
+  }
+
+  private async moveItems(items: readonly ProjectItem[], to: MoveTo): Promise<void> {
+    if (items.length === 0 || items.some((i) => i.fixed)) return;
+    const { selects } = this;
+    const same = items.every((i) => parentOf(i.path) === to.folder);
+    const said: Said = (done, project) => {
+      const folder = to.folder === "" ? project.name : findItem(project.items, to.folder)?.name;
+      const now = findItem(project.items, done.moved[0]?.[1] ?? "")?.name;
+      // Its name was taken there, so it has a number now.
+      const as = items.length === 1 && now !== undefined && now !== items[0]?.name ? ` as ${now}` : "";
+      return `Moved ${nameItems(movedOf(items, done))} ${same ? "in" : "to"} ${folder ?? to.folder}${as}`;
+    };
+    const done = await this.perform("moved", items, (root, paths) => this.backend.move(root, paths, to), said);
+    if (done && !done.failed && !same) this.showMoved(done, selects);
+    this.focusTree();
+  }
+
+  /** Puts what is in the selected folder in the order of the names. */
+  sort(): Promise<void> {
+    return this.command(async () => {
+      const [folder] = this.chosen;
+      if (!folder || !this.possible.sort) return;
+      try {
+        await this.change([], (root) => this.backend.sort(root, folder.path), () => `Sorted ${folder.name} by name`);
+      } catch (error) {
+        this.set({ message: because(`${folder.name} could not be sorted`, error) });
+      }
+      this.focusTree();
+    });
+  }
+
+  /** Undoes the last operation. `away`: the focus stays where it is. */
+  undo(away = false): Promise<void> {
+    return this.command(async () => {
+      const { last, project } = this.state;
+      if (!last || !project) return;
+      const { selects } = this;
+      try {
+        const done = await this.change(last.paths, (root) => this.backend.undo(root, last.undo));
+        if (done?.failed) {
+          const { path, error } = done.failed;
+          const name = findItem(this.state.project?.items ?? [], path)?.name ?? path;
+          // All or nothing, but bringing the others back can fail too.
+          const count = `${done.moved.length > 0 ? done.moved.length : "None"} of the ${last.paths.length} items`;
+          const others = last.paths.length > 1 ? ` ${count} ${done.moved.length === 1 ? "was" : "were"} put back.` : "";
+          this.set({ message: `${because(`${name} could not be put back`, errorOf(error))}${others}` });
+        } else if (done && done.moved.length > 0) this.showMoved(done, selects);
+      } catch (error) {
+        this.set({ message: because("It could not be undone", error) });
+      }
+      if (!away) this.focusTree();
+    });
+  }
+
+  /** Selects moved items where they are now, unless the user has selected something since. */
+  private showMoved(done: Done, selects: number): void {
+    const places = done.moved.map(([, to]) => to);
+    const [first = null] = places;
+    if (first === null || this.selects !== selects || this.held) return;
+    this.set({
+      open: this.withOpen(places.flatMap(foldersAbove)),
+      selection: { items: new Set(places), current: first, anchor: first },
+    });
   }
 
   /** Moves the selected items to the Archive. */
@@ -535,16 +661,15 @@ export class Projects {
     return this.command(async () => {
       if (!this.possible.restore) return;
       const { selects } = this;
-      const done = await this.perform("restored", this.chosen, (root, paths) => this.backend.restore(root, paths));
-      const places = done?.moved.map(([, to]) => to) ?? [];
-      const [first = null] = places;
-      if (!done?.failed && first !== null && this.selects === selects) {
-        // The user wants to see where they went.
-        this.set({
-          open: this.withOpen(places.flatMap(foldersAbove)),
-          selection: { items: new Set(places), current: first, anchor: first },
-        });
-      }
+      const { chosen } = this;
+      const done = await this.perform(
+        "restored",
+        chosen,
+        (root, paths) => this.backend.restore(root, paths),
+        (done) => `Restored ${nameItems(movedOf(chosen, done))} from the Archive`,
+      );
+      // The user wants to see where they went.
+      if (done && !done.failed) this.showMoved(done, selects);
       this.focusTree();
     });
   }
@@ -561,7 +686,12 @@ export class Projects {
   }
 
   private async archiveItems(items: readonly ProjectItem[]): Promise<void> {
-    await this.perform("archived", items, (root, paths) => this.backend.archive(root, paths));
+    await this.perform(
+      "archived",
+      items,
+      (root, paths) => this.backend.archive(root, paths),
+      (done) => `Moved ${nameItems(movedOf(items, done))} to the Archive`,
+    );
     this.focusTree();
   }
 
@@ -586,10 +716,15 @@ export class Projects {
     verb: Verb,
     items: readonly ProjectItem[],
     run: (root: string, paths: string[]) => Promise<Done>,
+    said?: Said,
   ): Promise<Done | null> {
     const what = items.length === 1 ? (items[0]?.name ?? "") : "The items";
     try {
-      const done = await this.change(items, run);
+      const done = await this.change(
+        items.map((i) => i.path),
+        run,
+        said,
+      );
       if (!done?.failed) return done;
       const { path, error } = done.failed;
       const name = items.find((i) => i.path === path)?.name ?? path;
@@ -604,18 +739,19 @@ export class Projects {
 
   /**
    * Runs an operation that changes where items are. Their open files are saved before, and
-   * the tabs, the open folders and the selection follow. `then` is set along with the new
-   * tree. Null if the user cancelled.
+   * the tabs, the open folders and the selection follow. With `said` it can be undone.
+   * `then` is set along with the new tree. Null if the user cancelled.
    */
   private async change(
-    items: readonly ProjectItem[],
+    items: readonly string[],
     run: (root: string, paths: string[]) => Promise<Done>,
+    said?: Said,
     then: Partial<ProjectsState> = {},
   ): Promise<Done | null> {
     const { project } = this.state;
     if (!project) return null;
     const { selects } = this;
-    const paths = items.map((i) => i.path);
+    const paths = [...items];
     const full = (path: string): string => fullPath(project.root, path);
     let done: Done | null = null;
     let read: ProjectData | null = null;
@@ -623,7 +759,8 @@ export class Projects {
       this.changing = true;
       try {
         await this.tabs.relocate(
-          paths.map(full),
+          // An open file belongs to the nearest of them.
+          paths.map(full).sort((a, b) => b.length - a.length),
           async () => {
             const result = await run(project.root, paths);
             done = result;
@@ -636,7 +773,13 @@ export class Projects {
               if (clicked.place !== null) clicked.place = placeAfter(done, clicked.place);
             }
             const stays = this.held || this.selects !== selects;
-            this.set({ ...this.after(done, paths, read ?? project, stays), ...then });
+            const now = read ?? project;
+            const { undo, moved } = done;
+            let last: LastOperation | null =
+              said && undo ? { text: said(done, now), paths: moved.map(([, to]) => to), undo } : null;
+            // Nothing has changed, so what was before can still be undone.
+            if (done.failed && moved.length === 0) last = this.state.last;
+            this.set({ ...this.after(done, paths, now, stays), last, ...then });
           },
         );
       } finally {
@@ -680,7 +823,26 @@ export class Projects {
       const items = new Set(left.length > 0 ? left : current === null ? [] : [current]);
       next = selectionIn({ items, current, anchor: current }, rows);
     }
-    return { project, open: folders, selection: next, message: noticeOf(done, project.items) };
+    const naming = this.namingAfter(done, project);
+    return { project, open: folders, selection: next, naming, message: noticeOf(done, project.items) };
+  }
+
+  /** The field for a name goes along with its item or folder, and goes if that is gone. */
+  private namingAfter(done: Done, { items }: ProjectData): Naming | null {
+    const { naming } = this.state;
+    if (!naming) return null;
+    const { what, place } = naming;
+    const folder = placeAfter(done, place.folder);
+    const after = place.after === null ? null : placeAfter(done, place.after);
+    const item = typeof what === "string" ? null : findItem(items, placeAfter(done, what.path) ?? "");
+    if (typeof what !== "string") {
+      // It is in the row of the item, wherever that is.
+      return item && { ...naming, what: item, place: { folder: parentOf(item.path), after: item.path } };
+    }
+    if (folder === null || (folder !== "" && !findItem(items, folder))) return null;
+    // Behind an item that went somewhere else there is no place for it: then it is last.
+    const isThere = after !== null && parentOf(after) === folder && findItem(items, after) !== null;
+    return { ...naming, place: { folder, after: isThere ? after : null } };
   }
 
   private focusTree(): void {

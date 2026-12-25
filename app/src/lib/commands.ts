@@ -44,10 +44,18 @@ export interface CommandExplorer {
   readonly possible: Possible;
   newFolder(): void;
   rename(): void;
+  /** Asks for the folder. */
+  moveTo(): void;
+  moveUp(): Promise<void>;
+  moveDown(): Promise<void>;
   archive(): Promise<void>;
   restore(): Promise<void>;
   /** Asks, and puts them in the recycle bin. */
   remove(): Promise<void>;
+  sort(): Promise<void>;
+  /** Whether there is an operation to undo. */
+  readonly canUndo: boolean;
+  undo(): Promise<void>;
 }
 
 /** What the commands need from the tabs with the open files. */
@@ -214,19 +222,20 @@ export const NEW_PROJECT = projectCommand("newProject", "New project…", ["Ctrl
 export const OPEN_PROJECT = projectCommand("openProject", "Open project…", ["Ctrl+Shift+O"], (p) => p.pick());
 export const CLOSE_PROJECT = projectCommand("closeProject", "Close project", [], (p) => p.close(), true);
 
-// The Explorer's right-click menu, besides New.
+// The Explorer's right-click menu, besides New, and its keys.
 
 function explorerCommand(
-  name: "newFolder" | "rename" | "archive" | "restore" | "remove",
+  name: "newFolder" | keyof Possible,
   label: string,
   keys: readonly string[] = [],
+  once = true,
 ): Command {
   return {
     name,
     label,
     keys,
     scope: "explorer",
-    once: true,
+    once,
     movesFocus: true,
     run: ({ explorer }) => void explorer?.[name](),
     isAvailable: ({ explorer }) => explorer !== undefined && (name === "newFolder" || explorer.possible[name]),
@@ -235,9 +244,24 @@ function explorerCommand(
 
 export const NEW_FOLDER = explorerCommand("newFolder", "New folder…");
 export const RENAME = explorerCommand("rename", "Rename…", ["F2"]);
+export const MOVE_TO = explorerCommand("moveTo", "Move to…");
+export const MOVE_UP = explorerCommand("moveUp", "Move up", ["Alt+Up"], false);
+export const MOVE_DOWN = explorerCommand("moveDown", "Move down", ["Alt+Down"], false);
 export const ARCHIVE = explorerCommand("archive", "Move to Archive");
 export const RESTORE = explorerCommand("restore", "Restore from Archive");
 export const DELETE = explorerCommand("remove", "Delete…", ["Delete"]);
+export const SORT = explorerCommand("sort", "Sort by name");
+
+/** In the status bar after an operation. Ctrl+Z is for the text. */
+export const UNDO_OPERATION: Command = {
+  name: "undoOperation",
+  label: "Undo",
+  keys: [],
+  scope: "explorer",
+  movesFocus: true,
+  run: ({ explorer }) => void explorer?.undo(),
+  isAvailable: ({ explorer }) => explorer?.canUndo ?? false,
+};
 
 // The parts of the toolbar above the page, in order.
 
@@ -400,9 +424,14 @@ export const COMMANDS: readonly Command[] = [
   CLOSE_PROJECT,
   NEW_FOLDER,
   RENAME,
+  MOVE_TO,
+  MOVE_UP,
+  MOVE_DOWN,
   ARCHIVE,
   RESTORE,
   DELETE,
+  SORT,
+  UNDO_OPERATION,
   ...FILE_COMMANDS,
   ...TAB_COMMANDS,
   ...HISTORY_COMMANDS,

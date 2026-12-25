@@ -648,6 +648,159 @@ fn deletes_into_the_recycle_bin() {
     trash::os_limited::purge_all(ours).unwrap();
 }
 
+// Undoing
+
+/// Does something, undoes it and finds everything as it was, to the letter.
+fn undone(project: &Project, operation: impl FnOnce() -> Done) -> Vec<(String, String)> {
+    let before = contents(project.root());
+    let done = operation();
+    assert_ne!(contents(project.root()), before);
+    let undo = done.undo.expect("something to undo");
+    let done = project.undo(&undo).unwrap();
+    assert!(done.failed.is_none() && done.undo.is_none(), "{done:?}");
+    assert_eq!(done.notices, []);
+    assert_eq!(contents(project.root()), before);
+    done.moved
+}
+
+#[test]
+fn undoes_the_last_operation() {
+    let temp = Temp::new();
+    let project = book(&temp);
+    let [a, b, c] = ["a", "b", "c"].map(|n| format!("{BOOK}/{n}.md"));
+    let part = "Publications/Book/Part";
+    let back = undone(&project, || project.rename(&a, "Who?").unwrap());
+    assert_eq!(back, [(format!("{BOOK}/Who.md"), a.clone())]);
+    undone(&project, || project.rename(part, "Part 1: War").unwrap());
+    let to_top = Some(&Place::First);
+    undone(&project, || {
+        project.move_items(&[&b], BOOK, to_top).unwrap()
+    });
+    undone(&project, || project.sort_by_name(BOOK).unwrap());
+    undone(&project, || project.archive(&[&c, part]).unwrap());
+    // Names decide the order there, until something gets a place.
+    let into = undone(&project, || {
+        let items = [c.as_str(), "Research/2.md"];
+        project.move_items(&items, "Research", to_top).unwrap()
+    });
+    assert_eq!(into[0], ("Research/c.md".to_owned(), c.clone()));
+    // Nothing has changed, so there is nothing to undo.
+    assert_eq!(project.rename(&a, "a").unwrap().undo, None);
+    assert_eq!(project.move_items(&[&a], BOOK, None).unwrap().undo, None);
+    assert_eq!(project.sort_by_name("Research").unwrap().undo, None);
+}
+
+#[test]
+fn undoes_restoring_a_folder_with_what_was_in_it() {
+    let temp = Temp::new();
+    let project = book(&temp);
+    new_paths(project.archive(&["Publications/Book/Part/x.md"]).unwrap());
+    new_paths(project.archive(&["Publications/Book/Part"]).unwrap());
+    for paths in [
+        ["Archive/x.md", "Archive/Part"],
+        ["Archive/Part", "Archive/x.md"],
+    ] {
+        let mut restored = Vec::new();
+        undone(&project, || {
+            let done = project.restore(&paths);
+            restored = done.moved.iter().map(|(_, to)| to.clone()).collect();
+            done
+        });
+        restored.sort();
+        assert_eq!(
+            restored,
+            [format!("{BOOK}/Part"), format!("{BOOK}/Part/x.md")]
+        );
+    }
+}
+
+#[test]
+fn undoing_replaces_nothing() {
+    let temp = Temp::new();
+    let project = book(&temp);
+    let [a, b, c] = ["a", "b", "c"].map(|n| format!("{BOOK}/{n}.md"));
+    let done = project.move_items(&[&a, &b, &c], "Research", None).unwrap();
+    // Another program has made a file with the old name of one, and others besides.
+    put_file(&project, &b, "new\n");
+    put_file(&project, &format!("{BOOK}/d.md"), "new\n");
+    let undo = done.undo.unwrap();
+    let before = contents(project.root());
+    let done = project.undo(&undo).unwrap();
+    let (path, e) = done.failed.unwrap();
+    assert_eq!(path, "Research/b.md");
+    assert!(matches!(e, OperationError::Exists));
+    // Nor is anything half undone, and it can be tried again.
+    assert_eq!(done.moved, []);
+    assert_eq!(contents(project.root()), before);
+    fs::remove_file(project.root().join(&b)).unwrap();
+    let done = project.undo(&undo).unwrap();
+    assert!(done.failed.is_none());
+    assert_eq!(done.moved.len(), 3);
+    assert_eq!(shown(&project, BOOK), ["c", "a", "Part", "d", "b"]);
+    new_paths(project.move_items(&[&b], "Research", None).unwrap());
+    // Paths that lead out of the project come to nothing.
+    let done = project.rename("Research/b.md", "e").unwrap();
+    let undo = done.undo.unwrap().with_first_path("Research/../../e.md");
+    let failed = project.undo(&undo).unwrap().failed.unwrap();
+    assert!(matches!(failed.1, OperationError::NotInProject));
+}
+
+#[test]
+fn a_failed_undo_leaves_the_archive_usable() {
+    let temp = Temp::new();
+    let project = book(&temp);
+    let part = "Publications/Book/Part";
+    new_paths(project.archive(&[&format!("{part}/x.md")]).unwrap());
+    let done = project.rename(part, "Part Two").unwrap();
+    // Something has the old name again, so the folder cannot have it back.
+    fs::create_dir(project.root().join(part)).unwrap();
+    let done = project.undo(&done.undo.unwrap()).unwrap();
+    assert_eq!(done.failed.unwrap().0, format!("{part} Two"));
+    let restored = project.restore(&["Archive/x.md"]);
+    assert_eq!(new_paths(restored), [format!("{part} Two/x.md")]);
+}
+
+#[test]
+fn a_failed_undo_of_nested_items_changes_nothing() {
+    let temp = Temp::new();
+    let project = book(&temp);
+    let part = "Publications/Book/Part";
+    put_file(&project, &format!("{part}/y.md"), "text of y\n");
+    new_paths(project.rename(&format!("{part}/x.md"), "Who?").unwrap());
+    new_paths(project.archive(&[&format!("{part}/Who.md")]).unwrap());
+    new_paths(project.archive(&[part]).unwrap());
+    let done = project.restore(&["Archive/Who.md", "Archive/Part"]);
+    assert!(done.failed.is_none());
+    put_file(&project, "Archive/Who.md", "new\n");
+    let before = contents(project.root());
+    let undone = project.undo(&done.undo.unwrap()).unwrap();
+    assert_eq!(undone.failed.unwrap().0, format!("{part}/Who.md"));
+    assert_eq!(undone.moved, []);
+    assert_eq!(contents(project.root()), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_move_that_fails_at_once_changes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = Temp::new();
+    let project = book(&temp);
+    let part = project.root().join("Publications/Book/Part");
+    let allow = |mode| fs::set_permissions(&part, fs::Permissions::from_mode(mode)).unwrap();
+    let before = contents(project.root());
+    // Nothing can be taken out of this folder.
+    allow(0o555);
+    let x = "Publications/Book/Part/x.md";
+    let done = project.move_items(&[x], "Research", Some(&Place::First));
+    allow(0o755);
+    let done = done.unwrap();
+    // Unless the tests run as root.
+    if done.failed.is_some() {
+        assert_eq!(done.undo, None);
+        assert_eq!(contents(project.root()), before);
+    }
+}
+
 // Any series of operations, stopped anywhere
 
 #[derive(Clone, Debug)]
@@ -789,10 +942,7 @@ fn run(project: &Project, seen: &Seen, op: &Op, picked: &[String], bin: &Path) -
             let count = fs::read_dir(bin)?.count();
             Ok(file::rename(path, &bin.join(count.to_string()))?)
         }),
-        Op::Sort(f) => {
-            project.sort_by_name(seen.folder(*f))?;
-            Ok(Done::default())
-        }
+        Op::Sort(f) => project.sort_by_name(seen.folder(*f)),
     }
 }
 
@@ -808,16 +958,50 @@ fn texts_in(folder: &Path, out: &mut Vec<String>) {
     }
 }
 
-fn check(ops: &[(Op, Option<u32>)]) -> Result<(), TestCaseError> {
+/// Every file of the project with what is in it. The entries of a `folder.yaml` are
+/// sorted: which one is first makes no difference.
+fn contents(folder: &Path) -> BTreeMap<PathBuf, String> {
+    let mut files = BTreeMap::new();
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(contents(&path));
+        } else {
+            let mut text = fs::read_to_string(&path).unwrap();
+            if path.ends_with(FOLDER_FILE) {
+                let mut entries: Vec<String> = Vec::new();
+                for line in text.lines() {
+                    match entries.last_mut() {
+                        Some(entry) if line.starts_with(' ') => entry.push_str(line),
+                        _ => entries.push(line.to_owned()),
+                    }
+                }
+                entries.sort();
+                text = entries.join("\n");
+            }
+            files.insert(path, text);
+        }
+    }
+    files
+}
+
+/// An operation, the change to the disk it is stopped at, and whether it is undone, and
+/// at which change that is stopped.
+type Tried = (Op, Option<u32>, Option<Option<u32>>);
+
+fn check(ops: &[Tried]) -> Result<(), TestCaseError> {
     let temp = Temp::new();
     let project = book(&temp);
     let bin = temp.0.join("bin");
     let all = Seen::new(&project).texts;
-    for (op, stop) in ops {
+    for (op, stop, undone) in ops {
         let before = Seen::new(&project);
         let picked = picked(&before, op);
+        let files = contents(project.root());
         let result = stopped(*stop, || run(&project, &before, op, &picked, &bin));
+        let mut undo = None;
         if let Some(Ok(done)) = result {
+            undo = done.undo;
             prop_assert_eq!(&done.notices, &[], "{:?}", op);
             if let Some((_, e)) = &done.failed {
                 prop_assert!(matches!(e, OperationError::NoOrigin), "{:?}: {}", op, e);
@@ -832,10 +1016,8 @@ fn check(ops: &[(Op, Option<u32>)]) -> Result<(), TestCaseError> {
         prop_assert_eq!(&there, &all, "{:?} {:?}", op, stop);
 
         // Whatever was not picked is in the same order as before.
-        if matches!(op, Op::Sort(_)) {
-            continue;
-        }
-        for (folder, names) in &before.folders {
+        let sorted = matches!(op, Op::Sort(_));
+        for (folder, names) in before.folders.iter().filter(|_| !sorted) {
             let Some(now) = after.folders.get(folder) else {
                 continue;
             };
@@ -847,12 +1029,26 @@ fn check(ops: &[(Op, Option<u32>)]) -> Result<(), TestCaseError> {
             let now: Vec<_> = now.iter().filter(|n| others.contains(n)).collect();
             prop_assert_eq!(now, others, "{:?} in {}", op, folder);
         }
+        let (Some(undo), Some(stop)) = (undo, undone) else {
+            continue;
+        };
+        let result = stopped(*stop, || project.undo(&undo));
+        let now = Seen::new(&project);
+        prop_assert_eq!(&now.texts, &after.texts, "undo of {:?} {:?}", op, stop);
+        if let Some(done) = result {
+            let done = done.unwrap();
+            prop_assert!(done.failed.is_none(), "undo of {:?}: {:?}", op, done);
+            prop_assert_eq!(&done.notices, &[], "undo of {:?}", op);
+            prop_assert_eq!(&now.folders, &before.folders, "undo of {:?}", op);
+            prop_assert_eq!(contents(project.root()), files, "undo of {:?}", op);
+        }
     }
     Ok(())
 }
 
-fn ops() -> impl Strategy<Value = Vec<(Op, Option<u32>)>> {
-    prop::collection::vec((op(), prop::option::of(0u32..7)), 1..12)
+fn ops() -> impl Strategy<Value = Vec<Tried>> {
+    let stop = || prop::option::of(0u32..7);
+    prop::collection::vec((op(), stop(), prop::option::of(stop())), 1..12)
 }
 
 // No file is lost and the others keep their order. In three parts, which run at the

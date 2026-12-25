@@ -161,6 +161,7 @@ version = "0.0.0"
 dependencies = [
  "lexi-core",
  "rustix",
+ "serde",
  "trash",
  "windows-sys 0.61.2",
 ]

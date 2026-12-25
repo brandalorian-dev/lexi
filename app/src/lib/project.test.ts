@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   chosenItems,
   deleteQuestion,
+  destinations,
+  dropAt,
   findItem,
   foldersAbove,
   foldersOpenAtFirst,
@@ -15,6 +17,7 @@ import {
   possible,
   rowsOf,
   selecting,
+  stepTo,
   treeStep,
   type Done,
   type ProjectItem,
@@ -150,11 +153,16 @@ describe("selecting", () => {
         .join(" ");
     expect(can()).toBe("");
     expect(can("Research")).toBe("");
-    expect(can(START)).toBe("rename archive remove");
-    expect(can(START, PART)).toBe("archive remove");
+    expect(can("Publications/One")).toBe("rename moveTo archive remove sort");
+    expect(can(START)).toBe("rename moveTo moveDown archive remove");
+    expect(can(START, PART)).toBe("moveTo moveDown archive remove");
     expect(can(START, "Research")).toBe("");
-    expect(can("Archive/Old.md")).toBe("rename restore remove");
-    expect(can("Archive/Old.md", START)).toBe("remove");
+    expect(can("Archive/Old.md")).toBe("rename moveTo restore remove");
+    // In the Archive nothing has a place of its own.
+    const archived = [folder("Archive", [text("Archive/A.md"), text("Archive/B.md")], true)];
+    const both = possible(archived, archived[0]?.items.slice(1) ?? []);
+    expect(both).toMatchObject({ moveTo: true, moveUp: false, moveDown: false });
+    expect(can("Archive/Old.md", START)).toBe("moveTo remove");
   });
 
   it("goes on with a neighbour of what is gone", () => {
@@ -168,7 +176,7 @@ describe("selecting", () => {
 });
 
 describe("an operation", () => {
-  const done = (more: Partial<Done>): Done => ({ moved: [], failed: null, unordered: [], untitled: [], ...more });
+  const done = (more: Partial<Done>): Done => ({ moved: [], failed: null, unordered: [], undo: null, untitled: [], ...more });
 
   it("tells where things are after it", () => {
     const moved = done({ moved: [["", "a/new.md"], ["a/b", "a/c"], ["a/x.md", ""]] });
@@ -230,5 +238,86 @@ describe("a kept session", () => {
       active: -1,
       folders: ["a"],
     });
+  });
+});
+
+describe("moving", () => {
+  const [ONE, PART, START, END] = ["Publications/One", "Publications/One/Part", "Publications/One/Start.md", "Publications/One/End.md"];
+  const all = new Set(["Publications", ONE, PART, "Research", "Archive"]);
+  const rows = rowsOf(items, all);
+  const found = (paths: string[]): ProjectItem[] => paths.flatMap((p) => findItem(items, p) ?? []);
+
+  it("goes one place up or down in the folder", () => {
+    const step = (way: "up" | "down", ...paths: string[]) => stepTo(items, found(paths), way);
+    expect(step("up", START)).toBeNull();
+    expect(step("up", PART)).toEqual({ folder: ONE, place: "first" });
+    expect(step("up", END)).toEqual({ folder: ONE, place: { after: START } });
+    expect(step("down", START)).toEqual({ folder: ONE, place: { after: PART } });
+    expect(step("down", END)).toBeNull();
+    expect(step("down", START, PART)).toEqual({ folder: ONE, place: { after: END } });
+    // Those that are apart come together.
+    expect(step("up", START, END)).toEqual({ folder: ONE, place: "first" });
+    expect(step("down", START, END)).toEqual({ folder: ONE, place: { after: PART } });
+    expect(step("up", START, "Archive/Old.md")).toBeNull();
+    expect(step("up", "Research")).toBeNull();
+    expect(step("up")).toBeNull();
+  });
+
+  const drop = (moved: string[], path: string, part: number, level = 9) =>
+    dropAt(items, rows, moved, { path, part, level });
+
+  it("lands between two items, or in a folder", () => {
+    expect(drop([END], START, 0.2)).toEqual({
+      to: { folder: ONE, place: "first" },
+      line: { edge: "above", level: 3 },
+      path: START,
+    });
+    expect(drop([END], START, 0.8)?.to).toEqual({ folder: ONE, place: { after: START } });
+    expect(drop([END], PART, 0.5)).toEqual({ to: { folder: PART, place: null }, line: null, path: PART });
+    // Under an open folder it is the first in it.
+    expect(drop([END], PART, 0.9)).toMatchObject({ to: { folder: PART, place: "first" }, line: { level: 4 } });
+    expect(drop([START], "Research", 0.1)?.to).toEqual({ folder: "Research", place: null });
+    expect(drop([START, `${PART}/In.md`], ONE, 0.5)?.to.folder).toBe(ONE);
+  });
+
+  it("lands behind a folder with the mouse further left", () => {
+    const inside = `${PART}/In.md`;
+    expect(drop([START], inside, 0.9, 4)).toMatchObject({ to: { folder: PART, place: { after: inside } }, line: { level: 4 } });
+    expect(drop([START], inside, 0.9, 3)).toMatchObject({ to: { folder: ONE, place: { after: PART } }, line: { level: 3 } });
+    // Not further than the next row.
+    expect(drop([START], inside, 0.9, 1)).toMatchObject({ line: { level: 3 } });
+    // Behind the last one of the manuscript, but not behind the project's own folder.
+    expect(drop([START], END, 0.9, 1)).toMatchObject({ to: { folder: "Publications", place: { after: ONE } }, line: { level: 2 } });
+  });
+
+  it("does nothing where nothing would change, or in itself", () => {
+    expect(drop([START], START, 0.2)).toBeNull();
+    expect(drop([START], PART, 0.1)).toBeNull();
+    expect(drop([START], ONE, 0.5)).toBeNull();
+    expect(drop([PART], PART, 0.5)).toBeNull();
+    expect(drop([PART], `${PART}/In.md`, 0.2)).toBeNull();
+    expect(drop([START], "gone", 0.2)).toBeNull();
+  });
+
+  it("goes to the Archive without a place", () => {
+    expect(drop([START], "Archive/Old.md", 0.2)).toEqual({ to: { folder: "Archive", place: null }, line: null, path: "Archive" });
+    expect(drop(["Archive/Old.md"], "Archive", 0.5)).toBeNull();
+  });
+
+  it("offers the folders that are not moved themselves", () => {
+    expect(destinations(items, found([START]))).toEqual([
+      { path: "Publications", name: "Publications", level: 1, within: "", isHere: false },
+      { path: ONE, name: "One", level: 2, within: "Publications", isHere: true },
+      { path: PART, name: "Part", level: 3, within: "Publications › One", isHere: false },
+      { path: "Research", name: "Research", level: 1, within: "", isHere: false },
+    ]);
+    expect(destinations(items, found([ONE])).map((d) => d.path)).toEqual(["Publications", "Research"]);
+  });
+
+  it("finds an item that went out of a folder that moved too", () => {
+    const moved = [["a", "b/a"], ["a/x.md", "c/x.md"]] as const;
+    const done: Done = { moved, failed: null, unordered: [], untitled: [], undo: null };
+    expect(placeAfter(done, "a/x.md")).toBe("c/x.md");
+    expect(placeAfter(done, "a/y.md")).toBe("b/a/y.md");
   });
 });
