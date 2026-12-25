@@ -41,6 +41,18 @@ for (const signal of ["exit", "SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"]) {
   });
 }
 
+/** A project with a manuscript of four files, for the tests of the Explorer. */
+function sampleProject() {
+  const root = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "lexi-e2e-")), "My Saga");
+  const book = path.join(root, "Publications", "Book");
+  fs.mkdirSync(book, { recursive: true });
+  fs.writeFileSync(path.join(root, "lexi.yaml"), "format: 1\nname: My Saga\n");
+  const names = ["start", "storm", "calm", "end"];
+  for (const name of names) fs.writeFileSync(path.join(book, `${name}.md`), `This is ${name}.\n`);
+  fs.writeFileSync(path.join(book, "folder.yaml"), `order:\n${names.map((n) => `  - ${n}.md\n`).join("")}`);
+  return root;
+}
+
 export const config = {
   hostname: "127.0.0.1",
   port: 4444,
@@ -73,6 +85,8 @@ export const config = {
       process.env.LEXI_OPEN = path.join(folder, "chapter.md");
       // A byte order mark and Windows line endings, which saving must keep.
       fs.writeFileSync(process.env.LEXI_OPEN, "\ufeffFirst\r\n\r\nSecond\r\n");
+    } else if (specs.some((spec) => /explorer\.e2e/.test(spec))) {
+      process.env.LEXI_OPEN = sampleProject();
     } else {
       process.env.LEXI_OPEN = "";
     }

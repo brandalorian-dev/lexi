@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FileError } from "./files";
+import { AUTOSAVE_IDLE_MS, FileError, type Question } from "./files";
 import { FakeDisk, FakeView } from "./files.fakes";
-import type { ProjectData, ProjectItem } from "./project";
+import { findItem, isIn, parentOf, type Done, type ProjectData, type ProjectItem } from "./project";
 import { folder, sampleItems, text } from "./project.fakes";
 import { KEEP_AFTER_MS, NO_PROJECTS, Projects, type ProjectBackend, type ProjectsState } from "./projects";
 import type { StoredSession } from "./session";
@@ -30,6 +30,42 @@ function setup() {
     if (!project) throw new FileError("notAProject", "no");
     return project;
   };
+  const did = (moved: Done["moved"], failed: Done["failed"] = null): Done => ({ moved, failed, unordered: [], untitled: [] });
+  const put = (root: string, place: string, item: ProjectItem): void => {
+    const into = (of: readonly ProjectItem[]): ProjectItem[] =>
+      of.map((i) => ({ ...i, items: i.path === place ? [...i.items, item] : into(i.items) }));
+    projects.set(root, { ...get(root), items: into(get(root).items) });
+  };
+  /** Moves an item, or takes it away, in the tree and on the disk. */
+  const move = (root: string, from: string, to: string, name?: string): string => {
+    const item = findItem(get(root).items, from);
+    if (!item) throw new FileError("missing", "missing");
+    const at = (path: string): string => to + path.slice(from.length);
+    const moved = (i: ProjectItem): ProjectItem => ({ ...i, path: at(i.path), items: i.items.map(moved) });
+    const result = { ...moved(item), name: name ?? item.name };
+    const same = to !== "" && parentOf(from) === parentOf(to);
+    const without = (of: readonly ProjectItem[]): ProjectItem[] =>
+      of.flatMap((i) => (i.path === from ? (same ? [result] : []) : [{ ...i, items: without(i.items) }]));
+    projects.set(root, { ...get(root), items: without(get(root).items) });
+    if (to !== "" && !same) put(root, parentOf(to), result);
+    for (const [path, content] of [...disk.files]) {
+      const place = path.slice(root.length + 1);
+      if (!path.startsWith(`${root}/`) || !isIn(place, from)) continue;
+      disk.files.delete(path);
+      if (to !== "") disk.files.set(`${root}/${at(place)}`, content);
+    }
+    return to;
+  };
+  /** The item that an operation on several fails at. */
+  const fail: { at: string | null; kind: string } = { at: null, kind: "other" };
+  const each = async (paths: readonly string[], one: (path: string) => string): Promise<Done> => {
+    const moved: Array<[string, string]> = [];
+    for (const path of paths) {
+      if (path === fail.at) return did(moved, { path, error: { kind: fail.kind, message: "it is in use" } });
+      moved.push([path, one(path)]);
+    }
+    return did(moved);
+  };
   const backend: ProjectBackend = {
     async open(root) {
       const project = get(root);
@@ -46,12 +82,27 @@ function setup() {
       const path = `${place}/${name}.md`;
       if (disk.files.has(`${root}/${path}`)) throw new FileError("exists", "exists");
       disk.files.set(`${root}/${path}`, "");
-      const project = get(root);
-      const put = (of: readonly ProjectItem[]): ProjectItem[] =>
-        of.map((i) => ({ ...i, items: i.path === place ? [...i.items, text(path)] : put(i.items) }));
-      projects.set(root, { ...project, items: put(project.items) });
-      return { path, unordered: false };
+      put(root, place, text(path));
+      return did([["", path]]);
     },
+    async createFolder(root, { folder: place }, name) {
+      put(root, place, folder(`${place}/${name}`));
+      return did([["", `${place}/${name}`]]);
+    },
+    async rename(root, path, name) {
+      const item = findItem(get(root).items, path);
+      const to = `${parentOf(path)}/${name.replace("?", "")}${item?.kind === "text" ? ".md" : ""}`;
+      if (to !== path && findItem(get(root).items, to)) throw new FileError("exists", "exists");
+      move(root, path, to, name);
+      // A name that cannot be on disk goes into the file.
+      const file = `${root}/${to}`;
+      if (name.includes("?")) disk.files.set(file, `# ${name}\n${disk.files.get(file)}`);
+      return did([[path, to]]);
+    },
+    archive: (root, paths) => each(paths, (path) => move(root, path, `Archive/${path.split("/").pop()}`)),
+    restore: (root, paths) =>
+      each(paths, (path) => move(root, path, path.replace("Archive", "Publications/One"))),
+    remove: (root, paths) => each(paths, (path) => move(root, path, "")),
     recent: async () => opened.map((root) => ({ root, name: root.slice(1) })),
     isThere: async (root) => projects.has(root),
     forget: async (root) => void opened.splice(opened.indexOf(root), 1),
@@ -72,7 +123,16 @@ function setup() {
       p.tabsChanged(s);
     },
   );
-  const p: Projects = new Projects(tabs, backend, (s) => (state = s));
+  const asked: Question[] = [];
+  const p: Projects = new Projects(
+    tabs,
+    backend,
+    async (question) => {
+      asked.push(question);
+      return (answers.shift() ?? null) as never;
+    },
+    (s) => (state = s),
+  );
   const item = (path: string): ProjectItem => {
     const find = (of: readonly ProjectItem[]): ProjectItem | undefined =>
       of.flatMap((i) => (i.path === path ? [i] : [find(i.items)])).find((i) => i);
@@ -85,7 +145,9 @@ function setup() {
       .map((t) => [(t.temporary ? "~" : "") + t.file.name, t === tabsState.active] as const)
       .map(([name, shown]) => (shown ? `[${name}]` : name))
       .join(" ");
-  return { p, tabs, disk, projects, sessions, answers, item, row, state: () => state };
+  const view = (): FakeView => (tabs as unknown as { active: { document: FakeView } }).active.document;
+  const selected = (): string[] => [...state.selection.items];
+  return { p, tabs, disk, projects, sessions, answers, asked, fail, backend, item, row, view, selected, state: () => state };
 }
 
 beforeEach(() => {
@@ -103,7 +165,7 @@ describe("opening a project", () => {
   it("shows its tree and brings back its tabs", async () => {
     const t = setup();
     await t.p.open("/Saga");
-    expect(t.state()).toMatchObject({ project: { name: "Saga" }, selected: null, message: null });
+    expect(t.state()).toMatchObject({ project: { name: "Saga" }, selection: { current: null }, message: null });
     expect([...t.state().open]).toEqual(["Publications", "Publications/One"]);
     await t.p.openItem(t.item(START), true);
     await t.p.openItem(t.item(END), false);
@@ -113,7 +175,7 @@ describe("opening a project", () => {
     expect(t.row()).toBe("");
     await t.p.open("/Saga");
     expect(t.row()).toBe("Start.md [~End.md]");
-    expect(t.state().selected).toBe(END);
+    expect(t.state().selection.current).toBe(END);
     expect(t.state().open.has("Research")).toBe(true);
   });
 
@@ -154,7 +216,7 @@ describe("opening a project", () => {
     expect(first).toBe(START);
     await t.p.open(root, first);
     expect(t.row()).toBe("[Start.md]");
-    expect(t.state().selected).toBe(START);
+    expect(t.state().selection.current).toBe(START);
     expect((await t.p.create("/", "Empty", " ")).first).toBeNull();
     await expect(t.p.create("/", "New", "")).rejects.toMatchObject({ kind: "exists" });
   });
@@ -210,7 +272,7 @@ describe("the tree", () => {
     await t.p.openItem(t.item("Archive/Old.md"), true);
     t.p.toggle("Publications");
     await t.tabs.previousTab();
-    expect(t.state().selected).toBe(START);
+    expect(t.state().selection.current).toBe(START);
     expect(t.state().open.has("Publications")).toBe(true);
   });
 });
@@ -226,7 +288,7 @@ describe("a new file", () => {
     await t.p.finishNaming(" Notes ");
     expect(t.state().naming).toBeNull();
     expect(t.row()).toBe("[Notes.md]");
-    expect(t.state().selected).toBe("Research/Notes.md");
+    expect(t.state().selection.current).toBe("Research/Notes.md");
     await t.p.newFile();
     await t.p.finishNaming("Notes");
     expect(t.state().naming?.error).toContain("already");
@@ -269,5 +331,207 @@ describe("a new file", () => {
     await t.p.newFile();
     expect(t.state().naming).toBeNull();
     expect(t.row()).toBe("[Untitled]");
+  });
+});
+
+describe("work in the Explorer", () => {
+  const PART = "Publications/One/Part";
+  const setupOpen = async (...files: string[]) => {
+    const t = setup();
+    await t.p.open("/Saga");
+    for (const file of files) await t.p.openItem(t.item(file), true);
+    return t;
+  };
+
+  it("makes a folder and goes to it", async () => {
+    const t = await setupOpen();
+    t.p.select(START);
+    t.p.newFolder();
+    expect(t.state().naming).toMatchObject({ what: "folder", place: { folder: "Publications/One", after: START } });
+    await t.p.finishNaming("New");
+    expect(t.state().naming).toBeNull();
+    expect(t.selected()).toEqual(["Publications/One/New"]);
+    expect(t.state().focus).toBe(1);
+    expect(t.row()).toBe("");
+  });
+
+  it("changes from a new folder to a new file", async () => {
+    const t = await setupOpen();
+    t.p.newFolder();
+    await t.p.newFile();
+    expect(t.state().naming).toMatchObject({ what: "file", asked: 2 });
+  });
+
+  it("renames an open file, with what is not saved yet and its undo history", async () => {
+    const t = await setupOpen(START);
+    const view = t.view();
+    view.type(", more");
+    t.p.rename();
+    expect(t.state().naming).toMatchObject({ what: { path: START }, error: null });
+    await t.p.finishNaming("End");
+    expect(t.state().naming?.error).toContain("already");
+    await t.p.finishNaming("Who?");
+    expect(t.state()).toMatchObject({ naming: null, message: null, focus: 1 });
+    const now = "Publications/One/Who.md";
+    expect(t.selected()).toEqual([now]);
+    expect(t.row()).toBe("[Who.md]");
+    expect(t.view()).toBe(view);
+    expect(t.disk.files.has(`/Saga/${START}`)).toBe(false);
+    // The document has the new title, and goes on saving without a question.
+    expect(view.text).toBe("# Who?\ntext of Start, more");
+    view.type("!");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(t.disk.files.get(`/Saga/${now}`)).toBe("# Who?\ntext of Start, more!");
+    expect(t.asked).toEqual([]);
+  });
+
+  it("does nothing for the same name or none, and when the user gives it up", async () => {
+    const t = await setupOpen();
+    t.p.select(START);
+    const { items } = t.state().project ?? {};
+    for (const name of ["", " Start "]) {
+      t.p.rename();
+      await t.p.finishNaming(name);
+      expect(t.state().naming).toBeNull();
+    }
+    t.p.rename();
+    t.p.cancelNaming();
+    expect(t.state().project?.items).toBe(items);
+    expect(t.state().focus).toBe(3);
+    // A click elsewhere keeps the focus there.
+    t.p.rename();
+    t.p.cancelNaming(true);
+    expect(t.state().focus).toBe(3);
+  });
+
+  it("renames a folder with open files and folders in it", async () => {
+    const t = await setupOpen(`${PART}/In.md`, START);
+    t.p.select("Publications/One");
+    t.p.rename();
+    await t.p.finishNaming("Two");
+    expect(t.row()).toBe("In.md [Start.md]");
+    expect(t.state().open).toEqual(new Set(["Publications", "Publications/Two", "Publications/Two/Part"]));
+    // The tab that shows does not take the selection.
+    expect(t.selected()).toEqual(["Publications/Two"]);
+    t.view().type("!");
+    await t.tabs.save();
+    expect(t.disk.files.get("/Saga/Publications/Two/Start.md")).toBe("text of Start!");
+    await vi.advanceTimersByTimeAsync(KEEP_AFTER_MS);
+    expect(t.sessions.get("/Saga")?.tabs).toMatchObject([
+      { place: "Publications/Two/Part/In.md" },
+      { place: "Publications/Two/Start.md" },
+    ]);
+  });
+
+  it("archives several items and restores them", async () => {
+    const t = await setupOpen(START);
+    t.p.select(START);
+    t.p.select(PART, "range");
+    expect(t.p.possible).toEqual({ rename: false, archive: true, restore: false, remove: true });
+    await t.p.archive();
+    // It goes on with what was next to them.
+    expect(t.selected()).toEqual([END]);
+    expect(t.row()).toBe("[Start.md]");
+    expect(t.disk.files.has("/Saga/Archive/Part/In.md")).toBe(true);
+    t.p.toggle("Archive");
+    t.p.select("Archive/Start.md");
+    expect(t.p.possible).toMatchObject({ archive: false, restore: true });
+    await t.p.restore();
+    expect(t.selected()).toEqual([START]);
+    expect(t.disk.files.get(`/Saga/${START}`)).toBe("text of Start");
+    expect(t.state().message).toBeNull();
+  });
+
+  it("deletes after a question, and closes the tabs of what is gone", async () => {
+    const t = await setupOpen(`${PART}/In.md`, START, END);
+    const { selection } = t.state();
+    t.p.select("Publications/One/Part");
+    t.p.select(END, "toggle");
+    t.answers.push(null);
+    await t.p.remove();
+    expect(t.asked[0]).toMatchObject({ title: "Delete 2 items?" });
+    expect(t.row()).toBe("In.md Start.md [End.md]");
+    t.view().type("!");
+    t.answers.push("delete");
+    await t.p.remove();
+    expect(t.row()).toBe("[Start.md]");
+    expect(t.selected()).toEqual([START]);
+    expect(selection).not.toBe(t.state().selection);
+    // Nothing is written again.
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS * 20);
+    expect([...t.disk.files.keys()].filter((f) => f.startsWith("/Saga"))).toEqual([
+      `/Saga/${START}`,
+      "/Saga/Archive/Old.md",
+    ]);
+  });
+
+  it("says which item failed, and keeps the rest selected", async () => {
+    const t = await setupOpen();
+    t.p.select(START);
+    t.p.select(END, "range");
+    t.fail.at = PART;
+    await t.p.archive();
+    expect(t.state().message).toBe("Part could not be archived: it is in use. 1 of 3 items were archived.");
+    expect(t.selected()).toEqual([PART, END]);
+  });
+
+  it("offers the Archive where there is no recycle bin", async () => {
+    const t = await setupOpen();
+    t.p.select(START);
+    t.fail.at = START;
+    t.fail.kind = "noRecycleBin";
+    t.answers.push("delete", null);
+    await t.p.remove();
+    expect(t.asked.at(-1)?.title).toBe("Archive Start instead?");
+    expect(t.state().message).toContain("could not be deleted");
+    expect(t.disk.files.has(`/Saga/${START}`)).toBe(true);
+    t.answers.push("delete", "archive");
+    const { archive } = t.backend;
+    t.backend.archive = (root, paths) => {
+      t.fail.at = null;
+      return archive(root, paths);
+    };
+    await t.p.remove();
+    expect(t.state().message).toBeNull();
+    expect(t.disk.files.has("/Saga/Archive/Start.md")).toBe(true);
+  });
+
+  it("stops if the user does not want to lose what cannot be saved", async () => {
+    const t = await setupOpen(START);
+    t.view().type("!");
+    t.disk.files.set(`/Saga/${START}`, "by another program");
+    t.p.rename();
+    t.answers.push(null);
+    await t.p.finishNaming("New");
+    expect(t.row()).toBe("[Start.md]");
+    expect(t.state().naming).toMatchObject({ asked: 2 });
+    // It stays a conflict under the new name if the user goes on without saving.
+    t.answers.push("discard");
+    await t.p.finishNaming("New");
+    expect(t.row()).toBe("[New.md]");
+    expect(t.disk.files.get("/Saga/Publications/One/New.md")).toBe("by another program");
+    expect(t.view().text).toBe("text of Start!");
+  });
+
+  it("opens what is clicked meanwhile once the operation is done", async () => {
+    const t = await setupOpen(START);
+    t.p.rename();
+    const named = t.p.finishNaming("New", true);
+    await Promise.all([named, t.p.openItem(t.item(END), true)]);
+    expect(t.row()).toBe("New.md [End.md]");
+    expect(t.selected()).toEqual([END]);
+    expect(t.state().focus).toBe(0);
+  });
+
+  it("drops from the selection what no longer shows", async () => {
+    const t = await setupOpen();
+    t.p.select(START);
+    t.p.select("Research", "toggle");
+    t.p.toggle("Publications/One");
+    expect(t.selected()).toEqual(["Research"]);
+    t.p.toggle("Publications/One");
+    t.p.select(END);
+    t.p.toggle("Publications");
+    expect(t.state().selection).toMatchObject({ items: new Set(), current: "Publications" });
   });
 });

@@ -2,8 +2,8 @@
 
 import { isAvailable, type Command, type CommandContext } from "./commands";
 
-/** Where a key was pressed: in the page, in a field being typed in, or anywhere else. */
-export type KeyPlace = "page" | "field" | "elsewhere";
+/** Where a key was pressed: in the page, in a field being typed in, in the Explorer's tree, or anywhere else. */
+export type KeyPlace = "page" | "field" | "explorer" | "elsewhere";
 
 /**
  * A number field counts only between typing and taking the value, which its owner marks
@@ -13,7 +13,8 @@ export function placeOf(target: EventTarget | null, page: Element | undefined): 
   if (!(target instanceof Element)) return "elsewhere";
   if (page?.contains(target)) return "page";
   const field = "textarea, input:not([type=checkbox]):not([type=number]), [data-typing]";
-  return target.closest(field) ? "field" : "elsewhere";
+  if (target.closest(field)) return "field";
+  return target.closest("[data-explorer]") ? "explorer" : "elsewhere";
 }
 
 function worksIn(command: Command, place: KeyPlace): boolean {
@@ -23,7 +24,8 @@ function worksIn(command: Command, place: KeyPlace): boolean {
     case "document":
       return place !== "field";
     case "page":
-      return place === "page";
+    case "explorer":
+      return place === command.scope;
   }
 }
 

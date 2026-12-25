@@ -8,11 +8,13 @@
   let chosen: string | null = null;
 
   export function ask<Id extends string>(next: Question<Id>): Promise<Id | null> {
+    // The window was asked to close, for example, while another question is open.
+    answer?.(null);
     question = next;
     chosen = null;
     return new Promise((resolve) => {
       answer = resolve as (id: string | null) => void;
-      dialog.showModal();
+      if (!dialog.open) dialog.showModal();
       // The buttons are drawn a moment later.
       requestAnimationFrame(() => dialog.querySelector<HTMLElement>("[data-default]")?.focus());
     });

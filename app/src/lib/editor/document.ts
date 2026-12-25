@@ -73,6 +73,10 @@ export class OpenDocument implements DocumentView {
     return this.editor?.markdown() ?? "";
   }
 
+  followTitle(before: string, after: string): boolean {
+    return this.editor?.followTitle(before, after) ?? false;
+  }
+
   comeBackTo(spot: Spot): void {
     this.comingBack = spot;
   }

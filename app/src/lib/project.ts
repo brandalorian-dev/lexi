@@ -98,6 +98,11 @@ export function foldersOpenAtFirst(items: readonly ProjectItem[]): string[] {
   return manuscript ? [...foldersAbove(manuscript.path), manuscript.path] : [];
 }
 
+/** Whether `path` is `folder` or something in it. */
+export function isIn(path: string, folder: string): boolean {
+  return path === folder || path.startsWith(`${folder}/`);
+}
+
 export interface NewPlace {
   folder: string;
   /** The item it goes behind; null puts it last. */
@@ -111,7 +116,7 @@ export interface NewPlace {
 export function placeForNew(items: readonly ProjectItem[], selected: string | null): NewPlace | null {
   const item = selected === null ? null : findItem(items, selected);
   const archive = fixedFolder(items, "Archive");
-  if (item && !(archive && findItem([archive], item.path))) {
+  if (item && !(archive && isIn(item.path, archive.path))) {
     if (item.kind === "folder") return { folder: item.path, after: null };
     return { folder: parentOf(item.path), after: item.path };
   }
@@ -162,6 +167,167 @@ export function rowsOf(
   };
   add(items, "", 1);
   return rows;
+}
+
+// Selecting
+
+export interface Selection {
+  readonly items: ReadonlySet<string>;
+  /** The item the keys go on from, selected or not. */
+  readonly current: string | null;
+  /** Where a selected range starts. */
+  readonly anchor: string | null;
+}
+
+export const NOTHING: Selection = { items: new Set(), current: null, anchor: null };
+
+/**
+ * How an item is selected: alone; added, or taken out if it is in; with all from the anchor
+ * to it; or not at all, to only go there.
+ */
+export type Selecting = "alone" | "toggle" | "range" | "go";
+
+export function selecting(
+  old: Selection,
+  how: Selecting,
+  path: string,
+  rows: readonly Row[],
+): Selection {
+  switch (how) {
+    case "toggle": {
+      const items = new Set(old.items);
+      if (!items.delete(path)) items.add(path);
+      return { items, current: path, anchor: path };
+    }
+    case "range": {
+      const shown = rows.flatMap((r) => r.item?.path ?? []);
+      const ends = [shown.indexOf(old.anchor ?? ""), shown.indexOf(path)].sort((a, b) => a - b);
+      const [from = -1, to = -1] = ends;
+      if (from < 0) return selecting(old, "alone", path, rows);
+      return { items: new Set(shown.slice(from, to + 1)), current: path, anchor: old.anchor };
+    }
+    case "go":
+      return { ...old, current: path };
+    case "alone":
+      return { items: new Set([path]), current: path, anchor: path };
+  }
+}
+
+/** Only what shows: the user must see what a command is about. */
+export function selectionIn(old: Selection, rows: readonly Row[]): Selection {
+  const shown = new Set(rows.map((r) => r.item?.path));
+  const kept = (path: string | null): string | null => (path !== null && shown.has(path) ? path : null);
+  return {
+    items: new Set([...old.items].filter((path) => shown.has(path))),
+    current: kept(old.current),
+    anchor: kept(old.anchor),
+  };
+}
+
+/** The selected items from top to bottom, without those in a folder that is selected too. */
+export function chosenItems(rows: readonly Row[], { items }: Selection): ProjectItem[] {
+  const chosen: ProjectItem[] = [];
+  for (const { item } of rows) {
+    const last = chosen.at(-1);
+    if (item && items.has(item.path) && !(last && isIn(item.path, last.path))) chosen.push(item);
+  }
+  return chosen;
+}
+
+/** What can be done with the selected items. */
+export interface Possible {
+  readonly rename: boolean;
+  readonly archive: boolean;
+  readonly restore: boolean;
+  readonly remove: boolean;
+}
+
+export const NOTHING_POSSIBLE: Possible = { rename: false, archive: false, restore: false, remove: false };
+
+export function possible(items: readonly ProjectItem[], chosen: readonly ProjectItem[]): Possible {
+  if (chosen.length === 0 || chosen.some((i) => i.fixed)) return NOTHING_POSSIBLE;
+  const archive = fixedFolder(items, "Archive")?.path;
+  return {
+    rename: chosen.length === 1,
+    archive: !chosen.some((i) => archive !== undefined && isIn(i.path, archive)),
+    restore: chosen.every((i) => parentOf(i.path) === archive),
+    remove: true,
+  };
+}
+
+/** The item to go to when others are gone: the next in the same folder, or the one before. */
+export function neighbourOf(rows: readonly Row[], gone: readonly string[]): string | null {
+  const shown = rows.flatMap((r) => r.item?.path ?? []);
+  const isGone = (path: string): boolean => gone.some((g) => isIn(path, g));
+  const first = shown.findIndex(isGone);
+  if (first < 0) return null;
+  const folder = parentOf(shown[first] ?? "");
+  const next = shown.slice(first).find((path) => !isGone(path));
+  if (next !== undefined && parentOf(next) === folder) return next;
+  const above = shown.slice(0, first).reverse();
+  return above.find((path) => parentOf(path) === folder || path === folder) ?? next ?? null;
+}
+
+// Operations
+
+/** What an operation has done (`DoneData` in app/src-tauri). */
+export interface Done {
+  /** The old and the new place of each item. A new item has no old one, a deleted one no new one: "". */
+  readonly moved: ReadonlyArray<readonly [string, string]>;
+  /** The item that failed. Those after it were left alone. */
+  readonly failed: { readonly path: string; readonly error: { readonly kind: string; readonly message: string } } | null;
+  /** The folders whose order could not be written. */
+  readonly unordered: readonly string[];
+  /** The items whose full name could not be written. */
+  readonly untitled: readonly string[];
+}
+
+/** Where something is after an operation, or null if it is gone. */
+export function placeAfter({ moved }: Done, path: string): string | null {
+  const move = moved.find(([from]) => from !== "" && isIn(path, from));
+  if (!move) return path;
+  const [from, to] = move;
+  return to === "" ? null : to + path.slice(from.length);
+}
+
+/** What of an operation did not work while the rest did, or null. */
+export function noticeOf(done: Done, items: readonly ProjectItem[]): string | null {
+  const name = (path: string): string => findItem(items, path)?.name ?? path.replace(/^.*\//, "");
+  const notices = [
+    ...done.untitled.map((path) => `The full name could not be kept, so it is called ${name(path)} now.`),
+    ...done.unordered.map(
+      (path) => `The order in ${path === "" ? "the project" : name(path)} could not be kept: its folder.yaml cannot be changed.`,
+    ),
+  ];
+  return notices.join(" ") || null;
+}
+
+function countFiles(items: readonly ProjectItem[]): number {
+  return items.reduce((n, i) => n + (i.kind === "folder" ? countFiles(i.items) : 1), 0);
+}
+
+const LISTED = 5;
+
+/** The question before items are deleted: it names what goes. */
+export function deleteQuestion(chosen: readonly ProjectItem[]): { title: string; text: string } {
+  const files = (n: number): string => (n === 1 ? "1 file" : `${n} files`);
+  const what = ({ name, kind, items }: ProjectItem): string => {
+    const inside = kind === "folder" ? countFiles(items) : 0;
+    return inside > 0 ? `${name} (with ${files(inside)})` : name;
+  };
+  const [first] = chosen;
+  if (chosen.length === 1 && first) {
+    const inside = countFiles(first.items);
+    return {
+      title: `Delete ${first.name}?`,
+      text: inside > 0 ? `The folder goes to the recycle bin with the ${files(inside)} in it.` : "It goes to the recycle bin.",
+    };
+  }
+  const more = chosen.length > LISTED ? ` and ${chosen.length - LISTED} more` : "";
+  return {
+    title: `Delete ${chosen.length} items?`,
+    text: `These go to the recycle bin: ${chosen.slice(0, LISTED).map(what).join(", ")}${more}.`,
+  };
 }
 
 /** What a key does in the tree: another row to go to, or a folder to open or close. */

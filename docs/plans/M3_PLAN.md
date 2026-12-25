@@ -1,6 +1,6 @@
 # M3 plan: Projects and Explorer (0.1)
 
-Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 4 done. Paused for steps 1 and 2 of [M8](M8_PLAN.md) (owner's decision, 2026-12-24); step 5 is next. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 5 done; step 6 is next. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -173,6 +173,20 @@ This is the step with the most risk for what already works. Apart from the tabs 
 - **Dragging** uses pointer events rather than the webview's own drag and drop, which on Windows collides with Tauri's and behaves differently in each webview. A line shows where the item will land; a closed folder opens after a moment; Escape cancels. M4's Outline cards reuse it.
 - **Undo** (owner's decision): after a rename, move, reorder or archive the status bar offers to undo that one operation, also for several items ("Moved 3 files to Part Two · Undo"), until the next one. Ctrl+Z stays with the text. A deleted file is restored from the recycle bin by hand.
 - **An open file** that is renamed or moved stays open, with its undo history. Its unsaved text is written before the operation, and autosave waits until it is done.
+
+**As built in step 5** (choices are Claude's):
+
+- **Where:** the rules for selecting are pure functions in `project.ts`, and the operations are in `projects.ts`, which calls those of `lexi-project`. `Tabs.relocate` makes the open files follow. The commands are in the command table with the new place "explorer".
+- **Left for step 6,** which brings the order and the undo: Alt+Up and Alt+Down, "Move to…" and "Sort by name".
+- **The keys for walking and selecting** stay in the Explorer, as those of step 4 do: they are the usual keys of a tree. Ctrl+Up and Ctrl+Down go to an item without selecting it, so that Ctrl+Space can add it. Shift also works with Home and End.
+- **After a click on a file the keys are for the text,** as decided for step 4, so F2 and Delete need the focus in the tree: a right click, Ctrl+click or the arrow keys give it.
+- **The right-click menu** is about all selected items. A right click on an item that is not selected selects that one. New file and New folder are also in the menu next to the project's name.
+- **Only what shows is selected.** Closing a folder takes what is in it out of the selection, so that nothing is deleted unseen.
+- **Afterwards** the renamed, new or restored items are selected; after archiving and deleting it is the next item in the folder. The focus stays in the tree, unless a click elsewhere finished the name.
+- **Delete** asks once, with the names and how many files are in the folders. The tabs of deleted files close. Where there is no recycle bin, Lexi offers the Archive.
+- **Open files:** their text is saved before the operation, and Lexi asks if that is not possible. Cancelling stops the operation. Autosave waits meanwhile.
+- **A new title in an open file:** Lexi reads the file before and after the operation. If only the title is different, the engine takes it over and the undo history stays. Undo does not bring the old title back. If anything else is different, another program changed the file, and the next save asks as always.
+- **If one of several items fails,** the message names it and says how many were done. Those that are left stay selected.
 
 ### 3.6 File watcher (step 7)
 

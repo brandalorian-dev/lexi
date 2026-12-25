@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use lexi_project::file::FileError;
-use lexi_project::operations::{Notice, OperationError, Place};
+use lexi_project::operations::{Done, Notice, OperationError, Place};
 use lexi_project::project::{Content, Folder, FolderProblem, Item, Project, ProjectError};
 use serde::Serialize;
 use serde_json::Value;
@@ -29,6 +29,8 @@ impl From<OperationError> for CommandError {
     fn from(e: OperationError) -> Self {
         let kind = match e {
             OperationError::Exists => "exists",
+            OperationError::NoRecycleBin(_) => "noRecycleBin",
+            OperationError::File(e) => return e.into(),
             _ => "other",
         };
         Self::new(kind, &e)
@@ -124,11 +126,45 @@ pub struct CreatedProject {
     first: Option<String>,
 }
 
+/// What an operation has done (`Done` in `projects.ts`).
 #[derive(Debug, Serialize)]
-pub struct CreatedFile {
+pub struct DoneData {
+    /// The old and the new path of each item; an empty one if there is none.
+    moved: Vec<(String, String)>,
+    /// The item that failed. Those after it were left alone.
+    failed: Option<FailedItem>,
+    /// The folders whose order could not be written.
+    unordered: Vec<String>,
+    /// The items whose full name could not be written.
+    untitled: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FailedItem {
     path: String,
-    /// The place in the order could not be written.
-    unordered: bool,
+    error: CommandError,
+}
+
+impl From<Done> for DoneData {
+    fn from(done: Done) -> Self {
+        let (mut unordered, mut untitled) = (Vec::new(), Vec::new());
+        for notice in done.notices {
+            match notice {
+                Notice::Order(folder) => unordered.push(folder),
+                Notice::Title(item) => untitled.push(item),
+            }
+        }
+        let failed = done.failed.map(|(path, e)| FailedItem {
+            path,
+            error: e.into(),
+        });
+        Self {
+            moved: done.moved,
+            failed,
+            unordered,
+            untitled,
+        }
+    }
 }
 
 /// Lexi's records, in its data folder or the one that `LEXI_DATA` names (for the tests).
@@ -206,18 +242,48 @@ pub fn create_project_file(
     folder: &str,
     name: &str,
     after: Option<String>,
-) -> Result<CreatedFile, CommandError> {
+) -> Result<DoneData, CommandError> {
     let place = after.map(Place::After);
     let done = Project::open(root)?.create_file(folder, name, place.as_ref())?;
-    let (_, path) = done
-        .moved
-        .into_iter()
-        .next()
-        .ok_or_else(|| CommandError::new("other", &"the file was not made"))?;
-    Ok(CreatedFile {
-        path,
-        unordered: done.notices.iter().any(|n| matches!(n, Notice::Order(_))),
-    })
+    Ok(done.into())
+}
+
+/// Makes a folder, like `create_project_file`.
+#[tauri::command(async)]
+pub fn create_project_folder(
+    root: &Path,
+    folder: &str,
+    name: &str,
+    after: Option<String>,
+) -> Result<DoneData, CommandError> {
+    let place = after.map(Place::After);
+    let done = Project::open(root)?.create_folder(folder, name, place.as_ref())?;
+    Ok(done.into())
+}
+
+#[tauri::command(async)]
+pub fn rename_item(root: &Path, path: &str, name: &str) -> Result<DoneData, CommandError> {
+    Ok(Project::open(root)?.rename(path, name)?.into())
+}
+
+#[tauri::command(async)]
+pub fn archive_items(root: &Path, paths: Vec<String>) -> Result<DoneData, CommandError> {
+    Ok(Project::open(root)?.archive(&refs(&paths))?.into())
+}
+
+#[tauri::command(async)]
+pub fn restore_items(root: &Path, paths: Vec<String>) -> Result<DoneData, CommandError> {
+    Ok(Project::open(root)?.restore(&refs(&paths)).into())
+}
+
+/// Puts items in the system's recycle bin.
+#[tauri::command(async)]
+pub fn delete_items(root: &Path, paths: Vec<String>) -> Result<DoneData, CommandError> {
+    Ok(Project::open(root)?.delete(&refs(&paths))?.into())
+}
+
+fn refs(paths: &[String]) -> Vec<&str> {
+    paths.iter().map(String::as_str).collect()
 }
 
 /// The projects opened before, the last one first.

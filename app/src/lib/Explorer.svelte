@@ -2,20 +2,43 @@
   // The project's tree, left of the page (M3_PLAN sections 3.4 and 3.5). The rules are in
   // project.ts and projects.ts.
   import { tick } from "svelte";
-  import { CLOSE_PROJECT, isAvailable, NEW_PROJECT, OPEN_PROJECT, type CommandContext } from "./commands";
+  import {
+    ARCHIVE,
+    CLOSE_PROJECT,
+    DELETE,
+    isAvailable,
+    NEW_FILE,
+    NEW_FOLDER,
+    NEW_PROJECT,
+    OPEN_PROJECT,
+    RENAME,
+    RESTORE,
+    type Command,
+    type CommandContext,
+  } from "./commands";
+  import type { MenuItem } from "./menu";
   import Menu from "./Menu.svelte";
-  import { canOpen, problemText, rowsOf, treeStep, type ItemRow, type ProjectItem } from "./project";
+  import {
+    canOpen,
+    problemText,
+    rowsOf,
+    treeStep,
+    type ItemRow,
+    type ProjectItem,
+    type Selecting,
+  } from "./project";
   import type { ProjectsState } from "./projects";
 
   interface Props {
     projects: ProjectsState;
     context: CommandContext;
-    onselect: (path: string) => void;
+    onselect: (path: string, how: Selecting) => void;
     ontoggle: (path: string) => void;
     /** `stays`: not in the temporary tab. */
     onopen: (item: ProjectItem, stays: boolean) => void;
-    onname: (name: string) => void;
-    oncancelname: () => void;
+    /** `away`: the user clicked somewhere else, which keeps the focus. */
+    onname: (name: string, away: boolean) => void;
+    oncancelname: (away: boolean) => void;
   }
 
   let { projects, context, onselect, ontoggle, onopen, onname, oncancelname }: Props = $props();
@@ -24,52 +47,111 @@
   // Each on its own, so that a mere change of the selection leaves the rows alone.
   const items = $derived(project?.items);
   const open = $derived(projects.open);
-  const namingAt = $derived(projects.naming?.place);
+  const namingWhat = $derived(projects.naming?.what);
+  /** The item that gets another name: the field is in its row. */
+  const renamed = $derived(typeof namingWhat === "object" ? namingWhat.path : null);
+  const namingAt = $derived(renamed === null ? projects.naming?.place : null);
   const rows = $derived(items ? rowsOf(items, open, namingAt) : []);
+  const selected = $derived(projects.selection.items);
   /** The row that Tab goes to. */
-  const current = $derived(
-    rows.some((r) => r.item?.path === projects.selected) ? projects.selected : (rows[0]?.item?.path ?? null),
-  );
+  const current = $derived.by(() => {
+    const at = projects.selection.current;
+    return rows.some((r) => r.item?.path === at) ? at : (rows[0]?.item?.path ?? null);
+  });
 
   let tree: HTMLDivElement | undefined = $state();
   let menu: Menu;
   let menuShown = $state(false);
   let menuButton: HTMLButtonElement | undefined = $state();
+  let itemMenu: Menu;
 
   const rowOf = (path: string | null): HTMLElement | null =>
     tree?.querySelector<HTMLElement>(`[data-path="${CSS.escape(path ?? "")}"]`) ?? null;
 
+  // Each derived, so that any other change of the project does nothing here.
+  const goneTo = $derived(projects.selection.current);
   $effect(() => {
-    rowOf(projects.selected)?.scrollIntoView({ block: "nearest" });
+    rowOf(goneTo)?.scrollIntoView({ block: "nearest" });
   });
+
+  const focusAsked = $derived(projects.focus);
+  $effect(() => {
+    if (focusAsked > 0) void tick().then(() => rowOf(current)?.focus());
+  });
+
+  const entry = (command: Command, label = command.label): MenuItem => ({
+    name: command.name,
+    label,
+    keys: command.keys[0],
+    disabled: !isAvailable(command, context),
+    run: () => command.run(context),
+  });
+  const newEntries = (): MenuItem[] => [entry(NEW_FILE, "New file…"), entry(NEW_FOLDER)];
 
   function toggleMenu(): void {
     if (menuShown) {
       menu.close();
       return;
     }
-    const items = [NEW_PROJECT, OPEN_PROJECT, CLOSE_PROJECT].map((command) => ({
-      name: command.name,
-      label: command.label,
-      keys: command.keys[0],
-      disabled: !isAvailable(command, context),
-      run: () => command.run(context),
-    }));
+    const groups = [[NEW_PROJECT, OPEN_PROJECT, CLOSE_PROJECT].map((command) => entry(command))];
+    if (project) groups.unshift(newEntries());
     const box = menuButton?.getBoundingClientRect();
-    if (box) void menu.open([items], box.left, box.bottom);
+    if (box) void menu.open(groups, box.left, box.bottom);
   }
 
-  function onClick(item: ProjectItem): void {
-    onselect(item.path);
+  /** The right-click menu, about the selected items. */
+  function onContextMenu(e: MouseEvent): void {
+    const byMouse = rightPressed;
+    rightPressed = false;
+    const row = e.target instanceof Element ? e.target.closest<HTMLElement>("[data-path]") : null;
+    const path = row?.dataset.path;
+    if (!row || path === undefined) return;
+    e.preventDefault();
+    if (!selected.has(path)) onselect(path, "alone");
+    row.focus();
+    const box = row.getBoundingClientRect();
+    const groups = [newEntries(), [entry(RENAME), entry(isAvailable(RESTORE, context) ? RESTORE : ARCHIVE)], [entry(DELETE)]];
+    void itemMenu.open(groups, byMouse ? e.clientX : box.left + 16, byMouse ? e.clientY : box.bottom);
+  }
+
+  /** With Shift, the webview would select text from the page up to here. */
+  function onRowMouseDown(e: MouseEvent & { currentTarget: HTMLElement }): void {
+    if (!e.shiftKey) return;
+    e.preventDefault();
+    e.currentTarget.focus();
+  }
+
+  function onClick(e: MouseEvent, item: ProjectItem): void {
+    // WebKitGTK can end a right click with a plain one, which would undo the selection.
+    // A screen reader clicks without pressing a button.
+    if (button !== 0 && e.detail > 0) return;
+    // Of a double click with Ctrl or Shift, too, each click counts.
+    if (e.shiftKey || e.ctrlKey || e.metaKey) {
+      onselect(item.path, e.shiftKey ? "range" : "toggle");
+      return;
+    }
+    onselect(item.path, "alone");
     if (item.kind === "folder") ontoggle(item.path);
     else onopen(item, false);
   }
 
+  function onDoubleClick(e: MouseEvent, item: ProjectItem): void {
+    if (item.kind !== "folder" && !e.shiftKey && !e.ctrlKey && !e.metaKey) onopen(item, true);
+  }
+
+  // Walking and selecting. The keys of commands come from the command table.
   function onKeyDown(e: KeyboardEvent): void {
-    if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || !(e.target instanceof HTMLElement)) return;
+    if (e.altKey || e.metaKey || !(e.target instanceof HTMLElement)) return;
     const path = e.target.dataset.path;
     if (path === undefined) return;
-    if (e.key === "Enter") {
+    if (e.ctrlKey && !e.shiftKey && (e.key === " " || e.code === "Space")) {
+      e.preventDefault();
+      if (!e.repeat) onselect(path, "toggle");
+      return;
+    }
+    if (e.ctrlKey || e.shiftKey) {
+      if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) return;
+    } else if (e.key === "Enter") {
       const item = rows.find((r) => r.item?.path === path)?.item;
       e.preventDefault();
       if (item?.kind === "folder") ontoggle(path);
@@ -82,7 +164,7 @@
     if (!step) return;
     if ("toggle" in step) ontoggle(step.toggle);
     else {
-      onselect(step.go);
+      onselect(step.go, e.shiftKey ? "range" : e.ctrlKey ? "go" : "alone");
       void tick().then(() => rowOf(step.go)?.focus());
     }
   }
@@ -92,18 +174,25 @@
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter") {
       e.preventDefault();
-      if (!e.repeat) onname(e.currentTarget.value);
+      if (!e.repeat) onname(e.currentTarget.value, false);
     } else if (e.key === "Escape") {
       e.preventDefault();
-      oncancelname();
-      context.view?.focus();
+      const isFile = namingWhat === "file";
+      oncancelname(false);
+      if (isFile) context.view?.focus();
     }
   }
 
   /** The mouse was pressed just now, which is about to take the focus from a field. */
   let pressed = false;
+  /** The button that was pressed last. */
+  let button = 0;
+  /** It was the right one just now, so the menu comes from the mouse and not from a key. */
+  let rightPressed = false;
 
-  function onMouseDown(): void {
+  function onMouseDown(e: MouseEvent): void {
+    button = e.button;
+    rightPressed = button === 2;
     pressed = true;
     setTimeout(() => (pressed = false), 0);
   }
@@ -114,17 +203,30 @@
    */
   function onNameBlur(e: FocusEvent & { currentTarget: HTMLInputElement }): void {
     if (!pressed) return;
-    if (projects.naming?.error) oncancelname();
-    else onname(e.currentTarget.value);
+    if (projects.naming?.error) oncancelname(true);
+    else onname(e.currentTarget.value, true);
   }
 
   let nameField: HTMLInputElement | undefined = $state();
   const asked = $derived(projects.naming?.asked);
+  /** The field that has its name in it already. */
+  let filled: HTMLInputElement | undefined;
   $effect(() => {
     if (!asked || !nameField) return;
     nameField.focus();
     nameField.scrollIntoView({ block: "nearest" });
+    if (typeof namingWhat !== "object" || filled === nameField) return;
+    filled = nameField;
+    const { name, kind } = namingWhat;
+    nameField.value = name;
+    // The ending of a picture stays unless the user changes it.
+    const dot = kind === "other" ? name.lastIndexOf(".") : 0;
+    nameField.setSelectionRange(0, dot > 0 ? dot : name.length);
   });
+
+  const nameLabel = $derived(
+    typeof namingWhat === "object" ? `New name of ${namingWhat.name}` : `Name of the new ${namingWhat ?? "file"}`,
+  );
 
   function tooltip(item: ProjectItem): string | undefined {
     if (item.problems.length > 0) return problemText(item.problems);
@@ -137,24 +239,41 @@
 
 {#snippet itemRow(row: ItemRow, item: ProjectItem)}
   <div
-    class={["row", item.kind, { selected: item.path === projects.selected, closed: !canOpen(item) }]}
+    class={["row", item.kind, { selected: selected.has(item.path), closed: !canOpen(item) }]}
     role="treeitem"
     aria-level={row.level}
     aria-posinset={row.position}
     aria-setsize={row.count}
     aria-expanded={row.open ?? undefined}
-    aria-selected={item.path === projects.selected}
+    aria-selected={selected.has(item.path)}
     tabindex={item.path === current ? 0 : -1}
     data-path={item.path}
     title={tooltip(item)}
     style:--level={row.level}
-    onclick={() => onClick(item)}
-    ondblclick={() => item.kind !== "folder" && onopen(item, true)}
+    onmousedown={onRowMouseDown}
+    onclick={(e) => onClick(e, item)}
+    ondblclick={(e) => onDoubleClick(e, item)}
     onkeydown={() => {}}
   >
     <span class="arrow" aria-hidden="true">{row.open === null ? "" : row.open ? "▾" : "▸"}</span>
     <span class="name">{item.name}</span>
     {#if item.problems.length > 0}<span class="mark" aria-hidden="true">!</span>{/if}
+  </div>
+{/snippet}
+
+{#snippet nameRow(level: number)}
+  <div class="naming" style:--level={level} role="none" data-keeps-focus>
+    <input
+      aria-label={nameLabel}
+      aria-invalid={projects.naming?.error != null}
+      aria-describedby="naming-error"
+      placeholder="Name"
+      spellcheck="false"
+      bind:this={nameField}
+      onkeydown={onNameKey}
+      onblur={onNameBlur}
+    />
+    <p id="naming-error" class="problem" role="alert">{projects.naming?.error ?? ""}</p>
   </div>
 {/snippet}
 
@@ -172,6 +291,7 @@
   >
 </div>
 <Menu bind:this={menu} bind:shown={menuShown} label="Project" opener={menuButton} />
+<Menu bind:this={itemMenu} label="Selected items" />
 
 {#if !project}
   <p class="muted">No project is open.</p>
@@ -182,24 +302,22 @@
   {#if project.problems.length > 0}
     <p class="problem">{problemText(project.problems)}</p>
   {/if}
-  <div class="tree" role="tree" aria-label="Files of the project" tabindex="-1" bind:this={tree} onkeydown={onKeyDown}>
+  <div
+    class="tree"
+    role="tree"
+    aria-label="Files of the project"
+    aria-multiselectable="true"
+    tabindex="-1"
+    data-explorer
+    bind:this={tree}
+    onkeydown={onKeyDown}
+    oncontextmenu={onContextMenu}
+  >
     {#each rows as row (row.item?.path ?? "")}
-      {#if row.item}
+      {#if row.item && row.item.path !== renamed}
         {@render itemRow(row, row.item)}
       {:else}
-        <div class="naming" style:--level={row.level} role="none" data-keeps-focus>
-          <input
-            aria-label="Name of the new file"
-            aria-invalid={projects.naming?.error != null}
-            aria-describedby="naming-error"
-            placeholder="Name"
-            spellcheck="false"
-            bind:this={nameField}
-            onkeydown={onNameKey}
-            onblur={onNameBlur}
-          />
-          <p id="naming-error" class="problem" role="alert">{projects.naming?.error ?? ""}</p>
-        </div>
+        {@render nameRow(row.level)}
       {/if}
     {/each}
   </div>

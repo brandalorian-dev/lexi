@@ -16,6 +16,7 @@ import {
   type FileBackend,
   type FileState,
 } from "./files";
+import { fullPath } from "./project";
 import type { Spot, TabRecord, TabRecords } from "./session";
 
 /** What is needed from an open document. */
@@ -52,6 +53,9 @@ export interface TabsState {
 }
 
 export const NO_TABS: TabsState = { tabs: [], active: null, picking: false, message: null };
+
+/** Where the files and folders of an operation are now; null if one is gone. */
+export type Moves = ReadonlyMap<string, string | null>;
 
 interface Tab<D> {
   readonly id: number;
@@ -232,6 +236,53 @@ export class Tabs<D extends TabDocument> {
       may = await this.settleOrResume(last);
     });
     return may;
+  }
+
+  /**
+   * Runs an operation that renames, moves or deletes the files and folders at `paths`. The
+   * open files among them are saved first, or asked about, and autosave waits. Then their
+   * tabs follow them, or close if the file is gone. `settled` is called right before that.
+   * The focus stays where the page leaves it.
+   *
+   * False if the user cancelled, or while another command runs: `run` was not called.
+   * Throws what `run` throws.
+   */
+  async relocate(paths: readonly string[], run: () => Promise<Moves>, settled: () => void): Promise<boolean> {
+    let ran = false;
+    let failure: { error: unknown } | undefined;
+    await this.command(async () => {
+      const identities = await Promise.all(paths.map((p) => this.backend.identity(p)));
+      const held: Array<{ tab: Tab<D>; at: string; rest: string }> = [];
+      try {
+        for (const tab of this.tabs) {
+          for (const [i, at] of paths.entries()) {
+            const rest = tab.file.within(at, identities[i] ?? at);
+            if (rest === null) continue;
+            if (!(await tab.file.hold())) return;
+            held.push({ tab, at, rest });
+            break;
+          }
+        }
+        ran = true;
+        const moves = await run();
+        const gone = new Set<Tab<D>>();
+        const follow: Array<() => void> = [];
+        for (const { tab, at, rest } of held) {
+          const to = moves.get(at);
+          if (to === null) gone.add(tab);
+          else if (to !== undefined) follow.push(await tab.file.moved(rest === "" ? to : fullPath(to, rest)));
+        }
+        settled();
+        for (const move of follow) move();
+        if (gone.size > 0) await this.removeAll(gone);
+      } catch (error) {
+        failure = { error };
+      } finally {
+        for (const { tab } of held) if (this.tabs.includes(tab)) tab.file.release();
+      }
+    }, false);
+    if (failure) throw failure.error;
+    return ran;
   }
 
   // These need no waiting.
@@ -416,6 +467,16 @@ export class Tabs<D extends TabDocument> {
     this.discard(tab);
   }
 
+  /** Closes tabs whose files are gone, without asking. */
+  private async removeAll(gone: ReadonlySet<Tab<D>>): Promise<void> {
+    const { active } = this;
+    const index = this.tabs.slice(0, active ? this.tabs.indexOf(active) : 0).filter((t) => !gone.has(t)).length;
+    this.tabs = this.tabs.filter((t) => !gone.has(t));
+    if (active && gone.has(active)) await this.showNear(index);
+    else this.emit();
+    for (const tab of gone) this.discard(tab);
+  }
+
   private discard(tab: Tab<D>): void {
     tab.file.destroy();
     tab.document.destroy();
@@ -447,7 +508,8 @@ export class Tabs<D extends TabDocument> {
     }
   }
 
-  private async command(run: () => Promise<void>): Promise<void> {
+  /** `focuses`: the page gets the focus afterwards. */
+  private async command(run: () => Promise<void>, focuses = true): Promise<void> {
     if (this.busy) return;
     this.busy = true;
     const shown = this.active;
@@ -464,8 +526,10 @@ export class Tabs<D extends TabDocument> {
     } finally {
       this.busy = false;
       // Another document is there to be written in. Otherwise the find bar may keep it.
-      if (this.active === shown) shown?.document.returnFocus();
-      else this.active?.document.focus();
+      if (focuses) {
+        if (this.active === shown) shown?.document.returnFocus();
+        else this.active?.document.focus();
+      }
     }
   }
 

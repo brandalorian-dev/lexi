@@ -63,6 +63,16 @@ pub fn with_title(text: &str, title: Option<&str>) -> Result<String, YamlProblem
     Ok(format!("{bom}{open}{}{rest}", native(&new)))
 }
 
+/// The title in a file's header, if it is a text.
+pub(super) fn title_of(text: &str) -> Option<String> {
+    let body = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let (_, inner, _) = split(body)?;
+    match yaml::get(&inner.replace("\r\n", "\n"), "title") {
+        Ok(Some(Value::Text(title))) => Some(title),
+        _ => None,
+    }
+}
+
 /// The first line of the header, the lines between, and everything from its last line on.
 fn split(body: &str) -> Option<(&str, &str, &str)> {
     let mut lines = body.split_inclusive('\n');

@@ -479,3 +479,82 @@ describe("a file that is saved", () => {
     expect(t.row()).toBe("[a.md] b.md");
   });
 });
+
+describe("operations on open files", () => {
+  const nothing = (): void => {};
+
+  it("follow a file that was opened by another path, and one that was not read yet", async () => {
+    const t = setup();
+    t.disk.files.set("/A.md", "text of a");
+    await t.tabs.restore({
+      tabs: [
+        { path: "/b.md", temporary: false, spot: null },
+        { path: "/A.md", temporary: false, spot: null },
+      ],
+      active: 1,
+    });
+    await t.tabs.relocate(["/a.md", "/b.md"], async () => new Map([["/a.md", "/x/a.md"], ["/b.md", "/x/b.md"]]), nothing);
+    expect(t.state().tabs.map((tab) => tab.file.path)).toEqual(["/x/b.md", "/x/a.md"]);
+    t.disk.files.set("/x/b.md", "moved");
+    await t.tabs.show(t.id("b.md"));
+    expect(t.view().text).toBe("moved");
+  });
+
+  it("wait for a save that is running, and hold autosave until they are done", async () => {
+    const t = setup();
+    await t.open("a");
+    t.view().type("1");
+    vi.advanceTimersByTime(AUTOSAVE_IDLE_MS);
+    let written = 0;
+    await t.tabs.relocate(["/a.md"], async () => {
+      expect(t.disk.files.get("/a.md")).toBe("text of a1");
+      written = t.disk.writes;
+      t.view().type("2");
+      await vi.advanceTimersByTimeAsync(AUTOSAVE_LATEST_MS);
+      expect(t.disk.writes).toBe(written);
+      t.disk.files.set("/z.md", "text of a1");
+      t.disk.files.delete("/a.md");
+      return new Map([["/a.md", "/z.md"]]);
+    }, nothing);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_LATEST_MS);
+    expect(t.disk.files.get("/z.md")).toBe("text of a12");
+    expect(t.disk.files.has("/a.md")).toBe(false);
+  });
+
+  it("do not hide what another program changed meanwhile", async () => {
+    const t = setup();
+    await t.open("a");
+    await t.tabs.relocate(["/a.md"], async () => {
+      t.disk.files.set("/z.md", "another text");
+      return new Map([["/a.md", "/z.md"]]);
+    }, nothing);
+    t.view().type("!");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(t.state().active?.file.conflict).toBe("changed");
+    expect(t.disk.files.get("/z.md")).toBe("another text");
+  });
+
+  it("leave everything as it was if they fail", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    const failing = t.tabs.relocate(["/a.md"], () => Promise.reject(new FileError("exists", "taken")), nothing);
+    await expect(failing).rejects.toMatchObject({ kind: "exists" });
+    expect(t.row()).toBe("a.md [b.md]");
+    await t.tabs.show(t.id("a.md"));
+    t.view().type("!");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(t.disk.files.get("/a.md")).toBe("text of a!");
+  });
+
+  it("close the tabs of deleted files, and show the nearest one left", async () => {
+    const t = setup();
+    await t.open("a", "b", "c");
+    await t.tabs.show(t.id("b.md"));
+    await t.tabs.relocate(["/b.md", "/c.md"], async () => new Map([["/b.md", null], ["/c.md", null]]), nothing);
+    expect(t.row()).toBe("[a.md]");
+    expect(t.made.filter((v) => v.destroyed)).toHaveLength(2);
+    await t.tabs.relocate(["/a.md"], async () => new Map([["/a.md", null]]), nothing);
+    expect(t.row()).toBe("");
+    expect(t.page()).toBeNull();
+  });
+});

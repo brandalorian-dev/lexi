@@ -57,6 +57,12 @@ impl Session {
         })
     }
 
+    /// The file's title was changed on disk, from the text `before` to `after`. Returns
+    /// false, and changes nothing, if something else changed too.
+    pub fn follow_title(&mut self, before: &str, after: &str) -> bool {
+        self.source.follow_title(before, after)
+    }
+
     /// All blocks in order, as a JSON array.
     pub fn blocks_json(&self) -> String {
         let mut out = String::from("[");
@@ -477,6 +483,22 @@ mod tests {
             s.markdown(),
             "# Title\n\nOne\nwrapped.\n\nTwo. \\*\\*Three\\*\\*\n"
         );
+    }
+
+    #[test]
+    fn follows_a_new_title_with_its_undo_history() {
+        let mut s = Session::from_markdown("One\n");
+        s.set_selection(1.0, 3.0, 1.0, 3.0).unwrap();
+        s.insert_text("!", 0.0).unwrap();
+        let titled = "---\ntitle: \"Who?\"\n---\n\nOne!\n";
+        assert!(!s.follow_title("One!\n", &titled.replace("One", "Two")));
+        assert_eq!(s.markdown(), "One!\n");
+        assert!(s.follow_title("One!\n", titled));
+        assert_eq!(s.markdown(), titled);
+        assert!(s.undo().unwrap());
+        assert_eq!(s.markdown(), titled.replace('!', ""));
+        assert!(s.follow_title(titled, "One!\n"));
+        assert_eq!(s.markdown(), "One\n");
     }
 
     #[test]

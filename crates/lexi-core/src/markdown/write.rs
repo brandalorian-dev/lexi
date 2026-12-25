@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use super::header::with_style;
-use super::{Group, Source, read, saved_form};
+use super::{Group, Source, read, saved_form, with_title};
 use crate::block::{Align, Block, BlockContent, BlockKind};
 use crate::document::{Document, empty_paragraph};
 use crate::marks::{Marks, Run};
@@ -89,6 +89,12 @@ pub(super) fn write(doc: &Document, source: &Source) -> String {
     // Without one before it, a mark that is part of the text would be taken for the file's.
     if source.bom || out.starts_with('\u{feff}') {
         out.insert(0, '\u{feff}');
+    }
+    // As the file was changed on disk: after everything else, so that both are the same.
+    if let Some(title) = &source.title
+        && let Ok(titled) = with_title(&out, title.as_deref())
+    {
+        return titled;
     }
     out
 }

@@ -50,6 +50,14 @@ export class FakeView implements TabDocument {
     if (this.crashed) throw new Error("recursive use of an object");
     return this.text;
   }
+  /** The title of a fake text is its first line, if that starts with "#". */
+  followTitle(before: string, after: string): boolean {
+    const [, title = "", rest = ""] = /^(#.*\n)?([^]*)$/.exec(after) ?? [];
+    const bare = (text: string): string => text.replace(/^#.*\n/, "");
+    if (bare(before) !== rest) return false;
+    this.text = title + bare(this.text);
+    return true;
+  }
   load(text: string): void {
     this.crashed = false;
     this.preedit = "";
