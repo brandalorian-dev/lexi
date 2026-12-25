@@ -51,8 +51,9 @@ export interface RecentProject {
 
 /** The disk, the records and the folder dialog. Operations throw `FileError`. */
 export interface ProjectBackend {
-  /** Opens the project in a folder, or the one the folder is in. */
+  /** Opens the project in a folder, or the one the folder is in. No other Lexi can until `release`. */
   open(root: string): Promise<{ project: ProjectData; session: unknown }>;
+  release(root: string): Promise<void>;
   read(root: string): Promise<ProjectData>;
   /** Tells of changes in that folder from now on (`Projects.diskChanged`), or of none any more. */
   watch(root: string | null): Promise<void>;
@@ -183,6 +184,8 @@ function openingFailed(root: string, error: unknown): string {
       );
     case "newer":
       return `${name} was made by a newer version of Lexi, and this one could damage it. Update Lexi to open it.`;
+    case "inUse":
+      return `${name} is open in another window of Lexi. Go on there, or close it there first.`;
     default:
       return `${name} could not be opened: ${reason(error)}`;
   }
@@ -225,6 +228,8 @@ export class Projects {
   private starting = 0;
   /** The watcher did not start, or the folder was away, which ends it. */
   private unwatched = false;
+  /** Another Lexi has the project that was to be opened last. */
+  private isInUse = false;
   /** The selection before items in it went away, and what was left of it. */
   private vanished: { before: Selection; left: Selection } | null = null;
   private shownTab: number | null = null;
@@ -245,7 +250,8 @@ export class Projects {
   /** Opens what was named at start, if anything was. */
   async start(named: { project: string | null; file: string | null }): Promise<void> {
     if (named.project !== null) await this.open(named.project);
-    if (named.file !== null) await this.tabs.openNamed(named.file);
+    // The file of a project that another Lexi has open: both would write it.
+    if (named.file !== null && !this.isInUse) await this.tabs.openNamed(named.file);
     await this.loadRecent();
   }
 
@@ -310,9 +316,11 @@ export class Projects {
 
   private async openNow(root: string, first: string | null): Promise<void> {
     let opened;
+    this.isInUse = false;
     try {
       opened = await this.backend.open(root);
     } catch (error) {
+      this.isInUse = error instanceof FileError && error.kind === "inUse";
       this.set({ message: openingFailed(root, error) });
       return;
     }
@@ -320,7 +328,10 @@ export class Projects {
     this.shownRead = ++this.reads;
     if (project.root === this.state.project?.root) this.set({ project });
     else {
-      if (!(await this.leave())) return;
+      if (!(await this.leave())) {
+        await this.release(project.root);
+        return;
+      }
       const session = readSession(opened.session, project.root);
       this.set({
         project,
@@ -349,8 +360,15 @@ export class Projects {
       this.tabsKey = "";
       this.state = { ...this.state, project: null };
     });
-    if (closed && project && session) await this.keepSession(project, session);
+    if (closed && project && session) {
+      await this.keepSession(project, session);
+      await this.release(project.root);
+    }
     return closed;
+  }
+
+  private async release(root: string): Promise<void> {
+    await this.backend.release(root).catch((error: unknown) => console.error("lexi: the project is still locked", error));
   }
 
   private async loadRecent(): Promise<void> {

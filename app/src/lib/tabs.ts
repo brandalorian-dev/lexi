@@ -17,6 +17,7 @@ import {
   type FileState,
 } from "./files";
 import { fullPath } from "./project";
+import { NO_COPIES, type Copy, type CopyStore } from "./recovery";
 import type { Spot, TabRecord, TabRecords } from "./session";
 
 /** What is needed from an open document. */
@@ -93,11 +94,14 @@ export class Tabs<D extends TabDocument> {
     private readonly backend: FileBackend,
     private readonly ask: Ask,
     private readonly onState: (state: TabsState) => void,
+    /** For after a crash. */
+    private readonly copies: CopyStore = NO_COPIES,
   ) {}
 
   destroy(): void {
     clearTimeout(this.timer);
-    for (const tab of this.tabs) this.discard(tab);
+    // Not `discard`: nobody has decided about the text.
+    for (const tab of this.tabs) this.release(tab);
     this.tabs = [];
     this.active = null;
   }
@@ -173,6 +177,32 @@ export class Tabs<D extends TabDocument> {
     });
   }
 
+  /**
+   * Opens text from before a crash, as unsaved, in the tab of its file if there is one. False
+   * if that was not possible, or if it could not be kept for another crash.
+   */
+  async restoreCopy(copy: Copy): Promise<boolean> {
+    let isKept = false;
+    await this.command(async () => {
+      const identity = copy.path === null ? null : await this.backend.identity(copy.path);
+      const open = identity === null ? undefined : this.tabs.find((t) => t.file.has(identity));
+      if (open && !open.asleep && !open.file.isSafe) {
+        // It has been written in since: the text goes beside it, without the file.
+        const name = this.freeName(`${copy.name} (restored)`);
+        const tab = this.make(name);
+        isKept = await tab.file.restore({ ...copy, path: null, name, version: null }, () => this.add(tab));
+        return;
+      }
+      const tab = open ?? this.make(copy.path === null ? this.freeName(copy.name) : undefined);
+      isKept = await tab.file.restore(copy, async () => {
+        if (!open) return this.add(tab);
+        tab.asleep = null;
+        await this.activate(tab);
+      });
+    });
+    return isKept;
+  }
+
   show(id: number): Promise<void> {
     return this.command(async () => {
       const tab = this.find(id);
@@ -245,6 +275,8 @@ export class Tabs<D extends TabDocument> {
     let may = false;
     await this.command(async () => {
       may = await this.settleOrResume(last);
+      // What the user has given up must not come back at the next start.
+      if (may) await Promise.all(this.tabs.map((t) => t.file.dropCopy()));
     });
     return may;
   }
@@ -368,10 +400,15 @@ export class Tabs<D extends TabDocument> {
   // Opening
 
   private async addUntitled(): Promise<void> {
+    await this.add(this.make(this.freeName(NO_FILE.name)));
+  }
+
+  /** The name, with a number if a tab has it already. */
+  private freeName(name: string): string {
     const names = new Set(this.tabs.map((t) => t.state.name));
-    let name = NO_FILE.name;
-    for (let n = 2; names.has(name); n++) name = `${NO_FILE.name} ${n}`;
-    await this.add(this.make(name));
+    let free = name;
+    for (let n = 2; names.has(free); n++) free = `${name} ${n}`;
+    return free;
   }
 
   private async openPath(path: string, temporary: boolean): Promise<void> {
@@ -412,6 +449,7 @@ export class Tabs<D extends TabDocument> {
       },
       name,
       (identity) => this.tabs.some((t) => t !== tab && t.file.has(identity)),
+      (copy) => (copy ? this.copies.keep(tab.id, copy) : this.copies.drop(tab.id)),
     );
     const state = { ...NO_FILE, ...(name !== undefined && { name }) };
     const tab: Tab<D> = { id: ++this.lastId, document, file, state, temporary: false, asleep: null };
@@ -533,6 +571,11 @@ export class Tabs<D extends TabDocument> {
   }
 
   private discard(tab: Tab<D>): void {
+    void tab.file.dropCopy();
+    this.release(tab);
+  }
+
+  private release(tab: Tab<D>): void {
     tab.file.destroy();
     tab.document.destroy();
   }

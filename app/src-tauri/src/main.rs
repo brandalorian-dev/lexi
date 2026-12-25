@@ -8,6 +8,7 @@ mod files;
 mod fonts;
 mod memory;
 mod projects;
+mod recovery;
 mod watch;
 
 use std::time::Duration;
@@ -56,7 +57,9 @@ fn frontend_ready(app: tauri::AppHandle, engine: String) {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(projects::Locks::default())
         .manage(projects::Watching::default())
+        .manage(recovery::Recovery::default())
         .setup(|_app| {
             if smoke_mode() {
                 std::thread::spawn(|| {
@@ -80,6 +83,7 @@ fn main() {
             files::file_identity,
             projects::startup,
             projects::open_project,
+            projects::release_project,
             projects::read_project,
             projects::watch_project,
             projects::create_project,
@@ -97,6 +101,10 @@ fn main() {
             projects::forget_project,
             projects::leave_project,
             projects::projects_folder,
+            recovery::keep_copy,
+            recovery::drop_copy,
+            recovery::found_copies,
+            recovery::forget_copy,
             fonts::list_fonts,
             clipboard::read_clipboard,
         ])

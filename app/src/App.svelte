@@ -33,6 +33,8 @@
   import { findItem, placeIn } from "./lib/project";
   import { tauriProjects } from "./lib/projectBackend";
   import { NO_PROJECTS, Projects, type ProjectsState } from "./lib/projects";
+  import { forgetCopy, foundCopies, tauriCopies, type FoundCopy } from "./lib/recovery";
+  import RecoveryDialog from "./lib/RecoveryDialog.svelte";
   import { settings } from "./lib/settingsState.svelte";
   import StartScreen from "./lib/StartScreen.svelte";
   import StylePanel from "./lib/StylePanel.svelte";
@@ -51,6 +53,7 @@
   const NEWS: Record<News, string> = {
     readAgain: "Read again, as another program changed the file",
     followed: "Another program moved or renamed the file",
+    restored: "Restored after a crash, and not saved yet",
   };
 
   /** The WebAssembly engine version once it has loaded, or the load error. */
@@ -71,6 +74,7 @@
   let askDialog: AskDialog;
   let newProjectDialog: NewProjectDialog;
   let moveDialog: MoveDialog;
+  let recoveryDialog: RecoveryDialog;
   let undoButton: HTMLButtonElement | undefined = $state();
   let toolbar: Toolbar;
   let contextMenu: ContextMenu;
@@ -164,6 +168,12 @@
         if (switched) ready.returnToPlace();
         projects?.tabsChanged(state);
       },
+      isTauri()
+        ? tauriCopies((path) => {
+            const root = projectsState.project?.root ?? null;
+            return root === null || path === null || placeIn(root, path) !== null ? root : null;
+          })
+        : undefined,
     );
     view = ready;
     tabs = opened;
@@ -178,6 +188,19 @@
       : { project: null, file: null };
     await projects.start(named);
     started = true;
+    if (!isTauri()) return;
+    const found = await foundCopies().catch((error: unknown) => {
+      console.error("lexi: the copies from before a crash could not be read", error);
+      return [];
+    });
+    if (found.length > 0) recoveryDialog.open(found);
+  }
+
+  /** In its project, unless something else is open. */
+  async function restore(copy: FoundCopy): Promise<boolean> {
+    const isNothingOpen = !projectsState.project && tabsState.tabs.length === 0;
+    if (copy.root !== null && isNothingOpen) await projects?.open(copy.root);
+    return (await tabs?.restoreCopy(copy)) ?? false;
   }
 
   $effect(() => view?.setZoom(settings.zoom / 100));
@@ -454,6 +477,13 @@
   onmade={(root, first) => void projects?.open(root, first)}
 />
 <MoveDialog bind:this={moveDialog} />
+<RecoveryDialog
+  bind:this={recoveryDialog}
+  ask={(question) => askDialog.ask(question)}
+  onrestore={restore}
+  onforget={(copy) => forgetCopy(copy.key)}
+  onclosed={() => shownFile && view?.focus()}
+/>
 <ContextMenu bind:this={contextMenu} context={commandContext} />
 {#if tabsState.picking || projectsState.picking}
   <PickingNotice />

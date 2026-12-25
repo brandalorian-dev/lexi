@@ -12,7 +12,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::files::CommandError;
-use crate::memory::Memory;
+use crate::memory::{Lock, Memory, data_folder};
 use crate::watch::Watcher;
 
 impl From<ProjectError> for CommandError {
@@ -172,21 +172,21 @@ impl From<Done> for DoneData {
     }
 }
 
-/// Lexi's records, in its data folder or the one that `LEXI_DATA` names (for the tests).
 fn memory(app: &AppHandle) -> Result<Memory, CommandError> {
-    let folder = match std::env::var_os("LEXI_DATA").filter(|f| !f.is_empty()) {
-        Some(folder) => folder.into(),
-        None => app
-            .path()
-            .app_local_data_dir()
-            .map_err(|e| CommandError::new("other", &e))?,
-    };
-    Ok(Memory::new(folder.join("projects")))
+    Ok(Memory::new(data_folder(app)?.join("projects")))
 }
 
-/// Opens the project in a folder, or the one that the folder is in.
+/// The projects that this Lexi has open: one, or two while it goes from one to the other.
+#[derive(Default)]
+pub struct Locks(Mutex<Vec<Lock>>);
+
+/// Opens the project in a folder, or the one that the folder is in, until `release_project`.
 #[tauri::command(async)]
-pub fn open_project(app: AppHandle, root: &Path) -> Result<OpenedProject, CommandError> {
+pub fn open_project(
+    app: AppHandle,
+    locks: State<'_, Locks>,
+    root: &Path,
+) -> Result<OpenedProject, CommandError> {
     if !root.is_dir() {
         return Err(FileError::Missing.into());
     }
@@ -195,6 +195,16 @@ pub fn open_project(app: AppHandle, root: &Path) -> Result<OpenedProject, Comman
     let log = |e: CommandError| eprintln!("lexi: the project could not be remembered: {e:?}");
     let session = match memory(&app) {
         Ok(memory) => {
+            let mut locks = locks.0.lock().unwrap_or_else(PoisonError::into_inner);
+            match memory.lock(project.root(), &mut locks) {
+                Ok(true) => {}
+                Ok(false) => {
+                    let message = "it is open in another window of Lexi";
+                    return Err(CommandError::new("inUse", &message));
+                }
+                // Better without the lock than not at all.
+                Err(e) => log(FileError::from(e).into()),
+            }
             let (session, written) = memory.opened(project.root(), project.name());
             let _ = written.map_err(|e| log(e.into()));
             session
@@ -208,6 +218,13 @@ pub fn open_project(app: AppHandle, root: &Path) -> Result<OpenedProject, Comman
         project: ProjectData::from(&project),
         session,
     })
+}
+
+/// Lets other Lexis open the project again.
+#[tauri::command(async)]
+pub fn release_project(locks: State<'_, Locks>, root: &Path) {
+    let mut locks = locks.0.lock().unwrap_or_else(PoisonError::into_inner);
+    locks.retain(|lock| lock.root != root);
 }
 
 /// Reads an open project again.

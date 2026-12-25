@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AUTOSAVE_IDLE_MS, AUTOSAVE_LATEST_MS, FileError, type Question } from "./files";
-import { FakeDisk, FakeView } from "./files.fakes";
+import { AUTOSAVE_IDLE_MS, AUTOSAVE_LATEST_MS, COPY_AFTER_MS, FileError, type Question } from "./files";
+import { FakeCopies, FakeDisk, FakeView } from "./files.fakes";
 import { LOOK_AGAIN_MS, NO_TABS, Tabs, type TabsState } from "./tabs";
 
 function setup() {
   const disk = new FakeDisk();
+  const copies = new FakeCopies();
   const asked: Array<{ question: Question; shown: string | undefined }> = [];
   const answers: Array<string | null> = [];
   const made: FakeView[] = [];
@@ -24,6 +25,7 @@ function setup() {
       return answers.shift() as never;
     },
     (s) => (state = s),
+    copies,
   );
   const view = (): FakeView => {
     if (!shown) throw new Error("no document is shown");
@@ -40,7 +42,7 @@ function setup() {
   const open = async (...names: string[]): Promise<void> => {
     for (const name of names) await tabs.openNamed(`/${name}.md`);
   };
-  return { disk, tabs, asked, answers, made, view, row, id, open, state: () => state, page: () => shown };
+  return { disk, copies, tabs, asked, answers, made, view, row, id, open, state: () => state, page: () => shown };
 }
 
 beforeEach(() => {
@@ -704,5 +706,64 @@ describe("changes by another program", () => {
     await command;
     await vi.advanceTimersByTimeAsync(0);
     expect(checked).toEqual(["/a.md", "/a.md", "/b.md"]);
+  });
+});
+
+describe("a crash", () => {
+  const untitled = { path: null, name: "Untitled", version: null, text: "draft" };
+  const ofA = { path: "/a.md", name: "a.md", version: "text of a", text: "more of a" };
+
+  it("leaves copies of all unsaved texts, but not of those given up", async () => {
+    const t = setup();
+    await t.tabs.newFile();
+    t.view().type("one");
+    await t.tabs.newFile();
+    t.view().type("two");
+    await vi.advanceTimersByTimeAsync(COPY_AFTER_MS);
+    expect(t.copies.texts).toEqual(["one", "two"]);
+    t.answers.push("discard");
+    await t.tabs.closeTab();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.copies.texts).toEqual(["one"]);
+    // The window stays open: so does the copy.
+    t.answers.push(null);
+    expect(await t.tabs.mayClose()).toBe(false);
+    expect(t.copies.texts).toEqual(["one"]);
+    t.answers.push("discard");
+    expect(await t.tabs.mayClose()).toBe(true);
+    expect(t.copies.texts).toEqual([]);
+  });
+
+  it("opens texts again, each in a tab of its own", async () => {
+    const t = setup();
+    expect(await t.tabs.restoreCopy(untitled)).toBe(true);
+    expect(await t.tabs.restoreCopy(untitled)).toBe(true);
+    expect(await t.tabs.restoreCopy(ofA)).toBe(true);
+    expect(t.row()).toBe("Untitled Untitled 2 [a.md]");
+    expect(t.copies.texts).toEqual(["draft", "draft", "more of a"]);
+    expect(t.state().tabs.every((tab) => tab.file.dirty)).toBe(true);
+  });
+
+  it("puts the text in the tab that its file has already", async () => {
+    const t = setup();
+    const record = (name: string) => ({ path: `/${name}.md`, temporary: false, spot: null });
+    await t.tabs.restore({ tabs: [record("a"), record("b")], active: 1 });
+    // One that has not been read, and one that has.
+    await t.tabs.restoreCopy(ofA);
+    expect(t.row()).toBe("[a.md] b.md");
+    expect(t.view().text).toBe("more of a");
+    await t.tabs.restoreCopy({ path: "/b.md", name: "b.md", version: "text of b", text: "more of b" });
+    expect(t.row()).toBe("a.md [b.md]");
+    expect(t.view().text).toBe("more of b");
+  });
+
+  it("does not replace what was written since", async () => {
+    const t = setup();
+    await t.open("a");
+    t.view().type("!");
+    expect(await t.tabs.restoreCopy(ofA)).toBe(true);
+    expect(t.row()).toBe("a.md [a.md (restored)]");
+    expect(t.view().text).toBe("more of a");
+    expect(t.made[0]!.text).toBe("text of a!");
   });
 });
