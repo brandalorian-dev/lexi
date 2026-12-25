@@ -1130,6 +1130,27 @@ fn apply_edit(ed: &mut Editor, edit: Edit) {
     }
 }
 
+/// An indented definition is one only below another: apart from it, it would be code.
+#[test]
+fn an_indented_footnote_stays_with_the_one_above() {
+    for text in [
+        "a\n\n[^1]: n\n    [^2]: m",
+        "a\n\n[^1]: n\n\n\t[^2]: m\n    [^3]: k",
+    ] {
+        let file = read(text);
+        let blocks = file.document.contents();
+        assert_eq!(blocks.len(), 2, "{text:?}");
+        assert_eq!(blocks[1], BlockContent::raw(&text[3..]).unwrap());
+        assert_eq!(write(&file.document, &file.source), text);
+        let mut ed = Editor::new(file.document);
+        apply_edit(&mut ed, Edit::NewAfter(1, "x"));
+        assert_eq!(write(ed.document(), &file.source), format!("{text}\n\nx\n"));
+    }
+    // One that is not indented that far needs nothing before it.
+    let file = read("[^1]: n\n   [^2]: m");
+    assert_eq!(file.document.blocks().len(), 2);
+}
+
 fn arb_markdown() -> impl Strategy<Value = String> {
     prop::collection::vec(prop::sample::select(TOKENS), 0..40).prop_map(|t| t.concat())
 }
