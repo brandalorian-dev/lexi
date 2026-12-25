@@ -100,6 +100,18 @@
         close: () => p.close(),
       };
     },
+    get explorer() {
+      if (!projects || !projectsState.project) return undefined;
+      const p = projects;
+      return {
+        possible: p.possible,
+        newFolder: () => p.newFolder(),
+        rename: () => p.rename(),
+        archive: () => p.archive(),
+        restore: () => p.restore(),
+        remove: () => p.remove(),
+      };
+    },
     get selection() {
       return stats.selection;
     },
@@ -135,7 +147,12 @@
     );
     view = ready;
     tabs = opened;
-    projects = new Projects(opened, tauriProjects, (state) => (projectsState = state));
+    projects = new Projects(
+      opened,
+      tauriProjects,
+      (question) => askDialog.ask(question),
+      (state) => (projectsState = state),
+    );
     const named = isTauri()
       ? await invoke<{ project: string | null; file: string | null }>("startup")
       : { project: null, file: null };
@@ -279,11 +296,12 @@
     <Explorer
       projects={projectsState}
       context={commandContext}
-      onselect={(path) => projects?.select(path)}
+      onselect={(path, how) => projects?.select(path, how)}
       ontoggle={(path) => projects?.toggle(path)}
       onopen={(item, stays) => void projects?.openItem(item, stays)}
-      onname={(name) => void projects?.finishNaming(name)}
-      oncancelname={() => projects?.cancelNaming()}
+      onname={(name, away) => void projects?.finishNaming(name, away)}
+      oncancelname={(away) => projects?.cancelNaming(away)}
+      onmenu={(open) => projects?.holdSelection(open)}
     />
   </nav>
 

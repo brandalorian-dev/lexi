@@ -99,6 +99,13 @@ impl Editor {
         self.session.markdown()
     }
 
+    /// Takes over a title that was changed in the file on disk, from the text `before` to
+    /// `after`. Returns false, and changes nothing, if something else changed too.
+    #[wasm_bindgen(js_name = followTitle)]
+    pub fn follow_title(&mut self, before: &str, after: &str) -> bool {
+        self.session.follow_title(before, after)
+    }
+
     /// A document from plain text, one paragraph per non-blank line.
     #[wasm_bindgen(js_name = fromText)]
     pub fn from_text(text: &str) -> Result<Editor, JsError> {

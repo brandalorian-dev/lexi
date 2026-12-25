@@ -4,6 +4,8 @@
 // Nothing here knows Tauri or Svelte: the disk, the dialogs and the page come in
 // through interfaces, so the rules are tested without them (files.test.ts).
 
+import { placeIn } from "./project";
+
 /** The version of a file's contents, as the backend names it. */
 export type Version = string;
 
@@ -19,6 +21,8 @@ export type FileErrorKind =
   // About a folder that is to be opened as a project.
   | "notAProject"
   | "newer"
+  // About an item to delete.
+  | "noRecycleBin"
   | "other";
 
 export class FileError extends Error {
@@ -55,6 +59,11 @@ export interface DocumentView {
   commitField(): void;
   markdown(): string;
   load(markdown: string): void;
+  /**
+   * Takes over a title that was changed in the file on disk, from the text `before` to
+   * `after`, with the undo history kept. False if something else changed too.
+   */
+  followTitle(before: string, after: string): boolean;
   focus(): void;
   /** The same, unless a part of the window that keeps the focus has it (the find bar). */
   returnFocus(): void;
@@ -159,6 +168,8 @@ export class DocumentFile {
   private autosaving: Promise<void> | null = null;
   /** A command is running, perhaps waiting for an answer. Others are ignored. */
   private busy = false;
+  /** The text on disk while the file is held, if it is the one that was read or saved last. */
+  private heldText: string | null = null;
   /** The running command has put another document in the page. */
   private replaced = false;
 
@@ -230,7 +241,11 @@ export class DocumentFile {
   }
 
   /** Whether the text may go. Saves or asks first; false while a command runs. */
-  async mayClose(): Promise<boolean> {
+  mayClose(): Promise<boolean> {
+    return this.settled(true);
+  }
+
+  private async settled(focuses: boolean): Promise<boolean> {
     let may = false;
     await this.command(async () => {
       do {
@@ -238,7 +253,7 @@ export class DocumentFile {
         may = await this.settle();
         // Something may have been started during the write.
       } while (may && this.view.composing);
-    });
+    }, focuses);
     return may;
   }
 
@@ -274,6 +289,62 @@ export class DocumentFile {
    */
   undisturbed(work: () => Promise<void>): Promise<void> {
     return this.command(work);
+  }
+
+  // While an operation renames, moves or deletes the file
+
+  /**
+   * Saves or asks as before closing, and then keeps autosave and all commands off until
+   * `release`. The focus stays where it is, perhaps in the Explorer. False if the user
+   * cancelled, or while a command runs.
+   */
+  async hold(): Promise<boolean> {
+    if (this.busy || !(await this.settled(false))) return false;
+    this.busy = true;
+    this.heldText = null;
+    const { path, conflict } = this.state;
+    if (path !== null && !conflict && this.version !== null) {
+      const now = await this.backend.read(path).catch(() => null);
+      if (now?.version === this.version) this.heldText = now.text;
+    }
+    return true;
+  }
+
+  /**
+   * The file is at another path now. Returns what makes it so here, to be called once all
+   * of them are known. The operation may have changed the title in the file; if anything
+   * else is different, the next save finds the conflict.
+   */
+  async moved(path: string): Promise<() => void> {
+    const identity = await this.backend.identity(path);
+    const before = this.heldText;
+    const now = before === null ? null : await this.backend.read(path).catch(() => null);
+    return () => {
+      this.identity = identity;
+      this.set({ path, name: fileName(path) });
+      if (before === null || !now || now.version === this.version) return;
+      try {
+        if (!this.view.followTitle(before, now.text)) return;
+        this.version = now.version;
+        if (this.view.revision === this.savedRevision) this.savedText = this.view.markdown();
+      } catch (error) {
+        console.error("lexi: the new title could not be taken over", error);
+      }
+    };
+  }
+
+  release(): void {
+    this.busy = false;
+    this.heldText = null;
+    this.resume();
+  }
+
+  /** The rest of the file's path if it is `folder` or in it, else null. */
+  within(folder: string, identity: string): string | null {
+    const rest = (whole: string | null, start: string): string | null =>
+      whole === null ? null : whole === start ? "" : placeIn(start, whole);
+    // It can have been opened by another path.
+    return rest(this.state.path, folder) ?? rest(this.identity, identity);
   }
 
   /** To call after every change of the view's revision. */
@@ -562,7 +633,8 @@ export class DocumentFile {
     }
   }
 
-  private async command(run: () => Promise<void>): Promise<void> {
+  /** `focuses`: the page gets the focus afterwards. */
+  private async command(run: () => Promise<void>, focuses = true): Promise<void> {
     if (this.busy) return;
     this.busy = true;
     this.replaced = false;
@@ -577,8 +649,10 @@ export class DocumentFile {
       this.busy = false;
       // Another document is there to be written in. After saving, though, the next keys are
       // for where the last ones went: from the find bar they would replace the match.
-      if (this.replaced) this.view.focus();
-      else this.view.returnFocus();
+      if (focuses) {
+        if (this.replaced) this.view.focus();
+        else this.view.returnFocus();
+      }
     }
   }
 

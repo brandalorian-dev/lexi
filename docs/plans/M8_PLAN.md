@@ -1,6 +1,6 @@
 # M8 plan: Vocabulary (0.6)
 
-Status: reviewed by the owner on 2026-12-24. Steps 1 and 2 are pulled ahead of the rest of M3 (owner's decision, 2026-12-24); M3 is paused after its step 4 and goes on with step 5 afterwards. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.5 and 5.
+Status: reviewed by the owner on 2026-12-24. Steps 1 and 2 were pulled ahead of the rest of M3 (owner's decision, 2026-12-24) and are done; steps 3 to 6 wait for M8. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.5 and 5.
 
 ## 1. Goal
 

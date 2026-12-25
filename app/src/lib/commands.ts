@@ -4,6 +4,7 @@
 
 import type { ZoomChange } from "./settings";
 import type { Align, BlockKind, Coverage, MarkName, SelectionState } from "./engine";
+import type { Possible } from "./project";
 
 /** What the commands need from the editor view. */
 export interface CommandView {
@@ -38,6 +39,17 @@ export interface CommandProjects {
   close(): Promise<void>;
 }
 
+/** What the commands need from the Explorer: they are about the selected items. */
+export interface CommandExplorer {
+  readonly possible: Possible;
+  newFolder(): void;
+  rename(): void;
+  archive(): Promise<void>;
+  restore(): Promise<void>;
+  /** Asks, and puts them in the recycle bin. */
+  remove(): Promise<void>;
+}
+
 /** What the commands need from the tabs with the open files. */
 export interface CommandFile {
   newFile(): Promise<void>;
@@ -57,6 +69,8 @@ export interface CommandContext {
   /** The tabs, once the engine has loaded. */
   readonly file: CommandFile | undefined;
   readonly projects: CommandProjects | undefined;
+  /** The Explorer, while a project is open. */
+  readonly explorer: CommandExplorer | undefined;
   /** Pastes what is on the clipboard, without its formatting if `plain`. */
   paste(plain: boolean): void;
   zoom(change: ZoomChange): void;
@@ -77,10 +91,11 @@ export interface Command {
   /** Keys as shown to the user, for example "Ctrl+Shift+Z". The first is the main one; there may be none. */
   readonly keys: readonly string[];
   /**
-   * Where the keys work: only with the focus in the page, anywhere but in a field with
-   * something typed in it (which has its own undo), or anywhere in the window.
+   * Where the keys work: only with the focus in the page, only in the Explorer's tree,
+   * anywhere but in a field with something typed in it (which has its own undo), or
+   * anywhere in the window.
    */
-  readonly scope: "page" | "document" | "window";
+  readonly scope: "page" | "explorer" | "document" | "window";
   /** The command puts the focus where it belongs itself, not back in the page. */
   readonly movesFocus?: true;
   /** The webview acts on the keys and sends an event that the view handles. */
@@ -158,9 +173,11 @@ function zoom(change: ZoomChange, name: string, label: string, key: string): Com
   return { name, label, keys: [key], scope: "window", run: (context) => context.zoom(change) };
 }
 
+export const NEW_FILE = fileCommand("newFile", "New", "Ctrl+N", false);
+
 /** The buttons in the window's header. */
 export const FILE_COMMANDS: readonly Command[] = [
-  fileCommand("newFile", "New", "Ctrl+N", false),
+  NEW_FILE,
   fileCommand("open", "Open…", "Ctrl+O", false),
   fileCommand("save", "Save", "Ctrl+S"),
   fileCommand("saveAs", "Save As…", "Ctrl+Shift+S"),
@@ -196,6 +213,31 @@ function projectCommand(
 export const NEW_PROJECT = projectCommand("newProject", "New project…", ["Ctrl+Shift+N"], (p) => p.create());
 export const OPEN_PROJECT = projectCommand("openProject", "Open project…", ["Ctrl+Shift+O"], (p) => p.pick());
 export const CLOSE_PROJECT = projectCommand("closeProject", "Close project", [], (p) => p.close(), true);
+
+// The Explorer's right-click menu, besides New.
+
+function explorerCommand(
+  name: "newFolder" | "rename" | "archive" | "restore" | "remove",
+  label: string,
+  keys: readonly string[] = [],
+): Command {
+  return {
+    name,
+    label,
+    keys,
+    scope: "explorer",
+    once: true,
+    movesFocus: true,
+    run: ({ explorer }) => void explorer?.[name](),
+    isAvailable: ({ explorer }) => explorer !== undefined && (name === "newFolder" || explorer.possible[name]),
+  };
+}
+
+export const NEW_FOLDER = explorerCommand("newFolder", "New folder…");
+export const RENAME = explorerCommand("rename", "Rename…", ["F2"]);
+export const ARCHIVE = explorerCommand("archive", "Move to Archive");
+export const RESTORE = explorerCommand("restore", "Restore from Archive");
+export const DELETE = explorerCommand("remove", "Delete…", ["Delete"]);
 
 // The parts of the toolbar above the page, in order.
 
@@ -356,6 +398,11 @@ export const COMMANDS: readonly Command[] = [
   NEW_PROJECT,
   OPEN_PROJECT,
   CLOSE_PROJECT,
+  NEW_FOLDER,
+  RENAME,
+  ARCHIVE,
+  RESTORE,
+  DELETE,
   ...FILE_COMMANDS,
   ...TAB_COMMANDS,
   ...HISTORY_COMMANDS,

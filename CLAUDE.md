@@ -4,7 +4,7 @@ Lexi is a free, open-source, single-user desktop word processor for large creati
 
 - Plan: `docs/plans/PROJECT_PLAN.md` (milestones M0–M10). Each milestone has its own `docs/plans/M<n>_PLAN.md`.
 - Decisions: `docs/adr/`. Follow the accepted ones; propose a new record instead of quietly departing from one.
-- Status: M0, M1 and M2 (the editor) are done; `docs/plans/M2_PLAN.md` section 5.6 lists what M2 carried over, such as the owner's chapter. M3 (projects and Explorer) is in progress: follow `docs/plans/M3_PLAN.md`, one pull request per step. It is paused after step 4 for steps 1 and 2 of M8 (`docs/plans/M8_PLAN.md`: the vocabulary pack format and `lexi pack`).
+- Status: M0, M1 and M2 (the editor) are done; `docs/plans/M2_PLAN.md` section 5.6 lists what M2 carried over, such as the owner's chapter. M3 (projects and Explorer) is in progress: follow `docs/plans/M3_PLAN.md`, one pull request per step. Steps 1 and 2 of M8 (`docs/plans/M8_PLAN.md`: the vocabulary pack format and `lexi pack`) are done already.
 - Source summary from the owner: `docs/plans/PROJECT_SUMMARY.md`.
 
 ## Rules
@@ -18,7 +18,7 @@ Lexi is a free, open-source, single-user desktop word processor for large creati
 - Text input follows ADR-0011: the engine is the only source of truth, and the editor view must not rely on any one order of composition events (WebKitGTK with Fcitx sends no `compositionstart`). Add an input test for each new event sequence found; the debug panel's (Ctrl+Shift+D, or `LEXI_DEBUG=1`) "Log input events" shows what a webview sends. `docs/plans/M1_GATE.md` is the checklist by hand for input changes; the owner has deferred checks by hand in other languages (input methods, other keyboards) until M5, so do not ask for those rows before then.
 - Shortcuts, toolbar buttons and menu items come from the command table, `app/src/lib/commands.ts`; do not handle a command's key anywhere else.
 - Files are written only through `lexi_project::file::write` (safe replace, changed-on-disk check). Opening, switching and closing documents goes through `Tabs` in `app/src/lib/tabs.ts`, and anything that replaces a document's text through its `DocumentFile` in `app/src/lib/files.ts`, never straight to `load`, or autosave could write it over the user's file. Opening and leaving a project goes through `Projects` in `app/src/lib/projects.ts`.
-- Files and folders in a project are created, renamed, moved, archived and deleted only through the operations in `crates/lexi-project/src/operations.rs`. Each change to the disk there has `before_change()` in front of it, so the tests can stop at it.
+- Files and folders in a project are created, renamed, moved, archived and deleted only through the operations in `crates/lexi-project/src/operations.rs`. Each change to the disk there has `before_change()` in front of it, so the tests can stop at it. The interface runs them through `Projects`, and those that touch existing items inside `Tabs.relocate`, which saves the open files first, holds autosave and lets the tabs follow.
 - Text files use LF line endings (`.gitattributes`). Files written by Windows tools must be converted back to LF before committing.
 - No network access from the app, except opening a saved web page in Research. No telemetry.
 

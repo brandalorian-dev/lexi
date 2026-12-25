@@ -63,6 +63,7 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
     view: { composing: false, finishComposition: vi.fn(), focus: vi.fn(), canCopy: false, element: document.createElement("div"), ...calls, ...view },
     file,
     projects: { isOpen: true, create: vi.fn(), pick: vi.fn(), close: vi.fn() },
+    explorer: undefined,
     selection: { ...PLAIN, ...selection },
     focusToolbar,
     paste,
@@ -114,6 +115,42 @@ describe("the keys for tabs", () => {
   });
 });
 
+describe("the keys of the Explorer", () => {
+  it("work only in its tree, and only if they can do something", () => {
+    const t = setup();
+    const explorer = {
+      possible: { rename: true, archive: true, restore: false, remove: true },
+      newFolder: vi.fn(),
+      rename: vi.fn(),
+      archive: vi.fn(),
+      restore: vi.fn(),
+      remove: vi.fn(),
+    };
+    const send = (keys: string, place: KeyPlace, context = { ...t.context, explorer }): boolean =>
+      handleKey(press(keys), COMMANDS, context, place);
+    for (const place of ["page", "field", "elsewhere"] as const) {
+      expect(send("Delete", place)).toBe(false);
+      expect(send("F2", place)).toBe(false);
+    }
+    expect(send("Delete", "explorer")).toBe(true);
+    expect(send("F2", "explorer")).toBe(true);
+    expect(explorer.remove).toHaveBeenCalledOnce();
+    expect(explorer.rename).toHaveBeenCalledOnce();
+    const possible = { ...explorer.possible, remove: false };
+    send("Delete", "explorer", { ...t.context, explorer: { ...explorer, possible } });
+    expect(explorer.remove).toHaveBeenCalledOnce();
+    // The keys for the page do nothing there.
+    send("Ctrl+b", "explorer");
+    expect(t.toggleMark).not.toHaveBeenCalled();
+  });
+
+  it("are not for the field with a name in it", () => {
+    document.body.innerHTML = `<div data-explorer><p id="row"></p><input id="name" /></div><p id="other"></p>`;
+    const at = (id: string) => placeOf(document.getElementById(id), undefined);
+    expect([at("row"), at("name"), at("other")]).toEqual(["explorer", "field", "elsewhere"]);
+  });
+});
+
 describe("the command table", () => {
   it("gives every command its own name and keys", () => {
     const names = COMMANDS.map((c) => c.name);
@@ -148,7 +185,7 @@ describe("the command table", () => {
 
   it("has no style or alignment to set on a scene break", () => {
     const { context } = setup({}, { kinds: [], aligns: [], canUndo: false, canRedo: false });
-    const off = COMMANDS.filter((c) => c.scope !== "window" && !isAvailable(c, context)).map((c) => c.name);
+    const off = COMMANDS.filter((c) => !["window", "explorer"].includes(c.scope) && !isAvailable(c, context)).map((c) => c.name);
     const headings = [1, 2, 3, 4, 5, 6].map((n) => `heading${n}`);
     const aligns = ["alignLeft", "alignCenter", "alignRight", "justify"];
     expect(off).toEqual(["undo", "redo", "paragraph", ...headings, "quote", ...aligns, "cut", "copy"]);

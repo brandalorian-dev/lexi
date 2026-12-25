@@ -41,6 +41,8 @@ pub struct Source {
     crlf: bool,
     header: Option<String>,
     header_style: HeaderStyle,
+    /// The title the file has got since it was read, or that it has none any more.
+    title: Option<Option<String>>,
     groups: Vec<Group>,
     /// The blank text after the last group.
     trailing: String,
@@ -85,6 +87,18 @@ impl Source {
         header::with_style(self.header(), &self.header_style, style).map(|_| ())
     }
 
+    /// Takes over a title that was changed in the file, from the text `before` to `after`,
+    /// so that writing keeps it. Returns false, and changes nothing, if `after` differs
+    /// from `before` in anything else.
+    pub fn follow_title(&mut self, before: &str, after: &str) -> bool {
+        let title = title::title_of(after);
+        let is_all = with_title(before, title.as_deref()).is_ok_and(|text| text == after);
+        if is_all {
+            self.title = Some(title);
+        }
+        is_all
+    }
+
     /// The same file details (header, byte order mark, line ending) without the
     /// source of any block, so that writing puts every block in Lexi's form.
     pub fn without_blocks(&self) -> Source {
@@ -93,6 +107,7 @@ impl Source {
             crlf: self.crlf,
             header: self.header.clone(),
             header_style: self.header_style.clone(),
+            title: self.title.clone(),
             ..Source::default()
         }
     }

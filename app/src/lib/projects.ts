@@ -1,25 +1,42 @@
-// The open project (M3_PLAN section 3.4): creating, opening and leaving one, its tree with
-// the open folders and the selected item, naming a new file, and what is kept for the next
-// time. Its files open in tabs (tabs.ts).
+// The open project (M3_PLAN sections 3.4 and 3.5): creating, opening and leaving one, its
+// tree with the open folders and the selected items, making, renaming, archiving, restoring
+// and deleting what is in it, and what is kept for the next time. Its files open in tabs
+// (tabs.ts).
 //
 // Nothing here knows Tauri, Svelte or the engine, so the rules are tested without them
 // (projects.test.ts).
 
-import { fileName, FileError, reason } from "./files";
+import { fileName, FileError, reason, type Ask, type FileErrorKind } from "./files";
 import {
   canOpen,
+  chosenItems,
+  deleteQuestion,
   findItem,
   foldersAbove,
   foldersOpenAtFirst,
   fullPath,
+  neighbourOf,
+  noticeOf,
+  NOTHING,
+  parentOf,
+  placeAfter,
   placeForNew,
   placeIn,
+  possible,
+  rowsOf,
+  selecting,
+  selectionIn,
+  type Done,
   type NewPlace,
+  type Possible,
   type ProjectData,
   type ProjectItem,
+  type Row,
+  type Selecting,
+  type Selection,
 } from "./project";
 import { readSession, storedSession, type Session, type StoredSession, type TabRecords } from "./session";
-import type { TabsState } from "./tabs";
+import type { Moves, TabsState } from "./tabs";
 
 export interface RecentProject {
   readonly root: string;
@@ -33,7 +50,14 @@ export interface ProjectBackend {
   read(root: string): Promise<ProjectData>;
   /** Returns the project's folder and the place of its first file. */
   create(parent: string, name: string, manuscript: string | null): Promise<{ root: string; first: string | null }>;
-  createFile(root: string, place: NewPlace, name: string): Promise<{ path: string; unordered: boolean }>;
+  // Operations on what is in the project. Paths are places in it.
+  createFile(root: string, place: NewPlace, name: string): Promise<Done>;
+  createFolder(root: string, place: NewPlace, name: string): Promise<Done>;
+  rename(root: string, path: string, name: string): Promise<Done>;
+  archive(root: string, paths: readonly string[]): Promise<Done>;
+  restore(root: string, paths: readonly string[]): Promise<Done>;
+  /** Puts them in the system's recycle bin. */
+  remove(root: string, paths: readonly string[]): Promise<Done>;
   /** The projects opened before, the last one first. */
   recent(): Promise<RecentProject[]>;
   isThere(root: string): Promise<boolean>;
@@ -52,13 +76,16 @@ export interface ProjectTabs {
   restore(records: TabRecords): Promise<void>;
   records(): TabRecords;
   closeAll(before: () => void): Promise<boolean>;
+  relocate(paths: readonly string[], run: () => Promise<Moves>, settled: () => void): Promise<boolean>;
 }
 
-/** The name of a new file is being typed. */
+/** A name is being typed: of a new file or folder, or another one for an item. */
 export interface Naming {
+  readonly what: "file" | "folder" | ProjectItem;
+  /** Where the new one goes, or the item is. */
   readonly place: NewPlace;
   readonly error: string | null;
-  /** Goes up each time the user asks for a new file, so that the field takes the focus. */
+  /** Goes up each time the user asks for it, so that the field takes the focus. */
   readonly asked: number;
 }
 
@@ -66,7 +93,9 @@ export interface ProjectsState {
   readonly project: ProjectData | null;
   /** The places of the folders that are open in the tree. */
   readonly open: ReadonlySet<string>;
-  readonly selected: string | null;
+  readonly selection: Selection;
+  /** Goes up when the tree is to take the focus, at the current item. */
+  readonly focus: number;
   readonly naming: Naming | null;
   readonly recent: readonly RecentProject[];
   /** The recent projects that are no longer where they were. */
@@ -80,7 +109,8 @@ export interface ProjectsState {
 export const NO_PROJECTS: ProjectsState = {
   project: null,
   open: new Set(),
-  selected: null,
+  selection: NOTHING,
+  focus: 0,
   naming: null,
   recent: [],
   gone: new Set(),
@@ -90,6 +120,18 @@ export const NO_PROJECTS: ProjectsState = {
 
 /** How long after a change the open tabs and folders are kept, for when Lexi crashes. */
 export const KEEP_AFTER_MS = 1_000;
+
+/** What the operations are called when they fail. */
+type Verb = "renamed" | "archived" | "restored" | "deleted";
+
+function errorOf({ kind, message }: { kind: string; message: string }): FileError {
+  return new FileError(kind as FileErrorKind, message);
+}
+
+/** A sentence from a reason, which may end in a period or not. */
+function because(what: string, error: unknown): string {
+  return `${what}: ${reason(error).replace(/\.$/, "")}.`;
+}
 
 function openingFailed(root: string, error: unknown): string {
   const name = fileName(root.replace(/[\\/]+$/, ""));
@@ -114,12 +156,21 @@ export class Projects {
   /** What the tabs were when they were looked at last. */
   private shownPath: string | null = null;
   private tabsKey = "";
-  /** The files clicked in the tree, one after the other. */
+  /** An operation is running: the tabs follow it, and the tree does not follow the tabs. */
+  private changing = false;
+  /** The files clicked in the tree and the operations on it, one after the other. */
   private opening: Promise<void> = Promise.resolve();
+  /** Where the clicked files are that wait in it; null if one is gone. */
+  private readonly waiting = new Set<{ place: string | null }>();
+  /** Goes up when the user selects something, which nothing may change that began before. */
+  private selects = 0;
+  /** A menu about the selected items is open. */
+  private held = false;
 
   constructor(
     private readonly tabs: ProjectTabs,
     private readonly backend: ProjectBackend,
+    private readonly ask: Ask,
     private readonly onState: (state: ProjectsState) => void,
   ) {}
 
@@ -153,7 +204,7 @@ export class Projects {
   close(): Promise<void> {
     return this.command(async () => {
       if (!this.state.project || !(await this.leave())) return;
-      this.set({ project: null, open: new Set(), selected: null, naming: null });
+      this.set({ project: null, open: new Set(), selection: NOTHING, naming: null });
       await this.loadRecent();
     });
   }
@@ -210,7 +261,7 @@ export class Projects {
       this.set({
         project,
         open: new Set(session?.folders ?? foldersOpenAtFirst(project.items)),
-        selected: null,
+        selection: NOTHING,
         naming: null,
       });
       if (session) await this.tabs.restore(session);
@@ -263,12 +314,39 @@ export class Projects {
     const folder = naming?.place.folder ?? "";
     // The field would go on waiting for a name where nobody sees it.
     const hides = naming && !open.has(path) && (folder === path || folder.startsWith(`${path}/`));
-    this.set({ open, ...(hides && { naming: null }) });
+    // What no longer shows is not selected either. The keys go on from the folder.
+    const { selection } = this.state;
+    const left = selectionIn(selection, this.rows(this.state.project, open));
+    const current = left.current ?? (selection.current === null ? null : path);
+    this.set({
+      open,
+      ...(!open.has(path) && { selection: { ...left, current } }),
+      ...(hides && { naming: null }),
+    });
     this.keepSoon();
   }
 
-  select(path: string): void {
-    this.set({ selected: path });
+  select(path: string, how: Selecting = "alone"): void {
+    this.selects++;
+    this.set({ selection: selecting(this.state.selection, how, path, this.rows()) });
+  }
+
+  /** While a menu about the selected items is open, nothing else gets selected. */
+  holdSelection(held: boolean): void {
+    this.held = held;
+  }
+
+  private rows(project = this.state.project, open = this.state.open): Row[] {
+    return project ? rowsOf(project.items, open) : [];
+  }
+
+  private get chosen(): ProjectItem[] {
+    return chosenItems(this.rows(), this.state.selection);
+  }
+
+  /** What can be done with the selected items now. */
+  get possible(): Possible {
+    return possible(this.state.project?.items ?? [], this.chosen);
   }
 
   /** Shows a file of the tree, in the temporary tab unless it is to stay. */
@@ -277,9 +355,15 @@ export class Projects {
     this.dismissMessage();
     const { project } = this.state;
     if (!project || !canOpen(item)) return Promise.resolve();
-    const path = fullPath(project.root, item.path);
-    // The second click of a double click comes while the first one still reads the file.
-    this.opening = this.opening.then(() => this.tabs.openNamed(path, !stays));
+    const clicked: { place: string | null } = { place: item.path };
+    this.waiting.add(clicked);
+    // The second click of a double click comes while the first one still reads the file. An
+    // operation that runs before may move the file.
+    this.opening = this.opening.then(async () => {
+      this.waiting.delete(clicked);
+      if (clicked.place === null || this.state.project?.root !== project.root) return;
+      await this.tabs.openNamed(fullPath(project.root, clicked.place), !stays);
+    });
     return this.opening;
   }
 
@@ -289,7 +373,8 @@ export class Projects {
     if (!project) return;
     try {
       const read = await this.backend.read(project.root);
-      if (this.state.project?.root === project.root) this.set({ project: read });
+      if (this.state.project?.root !== project.root) return;
+      this.set({ project: read, selection: selectionIn(this.state.selection, this.rows(read)) });
     } catch (error) {
       this.set({ message: `The project could not be read again: ${reason(error)}` });
     }
@@ -302,7 +387,7 @@ export class Projects {
     const path = active?.file.path ?? null;
     if (path !== this.shownPath) {
       this.shownPath = path;
-      const place = path === null ? null : placeIn(project.root, path);
+      const place = path === null || this.changing ? null : placeIn(project.root, path);
       if (place !== null) {
         this.reveal(place);
         // Saved under a new name, or made by another program.
@@ -317,7 +402,9 @@ export class Projects {
   }
 
   private reveal(path: string): void {
-    this.set({ selected: path, open: this.withOpen(foldersAbove(path)) });
+    const { selection: old } = this.state;
+    const selection = this.held ? old : selecting(old, "alone", path, []);
+    this.set({ selection, open: this.withOpen(foldersAbove(path)) });
   }
 
   private withOpen(folders: readonly string[]): ReadonlySet<string> {
@@ -325,57 +412,279 @@ export class Projects {
     return folders.every((f) => open.has(f)) ? open : new Set([...open, ...folders]);
   }
 
-  // A new file
+  // Names
 
   /** Asks in the tree for the name of a new file. Without a project it makes an untitled text. */
   async newFile(): Promise<void> {
-    const { project, naming, selected } = this.state;
-    if (!project) {
-      this.set({ message: null });
-      return this.tabs.newFile();
-    }
-    if (this.busy) return;
-    const place = naming?.place ?? placeForNew(project.items, selected);
+    if (this.state.project) return this.askNewName("file");
+    this.set({ message: null });
+    return this.tabs.newFile();
+  }
+
+  /** Asks in the tree for the name of a new folder. */
+  newFolder(): void {
+    this.askNewName("folder");
+  }
+
+  private askNewName(what: "file" | "folder"): void {
+    const { project, naming, selection } = this.state;
+    if (!project || this.busy) return;
+    // Asked again while the field is there: only the focus was lost.
+    const going = naming?.what === what ? naming : null;
+    const place = going?.place ?? placeForNew(project.items, selection.current);
     if (!place) {
-      this.set({ message: "There is no manuscript to put a new file in. Select a folder in the project first." });
+      this.set({ message: `There is no manuscript to put a new ${what} in. Select a folder in the project first.` });
       return;
     }
     this.set({
-      naming: { place, error: naming?.error ?? null, asked: (naming?.asked ?? 0) + 1 },
+      naming: { what, place, error: going?.error ?? null, asked: (naming?.asked ?? 0) + 1 },
       open: this.withOpen([...foldersAbove(place.folder), place.folder]),
       message: null,
     });
   }
 
-  cancelNaming(): void {
-    this.set({ naming: null });
+  /** Asks in the tree for another name for the selected item. */
+  rename(): void {
+    const [item] = this.chosen;
+    if (!item || !this.possible.rename || this.busy) return;
+    const place = { folder: parentOf(item.path), after: item.path };
+    this.set({ naming: { what: item, place, error: null, asked: (this.state.naming?.asked ?? 0) + 1 }, message: null });
   }
 
-  /** Makes the file and opens it. A blank name makes none. */
-  finishNaming(name: string): Promise<void> {
+  /** `away`: the user went on with something else, which keeps the focus. */
+  cancelNaming(away = false): void {
+    const { naming } = this.state;
+    this.set({ naming: null });
+    if (naming && naming.what !== "file" && !away) this.focusTree();
+  }
+
+  /**
+   * Makes the file or folder, or gives the item its name. A blank name does nothing. What is
+   * new gets selected and a file opens, unless the user has selected something else meanwhile.
+   */
+  finishNaming(typed: string, away = false): Promise<void> {
     return this.command(async () => {
       const { project, naming } = this.state;
       if (!project || !naming) return;
-      if (name.trim() === "") {
-        this.set({ naming: null });
+      const { selects } = this;
+      const name = typed.trim();
+      const { what, place } = naming;
+      const item = typeof what === "string" ? null : what;
+      if (name === "" || name === item?.name) {
+        this.cancelNaming(away);
         return;
       }
       try {
-        const made = await this.backend.createFile(project.root, naming.place, name.trim());
-        this.set({
-          naming: null,
-          message: made.unordered
-            ? "The file was made, but its place could not be kept: the folder's folder.yaml cannot be changed."
-            : null,
-        });
-        await this.refresh();
-        await this.tabs.openNamed(fullPath(project.root, made.path));
+        if (item) await this.renameTo(item, name, away);
+        else if (what === "file") {
+          const path = this.made(await this.backend.createFile(project.root, place, name));
+          await this.refresh();
+          if (path !== null && this.selects === selects) await this.tabs.openNamed(fullPath(project.root, path));
+        } else {
+          const path = this.made(await this.backend.createFolder(project.root, place, name));
+          if (path !== null && this.selects === selects) this.reveal(path);
+          await this.refresh();
+          if (!away && this.selects === selects) this.focusTree();
+        }
       } catch (error) {
         const exists = error instanceof FileError && error.kind === "exists";
+        if (!exists && !item) await this.refresh();
+        const { items } = this.state.project ?? project;
+        const at = item?.path ?? place.folder;
+        if (at !== "" && !findItem(items, at)) {
+          // Another program has removed it, and the field with it.
+          const failed = item ? `${item.name} could not be renamed` : `The ${what} could not be made`;
+          this.set({ naming: null, message: because(failed, error) });
+          if (!away) this.focusTree();
+          return;
+        }
         const why = exists ? "There is something with this name already." : reason(error);
         this.set({ naming: { ...naming, error: why } });
       }
     });
+  }
+
+  /** The place of a new item. The field for its name goes. */
+  private made(done: Done): string | null {
+    const { items } = this.state.project ?? { items: [] };
+    this.set({ naming: null, message: noticeOf(done, items) });
+    return done.moved[0]?.[1] ?? null;
+  }
+
+  // Operations on the selected items
+
+  private async renameTo(item: ProjectItem, name: string, away: boolean): Promise<void> {
+    const done = await this.change([item], (root, [path = ""]) => this.backend.rename(root, path, name), {
+      naming: null,
+    });
+    // Without it the user cancelled, and the name is still there to go on with.
+    const { naming } = this.state;
+    if (!done && naming) this.set({ naming: { ...naming, asked: naming.asked + 1 } });
+    else if (!away) this.focusTree();
+  }
+
+  /** Moves the selected items to the Archive. */
+  archive(): Promise<void> {
+    return this.command(async () => {
+      if (this.possible.archive) await this.archiveItems(this.chosen);
+    });
+  }
+
+  /** Puts the selected items back to where they were before they were archived. */
+  restore(): Promise<void> {
+    return this.command(async () => {
+      if (!this.possible.restore) return;
+      const { selects } = this;
+      const done = await this.perform("restored", this.chosen, (root, paths) => this.backend.restore(root, paths));
+      const places = done?.moved.map(([, to]) => to) ?? [];
+      const [first = null] = places;
+      if (!done?.failed && first !== null && this.selects === selects) {
+        // The user wants to see where they went.
+        this.set({
+          open: this.withOpen(places.flatMap(foldersAbove)),
+          selection: { items: new Set(places), current: first, anchor: first },
+        });
+      }
+      this.focusTree();
+    });
+  }
+
+  /** Deletes the selected items, after a question. */
+  remove(): Promise<void> {
+    return this.command(async () => {
+      const { chosen } = this;
+      if (!this.possible.remove) return;
+      const answer = await this.ask({ ...deleteQuestion(chosen), choices: [{ id: "delete", label: "Delete" }] });
+      if (answer !== null) await this.removeItems(chosen);
+      this.focusTree();
+    });
+  }
+
+  private async archiveItems(items: readonly ProjectItem[]): Promise<void> {
+    await this.perform("archived", items, (root, paths) => this.backend.archive(root, paths));
+    this.focusTree();
+  }
+
+  private async removeItems(items: readonly ProjectItem[]): Promise<void> {
+    const done = await this.perform("deleted", items, (root, paths) => this.backend.remove(root, paths));
+    if (done?.failed?.error.kind !== "noRecycleBin") return;
+    const left = items.filter((i) => placeAfter(done, i.path) !== null);
+    if (!possible(this.state.project?.items ?? [], left).archive) return;
+    const answer = await this.ask({
+      title: left.length === 1 ? `Archive ${left[0]?.name} instead?` : `Archive ${left.length} items instead?`,
+      text: `${this.state.message ?? ""} Lexi never deletes for good, but it can move things to the Archive.`.trim(),
+      choices: [{ id: "archive", label: "Move to Archive" }],
+    });
+    if (answer !== null) {
+      this.set({ message: null });
+      await this.archiveItems(left);
+    }
+  }
+
+  /** Runs an operation on items and says what of it did not work. Null if the user cancelled. */
+  private async perform(
+    verb: Verb,
+    items: readonly ProjectItem[],
+    run: (root: string, paths: string[]) => Promise<Done>,
+  ): Promise<Done | null> {
+    const what = items.length === 1 ? (items[0]?.name ?? "") : "The items";
+    try {
+      const done = await this.change(items, run);
+      if (!done?.failed) return done;
+      const { path, error } = done.failed;
+      const name = items.find((i) => i.path === path)?.name ?? path;
+      const count = items.length > 1 ? ` ${done.moved.length} of ${items.length} items were ${verb}.` : "";
+      this.set({ message: `${because(`${name} could not be ${verb}`, errorOf(error))}${count}` });
+      return done;
+    } catch (error) {
+      this.set({ message: because(`${what} could not be ${verb}`, error) });
+      return null;
+    }
+  }
+
+  /**
+   * Runs an operation that changes where items are. Their open files are saved before, and
+   * the tabs, the open folders and the selection follow. `then` is set along with the new
+   * tree. Null if the user cancelled.
+   */
+  private async change(
+    items: readonly ProjectItem[],
+    run: (root: string, paths: string[]) => Promise<Done>,
+    then: Partial<ProjectsState> = {},
+  ): Promise<Done | null> {
+    const { project } = this.state;
+    if (!project) return null;
+    const { selects } = this;
+    const paths = items.map((i) => i.path);
+    const full = (path: string): string => fullPath(project.root, path);
+    let done: Done | null = null;
+    let read: ProjectData | null = null;
+    const operate = async (): Promise<void> => {
+      this.changing = true;
+      try {
+        await this.tabs.relocate(
+          paths.map(full),
+          async () => {
+            const result = await run(project.root, paths);
+            done = result;
+            read = await this.backend.read(project.root).catch(() => null);
+            return new Map(result.moved.map(([from, to]) => [full(from), to === "" ? null : full(to)]));
+          },
+          () => {
+            if (!done) return;
+            for (const clicked of this.waiting) {
+              if (clicked.place !== null) clicked.place = placeAfter(done, clicked.place);
+            }
+            const stays = this.held || this.selects !== selects;
+            this.set({ ...this.after(done, paths, read ?? project, stays), ...then });
+          },
+        );
+      } finally {
+        this.changing = false;
+      }
+    };
+    const before = this.opening;
+    const running = before.then(operate);
+    this.opening = running.catch(() => {});
+    try {
+      await running;
+    } catch (error) {
+      // Another program may have changed something there.
+      await this.refresh();
+      throw error;
+    }
+    this.keepSoon();
+    return done;
+  }
+
+  /**
+   * How the tree is after an operation on the items at `paths`. `stays`: the user has
+   * selected something since, so nothing else gets selected.
+   */
+  private after(done: Done, paths: readonly string[], project: ProjectData, stays: boolean): Partial<ProjectsState> {
+    const follow = (path: string | null): string | null => (path === null ? null : placeAfter(done, path));
+    const isPlace = (path: string | null): path is string => path !== null;
+    const { selection, open } = this.state;
+    const folders = new Set([...open].map(follow).filter(isPlace));
+    const rows = this.rows(project, folders);
+    let next = selectionIn(
+      { items: new Set([...selection.items].map(follow).filter(isPlace)), current: follow(selection.current), anchor: follow(selection.anchor) },
+      rows,
+    );
+    if (!stays && (next.current === null || paths.some((p) => parentOf(follow(p) ?? "") !== parentOf(p)))) {
+      // They went somewhere else. What could not is still selected, or else what was next to them.
+      const gone = done.moved.map(([from]) => from);
+      const left = paths.filter((p) => !gone.includes(p));
+      const neighbour = neighbourOf(this.rows(), paths);
+      const current = left[0] ?? follow(neighbour);
+      const items = new Set(left.length > 0 ? left : current === null ? [] : [current]);
+      next = selectionIn({ items, current, anchor: current }, rows);
+    }
+    return { project, open: folders, selection: next, message: noticeOf(done, project.items) };
+  }
+
+  private focusTree(): void {
+    this.set({ focus: this.state.focus + 1 });
   }
 
   /** To call when the user goes on with something else, too. */
