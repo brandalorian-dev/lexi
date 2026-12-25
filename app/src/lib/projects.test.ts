@@ -30,7 +30,7 @@ function setup() {
     if (!project) throw new FileError("notAProject", "no");
     return project;
   };
-  const did = (moved: Done["moved"], failed: Done["failed"] = null): Done => ({ moved, failed, unordered: [], untitled: [] });
+  const did = (moved: Done["moved"], failed: Done["failed"] = null): Done => ({ moved, failed, unordered: [], untitled: [], undo: null });
   const put = (root: string, place: string, item: ProjectItem): void => {
     const into = (of: readonly ProjectItem[]): ProjectItem[] =>
       of.map((i) => ({ ...i, items: i.path === place ? [...i.items, item] : into(i.items) }));
@@ -56,15 +56,23 @@ function setup() {
     }
     return to;
   };
+  /** Where the items of the last operation were. */
+  let lastMoved: string[] = [];
   /** The item that an operation on several fails at. */
   const fail: { at: string | null; kind: string } = { at: null, kind: "other" };
   const each = async (paths: readonly string[], one: (path: string) => string): Promise<Done> => {
     const moved: Array<[string, string]> = [];
+    lastMoved = [...paths];
     for (const path of paths) {
       if (path === fail.at) return did(moved, { path, error: { kind: fail.kind, message: "it is in use" } });
       moved.push([path, one(path)]);
     }
     return did(moved);
+  };
+  /** Runs an operation that can be undone, by putting everything back. */
+  const undoable = async (root: string, run: () => Promise<Done>): Promise<Done> => {
+    const before = { project: get(root), files: new Map(disk.files) };
+    return { ...(await run()), undo: before };
   };
   const backend: ProjectBackend = {
     async open(root) {
@@ -90,6 +98,8 @@ function setup() {
       return did([["", `${place}/${name}`]]);
     },
     async rename(root, path, name) {
+      const before = { project: get(root), files: new Map(disk.files) };
+      lastMoved = [path];
       const item = findItem(get(root).items, path);
       const to = `${parentOf(path)}/${name.replace("?", "")}${item?.kind === "text" ? ".md" : ""}`;
       if (to !== path && findItem(get(root).items, to)) throw new FileError("exists", "exists");
@@ -97,9 +107,43 @@ function setup() {
       // A name that cannot be on disk goes into the file.
       const file = `${root}/${to}`;
       if (name.includes("?")) disk.files.set(file, `# ${name}\n${disk.files.get(file)}`);
-      return did([[path, to]]);
+      return { ...did([[path, to]]), undo: before };
     },
-    archive: (root, paths) => each(paths, (path) => move(root, path, `Archive/${path.split("/").pop()}`)),
+    move: (root, paths, { folder, place }) =>
+      undoable(root, async () => {
+        const done = await each(paths, (path) => move(root, path, `${folder}/${path.split("/").pop()}`));
+        if (place === null) return done;
+        const now = done.moved.map(([, to]) => to);
+        const order = (of: readonly ProjectItem[]): ProjectItem[] => {
+          const rest = of.filter((i) => !now.includes(i.path));
+          const at = place === "first" ? 0 : rest.findIndex((i) => i.path === place.after) + 1;
+          return [...rest.slice(0, at), ...now.map((n) => of.find((i) => i.path === n)!), ...rest.slice(at)];
+        };
+        const into = (of: readonly ProjectItem[]): ProjectItem[] =>
+          of.map((i) => ({ ...i, items: i.path === folder ? order(i.items) : into(i.items) }));
+        projects.set(root, { ...get(root), items: into(get(root).items) });
+        return done;
+      }),
+    sort: (root, place) =>
+      undoable(root, async () => {
+        const into = (of: readonly ProjectItem[]): ProjectItem[] =>
+          of.map((i) => ({
+            ...i,
+            items: i.path === place ? [...i.items].sort((a, b) => a.name.localeCompare(b.name)) : into(i.items),
+          }));
+        projects.set(root, { ...get(root), items: into(get(root).items) });
+        return did([]);
+      }),
+    async undo(root, undo) {
+      const before = undo as { project: ProjectData; files: Map<string, string> };
+      if (fail.at !== null) return each([fail.at], () => "");
+      projects.set(root, before.project);
+      const back = state.last?.paths.map((now, i) => [now, lastMoved[i] ?? now] as const) ?? [];
+      disk.files = new Map(before.files);
+      return did(back);
+    },
+    archive: (root, paths) =>
+      undoable(root, () => each(paths, (path) => move(root, path, `Archive/${path.split("/").pop()}`))),
     restore: (root, paths) =>
       each(paths, (path) => move(root, path, path.replace("Archive", "Publications/One"))),
     remove: (root, paths) => each(paths, (path) => move(root, path, "")),
@@ -427,7 +471,7 @@ describe("work in the Explorer", () => {
     const t = await setupOpen(START);
     t.p.select(START);
     t.p.select(PART, "range");
-    expect(t.p.possible).toEqual({ rename: false, archive: true, restore: false, remove: true });
+    expect(t.p.possible).toMatchObject({ rename: false, archive: true, restore: false, remove: true });
     await t.p.archive();
     // It goes on with what was next to them.
     expect(t.selected()).toEqual([END]);
@@ -604,6 +648,105 @@ describe("work in the Explorer", () => {
     await t.p.finishNaming("New");
     expect(t.state().naming).toBeNull();
     expect(t.state().message).toBe("The file could not be made: it does not exist.");
+  });
+
+  it("moves items to another folder, with their tabs, and undoes it", async () => {
+    const t = await setupOpen(START, END);
+    t.p.select(START);
+    t.p.select(END, "toggle");
+    expect(t.p.chosenNames).toBe("2 files");
+    expect(t.p.destinations().filter((d) => !d.isHere).map((d) => d.path)).toEqual(["Publications", PART, "Research"]);
+    await t.p.moveTo({ folder: PART, place: null });
+    expect(t.state().last?.text).toBe("Moved 2 files to Part");
+    expect(t.selected()).toEqual([`${PART}/Start.md`, `${PART}/End.md`]);
+    expect(t.state().open.has(PART)).toBe(true);
+    expect(t.row()).toBe("Start.md [End.md]");
+    t.view().type("!");
+    // What was typed since is saved first, and the tab follows back.
+    await t.p.undo();
+    expect(t.state().last).toBeNull();
+    expect(t.selected()).toEqual([START, END]);
+    expect(t.tabs.records().tabs.map((r) => r.path)).toEqual([`/Saga/${START}`, `/Saga/${END}`]);
+    expect(t.state().message).toBeNull();
+  });
+
+  it("moves items up and down, and sorts a folder", async () => {
+    const t = await setupOpen();
+    const names = (): string => t.item("Publications/One").items.map((i) => i.name).join(" ");
+    t.p.select(END);
+    expect(t.p.possible).toMatchObject({ moveUp: true, moveDown: false });
+    await t.p.step("up");
+    expect(names()).toBe("Start End? Part");
+    expect(t.state().last?.text).toBe("Moved End? in One");
+    expect(t.selected()).toEqual([END]);
+    await t.p.step("up");
+    expect(names()).toBe("End? Start Part");
+    await t.p.step("up");
+    expect(names()).toBe("End? Start Part");
+    // Only the last one.
+    await t.p.undo();
+    expect(names()).toBe("Start End? Part");
+    await t.p.undo();
+    expect(names()).toBe("Start End? Part");
+    t.p.select("Publications/One");
+    await t.p.sort();
+    expect(names()).toBe("End? Part Start");
+    expect(t.state().last?.text).toBe("Sorted One by name");
+    await t.p.undo();
+    expect(names()).toBe("Start End? Part");
+  });
+
+  it("offers to undo a rename and archiving, and nothing that came before a new one", async () => {
+    const t = await setupOpen(START);
+    t.p.rename();
+    await t.p.finishNaming("New");
+    expect(t.state().last?.text).toBe("Renamed Start to New");
+    const { focus } = t.state();
+    await t.p.undo(true);
+    expect(t.state().focus).toBe(focus);
+    expect(t.row()).toBe("[Start.md]");
+    t.p.select(START);
+    await t.p.archive();
+    expect(t.state().last?.text).toBe("Moved Start to the Archive");
+    t.p.select(PART);
+    t.answers.push("delete");
+    await t.p.remove();
+    expect(t.state().last).toBeNull();
+    t.p.select(END);
+    await t.p.archive();
+    await t.p.newFile();
+    await t.p.finishNaming("Fresh");
+    expect(t.state().last).toBeNull();
+    t.p.select("Publications/One");
+    await t.p.archive();
+    await t.p.open("/Other");
+    expect(t.state().last).toBeNull();
+  });
+
+  it("says so if a moved item gets a number, or cannot be moved", async () => {
+    const t = await setupOpen();
+    t.p.select(START);
+    const { move, rename } = t.backend;
+    t.backend.move = async (root, [path = ""]) => rename(root, path, "Start 2");
+    await t.p.moveTo({ folder: PART, place: null });
+    expect(t.state().last?.text).toBe("Moved Start to Part as Start 2");
+    t.backend.move = move;
+    t.p.select(END);
+    t.fail.at = END;
+    await t.p.moveTo({ folder: PART, place: null });
+    expect(t.state().message).toBe("End? could not be moved: it is in use.");
+    expect(t.selected()).toEqual([END]);
+  });
+
+  it("says what could not be put back", async () => {
+    const t = await setupOpen();
+    t.p.select(START);
+    t.p.select(END, "toggle");
+    await t.p.archive();
+    t.fail.at = "Archive/Start.md";
+    await t.p.undo();
+    expect(t.state().message).toBe("Start could not be put back: it is in use. 0 of 2 items were put back.");
+    expect(t.state().last).toBeNull();
   });
 
   it("drops from the selection what no longer shows", async () => {

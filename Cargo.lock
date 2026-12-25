@@ -1704,6 +1704,7 @@ dependencies = [
  "lexi-core",
  "proptest",
  "rustix",
+ "serde",
  "trash",
  "windows-sys 0.61.2",
 ]

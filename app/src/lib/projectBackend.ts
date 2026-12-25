@@ -2,10 +2,15 @@
 
 import { open } from "@tauri-apps/plugin-dialog";
 import { call, needsApp } from "./backend";
-import type { NewPlace } from "./project";
+import type { MoveTo, NewPlace } from "./project";
 import type { ProjectBackend } from "./projects";
 
-const placeArgs = ({ folder, after }: NewPlace) => ({ folder, after: after?.split("/").pop() ?? null });
+const nameOf = (path: string): string => path.replace(/^.*\//, "");
+const placeArgs = ({ folder, after }: NewPlace) => ({ folder, after: after === null ? null : nameOf(after) });
+const moveArgs = ({ folder, place }: MoveTo) => ({
+  folder,
+  place: place === null || place === "first" ? place : { after: nameOf(place.after) },
+});
 
 export const tauriProjects: ProjectBackend = {
   open: (root) => call("open_project", { root }),
@@ -14,6 +19,9 @@ export const tauriProjects: ProjectBackend = {
   createFile: (root, place, name) => call("create_project_file", { root, name, ...placeArgs(place) }),
   createFolder: (root, place, name) => call("create_project_folder", { root, name, ...placeArgs(place) }),
   rename: (root, path, name) => call("rename_item", { root, path, name }),
+  move: (root, paths, to) => call("move_items", { root, paths, ...moveArgs(to) }),
+  sort: (root, folder) => call("sort_folder", { root, folder }),
+  undo: (root, undo) => call("undo_operation", { root, undo }),
   archive: (root, paths) => call("archive_items", { root, paths }),
   restore: (root, paths) => call("restore_items", { root, paths }),
   remove: (root, paths) => call("delete_items", { root, paths }),

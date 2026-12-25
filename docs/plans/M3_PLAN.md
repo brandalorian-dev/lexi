@@ -1,6 +1,6 @@
 # M3 plan: Projects and Explorer (0.1)
 
-Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 5 done; step 6 is next. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 6 done; step 7 is next. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -188,6 +188,18 @@ This is the step with the most risk for what already works. Apart from the tabs 
 - **A link** is renamed, archived or deleted itself. The tabs of the file it points to stay.
 - **A new title in an open file:** Lexi reads the file before and after the operation. If only the title is different, the engine takes it over and the undo history stays. Undo does not bring the old title back. If anything else is different, another program changed the file, and the next save asks as always.
 - **If one of several items fails,** the message names it and says how many were done. Those that are left stay selected.
+
+**As built in step 6** (choices are Claude's):
+
+- **Where:** the rules for where something goes are pure functions in `project.ts` (`stepTo`, `dropAt`, `destinations`). `drag.ts` turns a press of the mouse into a drag and knows nothing of the Explorer, so that M4's cards can use it. The window is `MoveDialog.svelte`. Undoing is `operations/undo.rs` in `lexi-project`.
+- **Alt+Up and Alt+Down** stay in the folder. Several selected items move together; those that are apart come together first. They must be in the same folder.
+- **"Move to…"** lists the folders of the project, with a field to find one. The items go behind what is there, or where their names put them. The Archive is not listed, as it has its own command.
+- **"Sort by name"** needs one selected folder and sorts what is in it. In the Compendium and Research it also ends an order of one's own.
+- **Dropping:** on the middle of a folder puts items into it; between two items a line shows the place. Under the last item of an open folder, the mouse further left puts them behind the folder. Dropping between items in the Compendium or Research makes the order there the user's own (3.1); dropping on the folder itself does not. In the Archive nothing gets a place of its own. A closed folder opens after 0.7 seconds, and the tree scrolls near its edges.
+- **Afterwards** the items are selected where they are now, and the folders they went into are open.
+- **A name that is taken** in the new folder gets a number, and the status bar says so if it was one item: "Moved Storm to Part Two as Storm 2".
+- **Undo** also covers restoring and sorting. Before each operation Lexi notes the names, titles, orders and Archive records it can change, and undoing brings back exactly those. It replaces nothing: if there is something with the old name again, the item stays and Lexi says so. Creating or deleting something ends the offer, as does leaving the project. An undo cannot be undone.
+- **A click on Undo** leaves the focus where it is, so it does not interrupt writing. With the keyboard it goes to the tree.
 
 ### 3.6 File watcher (step 7)
 

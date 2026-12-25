@@ -6,57 +6,10 @@
 // letters.
 
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { browser, expect, $ } from "@wdio/globals";
+import { become, book, choice, choose, clickWith, emptyBin, field, focused, item, rest, root, row, tree } from "../explorer.js";
 import { editor, expectMarkdown, Key, press, type } from "../helpers.js";
-
-const root = process.env.LEXI_OPEN ?? "";
-const book = path.join(root, "Publications", "Book");
-const item = (name) => $(`//*[@role="treeitem"][span[@class and normalize-space()="${name}"]]`);
-const field = () => $(".naming input");
-const choice = (label) => $(`//*[@role="menu"]//button[span[normalize-space()="${label}"]]`);
-
-/** The items under Publications, with those selected in brackets. */
-const tree = () =>
-  browser.execute(() =>
-    Array.from(document.querySelectorAll("[role=treeitem], .naming"), (t) => {
-      if (t.matches(".naming")) return "…";
-      const name = t.querySelector(".name").textContent;
-      return t.getAttribute("aria-selected") === "true" ? `[${name}]` : name;
-    }).join(" "),
-  );
-const row = () =>
-  browser.execute(() =>
-    Array.from(document.querySelectorAll("[role=tab]"), (t) => {
-      const name = t.lastChild?.textContent?.trim() ?? "";
-      return t.getAttribute("aria-selected") === "true" ? `[${name}]` : name;
-    }).join(" "),
-  );
-const focused = () => browser.execute(() => document.activeElement?.querySelector(".name")?.textContent ?? null);
-
-async function become(read, expected) {
-  let last;
-  await browser
-    .waitUntil(async () => (last = await read()) === expected)
-    .catch(() => {
-      throw new Error(`expected ${expected}, but it was ${last}`);
-    });
-}
-
-const rest = "Compendium Research Archive";
-
-async function clickWith(key, name) {
-  await browser.action("key").down(key).perform(true);
-  await item(name).click();
-  await browser.action("key").up(key).perform();
-}
-
-/** Opens the right-click menu of an item and chooses from it. */
-async function choose(name, label) {
-  await item(name).click({ button: "right" });
-  await choice(label).click();
-}
 
 describe("The Explorer", () => {
   it("renames an open file, with its text, its undo history and its place", async () => {
@@ -260,17 +213,3 @@ describe("The Explorer", () => {
     await expect(field()).not.toBeExisting();
   });
 });
-
-/** Takes what the tests deleted out of the recycle bin again, where that is simple. */
-function emptyBin() {
-  if (process.platform !== "linux") return;
-  const data = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
-  const info = path.join(data, "Trash", "info");
-  if (!fs.existsSync(info)) return;
-  for (const name of fs.readdirSync(info)) {
-    const from = fs.readFileSync(path.join(info, name), "utf8");
-    if (!from.includes(encodeURI(root))) continue;
-    fs.rmSync(path.join(info, name));
-    fs.rmSync(path.join(data, "Trash", "files", name.replace(/\.trashinfo$/, "")), { recursive: true, force: true });
-  }
-}
