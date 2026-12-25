@@ -177,6 +177,8 @@ describe("The Explorer", () => {
     await press(Key.Delete);
     await expect($("dialog #ask-title")).toHaveText("Delete extra?");
     await press(Key.Enter);
+    // Until then the rows are where they were, and the next click would miss its own.
+    await become(tree, `Publications Book start [wind] calm part inside end ${rest}`);
     await become(row, "[wind] calm inside");
     await expectMarkdown(text);
     await choose("wind", "Rename…");
