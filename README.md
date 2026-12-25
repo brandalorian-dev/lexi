@@ -10,7 +10,11 @@ It brings together three ideas:
 
 Projects are ordinary folders of Markdown files, so your writing stays readable without Lexi. Lexi runs on your own computer, needs no account and sends nothing anywhere.
 
-> **Status:** early development. Nothing is usable yet. See the [project plan](docs/plans/PROJECT_PLAN.md).
+> **Status:** early development. The app is not ready to be used yet. See the [project plan](docs/plans/PROJECT_PLAN.md).
+
+## Vocabulary packs
+
+The `lexi pack` tool, for writing word libraries sorted by topic, can already be used: see [Writing vocabulary packs](docs/packs.md). Lexi will show the packs in a later version.
 
 ## Platforms
 

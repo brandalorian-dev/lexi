@@ -1,0 +1,7 @@
+# The words of the folder "Weather" itself.
+description: What the sky is doing.
+words:
+  - weather
+  - sky
+order:
+  - Rain
