@@ -19,6 +19,7 @@ import {
   selection,
   selectionState,
   setSelection,
+  words,
   type Align,
   type BlockKind,
   type Editor,
@@ -29,6 +30,7 @@ import {
   type SelectionState,
   type StyleData,
   type StyleSetting,
+  type WordCount,
 } from "../engine";
 import { atomicMouseDown, rightMouseDown, selectAll, touchesAtomic } from "./atomic";
 import { Caret } from "./caret";
@@ -54,6 +56,7 @@ export interface ViewStats {
   selection: SelectionState | null;
   /** The style of the file (ADR-0012). */
   style: StyleData | null;
+  words: WordCount | null;
   /** The matches of what is being looked for, or null if nothing is. */
   find: FindState | null;
   /** Increases with every change, so listeners know to refresh. */
@@ -67,6 +70,7 @@ export const NO_STATS: ViewStats = {
   openMs: null,
   selection: null,
   style: null,
+  words: null,
   find: null,
   revision: 0,
 };
@@ -101,6 +105,9 @@ export class EditorView implements DocumentPage {
   private openMs: number | null = null;
   private selected: SelectionState | null = null;
   private found: FindState | null = null;
+  private counted: WordCount | null = null;
+  /** Where the reader was after the last scroll or change; undefined if that is not known. */
+  private lastPlace: Place | null | undefined;
   /** The right button was pressed in the page, and the menu for it has not opened yet. */
   private rightPressed = false;
   /** What was pasted last, for the debug panel. */
@@ -178,10 +185,15 @@ export class EditorView implements DocumentPage {
     });
     this.listen(document, "selectionchange", () => this.onSelectionChange());
     this.listen(window, "resize", () => {
+      // Other lines, so another place would show.
+      if (this.lastPlace?.block.isConnected) this.goTo(this.lastPlace);
       this.updateCaret();
       this.marking.refresh();
     });
-    const onScroll = (): void => this.marking.refresh();
+    const onScroll = (): void => {
+      this.marking.refresh();
+      this.lastPlace = this.placeNow();
+    };
     document.addEventListener("scroll", onScroll, { capture: true, passive: true });
     this.cleanup.push(() => document.removeEventListener("scroll", onScroll, { capture: true }));
     // A font that was still loading moves the text.
@@ -237,6 +249,7 @@ export class EditorView implements DocumentPage {
     this.selectionBehind = false;
     this.document = next ?? undefined;
     this.loads++;
+    this.lastPlace = undefined;
     this.host.hidden = !next;
     if (!next) {
       this.finder.searchAll();
@@ -337,6 +350,12 @@ export class EditorView implements DocumentPage {
     if (!this.selectionBehind) syncDomSelection(doc.editor, this.page);
     this.updateCaret();
     this.afterFrame(t0, (ms) => (this.openMs = ms));
+  }
+
+  /** Draws the document after the style that it follows has changed. */
+  restyled(): void {
+    const doc = this.document;
+    if (doc?.editor) this.keepPlace(() => this.showStyle(doc));
   }
 
   /** The document as Markdown, as saving would write it. */
@@ -584,7 +603,7 @@ export class EditorView implements DocumentPage {
    * Makes a change that moves all the text, and scrolls so that the reader stays where
    * they were: at the caret if it is in view, or else at the text at the top.
    */
-  private keepPlace(change: () => void): void {
+  keepPlace(change: () => void): void {
     const pane = scrollPane(this.host);
     if (!pane) {
       change();
@@ -605,6 +624,7 @@ export class EditorView implements DocumentPage {
       // From the very start, the top of the page stays in view as long as the caret does.
       if (!atStart || !inView(caretNow)) pane.scrollTop += caretNow.top - caret.top;
     } else if (place) this.goTo(place);
+    this.lastPlace = this.placeNow();
   }
 
   /** Where the reader is, or null at the very start. */
@@ -764,6 +784,7 @@ export class EditorView implements DocumentPage {
     this.caret.update(this.editor, this.composing);
     this.selected = this.editor ? selectionState(this.editor) : null;
     this.found = this.editor ? this.finder.state() : null;
+    this.counted = this.editor ? words(this.editor) : null;
     // The page may have been drawn anew, or another match selected.
     this.marking.refresh();
     this.emitStats();
@@ -776,6 +797,8 @@ export class EditorView implements DocumentPage {
       // Reading layout here forces it, so the time includes it.
       void this.host.offsetHeight;
       record(performance.now() - t0);
+      // What changed may have another height now.
+      this.lastPlace = this.placeNow();
       this.emitStats();
     });
   }
@@ -787,6 +810,7 @@ export class EditorView implements DocumentPage {
       openMs: this.openMs,
       selection: this.selected,
       style: this.document?.style ?? null,
+      words: this.counted,
       find: this.found,
       revision: this.revision,
     });

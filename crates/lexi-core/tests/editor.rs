@@ -2,6 +2,7 @@
 
 use lexi_core::find::{Finder, Query};
 use lexi_core::style::Setting;
+use lexi_core::words::{WordCount, count_words};
 use lexi_core::{
     Align, BlockContent, BlockKind, Coverage, Document, Editor, GROUP_PAUSE_MS, MarkKind, Marks,
     Position, Run, Selection, SelectionState,
@@ -1519,6 +1520,33 @@ fn sample() -> Document {
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(512))]
+
+    /// Counting only the blocks that changed gives the same as counting everything, and the
+    /// parts of a selection the same as its text.
+    #[test]
+    fn the_word_count_follows_every_edit(
+        cmds in prop::collection::vec((cmd(), any::<bool>()), 1..60)
+    ) {
+        let mut ed = Editor::new(sample());
+        let mut count = WordCount::new(ed.document());
+        for (i, (cmd, look)) in cmds.iter().enumerate() {
+            run(&mut ed, cmd, i as f64 * 1000.0);
+            if !look {
+                continue;
+            }
+            let changes = ed.take_changes();
+            count.follow(ed.document(), &changes);
+            prop_assert_eq!(&count, &WordCount::new(ed.document()), "{:?}", cmd);
+            let words: usize = ed
+                .selected_blocks()
+                .iter()
+                .filter(|b| b.kind().is_text())
+                .map(|b| count_words(b.text()))
+                .sum();
+            let expected = (!ed.selection().is_collapsed()).then_some(words);
+            prop_assert_eq!(count.selected(ed.document(), ed.selection()), expected);
+        }
+    }
 
     /// Pasting what was just copied, over the selection it came from, loses no text.
     #[test]

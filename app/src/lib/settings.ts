@@ -1,5 +1,5 @@
-// The app's own settings, kept on this computer and never in a file: the zoom and the
-// unit lengths are shown in, and the typing aids. The theme has its own module (theme.ts).
+// The app's own settings, kept on this computer and never in a file: the zoom, the unit
+// lengths are shown in, the typing aids and the panes beside the page. The theme has its own module (theme.ts).
 
 /** The zoom steps, in percent. */
 export const ZOOM_STEPS: readonly number[] = [50, 67, 75, 90, 100, 110, 125, 150, 175, 200];
@@ -59,6 +59,42 @@ export function loadTypingAids(storage: Pick<Storage, "getItem"> = localStorage)
 
 export function saveTypingAids(on: boolean, storage: Pick<Storage, "setItem"> = localStorage): void {
   storage.setItem(TYPING_AIDS_KEY, on ? "on" : "off");
+}
+
+/** The panes beside the page. */
+export type PaneName = "explorer" | "information";
+
+export interface PaneLayout {
+  /** In pixels, as the user chose it. A small window shows less (`paneWidth`). */
+  readonly width: number;
+  readonly shown: boolean;
+}
+
+export const PANE_MIN = 160;
+const PANE_MAX = 600;
+/** So much of the window at most, so that the page keeps the larger part. */
+const PANE_SHARE = 0.35;
+const PANE_WIDTHS: Record<PaneName, number> = { explorer: 240, information: 280 };
+const paneKey = (name: PaneName): string => `lexi.pane.${name}`;
+
+/** The most a pane can have in a window of this width. */
+export function widestPane(windowWidth: number): number {
+  return Math.max(PANE_MIN, Math.min(PANE_MAX, Math.floor(windowWidth * PANE_SHARE)));
+}
+
+export function paneWidth(wanted: number, windowWidth: number): number {
+  return Math.round(Math.max(PANE_MIN, Math.min(widestPane(windowWidth), wanted)));
+}
+
+/** Kept as "300", or "300 hidden". */
+export function loadPane(name: PaneName, storage: Pick<Storage, "getItem"> = localStorage): PaneLayout {
+  const [, width, hidden] = /^(\d+)( hidden)?$/.exec(storage.getItem(paneKey(name)) ?? "") ?? [];
+  const wanted = Number(width);
+  return { width: wanted >= PANE_MIN && wanted <= PANE_MAX ? wanted : PANE_WIDTHS[name], shown: hidden === undefined };
+}
+
+export function savePane(name: PaneName, pane: PaneLayout, storage: Pick<Storage, "setItem"> = localStorage): void {
+  storage.setItem(paneKey(name), `${pane.width}${pane.shown ? "" : " hidden"}`);
 }
 
 /** A length in points as a number in `unit`, with at most two places. */

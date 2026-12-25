@@ -22,7 +22,7 @@ use crate::block::{BlockContent, BlockId};
 use crate::document::Document;
 use crate::style::Style;
 
-pub use header::{HeaderProblem, HeaderStyle};
+pub use header::{HeaderProblem, HeaderStyle, with_yaml_style, yaml_style};
 pub use raw::RawKind;
 pub use saved::{link_target_is_writable, saved_form};
 pub use title::with_title;

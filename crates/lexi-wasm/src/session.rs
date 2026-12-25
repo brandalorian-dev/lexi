@@ -5,8 +5,9 @@
 use lexi_core::find::{Finder, Match, Query};
 use lexi_core::markdown::{self, HeaderProblem, Source};
 use lexi_core::style::Setting;
+use lexi_core::words::WordCount;
 use lexi_core::{
-    Align, BlockContent, BlockId, BlockKind, Document, Editor, MarkKind, Position, Selection,
+    Align, BlockContent, BlockId, BlockKind, Document, Editor, MarkKind, Position, Selection, Style,
 };
 
 use crate::convert::{from_utf16, to_utf16};
@@ -18,16 +19,26 @@ pub struct Session {
     editor: Editor,
     /// What reading the Markdown kept, so unedited blocks are written back as read.
     source: Source,
+    /// The style of the project, for what the file does not set.
+    defaults: Style,
+    /// As of the last [`Session::take_changes_json`].
+    words: WordCount,
 }
 
 impl Session {
+    fn new(document: Document, source: Source) -> Self {
+        Self {
+            words: WordCount::new(&document),
+            editor: Editor::new(document),
+            source,
+            defaults: Style::default(),
+        }
+    }
+
     /// A document from Markdown (ADR-0010). Any text can be read.
     pub fn from_markdown(text: &str) -> Self {
         let file = markdown::read(text);
-        Self {
-            editor: Editor::new(file.document),
-            source: file.source,
-        }
+        Self::new(file.document, file.source)
     }
 
     /// The document as Markdown: unedited blocks exactly as read, the others in
@@ -51,10 +62,7 @@ impl Session {
         } else {
             Document::from_contents(paragraphs).map_err(|e| e.to_string())?
         };
-        Ok(Self {
-            editor: Editor::new(doc),
-            source: Source::default(),
-        })
+        Ok(Self::new(doc, Source::default()))
     }
 
     /// The file's title was changed on disk, from the text `before` to `after`. Returns
@@ -83,6 +91,7 @@ impl Session {
     pub fn take_changes_json(&mut self) -> String {
         let changes = self.editor.take_changes();
         let doc = self.editor.document();
+        self.words.follow(doc, &changes);
         let mut out = String::from("{\"updated\":[");
         for (i, id) in changes.updated.iter().enumerate() {
             if i > 0 {
@@ -111,37 +120,71 @@ impl Session {
     pub fn style_json(&self) -> String {
         let mut out = String::new();
         let header = self.source.header_style();
-        json::style(&mut out, self.editor.document().style(), header);
+        json::style(
+            &mut out,
+            self.editor.document().style(),
+            &self.defaults,
+            header,
+        );
         out
     }
 
+    /// Sets what a setting is where the file does not set it: the project's value, or
+    /// Lexi's own without one. This is no change of the document. Returns whether Lexi can
+    /// use the value.
+    pub fn set_default(&mut self, name: &str, value: Option<&str>) -> bool {
+        let Some(setting) = Setting::from_key(name) else {
+            return false;
+        };
+        self.defaults.drop_setting(setting);
+        value.is_none_or(|value| self.defaults.set(setting, value))
+    }
+
+    /// The number of words, and of those selected: `[all]` or `[all, selected]`. As of the
+    /// last [`Session::take_changes_json`].
+    pub fn words(&self) -> Vec<f64> {
+        let (doc, selection) = (self.editor.document(), self.editor.selection());
+        std::iter::once(self.words.total())
+            .chain(self.words.selected(doc, selection))
+            .map(|n| n as f64)
+            .collect()
+    }
+
     /// Sets a setting of the style by its name in the header, from its text, such as
-    /// "14pt". `None` sets the default. An error leaves the style as it was.
+    /// "14pt". `None`, or the value it has without the file, takes it out of the header. An
+    /// error leaves the style as it was.
     pub fn set_style(&mut self, name: &str, value: Option<&str>, now: f64) -> Result<()> {
         let setting = Setting::from_key(name).ok_or_else(|| format!("unknown setting {name:?}"))?;
         let mut style = self.editor.document().style().clone();
-        match value {
-            Some(value) if style.set(setting, value) => {}
-            Some(value) => return Err(format!("Lexi cannot use {value:?} here.")),
-            None => style.choose_default(setting),
+        if let Some(value) = value
+            && !style.set(setting, value)
+        {
+            return Err(format!("Lexi cannot use {value:?} here."));
+        }
+        if value.is_none() || style.is_same(&self.defaults, setting) {
+            style = self.without(&[setting]);
         }
         self.apply_style(style, now)
     }
 
-    /// Sets every setting to its default, as one undo step.
+    /// Takes every setting out of the file, as one undo step.
     pub fn reset_style(&mut self, now: f64) -> Result<()> {
+        self.apply_style(self.without(&Setting::ALL), now)
+    }
+
+    /// The style without these settings. One that is not in the file needs no change.
+    fn without(&self, settings: &[Setting]) -> Style {
         let mut style = self.editor.document().style().clone();
-        for setting in Setting::ALL {
-            // One that is not in the file needs no change.
-            let unusable = self.source.header_style().unusable.contains(&setting);
-            if style.text(setting).is_some() || unusable {
-                style.choose_default(setting);
+        let unusable = &self.source.header_style().unusable;
+        for setting in settings {
+            if style.text(*setting).is_some() || unusable.contains(setting) {
+                style.drop_setting(*setting);
             }
         }
-        self.apply_style(style, now)
+        style
     }
 
-    fn apply_style(&mut self, style: lexi_core::Style, now: f64) -> Result<()> {
+    fn apply_style(&mut self, style: Style, now: f64) -> Result<()> {
         self.source.check_style(&style).map_err(|e| match e {
             HeaderProblem::Invalid | HeaderProblem::NotEntries => {
                 "The style cannot be changed, because the file's header cannot be read.".to_owned()
@@ -619,6 +662,42 @@ mod tests {
         assert!(locked.style_json().ends_with(r#""problem":"invalid"}"#));
         assert!(locked.set_style("size", Some("14pt"), 0.0).is_err());
         assert!(!locked.can_undo());
+    }
+
+    #[test]
+    fn follows_the_style_of_the_project() {
+        let mut s = Session::from_markdown("One\n");
+        assert!(s.set_default("size", Some("14pt")) && s.set_default("font", Some("Arial")));
+        assert!(!s.set_default("size", Some("1000")) && !s.set_default("shape", None));
+        assert!(s.set_default("size", Some("14pt")));
+        let start = r#"{"font":"Arial","size":14,"#;
+        assert!(s.style_json().starts_with(start));
+        assert!(s.style_json().contains(r#""isDefault":true"#));
+        assert!(!s.take_changes_json().contains(r#""style":true"#));
+        assert_eq!(s.markdown(), "One\n");
+        // Lexi's own default is a choice now; the project's is none.
+        s.set_style("size", Some("12"), 0.0).unwrap();
+        assert_eq!(s.markdown(), "---\nstyle:\n  size: 12pt\n---\n\nOne\n");
+        s.set_style("size", Some("14pt"), 0.0).unwrap();
+        assert_eq!(s.markdown(), "One\n");
+        // What is there already is nothing to undo.
+        s.set_style("indent", Some("0.2in"), 0.0).unwrap();
+        assert!(s.undo().unwrap() && s.undo().unwrap() && !s.can_undo());
+        // The file goes on following the project.
+        assert!(s.set_default("size", None));
+        assert!(s.style_json().contains(r#""size":12"#));
+        assert_eq!(s.markdown(), "One\n");
+    }
+
+    #[test]
+    fn counts_the_words() {
+        let mut s = Session::from_markdown("One two\n\nThree\n");
+        assert_eq!(s.words(), [3.0]);
+        s.set_selection(1.0, 4.0, 2.0, 5.0).unwrap();
+        assert_eq!(s.words(), [3.0, 2.0]);
+        s.insert_text("a b c", 0.0).unwrap();
+        s.take_changes_json();
+        assert_eq!(s.words(), [4.0]);
     }
 
     #[test]

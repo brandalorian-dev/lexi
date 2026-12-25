@@ -85,6 +85,7 @@ fn main() {
             projects::open_project,
             projects::release_project,
             projects::read_project,
+            projects::set_project_style,
             projects::watch_project,
             projects::create_project,
             projects::create_project_file,

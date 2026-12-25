@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from "vitest";
 import { NOTHING_POSSIBLE } from "./project";
-import { COMMANDS, isAvailable, type CommandContext, type CommandView } from "./commands";
+import { COMMANDS, FOCUS_MODE, isAvailable, type CommandContext, type CommandView } from "./commands";
 import type { SelectionState } from "./engine";
 import { handleKey, isWebviewKey, keepsContextMenu, keepsMiddlePaste, matchesShortcut, placeOf, type KeyPlace, type KeyPress } from "./shortcuts";
 
@@ -19,6 +19,7 @@ function press(keys: string, more: Partial<KeyPress> = {}): KeyPress {
     altKey: parts.includes("Alt"),
     repeat: false,
     isComposing: false,
+    defaultPrevented: false,
     getModifierState: (name: string) => name === "AltGraph" && parts.includes("AltGr"),
     ...more,
   };
@@ -60,7 +61,16 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
   const focusToolbar = vi.fn();
   const zoom = vi.fn();
   const paste = vi.fn();
+  const layout = {
+    focusMode: false,
+    toggleFocusMode: vi.fn(),
+    findBarShown: false,
+    isPaneShown: () => false,
+    togglePane: vi.fn(),
+    goToPane: vi.fn(),
+  };
   const context: CommandContext = {
+    layout,
     view: { composing: false, finishComposition: vi.fn(), focus: vi.fn(), canCopy: false, element: document.createElement("div"), ...calls, ...view },
     file,
     projects: { isOpen: true, create: vi.fn(), pick: vi.fn(), close: vi.fn() },
@@ -77,7 +87,7 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
   };
   const send = (e: KeyPress, place: KeyPlace | boolean = "page"): boolean =>
     handleKey(e, COMMANDS, context, place === true ? "page" : place === false ? "elsewhere" : place);
-  return { ...calls, file, toggleDebugPanel, focusToolbar, zoom, paste, context, send };
+  return { ...calls, layout, file, toggleDebugPanel, focusToolbar, zoom, paste, context, send };
 }
 
 describe("the keys for tabs", () => {
@@ -113,6 +123,47 @@ describe("the keys for tabs", () => {
     const usable = COMMANDS.filter((c) => c.scope === "window" && isAvailable(c, context)).map((c) => c.name);
     expect(usable).toEqual(expect.arrayContaining(["newFile", "open", "nextTab"]));
     for (const name of ["save", "saveAs", "closeTab", "find"]) expect(usable).not.toContain(name);
+  });
+});
+
+describe("the keys for the layout", () => {
+  it("show and hide the panes and go between them", () => {
+    const t = setup();
+    for (const keys of ["F8", "F9", "F6", "Shift+F6"]) expect(t.send(press(keys), false)).toBe(true);
+    expect(t.layout.togglePane.mock.calls).toEqual([["explorer"], ["information"]]);
+    expect(t.layout.goToPane.mock.calls).toEqual([[1], [-1]]);
+  });
+
+  it("start focus mode, which needs a text and has neither panes nor a toolbar", () => {
+    const t = setup();
+    expect(isAvailable(FOCUS_MODE, { ...t.context, view: undefined })).toBe(false);
+    t.send(press("F11"));
+    expect(t.layout.toggleFocusMode).toHaveBeenCalledOnce();
+    t.layout.focusMode = true;
+    for (const keys of ["F8", "F9", "F6", "F10"]) expect(t.send(press(keys))).toBe(true);
+    expect(t.layout.togglePane).not.toHaveBeenCalled();
+    expect(t.layout.goToPane).not.toHaveBeenCalled();
+    expect(t.focusToolbar).not.toHaveBeenCalled();
+    t.send(press("Ctrl+b"));
+    expect(t.toggleMark).toHaveBeenCalledOnce();
+    // It can end even if no text shows any more.
+    expect(isAvailable(FOCUS_MODE, { ...t.context, view: undefined })).toBe(true);
+  });
+
+  it("leave focus mode with Escape, once nothing else wants that", () => {
+    const t = setup();
+    expect(t.send(press("Escape"))).toBe(false);
+    t.layout.focusMode = true;
+    t.layout.findBarShown = true;
+    expect(t.send(press("Escape"))).toBe(false);
+    t.layout.findBarShown = false;
+    expect(t.send(press("Escape", { defaultPrevented: true }))).toBe(false);
+    expect(t.send(press("Escape", { isComposing: true }))).toBe(false);
+    // Still held down from closing the find bar.
+    t.send(press("Escape", { repeat: true }));
+    expect(t.layout.toggleFocusMode).not.toHaveBeenCalled();
+    expect(t.send(press("Escape"))).toBe(true);
+    expect(t.layout.toggleFocusMode).toHaveBeenCalledOnce();
   });
 });
 

@@ -23,6 +23,7 @@ export const tauriProjects: ProjectBackend = {
   rename: (root, path, name) => call("rename_item", { root, path, name }),
   move: (root, paths, to) => call("move_items", { root, paths, ...moveArgs(to) }),
   sort: (root, folder) => call("sort_folder", { root, folder }),
+  setStyle: (root, changes) => call("set_project_style", { root, changes }),
   undo: (root, undo) => call("undo_operation", { root, undo }),
   archive: (root, paths) => call("archive_items", { root, paths }),
   restore: (root, paths) => call("restore_items", { root, paths }),

@@ -12,7 +12,7 @@ export type KeyPlace = "page" | "field" | "explorer" | "elsewhere";
 export function placeOf(target: EventTarget | null, page: Element | undefined): KeyPlace {
   if (!(target instanceof Element)) return "elsewhere";
   if (page?.contains(target)) return "page";
-  const field = "textarea, input:not([type=checkbox]):not([type=number]), [data-typing]";
+  const field = "textarea, input:not([type=checkbox]):not([type=radio]):not([type=number]), [data-typing]";
   if (target.closest(field)) return "field";
   return target.closest("[data-explorer]") ? "explorer" : "elsewhere";
 }
@@ -32,7 +32,17 @@ function worksIn(command: Command, place: KeyPlace): boolean {
 /** The parts of a keydown event the shortcuts read. */
 export type KeyPress = Pick<
   KeyboardEvent,
-  "key" | "code" | "keyCode" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey" | "repeat" | "isComposing" | "getModifierState"
+  | "key"
+  | "code"
+  | "keyCode"
+  | "ctrlKey"
+  | "metaKey"
+  | "shiftKey"
+  | "altKey"
+  | "repeat"
+  | "isComposing"
+  | "defaultPrevented"
+  | "getModifierState"
 >;
 
 /** What the keys named "Plus" and "Minus" send, as the sign may need Shift. */
@@ -119,7 +129,8 @@ export function handleKey(
   // starts typing a character by its code in Linux input methods.
   if (e.isComposing || e.keyCode === INPUT_METHOD_KEY) return false;
   if (!context.view?.composing) {
-    const command = commands.find((c) => worksIn(c, place) && c.keys.some((key) => matchesShortcut(e, key)));
+    const isFree = (c: Command): boolean => !c.leavesKeys || (!e.defaultPrevented && isAvailable(c, context));
+    const command = commands.find((c) => worksIn(c, place) && c.keys.some((key) => matchesShortcut(e, key)) && isFree(c));
     if (command?.webviewKeys) return false;
     if (command) {
       if (!(command.once && e.repeat) && isAvailable(command, context)) command.run(context);

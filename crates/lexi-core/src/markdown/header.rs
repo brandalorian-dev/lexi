@@ -27,8 +27,34 @@ const STYLE: &str = "style";
 
 /// The style in a header as read, including its `---` lines.
 pub(super) fn read_style(header: &str) -> HeaderStyle {
-    let (_, inner, _) = split(header);
-    match Yaml::parse(inner).and_then(|yaml| yaml.style()) {
+    yaml_style(split(header).1)
+}
+
+/// The header with the settings of `to` that differ from what was read. `None` if
+/// nothing is left in it.
+pub(super) fn with_style(
+    header: Option<&str>,
+    read: &HeaderStyle,
+    to: &Style,
+) -> Result<Option<String>, HeaderProblem> {
+    let (open, original, close) = header.map_or(("---\n", "", "---\n"), split);
+    let Some(inner) = changed(original, read, to)? else {
+        return Ok(header.map(str::to_owned));
+    };
+    // Only an emptied header goes: one that was empty to begin with stays.
+    if inner.trim().is_empty() && (header.is_none() || !original.trim().is_empty()) {
+        return Ok(None);
+    }
+    // A line that looks like the end of the header would cut it short.
+    if inner.lines().any(|l| matches!(l.trim_end(), "---" | "...")) {
+        return Err(HeaderProblem::NotWritable);
+    }
+    Ok(Some(format!("{open}{inner}{close}")))
+}
+
+/// The style in a YAML text that is no header: `lexi.yaml`, with the style of a project.
+pub fn yaml_style(text: &str) -> HeaderStyle {
+    match Yaml::parse(text).and_then(|yaml| yaml.style()) {
         Ok((style, unusable)) => HeaderStyle {
             style,
             unusable,
@@ -41,39 +67,67 @@ pub(super) fn read_style(header: &str) -> HeaderStyle {
     }
 }
 
-/// The header with the settings of `to` that differ from what was read. `None` if
-/// nothing is left in it.
-pub(super) fn with_style(
-    header: Option<&str>,
+/// The YAML text with the settings of `to` that differ from `read`, which came from it.
+///
+/// # Errors
+/// The text cannot be read, or not changed without changing something else in it.
+pub fn with_yaml_style(
+    text: &str,
+    read: &HeaderStyle,
+    to: &Style,
+) -> Result<String, HeaderProblem> {
+    let mut whole = text.to_owned();
+    if !whole.is_empty() && !whole.ends_with('\n') {
+        whole.push('\n');
+    }
+    // A line of three dots ends the YAML: what is added goes before it.
+    let is_end = |line: &str| {
+        line.strip_prefix("...")
+            .is_some_and(|rest| rest.trim_start().len() < rest.len() || rest.is_empty())
+    };
+    let mut end = 0;
+    for line in whole.split_inclusive('\n') {
+        if is_end(line) {
+            break;
+        }
+        end += line.len();
+    }
+    let (body, tail) = whole.split_at(end);
+    let Some(body) = changed(body, read, to)? else {
+        return Ok(text.to_owned());
+    };
+    let written = format!("{body}{tail}");
+    let again = yaml_style(&written);
+    let is_same = |s: Setting| again.style.text(s) == to.text(s);
+    if again.problem.is_some() || !Setting::ALL.into_iter().all(is_same) {
+        return Err(HeaderProblem::NotWritable);
+    }
+    Ok(written)
+}
+
+/// The lines of a header with the settings of `to` that differ from `read`; `None` if none do.
+fn changed(
+    original: &str,
     read: &HeaderStyle,
     to: &Style,
 ) -> Result<Option<String>, HeaderProblem> {
-    let changed: Vec<Setting> = Setting::ALL
-        .into_iter()
-        .filter(|s| read.style.text(*s) != to.text(*s))
-        .collect();
+    let differs = |s: &Setting| {
+        read.style.text(*s) != to.text(*s) || (to.is_dropped(*s) && read.unusable.contains(s))
+    };
+    let changed: Vec<Setting> = Setting::ALL.into_iter().filter(differs).collect();
     if changed.is_empty() {
-        return Ok(header.map(str::to_owned));
+        return Ok(None);
     }
     if let Some(problem) = read.problem {
         return Err(problem);
     }
-
-    let (open, original, close) = header.map_or(("---\n", "", "---\n"), split);
     let mut inner = original.to_owned();
     for setting in &changed {
-        let value = to
-            .text(*setting)
-            .filter(|_| !to.is_default(*setting))
-            .map(|v| scalar(&v));
+        let value = to.text(*setting).map(|v| scalar(&v));
         inner = set(&inner, setting.key(), value.as_deref())?;
     }
     check(original, &inner, to, &changed)?;
-    // Only an emptied header goes: one that was empty to begin with stays.
-    if inner.trim().is_empty() && (header.is_none() || !original.trim().is_empty()) {
-        return Ok(None);
-    }
-    Ok(Some(format!("{open}{inner}{close}")))
+    Ok(Some(inner))
 }
 
 /// A header's first line, the lines between, and its last line.
@@ -233,17 +287,10 @@ fn check(before: &str, after: &str, to: &Style, changed: &[Setting]) -> Result<(
     let refused = |_| HeaderProblem::NotWritable;
     let (old, new) = (Yaml::parse(before)?, Yaml::parse(after).map_err(refused)?);
     let (style, unusable) = new.style().map_err(refused)?;
-    let as_wanted = changed.iter().all(|s| {
-        !unusable.contains(s)
-            && if to.is_default(*s) {
-                style.is_default(*s)
-            } else {
-                style.text(*s) == to.text(*s)
-            }
-    });
-    // A line that looks like the end of the header would cut it short.
-    let ends_early = after.lines().any(|l| matches!(l.trim_end(), "---" | "..."));
-    if as_wanted && !ends_early && old.others(changed)? == new.others(changed).map_err(refused)? {
+    let as_wanted = changed
+        .iter()
+        .all(|s| !unusable.contains(s) && style.text(*s) == to.text(*s));
+    if as_wanted && old.others(changed)? == new.others(changed).map_err(refused)? {
         Ok(())
     } else {
         Err(HeaderProblem::NotWritable)

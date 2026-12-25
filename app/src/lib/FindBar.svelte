@@ -48,6 +48,10 @@
     field?.select();
   }
 
+  export function isShown(): boolean {
+    return shown;
+  }
+
   export async function next(direction: Direction): Promise<void> {
     if (text === "") return open(false);
     await act((v) => {

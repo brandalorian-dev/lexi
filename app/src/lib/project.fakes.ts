@@ -1,6 +1,8 @@
 // A small project for the tests of project.ts and projects.ts.
 
-import type { ProjectItem } from "./project";
+import type { ProjectItem, ProjectStyle } from "./project";
+
+export const NO_STYLE: ProjectStyle = { settings: {}, unusable: [], problem: null };
 
 export function text(path: string, name = path.replace(/^.*\/|\.md$/g, "")): ProjectItem {
   return { name, path, kind: "text", fixed: false, items: [], problems: [] };

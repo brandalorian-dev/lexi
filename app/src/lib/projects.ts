@@ -37,9 +37,11 @@ import {
   type Possible,
   type ProjectData,
   type ProjectItem,
+  type ProjectStyle,
   type Row,
   type Selecting,
   type Selection,
+  type StyleChanges,
 } from "./project";
 import { readSession, storedSession, type Session, type StoredSession, type TabRecords } from "./session";
 import type { Moves, TabsState } from "./tabs";
@@ -66,6 +68,8 @@ export interface ProjectBackend {
   move(root: string, paths: readonly string[], to: MoveTo): Promise<Done>;
   /** Puts what is in a folder in the order of the names. */
   sort(root: string, folder: string): Promise<Done>;
+  /** Changes the style that the files follow. Returns all of it. */
+  setStyle(root: string, changes: StyleChanges): Promise<ProjectStyle>;
   /** Undoes the last operation. `undo` came with it. */
   undo(root: string, undo: unknown): Promise<Done>;
   archive(root: string, paths: readonly string[]): Promise<Done>;
@@ -233,6 +237,8 @@ export class Projects {
   /** The selection before items in it went away, and what was left of it. */
   private vanished: { before: Selection; left: Selection } | null = null;
   private shownTab: number | null = null;
+  /** Changes of the project's style, one after the other. */
+  private styling: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly tabs: ProjectTabs,
@@ -310,6 +316,7 @@ export class Projects {
   /** Keeps the tabs and folders now, before Lexi closes. */
   async keep(): Promise<void> {
     clearTimeout(this.timer);
+    await this.styling;
     const { project } = this.state;
     if (project) await this.keepSession(project, this.session());
   }
@@ -361,6 +368,7 @@ export class Projects {
       this.state = { ...this.state, project: null };
     });
     if (closed && project && session) {
+      await this.styling;
       await this.keepSession(project, session);
       await this.release(project.root);
     }
@@ -389,6 +397,31 @@ export class Projects {
     if (there) gone.delete(root);
     else gone.add(root);
     this.set({ gone });
+  }
+
+  // The style
+
+  /** Changes the style that the files follow. Returns why it could not, if so. */
+  setStyle(changes: StyleChanges): Promise<string | null> {
+    const root = this.state.project?.root;
+    const change = this.styling.then(async () => {
+      if (root === undefined) return null;
+      try {
+        const style = await this.backend.setStyle(root, changes);
+        const { project } = this.state;
+        if (project?.root === root) {
+          this.set({ project: { ...project, style } });
+          // One that began before may still have the old style.
+          this.shownRead = ++this.reads;
+          void this.refresh();
+        }
+        return null;
+      } catch (error) {
+        return because("The style of the project could not be changed", error);
+      }
+    });
+    this.styling = change;
+    return change;
   }
 
   // The tree

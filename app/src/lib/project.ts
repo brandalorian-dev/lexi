@@ -1,6 +1,8 @@
 // A project as the interface sees it: its tree, and the rows of it that the Explorer
 // shows (M3_PLAN sections 3.4 and 3.5). Pure functions.
 
+import type { StyleSetting, StyleValues } from "./engine";
+
 export type ItemKind = "folder" | "text" | "other" | "folderLink";
 
 /** What about a folder could not be read (`FolderProblem` in lexi-project). */
@@ -24,9 +26,22 @@ export interface ProjectData {
   readonly name: string;
   /** `lexi.yaml` could be understood. */
   readonly readable: boolean;
+  readonly style: ProjectStyle;
   readonly items: readonly ProjectItem[];
   readonly problems: readonly Problem[];
 }
+
+/** The style for what the files do not set themselves, as `lexi.yaml` has it. */
+export interface ProjectStyle {
+  readonly settings: StyleValues;
+  /** Settings whose value there Lexi cannot use. */
+  readonly unusable: readonly StyleSetting[];
+  /** Why the style can be neither read nor changed, if so. */
+  readonly problem: "invalid" | "notEntries" | null;
+}
+
+/** Changes of settings; null takes one out. */
+export type StyleChanges = Partial<Record<StyleSetting, string | null>>;
 
 type FixedName = "Publications" | "Archive";
 

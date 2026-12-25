@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { Editor, loadEngineFromBytes, type FindQuery } from "../engine";
+import { Editor, loadEngineFromBytes, styleFrom, type FindQuery } from "../engine";
 import { OpenDocument } from "./document";
 import { EditorView, NO_STATS, type ViewStats } from "./view";
 
@@ -27,6 +27,46 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   view.destroy();
+});
+
+describe("the word count", () => {
+  it("follows the text and the selection", () => {
+    let stats: ViewStats = NO_STATS;
+    view.destroy();
+    view = new EditorView(host, document.getElementById("caret") as HTMLElement, (s) => (stats = s));
+    expect(stats.words).toBeNull();
+    view.load("one two\n\nthree\n");
+    expect(stats.words).toEqual({ total: 3, selected: null });
+    view.selectAll();
+    expect(stats.words).toEqual({ total: 3, selected: 3 });
+    view.paste({ html: "", text: "a—b" });
+    expect(stats.words).toEqual({ total: 2, selected: null });
+    view.undo();
+    expect(stats.words).toEqual({ total: 3, selected: 3 });
+    view.show(null);
+    expect(stats.words).toBeNull();
+  });
+});
+
+describe("the style of a project", () => {
+  it("shows where the file has none of its own, and is no change", () => {
+    const shown = (name: string): string => host.style.getPropertyValue(name);
+    const doc = new OpenDocument("---\nstyle:\n  size: 10pt\n---\n\none\n");
+    const { revision } = doc;
+    doc.setDefaults({ size: "14pt", indent: "1in" });
+    view.show(doc);
+    expect([shown("--size"), shown("--indent")]).toEqual(["10pt", "72pt"]);
+    doc.setDefaults({ size: "15pt" });
+    expect([shown("--size"), shown("--indent")]).toEqual(["10pt", "14.4pt"]);
+    expect(doc.revision).toBe(revision);
+    expect(view.resetStyle()).toBeNull();
+    expect(shown("--size")).toBe("15pt");
+    expect(view.markdown()).toBe("one\n");
+    // Another version of the text goes on following it.
+    doc.reload("two\n");
+    expect(shown("--size")).toBe("15pt");
+    expect(styleFrom({ size: "15pt" })).toMatchObject({ size: 15, lineSpacing: 1.25, isDefault: true });
+  });
 });
 
 describe("the view", () => {

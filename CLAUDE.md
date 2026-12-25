@@ -22,6 +22,7 @@ Lexi is a free, open-source, single-user desktop word processor for large creati
 - What other programs change on disk comes in through `Projects.diskChanged` (from the watcher, `app/src-tauri/src/watch.rs`, and through `windowFocused` when the window gets the focus): it reads the tree again and calls `Tabs.look`, which compares each open file (`DocumentFile.look`). An event only says that something changed; never act on what it says.
 - Unsaved text is copied for after a crash by `DocumentFile` (`copySoon`), through `app/src/lib/recovery.ts` to `app/src-tauri/src/recovery.rs`. Whatever lets a document's text go for good must call its `dropCopy`, or the text is offered again at the next start; closing for any other reason must not.
 - Dragging with the mouse goes through `app/src/lib/drag.ts` (pointer events), not the webview's drag and drop.
+- What the files of a project look like without a style of their own comes from `lexi.yaml`: it is changed through `Projects.setStyle`, and `Tabs` gives it to each document (`setDefaults`). It is never written into a file. Anything that hides, shows or resizes what is around the page goes through `changeLayout` in `app/src/App.svelte`, which keeps the reader's place.
 - Text files use LF line endings (`.gitattributes`). Files written by Windows tools must be converted back to LF before committing.
 - No network access from the app, except opening a saved web page in Research. No telemetry.
 

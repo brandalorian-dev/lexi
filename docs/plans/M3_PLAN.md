@@ -1,6 +1,6 @@
 # M3 plan: Projects and Explorer (0.1)
 
-Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 8 done; step 9 is next. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 9 done; step 10 is next. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -244,6 +244,15 @@ This is the step with the most risk for what already works. Apart from the tabs 
 - **Word count** of the current file, and of the selection if there is one ("123 of 4,567 words"). Counted in `lexi-core`, per block and kept, so that a keystroke counts only the block it changed.
 - **What is a word:** text between spaces that has a letter or a digit. "Well-known" and "don't" are one word, as in Word. Words joined by a dash (—) are two, unlike in Word (owner's decision). Chinese and Japanese characters count one each. Blocks kept as they are (lists, tables, code) do not count.
 - **Project style:** the default font, size, indent and spacing for all files of the project, kept in `lexi.yaml`. A file's own style comes first. M2_PLAN 3.5 and ADR-0012 promised it for M3, and the first draft of this plan left it out. It is set in the style panel, which gets a choice between "This file" and "Whole project".
+
+**As built in step 9** (choices are Claude's):
+
+- **Panes:** F8 shows and hides the Explorer, F9 the information pane, and so do two buttons in the header. Each is 160 to 600 pixels wide and takes at most 35% of the window. Their edges can be reached with Tab; Home and End give the smallest and largest width, and Escape cancels a drag. F6 goes on to the next pane and Shift+F6 back; from the toolbar and the header both go to the page. Asking for a new file or folder shows a hidden Explorer, because its name is typed there.
+- **Focus mode** also hides the tabs and the status bar. The find bar opens above the page as always, and Escape closes that first. Messages that a file is not being saved still show. A new file in a project and closing the last tab end focus mode, and it needs an open file to start. The panes come back as they were.
+- **The reader's place** stays when a pane or the window changes its size.
+- **Word count:** in the status bar. Without an open file it shows nothing.
+- **Project style:** kept under `style` in `lexi.yaml`, in the form of [ADR-0012](../adr/0012-style-per-file.md). A change is saved at once and shows in all open files. It is not a change to a text, so Ctrl+Z does not undo it. A new text without a file follows the project too; files outside the project do not.
+- **A value in a file that is the same as the project's** is taken out of the file, so the file goes on following the project. Lexi's own default is written to the file where the project has something else.
 
 ### 3.9 Split view (step 10)
 
