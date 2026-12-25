@@ -25,7 +25,7 @@
   import Explorer from "./lib/Explorer.svelte";
   import FindBar from "./lib/FindBar.svelte";
   import { tauriFiles } from "./lib/fileBackend";
-  import { NO_FILE, windowTitle, type FileState } from "./lib/files";
+  import { NO_FILE, windowTitle, type FileState, type News } from "./lib/files";
   import { handleKey, keepsContextMenu, keepsMiddlePaste, placeOf } from "./lib/shortcuts";
   import MoveDialog from "./lib/MoveDialog.svelte";
   import NewProjectDialog from "./lib/NewProjectDialog.svelte";
@@ -46,6 +46,11 @@
     system: "System",
     light: "Light",
     dark: "Dark",
+  };
+
+  const NEWS: Record<News, string> = {
+    readAgain: "Read again, as another program changed the file",
+    followed: "Another program moved or renamed the file",
   };
 
   /** The WebAssembly engine version once it has loaded, or the load error. */
@@ -280,7 +285,7 @@
   onmouseup={onMouseUp}
   oncontextmenu={onContextMenu}
   onblur={() => void projects?.keep()}
-  onfocus={() => void projects?.diskChanged()}
+  onfocus={() => projects?.windowFocused()}
 />
 
 <div class="shell">
@@ -399,7 +404,7 @@
       {shownFile ? (shownFile.path ?? "Not saved to a file yet") : "No file is open"}{shownFile?.dirty ? " · Unsaved changes" : ""}
     </span>
     <!-- Both always there, so that screen readers notice when something comes in. -->
-    <span class="news" role="status">{shownFile?.news ?? ""}</span>
+    <span class="news" role="status">{shownFile?.news ? NEWS[shownFile.news] : ""}</span>
     <span class="last" role="status">
       {#if projectsState.last}
         <span class="what" title={projectsState.last.text}>{projectsState.last.text}</span>

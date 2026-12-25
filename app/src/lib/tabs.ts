@@ -52,6 +52,9 @@ export interface TabsState {
   readonly message: string | null;
 }
 
+/** How soon a file is looked at again if an input method was writing in it. */
+export const LOOK_AGAIN_MS = 1_000;
+
 export const NO_TABS: TabsState = { tabs: [], active: null, picking: false, message: null };
 
 /** Where the files and folders of an operation are now; null if one is gone. */
@@ -79,8 +82,9 @@ export class Tabs<D extends TabDocument> {
   private looking = false;
   /** That is to be done again. */
   private lookAfter = false;
-  /** The files that other programs have made lately. */
+  /** The files that other programs have made lately, for the next or the running look. */
   private appeared: readonly string[] = [];
+  private timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(
     private readonly page: TabPage<D>,
@@ -92,6 +96,7 @@ export class Tabs<D extends TabDocument> {
   ) {}
 
   destroy(): void {
+    clearTimeout(this.timer);
     for (const tab of this.tabs) this.discard(tab);
     this.tabs = [];
     this.active = null;
@@ -303,16 +308,25 @@ export class Tabs<D extends TabDocument> {
    * files that other programs have made lately.
    */
   async look(appeared: readonly string[]): Promise<void> {
-    this.appeared = appeared;
+    // Those of a look that has not been done yet count however long it had to wait.
+    this.appeared = this.lookAfter ? [...new Set([...this.appeared, ...appeared])] : appeared;
     this.lookAfter = true;
     if (this.looking) return;
     this.looking = true;
     try {
       while (this.lookAfter && !this.busy) {
         this.lookAfter = false;
+        const files = this.appeared;
         // Those not read yet are when they show.
         for (const tab of this.tabs.filter((t) => !t.asleep)) {
-          if (!(await tab.file.look(this.appeared))) this.lookAfter = true;
+          if (!this.busy && (await tab.file.look(files))) continue;
+          if (this.busy) {
+            // When the command is done.
+            void this.look(files);
+            break;
+          }
+          clearTimeout(this.timer);
+          this.timer = setTimeout(() => void this.look(files), LOOK_AGAIN_MS);
         }
       }
     } finally {

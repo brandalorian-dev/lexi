@@ -215,9 +215,11 @@ This is the step with the most risk for what already works. Apart from the tabs 
 - **What happens then:** the tree is read again and replaced only if it is different; then every open file is compared with the one on disk. Both wait while an operation, a question or a file dialog is open. Files outside the project are not watched; they are compared when the window gets the focus.
 - **Reading a file again** keeps the caret and the place on the screen in the same paragraph, also if others were added or removed before it. The focus stays where it is.
 - **The notice** is in the status bar, until the text is changed: above the page it would move the text, and it would be out of sight further down. A conflict still shows above the page, as in M2.
-- **Following a renamed or moved file:** a file counts as new for 10 seconds, as some programs make the new one well before the old one goes. Unsaved text goes along. Empty files are not followed, as they are all the same, nor are files that leave the project.
+- **Following a renamed or moved file:** a file counts as new for 10 seconds, as some programs make the new one well before the old one goes. Unsaved text goes along. Empty files are not followed, as they are all the same, nor are files that leave the project. The selection in the Explorer stays, with the new name in place of the old one.
 - **A conflict ends by itself** if the file on disk is again what Lexi knew, for example when a drive comes back. Autosave then goes on.
-- **If the system cannot watch the folder,** Lexi says nothing and relies on the focus.
+- **If the system cannot watch the folder,** or it was away for a while, Lexi says nothing, relies on the focus and tries to watch again each time it reads the tree.
+- **When the window gets the focus,** the watcher also starts afresh. It stays with the folder it began with, so it would miss everything if a sync program had put another folder in its place.
+- **While an input method is writing,** a changed file is not read again; Lexi looks every second until it is done.
 
 ### 3.7 Crash recovery (step 8)
 

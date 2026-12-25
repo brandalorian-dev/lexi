@@ -15,6 +15,7 @@ import {
   findItem,
   foldersAbove,
   foldersOpenAtFirst,
+  filesIn,
   fullPath,
   nameItems,
   neighbourOf,
@@ -29,7 +30,6 @@ import {
   selecting,
   selectionIn,
   stepTo,
-  textsIn,
   type Destination,
   type Done,
   type MoveTo,
@@ -221,6 +221,13 @@ export class Projects {
   /** That is to be done again. */
   private lookAfter = false;
   private watching: Promise<void> = Promise.resolve();
+  /** How many watchers have not started yet. */
+  private starting = 0;
+  /** The watcher did not start, or the folder was away, which ends it. */
+  private unwatched = false;
+  /** The selection before items in it went away, and what was left of it. */
+  private vanished: { before: Selection; left: Selection } | null = null;
+  private shownTab: number | null = null;
 
   constructor(
     private readonly tabs: ProjectTabs,
@@ -338,6 +345,7 @@ export class Projects {
       // The tabs that go now were open.
       clearTimeout(this.timer);
       this.shownPath = null;
+      this.shownTab = null;
       this.tabsKey = "";
       this.state = { ...this.state, project: null };
     });
@@ -436,7 +444,9 @@ export class Projects {
     try {
       read = await this.backend.read(project.root);
     } catch (error) {
-      if (this.state.project?.root === project.root) this.set({ message: `${UNREADABLE}: ${reason(error)}` });
+      if (this.state.project?.root !== project.root) return;
+      this.unwatched = true;
+      this.set({ message: `${UNREADABLE}: ${reason(error)}` });
       return;
     }
     const shown = this.state.project;
@@ -448,17 +458,21 @@ export class Projects {
     }
     this.shownRead = turn;
     if (this.state.message?.startsWith(UNREADABLE)) this.set({ message: null });
+    if (this.unwatched) this.watch(project.root);
     // Mostly it was Lexi itself that changed something.
     if (JSON.stringify(read) === JSON.stringify(shown)) return;
-    const before = new Set(textsIn(shown.items));
-    for (const path of textsIn(read.items)) {
-      if (!before.has(path)) this.appeared.set(fullPath(read.root, path), Date.now());
-    }
-    this.set({
-      project: read,
-      selection: selectionIn(this.state.selection, this.rows(read)),
-      naming: this.namingAfter(NOTHING_DONE, read),
-    });
+    this.noteAppeared(NOTHING_DONE, read);
+    const { selection: before } = this.state;
+    const left = selectionIn(before, this.rows(read));
+    const isWhole = left.items.size === before.items.size && left.current === before.current && left.anchor === before.anchor;
+    if (!isWhole) this.vanished = { before, left };
+    this.set({ project: read, selection: isWhole ? before : left, naming: this.namingAfter(NOTHING_DONE, read) });
+  }
+
+  /** Notes the files in a new tree that are neither in the shown one nor there because of the operation. */
+  private noteAppeared(done: Done, { root, items }: ProjectData): void {
+    const known = new Set(filesIn(this.state.project?.items ?? []).map((path) => placeAfter(done, path)));
+    for (const path of filesIn(items)) if (!known.has(path)) this.appeared.set(fullPath(root, path), Date.now());
   }
 
   /**
@@ -481,12 +495,36 @@ export class Projects {
     }
   }
 
+  /**
+   * To call when the window gets the focus. The watcher starts afresh too: it stays with the
+   * folder that it began with, also when another program has put another one in its place.
+   */
+  windowFocused(): void {
+    const { project } = this.state;
+    // On a slow drive the last one may not have started yet.
+    if (project && this.starting === 0) this.watch(project.root);
+    void this.diskChanged();
+  }
+
   /** One after the other, so that the last one counts. */
   private watch(root: string | null): void {
+    const isShown = (): boolean => root !== null && this.state.project?.root === root;
+    this.unwatched = false;
+    this.starting++;
     this.watching = this.watching
       .then(() => this.backend.watch(root))
-      // Lexi still looks when its window gets the focus.
-      .catch((error: unknown) => console.error("lexi: the project cannot be watched", error));
+      .then(
+        () => {
+          // Something may have changed since the tree was read.
+          if (isShown()) void this.diskChanged();
+        },
+        (error: unknown) => {
+          // Lexi still looks when its window gets the focus, and then tries this again.
+          console.error("lexi: the project cannot be watched", error);
+          if (isShown()) this.unwatched = true;
+        },
+      )
+      .finally(() => this.starting--);
   }
 
   /** To call with every state of the tabs. */
@@ -494,10 +532,15 @@ export class Projects {
     const { project } = this.state;
     if (!project) return;
     const path = active?.file.path ?? null;
+    const isSameTab = active?.id === this.shownTab;
+    this.shownTab = active?.id ?? null;
     if (path !== this.shownPath) {
+      const old = this.shownPath;
       this.shownPath = path;
       const place = path === null || this.changing ? null : placeIn(project.root, path);
-      if (place !== null) {
+      if (place !== null && old !== null && isSameTab && active?.file.news === "followed") {
+        this.selectFollowed(placeIn(project.root, old), place);
+      } else if (place !== null) {
         this.reveal(place);
         // Saved under a new name, or made by another program.
         if (!findItem(project.items, place)) void this.refresh();
@@ -508,6 +551,21 @@ export class Projects {
       this.tabsKey = key;
       this.keepSoon();
     }
+  }
+
+  /**
+   * Another program has renamed or moved the shown file. It is selected again if it was;
+   * what else the user has selected stays.
+   */
+  private selectFollowed(old: string | null, path: string): void {
+    const { vanished } = this;
+    if (old === null || !vanished || vanished.left !== this.state.selection) return;
+    const { items, current, anchor } = vanished.before;
+    const follow = (p: string | null): string | null => (p === old ? path : p);
+    const open = items.has(old) ? this.withOpen(foldersAbove(path)) : this.state.open;
+    const before = { items: new Set([...items].map((p) => (p === old ? path : p))), current: follow(current), anchor: follow(anchor) };
+    this.vanished = null;
+    this.set({ open, selection: selectionIn(before, this.rows(this.state.project, open)) });
   }
 
   private reveal(path: string): void {
@@ -847,6 +905,7 @@ export class Projects {
           () => {
             if (!done) return;
             this.shownRead = ++this.reads;
+            if (read) this.noteAppeared(done, read);
             for (const clicked of this.waiting) {
               if (clicked.place !== null) clicked.place = placeAfter(done, clicked.place);
             }

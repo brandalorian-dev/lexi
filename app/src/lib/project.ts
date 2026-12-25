@@ -73,14 +73,14 @@ export function findItem(items: readonly ProjectItem[], path: string): ProjectIt
   return null;
 }
 
-/** The places of all text files. */
-export function textsIn(items: readonly ProjectItem[]): string[] {
-  return items.flatMap((i) => (i.kind === "text" ? [i.path] : textsIn(i.items)));
-}
-
 /** Whether Lexi can open the file. Pictures and the like wait for M7. */
 export function canOpen(item: ProjectItem): boolean {
   return item.kind === "text" || (item.kind === "other" && /\.txt$/i.test(item.path));
+}
+
+/** The places of all files that Lexi can open. */
+export function filesIn(items: readonly ProjectItem[]): string[] {
+  return items.flatMap((i) => (canOpen(i) ? [i.path] : filesIn(i.items)));
 }
 
 /**

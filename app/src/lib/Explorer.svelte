@@ -1,7 +1,7 @@
 <script lang="ts">
   // The project's tree, left of the page (M3_PLAN sections 3.4 and 3.5). The rules are in
   // project.ts and projects.ts.
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import {
     ARCHIVE,
     CLOSE_PROJECT,
@@ -323,9 +323,11 @@
     if (!asked || !nameField) return;
     nameField.focus();
     nameField.scrollIntoView({ block: "nearest" });
-    if (typeof namingWhat !== "object" || filled === nameField) return;
+    // The item is another object each time the tree is read. That must not take the focus.
+    const what = untrack(() => namingWhat);
+    if (typeof what !== "object" || filled === nameField) return;
     filled = nameField;
-    const { name, kind } = namingWhat;
+    const { name, kind } = what;
     nameField.value = name;
     // The ending of a picture stays unless the user changes it.
     const dot = kind === "other" ? name.lastIndexOf(".") : 0;

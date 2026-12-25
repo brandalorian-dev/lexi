@@ -88,6 +88,9 @@ export type Ask = <Id extends string>(question: Question<Id>) => Promise<Id | nu
 /** Another program changed or removed the file; autosave has stopped. */
 export type Conflict = "changed" | "missing";
 
+/** What another program did to the file, if Lexi went along with it. */
+export type News = "readAgain" | "followed";
+
 export interface FileState {
   path: string | null;
   /** The file's name, or "Untitled". */
@@ -99,8 +102,8 @@ export interface FileState {
   picking: boolean;
   /** The last failure, until something succeeds or the user closes it. */
   message: string | null;
-  /** What another program did to the file and Lexi went along with, until the text changes. */
-  news: string | null;
+  /** Until the text changes. */
+  news: News | null;
   /** From choosing the file to the document drawn, in ms. */
   openMs: number | null;
   /** From the save command to the file replaced on disk, in ms. */
@@ -138,6 +141,21 @@ export function withExtension(path: string): string {
 export function windowTitle(state: Pick<FileState, "name" | "dirty"> | null, project: string | null = null): string {
   const parts = [state && `${state.dirty ? "● " : ""}${state.name}`, project, "Lexi"];
   return parts.filter((part) => part !== null).join(" – ");
+}
+
+/**
+ * The path with its names spelled as in the file's identity, from the end up to where they
+ * are others: another program may have changed upper and lower case.
+ */
+function respelled(path: string, identity: string): string {
+  const parts = path.split(/([\\/])/);
+  const real = identity.split(/[\\/]/);
+  for (let i = parts.length - 1; i >= 0; i -= 2) {
+    const name = real.pop();
+    if (!name || name.toLowerCase() !== parts[i]?.toLowerCase()) break;
+    parts[i] = name;
+  }
+  return parts.join("");
 }
 
 function conflictOf(error: unknown): Conflict | null {
@@ -180,6 +198,8 @@ export class DocumentFile {
   /** The running command has put another document in the page. */
   private replaced = false;
   private destroyed = false;
+  /** The user chose not to save the text. Nothing may write it, unless the document stays open after all. */
+  private givenUp = false;
 
   constructor(
     private readonly view: DocumentView,
@@ -277,6 +297,7 @@ export class DocumentFile {
 
   /** Autosave goes on after `mayClose`, as the document stays open after all. */
   resume(): void {
+    this.givenUp = false;
     if (this.state.dirty) this.schedule();
   }
 
@@ -360,6 +381,7 @@ export class DocumentFile {
   documentChanged(): void {
     if (this.view.revision === this.seenRevision) return;
     this.seenRevision = this.view.revision;
+    this.givenUp = false;
     if (this.seenRevision === this.savedRevision) return;
     this.set({ dirty: true, news: null });
     this.schedule();
@@ -371,35 +393,41 @@ export class DocumentFile {
    * Looks whether another program has changed, moved or removed the file. A changed one is
    * read again, unless there is unsaved text: then it is a conflict, as when saving finds it.
    * One that is gone is followed if exactly one of the files that have `appeared` lately has
-   * the same contents. False while a command runs: then it is to be called again.
+   * the same contents. False while a command runs or an input method is writing: then it is to
+   * be called again.
    */
   async look(appeared: readonly string[]): Promise<boolean> {
     // Again if the file was saved meanwhile: what was found may have been before that.
     for (let tries = 0; tries < 3; tries++) {
       if (this.autosaving) await this.autosaving;
-      if (this.busy) return false;
+      if (this.busy || this.givenUp) return false;
       const { version } = this;
       const { path } = this.state;
       if (this.destroyed || path === null || version === null) return true;
       const goAlong = await this.compare(path, version, appeared);
-      if (this.busy) return false;
       if (this.destroyed) return true;
+      if (this.busy || this.givenUp) return false;
       if (this.autosaving || this.version !== version || this.state.path !== path) continue;
-      goAlong();
-      return true;
+      return goAlong() !== "later";
     }
     return true;
   }
 
   /** Compares the file with the version on disk. Returns what is to be done about it. */
-  private async compare(path: string, version: Version, appeared: readonly string[]): Promise<() => void> {
+  private async compare(path: string, version: Version, appeared: readonly string[]): Promise<() => "later" | void> {
     const nothing = (): void => {};
     try {
       await this.backend.check(path, version);
+      const identity = await this.backend.identity(path).catch(() => this.identity);
       return () => {
-        // It is back as it was: autosave goes on.
-        this.set({ conflict: null });
-        this.resume();
+        // On a drive that ignores upper and lower case, the old spelling leads there too.
+        if (identity !== null && identity !== this.identity && identity.toLowerCase() === this.identity?.toLowerCase()) {
+          this.follow(respelled(path, identity), identity);
+        } else if (this.state.conflict) {
+          // It is back as it was: autosave goes on.
+          this.set({ conflict: null });
+          this.resume();
+        }
       };
     } catch (error) {
       const found = conflictOf(error);
@@ -426,19 +454,22 @@ export class DocumentFile {
       const identity = await this.backend.identity(path);
       return () => {
         if (this.isOpenElsewhere(identity)) return missing();
-        this.identity = identity;
-        const news = "Another program moved or renamed the file";
-        this.set({ path, name: fileName(path), conflict: null, news });
-        this.resume();
+        this.follow(path, identity);
       };
     } catch {
       return missing;
     }
   }
 
-  private readAgain({ text, version }: { text: string; version: Version }): void {
-    // Saving finds the conflict, if the text of the input method stays.
-    if (this.view.composing) return;
+  /** The file is there now, with the same contents. */
+  private follow(path: string, identity: string): void {
+    this.identity = identity;
+    this.set({ path, name: fileName(path), conflict: null, news: "followed" });
+    this.resume();
+  }
+
+  private readAgain({ text, version }: { text: string; version: Version }): "later" | void {
+    if (this.view.composing) return "later";
     try {
       if (this.hasUnsaved()) {
         this.set({ conflict: "changed" });
@@ -451,7 +482,7 @@ export class DocumentFile {
       return;
     }
     this.version = version;
-    this.set({ conflict: null, message: null, news: "Read again, as another program changed the file" });
+    this.set({ conflict: null, message: null, news: "readAgain" });
     this.markSaved(this.view.markdown(), this.view.revision);
   }
 
@@ -682,6 +713,7 @@ export class DocumentFile {
       if (answer === null) return false;
       if (answer === "discard") {
         // Not by autosave either, while other documents are asked about.
+        this.givenUp = true;
         clearTimeout(this.timer);
         return true;
       }

@@ -443,7 +443,7 @@ describe("another program", () => {
     expect(await t.file.look([])).toBe(true);
     expect(t.view).toMatchObject({ text: "theirs", reloads: 1, focused: 0 });
     expect(t.state()).toMatchObject({ dirty: false, conflict: null, message: null });
-    expect(t.state().news).toMatch(/^Read again/);
+    expect(t.state().news).toBe("readAgain");
     // The next save knows the new version.
     t.type("!");
     expect(t.state().news).toBeNull();
@@ -492,7 +492,7 @@ describe("another program", () => {
     await t.openFile();
     t.view.preedit = "日本";
     t.disk.files.set("/a.md", "theirs");
-    await t.file.look([]);
+    expect(await t.file.look([])).toBe(false);
     expect(t.view).toMatchObject({ text: "old", preedit: "日本" });
     expect(t.state().conflict).toBeNull();
   });
@@ -524,7 +524,7 @@ describe("another program", () => {
     t.disk.files.set("/b/new.md", "old");
     await t.file.look(["/b/other.md", "/b/new.md"]);
     expect(t.state()).toMatchObject({ path: "/b/new.md", name: "new.md", conflict: null, dirty: true });
-    expect(t.state().news).toMatch(/moved or renamed/);
+    expect(t.state().news).toBe("followed");
     expect(t.file.has("/b/new.md")).toBe(true);
     await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
     expect([...t.disk.files]).toEqual([["/b/new.md", "old!"]]);
@@ -591,5 +591,50 @@ describe("another program", () => {
     expect(t.view.text).toBe("old");
     expect(t.state().conflict).toBe("changed");
     vi.restoreAllMocks();
+  });
+
+  it("changes only upper and lower case in the name, on a drive that ignores it", async () => {
+    const t = setup();
+    let real = "/Real/Book/a.md";
+    t.disk.identity = async () => real;
+    t.disk.files.set("/link/book/a.md", "old");
+    await t.file.read("/link/book/a.md", async () => {});
+    await t.file.look([]);
+    expect(t.state()).toMatchObject({ path: "/link/book/a.md", news: null });
+    real = "/Real/BOOK/A.md";
+    await t.file.look([]);
+    expect(t.state()).toMatchObject({ path: "/link/BOOK/A.md", name: "A.md", news: "followed" });
+    expect(t.file.has(real)).toBe(true);
+  });
+
+  it("does not bring back autosave for text that the user gave up", async () => {
+    const t = setup();
+    await t.openFile();
+    t.type("!");
+    t.disk.fail = new FileError("other", "full");
+    t.answers.push("discard");
+    // It is being compared when the question comes.
+    let answer = (): void => {};
+    const { check } = t.disk;
+    t.disk.check = async (path, version) => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      return check.call(t.disk, path, version);
+    };
+    const looking = t.file.look([]);
+    await vi.advanceTimersByTimeAsync(0);
+    const release = answer;
+    t.disk.write = () => Promise.reject(new FileError("other", "full"));
+    expect(await t.file.mayClose()).toBe(true);
+    t.disk.fail = null;
+    release();
+    expect(await looking).toBe(false);
+    const written = vi.fn(async () => "x");
+    t.disk.write = written;
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_LATEST_MS);
+    expect(written).not.toHaveBeenCalled();
+    // The window stays open after all.
+    t.file.resume();
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(written).toHaveBeenCalledOnce();
   });
 });

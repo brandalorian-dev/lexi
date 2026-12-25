@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AUTOSAVE_IDLE_MS, AUTOSAVE_LATEST_MS, FileError, type Question } from "./files";
 import { FakeDisk, FakeView } from "./files.fakes";
-import { NO_TABS, Tabs, type TabsState } from "./tabs";
+import { LOOK_AGAIN_MS, NO_TABS, Tabs, type TabsState } from "./tabs";
 
 function setup() {
   const disk = new FakeDisk();
@@ -656,5 +656,53 @@ describe("changes by another program", () => {
     expect(t.disk.reads).toEqual(["/a.md"]);
     await t.tabs.nextTab();
     expect(t.view().text).toBe("new b");
+  });
+
+  it("are looked at once an input method is done", async () => {
+    const t = setup();
+    await t.open("a");
+    t.view().preedit = "日本";
+    t.disk.files.set("/a.md", "new a");
+    await t.tabs.look([]);
+    await vi.advanceTimersByTimeAsync(LOOK_AGAIN_MS);
+    expect(t.view().text).toBe("text of a");
+    t.view().preedit = "";
+    await vi.advanceTimersByTimeAsync(LOOK_AGAIN_MS);
+    expect(t.view().text).toBe("new a");
+  });
+
+  it("follow a file however long a command made them wait", async () => {
+    const t = setup();
+    await t.open("a");
+    await t.tabs.undisturbed(async () => {
+      t.disk.files.delete("/a.md");
+      t.disk.files.set("/new.md", "text of a");
+      await t.tabs.look(["/new.md"]);
+      // Later it is no longer among the latest.
+      await t.tabs.look([]);
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.row()).toBe("[new.md]");
+  });
+
+  it("stop for a command that begins meanwhile", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    const checked: string[] = [];
+    const { check } = t.disk;
+    let command: Promise<void> | undefined;
+    let done = (): void => {};
+    t.disk.check = async (path, version) => {
+      checked.push(path);
+      command ??= t.tabs.undisturbed(() => new Promise<void>((resolve) => (done = resolve)));
+      return check.call(t.disk, path, version);
+    };
+    await t.tabs.look([]);
+    await vi.advanceTimersByTimeAsync(LOOK_AGAIN_MS);
+    expect(checked).toEqual(["/a.md"]);
+    done();
+    await command;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(checked).toEqual(["/a.md", "/a.md", "/b.md"]);
   });
 });

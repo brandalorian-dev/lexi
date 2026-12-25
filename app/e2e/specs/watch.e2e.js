@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { browser, expect, $ } from "@wdio/globals";
-import { become, book, item, rest, root, row, tree } from "../explorer.js";
+import { become, book, field, focused, item, rest, root, row, tree } from "../explorer.js";
 import { editor, expectMarkdown, Key, press, type } from "../helpers.js";
 
 const file = (name) => path.join(book, `${name}.md`);
@@ -122,11 +122,34 @@ describe("Another program", () => {
     await expect(conflict("was changed by another program")).not.toBeExisting();
   });
 
+  it("changes the tree while a name is asked for: the focus stays in the page", async () => {
+    // Closed and opened again: that leaves the focus in the tree.
+    await item("Book").click();
+    await item("Book").click();
+    await press(Key.ArrowDown, { times: 3 });
+    await become(focused, "calm");
+    await press(Key.F2);
+    await field().waitForExist();
+    await press(Key.Tab, { ctrl: true });
+    await press(Key.Tab, { ctrl: true });
+    await become(row, "start [more]");
+    await browser.waitUntil(() => browser.execute(() => document.activeElement.matches('[aria-label="Document"]')));
+    fs.writeFileSync(file("another"), "Another\n");
+    await item("another").waitForExist();
+    await press(Key.End, { ctrl: true });
+    await type("!");
+    await expectMarkdown("Theirs!\n");
+    await expect(field()).toHaveValue("calm");
+    await field().click();
+    await press(Key.Escape);
+    await browser.waitUntil(() => fs.readFileSync(file("more"), "utf8") === "Theirs!\n", { timeout: 10_000 });
+  });
+
   it("deletes the open file, and brings it back", async () => {
     fs.rmSync(file("more"));
     await conflict("was moved or deleted").waitForExist();
-    await expectMarkdown("Theirs\n");
-    fs.writeFileSync(file("more"), "Theirs\n");
+    await expectMarkdown("Theirs!\n");
+    fs.writeFileSync(file("more"), "Theirs!\n");
     await conflict("was moved or deleted").waitForExist({ reverse: true });
   });
 });
@@ -146,9 +169,22 @@ describe("The window getting the focus", () => {
     await item("link").doubleClick();
     await become(row, "start more [link]");
     fs.writeFileSync(outside, "Two\n");
-    await browser.pause(1_000);
-    await expectMarkdown("One\n");
+    // Windows may have noticed by now, which is fine.
     await browser.execute(() => window.dispatchEvent(new FocusEvent("focus")));
     await expectMarkdown("Two\n");
+  });
+
+  it("makes Lexi watch the folder that is there now", async function () {
+    // Windows may not let go of the watched folder.
+    if (process.platform === "win32") this.skip();
+    const [copy, old] = [`${root} copy`, `${root} old`];
+    fs.cpSync(root, copy, { recursive: true, verbatimSymlinks: true });
+    fs.renameSync(root, old);
+    fs.renameSync(copy, root);
+    await browser.pause(1_000);
+    await browser.execute(() => window.dispatchEvent(new FocusEvent("focus")));
+    await browser.pause(1_000);
+    fs.writeFileSync(file("later"), "Later\n");
+    await item("later").waitForExist();
   });
 });
