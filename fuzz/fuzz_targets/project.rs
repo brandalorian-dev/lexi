@@ -1,0 +1,315 @@
+//! Whatever `lexi.yaml` and the `folder.yaml` files of a project hold, no operation loses or
+//! hides a file, puts one outside the project, or writes to a file it does not understand
+//! (ADR-0014). Deleting is left out: it would fill the system's recycle bin.
+//!
+//! Run it with `-len_control=0`. libFuzzer starts with inputs of a few bytes otherwise, and
+//! those hold no operations. `taskset -c 0` makes it several times faster, as Lexi then reads
+//! the tree in one thread.
+#![no_main]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use lexi_project::operations::{Done, Place};
+use lexi_project::project::{Content, Folder, FolderProblem, Project};
+use libfuzzer_sys::arbitrary::{self, Arbitrary};
+use libfuzzer_sys::fuzz_target;
+
+const FILES: [&str; 8] = [
+    "Publications/Book/a.md",
+    "Publications/Book/b.md",
+    "Publications/Book/Part/c.md",
+    "Compendium/Themes/t.md",
+    "Research/d.md",
+    "Archive/e.md",
+    "Archive/x.md",
+    "Archive/Old/o.md",
+];
+/// Where the `folder.yaml` files are.
+const FOLDERS: [&str; 5] = [
+    "Publications",
+    "Publications/Book",
+    "Publications/Book/Part",
+    "Archive",
+    "Research",
+];
+/// What the files can be about, besides anything else.
+const NAMES: [&str; 14] = [
+    "Who?",
+    "n: 1",
+    "a.md",
+    "b.md",
+    "A.md",
+    "Part",
+    "e.md",
+    "x.md",
+    "Old",
+    "gone.md",
+    "Publications/Book",
+    "Research",
+    "../out",
+    "/tmp",
+];
+
+#[derive(Arbitrary, Debug)]
+enum Name<'a> {
+    Known(u8),
+    Any(&'a str),
+}
+
+impl Name<'_> {
+    fn text(&self) -> &str {
+        match self {
+            Self::Known(i) => NAMES[usize::from(*i) % NAMES.len()],
+            Self::Any(text) => text,
+        }
+    }
+
+    /// In double quotes, with what would end them left out.
+    fn quoted(&self) -> String {
+        let is_safe = |c: &char| !c.is_control() && !matches!(c, '"' | '\\');
+        let text: String = self.text().chars().filter(is_safe).collect();
+        format!("\"{text}\"")
+    }
+}
+
+#[derive(Arbitrary, Debug)]
+struct Record<'a> {
+    name: Name<'a>,
+    from: Option<Name<'a>>,
+    after: Option<Name<'a>>,
+    was: Option<Name<'a>>,
+}
+
+#[derive(Arbitrary, Debug)]
+enum FolderFile<'a> {
+    None,
+    Any(&'a str),
+    Order(Vec<Name<'a>>, &'a str),
+    Archived(Vec<Record<'a>>, &'a str),
+}
+
+impl FolderFile<'_> {
+    fn text(&self) -> Option<String> {
+        match self {
+            Self::None => None,
+            Self::Any(text) => Some((*text).to_owned()),
+            Self::Order(names, rest) => {
+                let lines: String = names
+                    .iter()
+                    .map(|n| format!("  - {}\n", n.quoted()))
+                    .collect();
+                Some(format!("order:\n{lines}{rest}"))
+            }
+            Self::Archived(records, rest) => {
+                let mut text = String::from("archived:\n");
+                for r in records {
+                    text += &format!("  - name: {}\n", r.name.quoted());
+                    for (key, value) in [("from", &r.from), ("after", &r.after), ("was", &r.was)] {
+                        if let Some(value) = value {
+                            text += &format!("    {key}: {}\n", value.quoted());
+                        }
+                    }
+                }
+                Some(text + rest)
+            }
+        }
+    }
+}
+
+#[derive(Arbitrary, Debug)]
+enum Op<'a> {
+    File(u8, Name<'a>, u8),
+    Folder(u8, Name<'a>, u8),
+    Rename(u8, Name<'a>),
+    Move([u8; 2], u8, Option<u8>),
+    Archive([u8; 2]),
+    Restore([u8; 2]),
+    Sort(u8),
+}
+
+#[derive(Arbitrary, Debug)]
+struct Input<'a> {
+    /// Each with whether it is undone.
+    ops: [(Op<'a>, bool); 3],
+    folders: [FolderFile<'a>; 5],
+    /// `lexi.yaml`; without one it is as Lexi writes it.
+    project: Option<&'a str>,
+}
+
+/// An empty folder, in memory where there is such a place.
+fn fresh() -> &'static Path {
+    static FOLDER: OnceLock<PathBuf> = OnceLock::new();
+    let folder = FOLDER.get_or_init(|| {
+        let memory = Path::new("/dev/shm");
+        let parent = if memory.is_dir() {
+            memory.to_owned()
+        } else {
+            std::env::temp_dir()
+        };
+        parent.join(format!("lexi-fuzz-{}", std::process::id()))
+    });
+    let _ = fs::remove_dir_all(folder);
+    fs::create_dir(folder).unwrap();
+    folder
+}
+
+/// The items of the tree, and the texts of its files.
+#[derive(Default)]
+struct Seen {
+    items: Vec<String>,
+    folders: Vec<(String, Vec<String>)>,
+    texts: Vec<String>,
+    /// All that is in each file, with where it is.
+    files: Vec<(String, Vec<u8>)>,
+    /// The contents of each `folder.yaml` that Lexi does not understand.
+    damaged: Vec<Vec<u8>>,
+}
+
+impl Seen {
+    fn new(project: &Project) -> Self {
+        let mut seen = Self::default();
+        seen.add(project, "", &project.tree());
+        seen.texts.sort();
+        seen
+    }
+
+    fn add(&mut self, project: &Project, path: &str, folder: &Folder) {
+        let names = folder.items.iter().map(|i| i.name.clone()).collect();
+        self.folders.push((path.to_owned(), names));
+        for problem in &folder.problems {
+            assert_eq!(*problem, FolderProblem::Order, "{path}");
+            let file = project.root().join(path).join("folder.yaml");
+            self.damaged.push(fs::read(file).unwrap());
+        }
+        for item in &folder.items {
+            if !item.fixed {
+                self.items.push(item.path.clone());
+            }
+            match &item.content {
+                Content::Folder(inside) => self.add(project, &item.path, inside),
+                _ => {
+                    let file = project.root().join(&item.path);
+                    self.texts.extend(body(&file));
+                    self.files
+                        .push((item.path.clone(), fs::read(file).unwrap()));
+                }
+            }
+        }
+    }
+
+    fn item(&self, i: u8) -> &str {
+        &self.items[usize::from(i) % self.items.len()]
+    }
+
+    fn folder(&self, i: u8) -> &str {
+        &self.folders[usize::from(i) % self.folders.len()].0
+    }
+
+    fn place(&self, folder: &str, i: u8) -> Place {
+        let names = self.folders.iter().find(|(path, _)| path == folder);
+        let names = names.map_or(&[][..], |(_, names)| names);
+        match usize::from(i) % (names.len() + 2) {
+            0 => Place::First,
+            1 => Place::Last,
+            i => Place::After(names[i - 2].clone()),
+        }
+    }
+}
+
+/// The text that tells one of `FILES` from the others.
+fn body(path: &Path) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    let line = text.lines().find(|l| l.starts_with("text of "));
+    line.map(str::to_owned)
+}
+
+fn run(project: &Project, seen: &Seen, op: &Op) -> Option<Done> {
+    let two = |of: &[u8; 2]| of.map(|i| seen.item(i));
+    match op {
+        Op::File(f, name, p) => {
+            let folder = seen.folder(*f);
+            project.create_file(folder, name.text(), Some(&seen.place(folder, *p)))
+        }
+        Op::Folder(f, name, p) => {
+            let folder = seen.folder(*f);
+            project.create_folder(folder, name.text(), Some(&seen.place(folder, *p)))
+        }
+        Op::Rename(i, name) => project.rename(seen.item(*i), name.text()),
+        Op::Move(items, f, p) => {
+            let folder = seen.folder(*f);
+            let place = p.map(|p| seen.place(folder, p));
+            project.move_items(&two(items), folder, place.as_ref())
+        }
+        Op::Archive(items) => project.archive(&two(items)),
+        Op::Restore(items) => Ok(project.restore(&two(items))),
+        Op::Sort(f) => project.sort_by_name(seen.folder(*f)),
+    }
+    .ok()
+}
+
+fuzz_target!(|input: Input| {
+    let parent = fresh();
+    let (project, _) = Project::create(parent, "P", None).unwrap();
+    let root = project.root().to_owned();
+    let mut all = Vec::new();
+    for file in FILES {
+        let path = root.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        all.push(format!("text of {file}"));
+        fs::write(path, format!("text of {file}\n")).unwrap();
+    }
+    all.sort();
+    for (folder, file) in FOLDERS.iter().zip(&input.folders) {
+        if let Some(text) = file.text() {
+            fs::write(root.join(folder).join("folder.yaml"), text).unwrap();
+        }
+    }
+    if let Some(text) = input.project {
+        fs::write(root.join("lexi.yaml"), text).unwrap();
+    }
+    let about = fs::read(root.join("lexi.yaml")).unwrap();
+    // One that a newer Lexi has made is not opened.
+    let Ok(project) = Project::open(&root) else {
+        return;
+    };
+
+    let check = |before: &Seen, what: &str| {
+        let now = Seen::new(&project);
+        assert_eq!(
+            now.texts, all,
+            "{what}: a file is lost, hidden or shown twice"
+        );
+        for file in &before.damaged {
+            assert!(
+                now.damaged.contains(file),
+                "{what}: changed a file it cannot read"
+            );
+        }
+        assert_eq!(
+            fs::read_dir(parent).unwrap().count(),
+            1,
+            "{what}: left the project"
+        );
+        now
+    };
+    let mut before = check(&Seen::default(), "opening");
+    for (op, undone) in &input.ops {
+        let done = run(&project, &before, op);
+        let after = check(&before, &format!("{op:?}"));
+        let undo = done.filter(|_| *undone).and_then(|d| d.undo);
+        let Some(undo) = undo else {
+            before = after;
+            continue;
+        };
+        let undone = project.undo(&undo);
+        let now = check(&after, &format!("undo of {op:?}"));
+        if undone.is_ok_and(|d| d.failed.is_none() && d.notices.is_empty()) {
+            assert_eq!(now.folders, before.folders, "undo of {op:?}");
+            assert_eq!(now.files, before.files, "undo of {op:?}");
+        }
+        before = now;
+    }
+    assert_eq!(fs::read(root.join("lexi.yaml")).unwrap(), about);
+});

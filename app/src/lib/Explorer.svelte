@@ -27,6 +27,8 @@
     chosenItems,
     dropAt,
     isIn,
+    keepRows,
+    partsOf,
     problemText,
     rowsOf,
     treeStep,
@@ -34,6 +36,7 @@
     type ItemRow,
     type MoveTo,
     type ProjectItem,
+    type Row,
     type Selecting,
   } from "./project";
   import type { ProjectsState } from "./projects";
@@ -66,7 +69,8 @@
   /** The item that gets another name: the field is in its row. */
   const renamed = $derived(typeof namingWhat === "object" ? namingWhat.path : null);
   const namingAt = $derived(renamed === null ? projects.naming?.place : null);
-  const rows = $derived(items ? rowsOf(items, open, namingAt) : []);
+  let lastRows: Row[] = [];
+  const rows = $derived.by(() => (lastRows = keepRows(lastRows, items ? rowsOf(items, open, namingAt) : [])));
   const selected = $derived(projects.selection.items);
   /** The row that Tab goes to. */
   const current = $derived.by(() => {
@@ -75,6 +79,53 @@
   });
 
   let tree: HTMLDivElement | undefined = $state();
+
+  // Only the rows near what shows are in the page, with empty room for the others. With the
+  // 2,000 rows of a large project all there, each thing the webview did took longer: opening
+  // a file twice as long, closing a dialog five times.
+  /** So many rows above and below what shows are there already. */
+  const SPARE = 30;
+  /** The rows in the page change in steps of so many, not with each one that is scrolled. */
+  const STEP = 10;
+  /** How high a row is, once one was measured. */
+  let rowHeight = $state(0);
+  /** How far the top of the tree is above that of its pane, and how high the pane is. */
+  let above = $state(0);
+  let paneHeight = $state(0);
+  const from = $derived(rowHeight > 0 ? Math.floor((above / rowHeight - SPARE) / STEP) * STEP : 0);
+  const to = $derived(
+    rowHeight > 0 ? Math.ceil(((above + paneHeight) / rowHeight + SPARE) / STEP) * STEP : 2 * SPARE + STEP,
+  );
+  /** Rows that stay wherever they are: the one that has or gets the focus, and the field for a name. */
+  const kept = $derived(
+    rows.flatMap((r, at) => (!r.item || r.item.path === current || r.item.path === renamed ? [at] : [])),
+  );
+  const parts = $derived(partsOf(rows, from, to, kept));
+
+  function measure(): void {
+    const pane = tree?.closest(".pane");
+    if (!tree || !pane) return;
+    rowHeight = tree.querySelector(".row")?.getBoundingClientRect().height ?? 0;
+    above = pane.getBoundingClientRect().top - tree.getBoundingClientRect().top;
+    paneHeight = pane.clientHeight;
+  }
+  $effect(() => {
+    const pane = tree?.closest(".pane");
+    if (!pane) return;
+    pane.addEventListener("scroll", measure, { passive: true });
+    const resized = new ResizeObserver(measure);
+    resized.observe(pane);
+    return () => {
+      pane.removeEventListener("scroll", measure);
+      resized.disconnect();
+    };
+  });
+  // What is above the tree may have changed with the rows, and the first row may have come.
+  $effect(() => {
+    void rows;
+    measure();
+  });
+
   let menu: Menu;
   let menuShown = $state(false);
   let menuButton: HTMLButtonElement | undefined = $state();
@@ -221,14 +272,16 @@
     return { path: row.dataset.path, part: Math.min(1, (y - box.top) / box.height), level };
   }
 
-  function dropClasses(path: string): Record<string, boolean> {
+  /** The classes of a row while something is dragged. A text, which is the same until they change. */
+  function dropClasses(path: string): string {
     const at = drop?.path === path ? drop : null;
-    return {
-      dragged: dragged?.includes(path) ?? false,
-      into: at !== null && at.line === null,
-      above: at?.line?.edge === "above",
-      below: at?.line?.edge === "below",
-    };
+    const classes = [
+      dragged?.includes(path) && "dragged",
+      at !== null && at.line === null && "into",
+      at?.line?.edge === "above" && "above",
+      at?.line?.edge === "below" && "below",
+    ];
+    return classes.filter(Boolean).join(" ");
   }
 
   function onClick(e: MouseEvent, item: ProjectItem): void {
@@ -350,19 +403,25 @@
 <svelte:window onmousedowncapture={onMouseDown} />
 
 {#snippet itemRow(row: ItemRow, item: ProjectItem)}
+  <!-- Each on its own: a row is only touched when one of them is another for that row. With
+       2,000 rows, selecting one took 17 ms as long as all of them looked at the selection. -->
+  {const isSelected = $derived(selected.has(item.path))}
+  {const isCurrent = $derived(item.path === current)}
+  {const dropping = $derived(dropClasses(item.path))}
+  {const lineLevel = $derived(drop?.path === item.path ? drop.line?.level : undefined)}
   <div
-    class={["row", item.kind, { selected: selected.has(item.path), closed: !canOpen(item) }, dropClasses(item.path)]}
+    class={["row", item.kind, { selected: isSelected, closed: !canOpen(item) }, dropping]}
     role="treeitem"
     aria-level={row.level}
     aria-posinset={row.position}
     aria-setsize={row.count}
     aria-expanded={row.open ?? undefined}
-    aria-selected={selected.has(item.path)}
-    tabindex={item.path === current ? 0 : -1}
+    aria-selected={isSelected}
+    tabindex={isCurrent ? 0 : -1}
     data-path={item.path}
     title={tooltip(item)}
     style:--level={row.level}
-    style:--line-level={drop?.path === item.path ? drop.line?.level : undefined}
+    style:--line-level={lineLevel}
     onmousedown={onRowMouseDown}
     onpointerdown={(e) => onPointerDown(e, item)}
     onclick={(e) => onClick(e, item)}
@@ -427,11 +486,13 @@
     onkeydown={onKeyDown}
     oncontextmenu={onContextMenu}
   >
-    {#each rows as row (row.item?.path ?? "")}
-      {#if row.item && row.item.path !== renamed}
-        {@render itemRow(row, row.item)}
+    {#each parts as part (part.row ? (part.row.item?.path ?? "") : part.key)}
+      {#if !part.row}
+        <div role="none" style:height="{part.rows * rowHeight}px"></div>
+      {:else if part.row.item && part.row.item.path !== renamed}
+        {@render itemRow(part.row, part.row.item)}
       {:else}
-        {@render nameRow(row.level)}
+        {@render nameRow(part.row.level)}
       {/if}
     {/each}
   </div>

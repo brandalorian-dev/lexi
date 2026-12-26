@@ -8,8 +8,11 @@ import {
   foldersAbove,
   foldersOpenAtFirst,
   fullPath,
+  keepItems,
+  keepRows,
   neighbourOf,
   noticeOf,
+  partsOf,
   NOTHING,
   placeAfter,
   placeForNew,
@@ -47,6 +50,103 @@ describe("places", () => {
     expect(placeIn("/home/me/Saga", "/home/me/Saga 2/A.md")).toBeNull();
     expect(placeIn("/a", "/a/with\\it.md")).toBe("with\\it.md");
     expect(foldersAbove("a/b/c.md")).toEqual(["a", "a/b"]);
+  });
+});
+
+describe("the rows in the page", () => {
+  const rows = rowsOf(sampleItems(), new Set(["Publications", "Publications/One", "Publications/One/Part"]));
+  /** The parts in short: the names of the rows, and how many are left out. */
+  const short = (from: number, to: number, keep: number[] = []): string =>
+    partsOf(rows, from, to, keep)
+      .map((part) => (part.row ? (part.row.item?.name ?? "") : `(${part.rows})`))
+      .join(" ");
+  const names = rows.map((row) => row.item?.name ?? "");
+
+  it("are all there when they fit", () => {
+    expect(short(0, rows.length)).toBe(names.join(" "));
+    expect(short(-5, 1000, [2, 400, -1])).toBe(names.join(" "));
+    expect(partsOf([], 0, 10, [0])).toEqual([]);
+  });
+
+  it("leave room for the others", () => {
+    expect(rows.length).toBeGreaterThan(7);
+    expect(short(2, 4)).toBe(`(2) ${names[2]} ${names[3]} (${rows.length - 4})`);
+    expect(short(0, 2)).toBe(`${names[0]} ${names[1]} (${rows.length - 2})`);
+    expect(short(rows.length - 1, rows.length + 9)).toBe(`(${rows.length - 1}) ${names.at(-1)}`);
+    expect(short(4, 4)).toBe(`(${rows.length})`);
+  });
+
+  it("keep some wherever they are", () => {
+    expect(short(2, 4, [0, 6])).toBe(`${names[0]} (1) ${names[2]} ${names[3]} (2) ${names[6]} (${rows.length - 7})`);
+    // Next to the others, in them, twice, and not there at all.
+    expect(short(2, 4, [4, 1])).toBe(`(1) ${names[1]} ${names[2]} ${names[3]} ${names[4]} (${rows.length - 5})`);
+    expect(short(2, 4, [3, 3, 2, rows.length])).toBe(short(2, 4));
+    expect(short(2, 4, [rows.length - 1])).toBe(`(2) ${names[2]} ${names[3]} (${rows.length - 5}) ${names.at(-1)}`);
+  });
+
+  it("are the same ones as before", () => {
+    const first = partsOf(rows, 2, 5, []);
+    const then = partsOf(rows, 3, 6, [0]);
+    expect(then.find((part) => part.row === rows[3])).toBe(first.find((part) => part.row === rows[3]));
+  });
+
+  it("name the room, so that it is found again", () => {
+    const keys = partsOf(rows, 2, 4, [6]).flatMap((part) => (part.row ? [] : [part.key]));
+    expect(keys).toEqual(["/gap/0", "/gap/1", "/gap/2"]);
+  });
+});
+
+describe("a tree that is read again", () => {
+  const all = new Set(["Publications", "Publications/One", "Publications/One/Part", "Research", "Archive"]);
+  /** The tree with an item changed. */
+  const changed = (path: string, to: (item: ProjectItem) => ProjectItem): ProjectItem[] => {
+    const inside = (list: readonly ProjectItem[]): ProjectItem[] =>
+      list.map((i) => (i.path === path ? to(i) : { ...i, items: inside(i.items) }));
+    return inside(sampleItems());
+  };
+
+  it("stays the same where nothing has changed", () => {
+    expect(keepItems(items, sampleItems())).toBe(items);
+    const now = changed("Publications/One", (i) => ({ ...i, items: i.items.slice(1) }));
+    const kept = keepItems(items, now);
+    expect(kept).toEqual(now);
+    expect(findItem(kept, "Publications")).not.toBe(findItem(items, "Publications"));
+    expect(findItem(kept, "Research")).toBe(findItem(items, "Research"));
+    expect(findItem(kept, "Publications/One/Part")).toBe(findItem(items, "Publications/One/Part"));
+  });
+
+  it("notices every change", () => {
+    const changes: ((item: ProjectItem) => ProjectItem)[] = [
+      (i) => ({ ...i, name: "Other" }),
+      (i) => ({ ...i, kind: "folderLink" }),
+      (i) => ({ ...i, fixed: !i.fixed }),
+      (i) => ({ ...i, problems: ["order"] }),
+      (i) => ({ ...i, path: "Publications/Two" }),
+      (i) => ({ ...i, items: [...i.items].reverse() }),
+      (i) => ({ ...i, items: [] }),
+    ];
+    for (const change of changes) {
+      const now = changed("Publications/One", change);
+      expect(keepItems(items, now)).toEqual(now);
+    }
+  });
+
+  it("keeps the rows that look the same", () => {
+    const old = rowsOf(items, all);
+    expect(keepRows(old, rowsOf(items, all)).every((row, i) => row === old[i])).toBe(true);
+    const now = rowsOf(keepItems(items, changed("Publications/One", (i) => ({ ...i, items: i.items.slice(1) }))), all);
+    const kept = keepRows(old, now);
+    expect(kept).toEqual(now);
+    const at = (rows: typeof old, path: string) => rows.find((r) => r.item?.path === path);
+    expect(at(kept, "Research")).toBe(at(old, "Research"));
+    // It is the first one now.
+    expect(at(kept, "Publications/One/Part")).not.toBe(at(old, "Publications/One/Part"));
+    const closed = rowsOf(items, new Set());
+    expect(keepRows(old, closed)).toEqual(closed);
+    // The field for a name is among them.
+    const naming = rowsOf(items, all, { folder: "Research", after: null });
+    expect(keepRows(old, naming)).toEqual(naming);
+    expect(keepRows(naming, old)).toEqual(old);
   });
 });
 

@@ -14,6 +14,7 @@ cargo-fuzz = true
 
 [dependencies]
 lexi-core = { path = "../crates/lexi-core" }
+lexi-project = { path = "../crates/lexi-project" }
 lexi-vocab = { path = "../crates/lexi-vocab" }
 lexi-wasm = { path = "../crates/lexi-wasm" }
 libfuzzer-sys = { version = "0.4.10", features = ["arbitrary-derive"] }
@@ -45,6 +46,20 @@ bench = false
 [[bin]]
 name = "style"
 path = "fuzz_targets/style.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "entries"
+path = "fuzz_targets/entries.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "project"
+path = "fuzz_targets/project.rs"
 test = false
 doc = false
 bench = false

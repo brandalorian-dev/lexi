@@ -10,6 +10,8 @@ mod memory;
 mod projects;
 mod recovery;
 mod watch;
+#[cfg(target_os = "linux")]
+mod webview;
 
 use std::time::Duration;
 
@@ -60,7 +62,11 @@ fn main() {
         .manage(projects::Locks::default())
         .manage(projects::Watching::default())
         .manage(recovery::Recovery::default())
-        .setup(|_app| {
+        .setup(|app| {
+            #[cfg(target_os = "linux")]
+            webview::draw_without_graphics_card(app);
+            #[cfg(not(target_os = "linux"))]
+            let _ = app;
             if smoke_mode() {
                 std::thread::spawn(|| {
                     std::thread::sleep(SMOKE_TIMEOUT);
