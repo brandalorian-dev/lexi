@@ -5,4 +5,7 @@ This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 
 It includes the Gelasio font, Copyright 2022 The Gelasio Project Authors
 (https://github.com/SorkinType/Gelasio), licensed under the SIL Open Font
-License, Version 1.1 (see app/public/licenses/Gelasio-OFL.txt).
+License, Version 1.1 (see app/public/licenses/Gelasio-OFL.txt in the source).
+
+The notices of the libraries in the app are in its About window, and in
+THIRD-PARTY-NOTICES.txt in the download.

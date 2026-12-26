@@ -1,0 +1,118 @@
+# M3 gate: how to run it
+
+How to run the acceptance checks of M3 ([M3_PLAN.md](M3_PLAN.md) section 5, step 12). When they pass, version 0.1 is published for Linux.
+
+| Part | Where | What |
+|---|---|---|
+| A | An Ubuntu desktop in a virtual machine | Setup, and the rows that depend on a real desktop |
+| B | WSL | The rest of the checklist, and rows 1 to 4 of [M1_GATE.md](M1_GATE.md) |
+| C | WSL | The chapter, and one decision |
+
+The parts can be done in any order. Checks on Windows wait for a later milestone and those in other languages until M5 (owner's decisions, 2026-12-24).
+
+Not run yet: the setup in A1 and A2 was written from the documentation of Hyper-V and Ubuntu. If a step fails, stop there and send the message.
+
+## A. The Ubuntu desktop
+
+So far Lexi has only run in WSL, which has no desktop of its own. This part uses the same download that others will get.
+
+### A1. The virtual machine (once)
+
+You need about 40 GB of free disk space and 4 GB of free memory. WSL keeps working next to it.
+
+1. Open PowerShell **as administrator** and switch Hyper-V on. Restart if it asks. If it is on already, nothing changes:
+
+   ```powershell
+   Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All
+   ```
+
+2. Download the **desktop** image of Ubuntu 24.04 LTS (`ubuntu-24.04…-desktop-amd64.iso`, about 6 GB) from https://releases.ubuntu.com/24.04/.
+3. In PowerShell as administrator, make the machine. Change the first line if the image is somewhere else:
+
+   ```powershell
+   $iso = (Get-Item "$HOME\Downloads\ubuntu-24.04*-desktop-amd64.iso" | Select-Object -Last 1).FullName
+   $vm = 'LexiUbuntu'
+   New-Item -ItemType Directory -Force C:\LexiVM | Out-Null
+   New-VM -Name $vm -Generation 2 -MemoryStartupBytes 4GB -NewVHDPath C:\LexiVM\ubuntu.vhdx -NewVHDSizeBytes 40GB -SwitchName 'Default Switch'
+   Set-VMMemory $vm -DynamicMemoryEnabled $false
+   Set-VMProcessor $vm -Count 4
+   Set-VMVideo $vm -ResolutionType Single -HorizontalResolution 1920 -VerticalResolution 1080
+   $dvd = Add-VMDvdDrive $vm -Path $iso -Passthru
+   Set-VMFirmware $vm -SecureBootTemplate MicrosoftUEFICertificateAuthority -FirstBootDevice $dvd
+   Start-VM $vm
+   vmconnect.exe localhost $vm
+   ```
+
+4. In the window that opens, choose **Try or Install Ubuntu** and go through the installer with its suggestions. "Erase disk" means the disk of the virtual machine only. Restart when it asks, and press Enter if it says to remove the installation medium.
+
+The clipboard is not shared with Windows. That is intended: the usual way to share it replaces the desktop session with a remote one, and then this would not test the real desktop.
+
+### A2. Lexi (again for each new build)
+
+1. In the virtual machine, open this page in Firefox and sign in to GitHub (its downloads need that until the version is published): https://github.com/brandalorian-dev/lexi/actions/workflows/linux-app.yml
+2. Open the latest run and download `lexi-linux` under Artifacts.
+3. In a terminal (Ctrl+Alt+T):
+
+   ```sh
+   sudo apt update && sudo apt install -y unzip libwebkit2gtk-4.1-0 libreoffice-writer libreoffice-gtk3
+   cd ~/Downloads && unzip -o lexi-linux.zip && tar xzf lexi-*.tar.gz && cd lexi-*/
+   ./lexi-app
+   ```
+
+Report the name of the folder and the number of the run with your results.
+
+### A3. Rows
+
+| # | Steps | Passes when |
+|---|---|---|
+| U1 | Close Lexi and start it again twice. Count the seconds until the start screen shows | At most about 3 seconds. **Much longer** (5, 10, 30) is a finding: note how long |
+| U2 | New Project from the start screen, in Documents. Cancel the folder dialog once first. Close the project and open it again with Open Project | The dialogs start and end normally, and the project opens |
+| U3 | Make a scene and type a page in it, also fast, with Enter, Backspace, the arrow keys and a key held down | Each key does exactly one thing, where the caret is, and the text keeps up with you |
+| U4 | Copy text with bold and italics from LibreOffice Writer into Lexi and back. Paste text from Firefox | Text, bold and italics arrive both ways |
+| U5 | Select some words, then click with the middle mouse button (or the wheel) somewhere else in the page | On Linux this usually pastes the selected words. In an earlier test nothing arrived: note what happens |
+| U6 | Make six scenes and two folders. Drag scenes to another place, into a folder and out again, also two at once. Drag the edges of the panes | The line shows where they go, they end up there, and dragging feels right |
+| U7 | F11, type a sentence, Escape. Then maximize the window and put it back | The page fills the whole screen without the bars of Ubuntu, and comes back as it was |
+| U8 | Delete a scene in Lexi. Open the Trash in Files and restore it | It is in the Trash, and shows in the Explorer again, in its old place |
+| U9 | With the project open in Lexi, rename a scene in Files and add a new `.md` file. Then open a scene in Lexi, change it in the Text Editor and save | The Explorer follows within a few seconds, and so does the open scene |
+| U10 | In Ubuntu's Settings, Appearance, switch between light and dark, with Lexi's theme on **System** | Lexi follows |
+| U11 | Type a sentence, and within a second run `pkill -9 lexi-app` in the terminal (prepare the command first). Start Lexi and open the project | Lexi offers the text that was not saved, or it is in the file already |
+| U12 | Click **Lexi 0.1.0** in the status bar and open the licenses | The version and the texts show, and scroll |
+
+For information only: close Lexi, start it with `LEXI_GPU=1 ./lexi-app` and scroll and type in a long scene. Is it faster, slower or the same? The virtual machine has no real graphics card, so this does not decide anything.
+
+### A4. Afterwards
+
+`Stop-VM LexiUbuntu` in PowerShell as administrator turns the machine off. Keep it for the next versions.
+
+## B. WSL
+
+Update and build the app as in [M2_GATE.md](M2_GATE.md) part A1, but on the branch of this step until it is merged (`git switch m3-step12-release`). Start it with the block "Each time" there.
+
+Do rows 1 to 4 of [M1_GATE.md](M1_GATE.md) section 3, because step 3 of M3 changed how the page and the engine are connected. Then:
+
+| # | Steps | Passes when |
+|---|---|---|
+| P1 | Make a project. In Publications make a manuscript with two parts and a few scenes in each, by menu and by keys (F2, Ctrl+N) | You find your way without help. Note what you looked for in vain |
+| P2 | Reorder and move scenes by dragging, with Alt+Up and Alt+Down, and with "Move to…". Undo one from the status bar | Everything goes where you wanted, and undo takes back the last change |
+| P3 | Archive a scene and a whole part, then restore both | They come back to where they were |
+| P4 | Open five scenes, change some, and go back and forth between the tabs. Ctrl+Z in each | Each has its own undo, caret and place on the page |
+| P5 | Open a scene on each side of the split view. Write in one while reading the other | It is always clear which side the keys and the toolbar act on |
+| P6 | Give the project a style (Information pane, **Whole project**), then one scene its own | All files follow the project, except that scene |
+| P7 | Close Lexi in the middle of the work and start it again. Open the project from the list | The scenes are as you left them |
+| P8 | Hide and show the panes, resize them, zoom, and use focus mode for a while | The text you were at stays in view |
+
+The budgets are measured by the tests (M3_PLAN 5.3); there is nothing to measure by hand. Report anything that feels slow.
+
+## C. The chapter
+
+Write the chapter carried over from M2 in a real project, over several sessions: new scenes, revising, reordering, archiving, closing and reopening. Copy the project's folder somewhere else after each session. Report problems as they come up, with what you did just before.
+
+One decision is due once it is written (M3_PLAN 5.4):
+
+| Decision | Today | Note while writing |
+|---|---|---|
+| **Indent and line spacing per paragraph** | One setting for the whole file or project; only alignment is set per paragraph | Was there a passage, such as a letter or a poem, that needed its own? |
+
+## Reporting
+
+Reply in the chat, for example "U1 pass, U2 fail (…)". Claude writes the results into M3_PLAN section 5 and fixes or lists what failed. A fix needs only its own rows again.

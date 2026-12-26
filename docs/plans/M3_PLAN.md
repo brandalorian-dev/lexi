@@ -1,6 +1,6 @@
 # M3 plan: Projects and Explorer (0.1)
 
-Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 11 done; step 12 is next. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 11 done; step 12 is in progress: what the published app needs is built, and the checks by hand ([M3_GATE](M3_GATE.md)) are to be run. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -285,6 +285,15 @@ This is the step with the most risk for what already works. Apart from the tabs 
 - **The download** is a compressed folder with the app as CI builds it, the license and a short text on what it needs (WebKitGTK 4.1, as in Ubuntu 24.04) and what is not finished. There is no installer.
 - **License notices:** an app that is given to others must carry those of the libraries and the font in it. A script collects them; they are in the download and in an About window.
 - **A real Linux desktop first** (owner's decision): so far only WSL has been tried. The owner runs a short checklist in an Ubuntu desktop in a virtual machine, with Hyper-V, which is part of Windows 11 Pro. `M3_GATE.md` says how to set it up. The rows are those that depend on the desktop: typing, the clipboard, dialogs, dragging, full screen, the recycle bin and the watcher.
+
+**As built** (choices are Claude's):
+
+- **The version** is in `Cargo.toml` (all crates, the engine and the app shell) and `app/package.json`. The status bar shows it, and a click there opens the About window.
+- **License notices:** `scripts/licenses.mjs` runs at the end of each `pnpm build`, so they always fit what was built. It takes in the Rust libraries of the app and the engine for the system it runs on, the Rust standard library, the JavaScript in the bundle, as Vite lists it, and the font. The same text is there only once, with the names of all it belongs to. The build stops at a license that is not on the script's list, or when a library's text cannot be found. Libraries that come without a text get that of their sister library, or the standard text with their authors' names.
+- **The download:** `scripts/package-linux.sh` packs the release build, `LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt` and `README.txt` (from `scripts/linux-readme.txt`).
+- **The workflow** `linux-app.yml` builds, packs, unpacks and starts it on Ubuntu 24.04. It runs for pull requests that change what goes into the download, by hand, and for a version tag. For a tag it also makes a **draft** of the pre-release, which nobody else sees; the owner publishes it. A tag that is not the version in `Cargo.toml` stops it.
+- **Order:** the owner runs `M3_GATE.md` on the download that the pull request makes; what fails is fixed there; then merge, tag, and publish.
+- **Added to the checklist:** how long the start takes, because an app on Linux waits for the desktop's settings service when that is broken (found in step 11 on GitHub's machines); the middle mouse button, which pasted nothing in an earlier test; light and dark from the system.
 
 ## 4. Testing
 

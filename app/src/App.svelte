@@ -3,9 +3,11 @@
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { flushSync, onMount, untrack } from "svelte";
+  import AboutDialog from "./lib/AboutDialog.svelte";
   import AskDialog from "./lib/AskDialog.svelte";
   import { readClipboard } from "./lib/clipboardBackend";
   import {
+    ABOUT,
     COMMANDS,
     FILE_COMMANDS,
     isAvailable,
@@ -96,6 +98,7 @@
   let newProjectDialog: NewProjectDialog;
   let moveDialog: MoveDialog;
   let recoveryDialog: RecoveryDialog;
+  let aboutDialog: AboutDialog;
   let undoButton: HTMLButtonElement | undefined = $state();
   let toolbar: Toolbar;
   let contextMenu: ContextMenu;
@@ -199,6 +202,7 @@
     toggleTypingAids: () => settings.toggleTypingAids(),
     focusToolbar: () => toolbar.focus(),
     toggleDebugPanel: () => (debugShown = !debugShown),
+    showAbout: () => aboutDialog.open(),
   };
 
   // The layout (M3_PLAN section 3.8)
@@ -703,7 +707,13 @@
       {/if}
     </span>
     {#if stats.words}<span class="words">{wordsText(stats.words)}</span>{/if}
-    <span class="muted">Engine {engine}</span>
+    <button
+      type="button"
+      class="about"
+      title={ABOUT.label}
+      onmousedown={(e) => e.preventDefault()}
+      onclick={() => ABOUT.run(commandContext)}>Lexi {engine}</button
+    >
     <button
       type="button"
       class="typing-aids"
@@ -746,6 +756,7 @@
   onforget={(copy) => forgetCopy(copy.key)}
   onclosed={() => shownFile && view?.focus()}
 />
+<AboutDialog bind:this={aboutDialog} version={engine} onclosed={() => shownFile && view?.focus()} />
 <ContextMenu bind:this={contextMenu} context={commandContext} />
 {#if tabsState.picking || projectsState.picking}
   <PickingNotice />
@@ -975,6 +986,7 @@
   }
 
   .last button,
+  .about,
   .typing-aids,
   .zoom button {
     font: inherit;
@@ -987,6 +999,7 @@
   }
 
   .last button:hover,
+  .about:hover,
   .typing-aids:hover,
   .zoom button:hover {
     color: var(--text);

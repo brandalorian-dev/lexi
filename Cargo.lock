@@ -1690,7 +1690,7 @@ dependencies = [
 
 [[package]]
 name = "lexi-app"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "arboard",
  "clipboard-win",
@@ -1709,7 +1709,7 @@ dependencies = [
 
 [[package]]
 name = "lexi-cli"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "lexi-core",
  "lexi-project",
@@ -1718,7 +1718,7 @@ dependencies = [
 
 [[package]]
 name = "lexi-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "proptest",
  "pulldown-cmark",
@@ -1727,21 +1727,21 @@ dependencies = [
 
 [[package]]
 name = "lexi-export"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "lexi-core",
 ]
 
 [[package]]
 name = "lexi-import"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "lexi-core",
 ]
 
 [[package]]
 name = "lexi-project"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "lexi-core",
  "proptest",
@@ -1753,7 +1753,7 @@ dependencies = [
 
 [[package]]
 name = "lexi-vocab"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "lexi-project",
  "proptest",
@@ -1764,7 +1764,7 @@ dependencies = [
 
 [[package]]
 name = "lexi-wasm"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "lexi-core",
  "wasm-bindgen",
