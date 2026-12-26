@@ -10,6 +10,7 @@
 //   TAURI_DRIVER         path to tauri-driver (default ~/.cargo/bin/tauri-driver)
 //   LEXI_NATIVE_DRIVER   path to the webview's driver, if it is not on PATH
 //   LEXI_APP             path to the app (default target/debug/lexi-app)
+//   LEXI_SAMPLE          folder with the large sample project (budgets.e2e.js)
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -88,8 +89,11 @@ export const config = {
       process.env.LEXI_OPEN = path.join(folder, "chapter.md");
       // A byte order mark and Windows line endings, which saving must keep.
       fs.writeFileSync(process.env.LEXI_OPEN, "\ufeffFirst\r\n\r\nSecond\r\n");
-    } else if (specs.some((spec) => /(explorer|halves|layout|move|split|watch|recovery)\.e2e/.test(spec))) {
+    } else if (specs.some((spec) => /(explorer|halves|layout|many|move|split|watch|recovery)\.e2e/.test(spec))) {
       process.env.LEXI_OPEN = sampleProject();
+    } else if (process.env.LEXI_SAMPLE && specs.some((spec) => spec.includes("budgets.e2e"))) {
+      process.env.LEXI_OPEN = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "lexi-e2e-")), "Large sample");
+      fs.cpSync(path.join(process.env.LEXI_SAMPLE, "Large sample"), process.env.LEXI_OPEN, { recursive: true });
     } else {
       process.env.LEXI_OPEN = "";
     }

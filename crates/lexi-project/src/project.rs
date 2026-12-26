@@ -4,7 +4,10 @@ use std::collections::HashMap;
 use std::fmt;
 use std::fs::{self, DirEntry, File};
 use std::io::{self, BufRead, BufReader};
+use std::iter;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
 use lexi_core::Style;
 use lexi_core::markdown::{HeaderProblem, HeaderStyle};
@@ -462,14 +465,26 @@ pub(crate) fn read_folder(
     }
     folder.own_order |= order.is_some();
 
-    let mut items: Vec<Item> = Vec::new();
-    for (i, (name, entry)) in entries.iter().enumerate() {
+    let read = |i: usize| {
         if Some(i) == folder_file || Some(i) == project_file {
-            continue;
+            return Ok(None);
         }
+        let (name, entry) = &entries[i];
         let is_fixed = fixed_at.iter().position(|at| *at == Some(i));
         let is_fixed = is_fixed.map(|f| &fixed[f]);
-        match read_item(name, entry, place, is_fixed, own_order, deep) {
+        read_item(name, entry, place, is_fixed, own_order, deep)
+    };
+    // The folders near the top are read side by side: in a large project that is most of
+    // the wait for the tree, which is read again after each change.
+    let at_top = deep && place.matches('/').count() + usize::from(!place.is_empty()) < 2;
+    let found: Vec<_> = if at_top {
+        side_by_side(entries.len(), read)
+    } else {
+        (0..entries.len()).map(read).collect()
+    };
+    let mut items: Vec<Item> = Vec::new();
+    for found in found {
+        match found {
             Ok(item) => items.extend(item),
             Err(problem) => folder.add_problem(problem),
         }
@@ -477,6 +492,38 @@ pub(crate) fn read_folder(
     folder.items = sorted(items, &order.unwrap_or_default());
     place_fixed(&mut folder.items, place, fixed);
     (folder, title)
+}
+
+/// The results of `work` for 0 to `count`, in that order, worked out in several threads.
+fn side_by_side<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    const MOST: usize = 4;
+    let threads = thread::available_parallelism().map_or(1, usize::from);
+    let threads = threads.min(MOST).min(count);
+    if threads < 2 {
+        return (0..count).map(work).collect();
+    }
+    let next = AtomicUsize::new(0);
+    let some = || {
+        let taken = iter::from_fn(|| Some(next.fetch_add(1, Ordering::Relaxed)));
+        let mine = taken.take_while(|i| *i < count);
+        mine.map(|i| (i, work(i))).collect::<Vec<_>>()
+    };
+    let mut results = thread::scope(|scope| {
+        // Where the system gives no more threads, this one does all the work.
+        let others: Vec<_> = (1..threads)
+            .filter_map(|_| thread::Builder::new().spawn_scoped(scope, some).ok())
+            .collect();
+        let mut results = some();
+        for other in others {
+            match other.join() {
+                Ok(more) => results.extend(more),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        }
+        results
+    });
+    results.sort_unstable_by_key(|(i, _)| *i);
+    results.into_iter().map(|(_, result)| result).collect()
 }
 
 /// The entry with this name. Without regard to case, as names that differ only in case
@@ -534,7 +581,7 @@ fn read_item(
     } else if kind.is_symlink() && path.is_dir() {
         Content::FolderLink
     } else if let Some(stem) = text_stem(name)
-        && path.is_file()
+        && (kind.is_file() || path.is_file())
     {
         title = title_for(read_title(&path), stem);
         Content::Text
@@ -663,5 +710,22 @@ fn missing_folder(place: &str, name: &str, within: &[Fixed]) -> Item {
             problems: Vec::new(),
         }),
         path,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::panic::catch_unwind;
+
+    use super::*;
+
+    #[test]
+    fn work_side_by_side_keeps_its_order() {
+        for count in [0, 1, 2, 7, 100, 1_000] {
+            let expected: Vec<_> = (0..count).map(|i| i * 3).collect();
+            assert_eq!(side_by_side(count, |i| i * 3), expected);
+        }
+        let failed = catch_unwind(|| side_by_side(50, |i| assert_ne!(i, 30)));
+        assert!(failed.is_err());
     }
 }

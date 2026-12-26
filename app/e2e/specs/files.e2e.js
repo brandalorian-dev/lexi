@@ -13,10 +13,12 @@ const title = () => browser.execute(() => document.title);
 
 async function waitForTitle(expected, timeout = 10_000) {
   const matches = (text) => (expected instanceof RegExp ? expected.test(text) : text === expected);
-  await browser.waitUntil(async () => matches(await title()), {
-    timeout,
-    timeoutMsg: `title did not become ${expected}`,
-  });
+  let last;
+  await browser
+    .waitUntil(async () => matches((last = await title())), { timeout })
+    .catch(() => {
+      throw new Error(`title did not become ${expected}, it is ${last}`);
+    });
 }
 
 async function waitForDisk(expected, timeout) {
@@ -29,9 +31,29 @@ async function waitForDisk(expected, timeout) {
 
 /** Loads the interface again, which opens the file from disk as a start does. */
 async function reopen() {
+  const started = performance.now();
   await browser.refresh();
   await editor().waitForExist({ timeout: 30_000 });
-  await waitForTitle("chapter.md – Lexi");
+  const loaded = performance.now();
+  const isOpen = await waitForTitle("chapter.md – Lexi", 2_000).then(() => true, () => false);
+  if (isOpen) return;
+  // On CI the file has opened 10 seconds and more after the window was there. What waits:
+  // the shell, all of it or one command, or the page?
+  const state = await browser.execute(async () => {
+    const times = ["debug_panel_wanted", "startup", "found_copies", "list_fonts"].map(async (name) => {
+      const start = performance.now();
+      const limit = new Promise((done) => setTimeout(() => done("no answer"), 20_000));
+      const answer = await Promise.race([window.__TAURI_INTERNALS__.invoke(name), limit]).catch(String);
+      return `${name}: ${Math.round(performance.now() - start)} ms, ${JSON.stringify(answer)?.slice(0, 80)}`;
+    });
+    const frame = new Promise((done) => requestAnimationFrame(() => done("a frame")));
+    const drawn = await Promise.race([frame, new Promise((done) => setTimeout(() => done("no frame"), 2_000))]);
+    const page = `${document.visibilityState}, ${drawn}, tabs: ${document.querySelector("[data-tab-row]")?.textContent}`;
+    return [page, `the page is ${Math.round(performance.now())} ms old`, ...(await Promise.all(times))];
+  });
+  await waitForTitle("chapter.md – Lexi", 60_000);
+  const [load, open] = [loaded - started, performance.now() - loaded].map(Math.round);
+  console.log([`Slow start: ${load} ms to load, ${open} ms to open the file`, ...state].join("\n  "));
 }
 
 /** What the shell sends when the close button is pressed. */

@@ -1,0 +1,260 @@
+// The budgets of M3 (M3_PLAN section 5.3) in the large sample project, first with the folders
+// that are open at first, then with all 2,000 files in the Explorer. Like the timing suite it
+// logs the numbers and does not fail on them. LEXI_SAMPLE names the folder with the project,
+// made by `cargo run -p lexi-project --example sample_project -- FOLDER`; without it there is
+// nothing to measure. Lexi starts with a copy of it (wdio.conf.js).
+//
+// Text lost in a crash is measured in recovery.e2e.js.
+
+import fs from "node:fs";
+import path from "node:path";
+import { browser, expect, $ } from "@wdio/globals";
+import { choice, field, root } from "../explorer.js";
+import { editor, Key, press, type } from "../helpers.js";
+
+const NOVELS = [1, 2, 3, 4, 5];
+const at = (place) => $(`[data-path="${place}"]`);
+
+/**
+ * The Explorer has only the rows near what shows in the page. This walks down through it, a
+ * screen at a time: to "find" the row of an item, which is scrolled to, or to "open" a
+ * folder, those around it and those in it. It returns whether the row is there, or how many
+ * folders it opened.
+ */
+const walk = (what, place) =>
+  browser.execute(
+    async (what, place) => {
+      const pane = document.querySelector("[role=tree]").closest(".pane");
+      const drawn = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))));
+      const closed = () =>
+        Array.from(document.querySelectorAll('[role=treeitem][aria-expanded="false"]')).filter(
+          ({ dataset: { path } }) => path.startsWith(place) || place.startsWith(`${path}/`),
+        );
+      let opened = 0;
+      pane.scrollTop = 0;
+      for (;;) {
+        await drawn();
+        if (what === "find") {
+          const row = document.querySelector(`[data-path="${CSS.escape(place)}"]`);
+          row?.scrollIntoView({ block: "center" });
+          if (row) return true;
+        } else {
+          for (let next = closed(); next.length > 0; next = closed()) {
+            opened += next.length;
+            for (const row of next) row.querySelector(".arrow").click();
+            await drawn();
+          }
+        }
+        const before = pane.scrollTop;
+        pane.scrollTop += pane.clientHeight;
+        if (pane.scrollTop === before) return what === "find" ? false : opened;
+      }
+    },
+    what,
+    place,
+  );
+
+/** The row of an item, scrolled to. */
+async function find(place) {
+  expect(await walk("find", place)).toBe(true);
+  return at(place);
+}
+
+const report = [];
+
+/** Logs times: numbers, or the two that `time` gives. */
+const log = (what, times) => {
+  const line = (all) => `${Math.max(...all.map(Math.round))} ms at most (${all.map(Math.round).join(", ")})`;
+  const painted = times.every((t) => t.painted) ? `; painted by ${line(times.map((t) => t.painted))}` : "";
+  report.push(`  ${what}: ${line(times.map((t) => t.made ?? t))}${painted}`);
+};
+
+/**
+ * How long it takes in the page from an event (a click, or a key by its name) until what
+ * `wanted` names, with its arguments, shows. `act` causes the event. There are two times,
+ * because the page cannot see when the webview puts a frame on the screen: `made`, when the
+ * frame that shows it is laid out and handed over, and `painted`, when the frame after it
+ * begins. WebKitGTK begins that once it has painted the one before, so `painted` is a little late.
+ */
+async function time(event, wanted, args, act) {
+  await browser.execute(
+    (event, wanted, args) => {
+      const at = (place) => document.querySelector(`[data-path="${place}"]`);
+      const done = {
+        rows: (count) => {
+          const tree = document.querySelector("[role=tree]");
+          const row = tree?.querySelector("[role=treeitem]");
+          return Boolean(row) && Math.round(tree.offsetHeight / row.getBoundingClientRect().height) >= count;
+        },
+        chapter: (name) =>
+          document.querySelector(".half.current [role=tab][aria-selected=true]")?.textContent.includes(name) &&
+          document.querySelector(".current .editor").textContent.length > 20_000,
+        item: (place) => at(place) !== null,
+        order: (place, next) =>
+          Boolean(at(place) && at(next) && at(place).compareDocumentPosition(at(next)) & Node.DOCUMENT_POSITION_FOLLOWING),
+      }[wanted];
+      window.budget = null;
+      const isClick = event === "click";
+      const started = (e) => {
+        if (!isClick && e.key !== event) return;
+        const start = performance.now();
+        removeEventListener(isClick ? "click" : "keydown", started, true);
+        const look = () => {
+          if (!done(...args)) return;
+          observer.disconnect();
+          requestAnimationFrame(() => {
+            let made;
+            setTimeout(() => (made = performance.now() - start));
+            requestAnimationFrame(() => {
+              const painted = performance.now() - start;
+              setTimeout(() => (window.budget = { made, painted }));
+            });
+          });
+        };
+        const observer = new MutationObserver(look);
+        observer.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+      };
+      addEventListener(isClick ? "click" : "keydown", started, true);
+    },
+    event,
+    wanted,
+    args,
+  );
+  await act();
+  let times;
+  await browser.waitUntil(async () => (times = await browser.execute(() => window.budget)) !== null, {
+    timeout: 30_000,
+    timeoutMsg: `never done: ${wanted} ${JSON.stringify(args)}`,
+  });
+  // Until the rest that follows is done too: keeping the session, the watcher.
+  await browser.pause(1_500);
+  return times;
+}
+
+/** How many rows the Explorer has, from its height: not all of them are in the page. */
+const rows = () =>
+  browser.execute(() => {
+    const tree = document.querySelector("[role=tree]");
+    return Math.round(tree.offsetHeight / tree.querySelector("[role=treeitem]").getBoundingClientRect().height);
+  });
+
+/** The files of a folder in their order, from its `folder.yaml`. */
+const filesOf = (place) =>
+  Array.from(fs.readFileSync(path.join(root, place, "folder.yaml"), "utf8").matchAll(/^ *- "?(.*?\.md)"?$/gm), (m) => m[1]);
+
+/** Opens a folder, those around it and those in it. */
+async function openFolders(wanted) {
+  // Until there was nothing left to open from top to bottom.
+  await browser.waitUntil(async () => (await walk("open", wanted)) === 0, { timeout: 120_000 });
+  await browser.execute(() => (document.querySelector("[role=tree]").closest(".pane").scrollTop = 0));
+}
+
+/** From the page to the item of its file. */
+async function toExplorer() {
+  await press(Key.F6, { shift: true });
+  await browser.waitUntil(() => browser.execute(() => document.activeElement?.matches("[role=treeitem]")));
+}
+
+async function reopen(count) {
+  await $('button[aria-label="Project menu"]').click();
+  await $('//*[@role="menuitem"][span="Close project"]').click();
+  await $("button.recent").waitForDisplayed();
+  await browser.pause(500);
+  return time("click", "rows", [count], () => $("button.recent").click());
+}
+
+async function measure(part, novels) {
+  const count = await rows();
+  report.push(`${count} items in the Explorer`);
+  const times = [];
+  for (let i = 0; i < 4; i++) times.push(await reopen(count));
+  log("Open the project (1 s)", times);
+
+  times.length = 0;
+  for (const n of novels) {
+    const folder = `Publications/Novel ${n}/Part 1`;
+    const [first] = filesOf(folder);
+    const row = await find(`${folder}/${first}`);
+    const name = await browser.execute((el) => el.querySelector(".name").textContent, row);
+    // A short one in between: the next chapter must not look like the one before.
+    times.push(await time("click", "chapter", [name], () => row.click()));
+    await (await find(`${folder}/${filesOf(folder)[1]}`)).click();
+    await browser.pause(500);
+  }
+  log("Open a chapter of 5,000 words (100 ms)", times);
+
+  times.length = 0;
+  const folder = `Publications/Novel 1/Part ${part}`;
+  const unsaved = [];
+  // The last three with text that is not saved.
+  for (const i of [3, 10, 20, 5, 12, 22]) {
+    const old = filesOf(folder)[i];
+    await (await find(`${folder}/${old}`)).click();
+    await browser.pause(500);
+    const isUnsaved = [5, 12, 22].includes(i);
+    if (isUnsaved) {
+      await editor().click();
+      await type("x");
+    }
+    await toExplorer();
+    await press(Key.F2);
+    await expect(field()).toBeFocused();
+    await type(`renamed ${i}`);
+    (isUnsaved ? unsaved : times).push(await time("Enter", "item", [`${folder}/renamed ${i}.md`], () => press(Key.Enter)));
+  }
+  log("Rename an open file (100 ms)", times);
+  log("Rename one with text that is not saved yet", unsaved);
+
+  times.length = 0;
+  for (const i of [10, 9, 8]) {
+    const [above, file] = filesOf(folder).slice(i - 1);
+    if (i === 10) {
+      await (await find(`${folder}/${file}`)).click();
+      await browser.pause(500);
+      await toExplorer();
+    }
+    const moved = "renamed 10.md";
+    expect(file).toBe(moved);
+    const places = [`${folder}/${moved}`, `${folder}/${above}`];
+    times.push(await time("ArrowUp", "order", places, () => press(Key.ArrowUp, { alt: true })));
+  }
+  log("Reorder a file (100 ms)", times);
+
+  times.length = 0;
+  for (const from of [`Publications/Novel 1/Part ${part}`, "Publications/Novel 2"]) {
+    await (await find(from)).click({ button: "right" });
+    await choice("Move to…").click();
+    await type("Themes");
+    await browser.pause(300);
+    const to = `Compendium/Themes/${path.posix.basename(from)}`;
+    times.push(await time("Enter", "item", [to], () => press(Key.Enter)));
+    times.push(await time("click", "item", [from], () => $(".status-bar").$("button=Undo").click()));
+  }
+  log("Move a folder of 40 or 200 files, and undo it (100 ms)", times);
+
+  times.length = 0;
+  for (const i of [1, 2, 3]) {
+    const place = `${folder}/other ${part}${i}.md`;
+    const before = await rows();
+    const start = Date.now();
+    fs.writeFileSync(path.join(root, place), "Made by another program.\n");
+    await browser.waitUntil(async () => (await rows()) > before, { interval: 20, timeout: 30_000 });
+    times.push(Date.now() - start);
+    await browser.pause(1_000);
+  }
+  log("A file made by another program (2 s)", times);
+}
+
+(root ? describe : describe.skip)("Budgets", () => {
+  it("logs the times in the large sample project", async () => {
+    await at("Publications").waitForDisplayed({ timeout: 60_000 });
+    await browser.setTimeout({ script: 120_000 });
+    for (const n of NOVELS) await openFolders(`Publications/Novel ${n}/Part 1`);
+    await openFolders("Publications/Novel 1/Part 2");
+    await openFolders("Compendium/Themes");
+    await measure(2, NOVELS);
+    await openFolders("");
+    await measure(3, NOVELS);
+    console.log(["", "Lexi budgets (logged, not checked):", ...report, ""].join("\n"));
+  });
+});

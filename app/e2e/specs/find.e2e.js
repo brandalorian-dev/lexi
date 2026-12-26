@@ -143,6 +143,8 @@ describe("Find", () => {
     await type("bold");
     await press("b", { ctrl: true });
     await type(" text to it");
+    // The debug panel shows the Markdown a moment later, which would change the picture.
+    await expectMarkdown("then a **bold** text to it\n");
     await press("f", { ctrl: true });
     // What changes by itself: the field's caret, and the scrollbar, which fades out.
     await browser.execute(() => {

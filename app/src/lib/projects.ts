@@ -15,6 +15,7 @@ import {
   findItem,
   foldersAbove,
   foldersOpenAtFirst,
+  keepItems,
   filesIn,
   fullPath,
   nameItems,
@@ -502,7 +503,7 @@ export class Projects {
     const turn = ++this.reads;
     let read;
     try {
-      read = await this.backend.read(project.root);
+      read = await this.read(project);
     } catch (error) {
       if (this.state.project?.root !== project.root) return;
       this.unwatched = true;
@@ -527,6 +528,13 @@ export class Projects {
     const isWhole = left.items.size === before.items.size && left.current === before.current && left.anchor === before.anchor;
     if (!isWhole) this.vanished = { before, left };
     this.set({ project: read, selection: isWhole ? before : left, naming: this.namingAfter(NOTHING_DONE, read) });
+  }
+
+  /** Reads the tree again. What is as in the one that shows stays the same object. */
+  private async read({ root }: ProjectData): Promise<ProjectData> {
+    const read = await this.backend.read(root);
+    const shown = this.state.project;
+    return shown?.root === root ? { ...read, items: keepItems(shown.items, read.items) } : read;
   }
 
   /** Notes the files in a new tree that are neither in the shown one nor there because of the operation. */
@@ -959,7 +967,7 @@ export class Projects {
           async () => {
             const result = await run(project.root, paths);
             done = result;
-            read = await this.backend.read(project.root).catch(() => null);
+            read = await this.read(project).catch(() => null);
             return new Map(result.moved.map(([from, to]) => [full(from), to === "" ? null : full(to)]));
           },
           () => {

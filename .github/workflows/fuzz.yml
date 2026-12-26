@@ -40,6 +40,8 @@ jobs:
           - { target: paste, dict: markdown }
           - { target: style, dict: yaml }
           - { target: pack, dict: yaml }
+          - { target: entries, dict: yaml }
+          - { target: project, dict: yaml, options: -len_control=0 }
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
@@ -71,9 +73,12 @@ jobs:
           TARGET: ${{ matrix.target }}
           DICT: ${{ matrix.dict }}
           SEEDS: ${{ matrix.seeds }}
+          OPTIONS: ${{ matrix.options }}
         run: |
           mkdir -p "corpus/$TARGET"
-          cargo "+$NIGHTLY" fuzz run "$TARGET" "corpus/$TARGET" $SEEDS -- \
+          cargo "+$NIGHTLY" fuzz build "$TARGET"
+          # On one processor: a target runs in one thread, and Lexi starts no others then.
+          taskset -c 0 cargo "+$NIGHTLY" fuzz run "$TARGET" "corpus/$TARGET" $SEEDS -- $OPTIONS \
             -dict="$DICT.dict" -max_total_time="$SECONDS_EACH" -max_len=1500 -timeout=10 -print_final_stats=1
 
       # Run it again with `cargo fuzz run <target> <file>`.

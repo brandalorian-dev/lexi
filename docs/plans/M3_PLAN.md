@@ -1,6 +1,6 @@
 # M3 plan: Projects and Explorer (0.1)
 
-Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 10 done; step 11 is next. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 11 done; step 12 is next. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -269,6 +269,16 @@ This is the step with the most risk for what already works. Apart from the tabs 
 - **The edge** gives the left half 20 to 80% of the room. That is kept for all projects; the tabs of each half are kept with the project.
 - **The find bar** looks in the half that is used, and starts there again when the user goes to the other one.
 
+**As built in step 11** (hardening; choices are Claude's):
+
+- **Two more fuzz targets.** `entries`: whatever is in a YAML file, an entry is written exactly or refused, and nothing else in it changes. `project`: whatever `lexi.yaml` and the `folder.yaml` files hold, no operation and no undo loses or hides a file, leaves the project or writes to a file that Lexi does not understand. Deleting is left out, as it would fill the recycle bin; the property tests cover it. They found no fault. Faults put in on purpose were found, after the `project` target had been made to compare whole files and to start with long inputs.
+- **A suite for the budgets,** `budgets.e2e.js`, measures in the large sample project from the click or key until the result shows. It runs where `LEXI_SAMPLE` names that project; in CI that is Windows only, where Lexi cannot be measured on the owner's machine. It logs the numbers and does not fail on them. The results are in 5.3.
+- **On Linux the webview draws without the graphics card.** WSL, like many virtual machines, only imitates one, and the way through it took 30 to 90 ms more for each frame. The time from a key to the text on the page in 50,000 words fell from 37 to 17 ms as well, and scrolling stayed as smooth. On a computer with a real graphics card this has not been measured. `LEXI_GPU=1` leaves the choice to the webview (owner's decision, 2026-12-25), so that the two can be compared there before 1.0. If the graphics card is clearly faster, Lexi should choose by itself or get a setting. Only Linux is concerned: WebView2 chooses by itself.
+- **The tree is read in up to four threads.** It is read again after each operation. For the 2,000 files that takes 7 ms instead of 24, with the way to the interface and back.
+- **The Explorer leaves alone what has not changed** when the tree is read again, and has only the rows near what shows in the page, with empty room for the others. With 2,000 rows there, opening a file took twice as long. The current row and the field for a name are always there. All rows have the same height, 1.3 rem, whatever script a name is in, because the empty room is worked out from it. The suite `many.e2e.js` checks that every row can still be reached.
+- **A fault in undoing,** found by the property tests in CI: after a crash in the middle of an undo, restoring a folder together with a file that belongs in it, and undoing that, left the file's name in the folder's order. No text was lost, as names that are not there are skipped.
+- **The page's fallback font is loaded at the start.** Left to the first file, its text was laid out twice: 30 ms more for a chapter of 5,000 words.
+
 ### 3.10 Version 0.1 (step 12)
 
 - The version becomes 0.1.0, is tagged, and is published on GitHub as a pre-release **for Linux only** (owner's decision). The Windows app is not published until it has been checked by hand.
@@ -311,6 +321,36 @@ Measured on the owner's machine in WSL with a release build and the large sample
 | A rename, move or reorder, until the Explorer shows it | 100 ms |
 | A change by another program, until the Explorer shows it | 2 s |
 | Text lost in a crash | At most the last 5 seconds of typing |
+
+**Measured in step 11** on the owner's machine in WSL, with a release build (2026-12-25), in the window as it opens at first (1280 × 800). All budgets are met. Each number is the slowest of 3 to 5 tries in each of two runs, one of them on the WSLg display. "Usual" is with a few folders open (about 300 items in the Explorer), "all open" with all 2,044 items in it. The page cannot see when the webview puts a frame on the screen, so the times are until the webview begins the frame after the one with the result, which it does once that one is painted. What the display itself adds is not in them.
+
+| | Limit | Usual | All open |
+|---|---|---|---|
+| Open the project | 1 s | 54 ms | 40 ms |
+| Open a chapter of 5,000 words | 100 ms | 81 ms | 36 ms |
+| Rename an open file | 100 ms | 54 ms | 51 ms |
+| The same with text that is not saved yet, which is saved first | 100 ms | 72 ms | 85 ms |
+| Reorder a file | 100 ms | 42 ms | 47 ms |
+| Move a folder of 40 or 200 files with "Move to…", or undo that | 100 ms | 83 ms | 72 ms |
+| A file made by another program | 2 s | 306 ms | 300 ms |
+| Text lost in a crash | 5 s | 2.8 s | |
+
+The 81 ms are for the first chapter after the start; the next ones take about 35.
+
+M2's budgets still hold: a keystroke in 50,000 words 4 ms (95th percentile, without the wait for the next frame; 18 ms with it), find 16 ms and replace all 76 ms in 100,000 words. Opening 100,000 words takes 85 ms from the debug panel, without reading a file; saving was not measured again.
+
+**In a window of 3840 × 2160 pixels** not all of them are met in WSL. "Imitated graphics card" is with `LEXI_GPU=1`. Each number is the slowest, but for typing the median. With the imitated card the suite for the budgets stopped after 5 seconds of waiting, at both scales; why was not looked into.
+
+| | Limit | Scale 100% | Scale 200% | Imitated graphics card, 100% / 200% |
+|---|---|---|---|---|
+| Open a chapter of 5,000 words | 100 ms | **126 ms** | **126 ms** | |
+| Rename an open file | 100 ms | 80 ms | 95 ms | |
+| The same with text that is not saved yet | 100 ms | **148 ms** | **179 ms** | |
+| Reorder a file | 100 ms | 46 ms | 58 ms | |
+| Move a folder, or undo that | 100 ms | **131 ms** | **134 ms** | |
+| From a key to the text on the page, in 50,000 words | | 51 ms | 62 ms | 86 / 111 ms |
+
+Lexi's own work for a keystroke stays at 4 ms; the rest is the webview drawing.
 
 ### 5.4 Decisions due at the end of M3
 

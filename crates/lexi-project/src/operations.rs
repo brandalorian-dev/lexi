@@ -380,8 +380,25 @@ impl Project {
     pub fn restore(&self, paths: &[&str]) -> Done {
         let archive = self.archive_folder();
         let records = self.records().unwrap_or_default();
-        let from = records.iter().filter_map(|r| field(r, "from"));
-        let folders: Vec<&str> = std::iter::once(archive.as_str()).chain(from).collect();
+        let from = || records.iter().filter_map(|r| field(r, "from"));
+        // A folder that comes back too is still in the Archive, and others may go into it.
+        let mut within: Vec<String> = Vec::new();
+        for record in &records {
+            let (Some(name), Some(origin)) = (field(record, "name"), field(record, "from")) else {
+                continue;
+            };
+            let path = inside(&archive, name);
+            if !paths.contains(&path.as_str()) {
+                continue;
+            }
+            let was = inside(origin, field(record, "was").unwrap_or(name));
+            let into = from().filter(|f| same_or_in(f, &was));
+            within.extend(into.map(|f| format!("{path}{}", &f[was.len()..])));
+        }
+        let folders: Vec<&str> = std::iter::once(archive.as_str())
+            .chain(from())
+            .chain(within.iter().map(String::as_str))
+            .collect();
         let done = self.undoable(paths, &folders, || Ok(self.restore_each(paths)));
         done.unwrap_or_default()
     }

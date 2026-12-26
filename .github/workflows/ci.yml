@@ -181,11 +181,20 @@ jobs:
           Expand-Archive $zip -DestinationPath $dir -Force
           "LEXI_NATIVE_DRIVER=$(Join-Path $dir 'msedgedriver.exe')" >> $env:GITHUB_ENV
 
+      # For budgets.e2e.js (M3_PLAN section 5.3). Only here: it takes long on GitHub's
+      # Linux machines, and on Linux the owner's machine counts.
+      - name: Make the large sample project (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo run -q -p lexi-project --example sample_project -- "$RUNNER_TEMP"
+          echo "LEXI_SAMPLE=$RUNNER_TEMP" >> "$GITHUB_ENV"
+
       # Real key presses in the built app through tauri-driver and WebdriverIO,
       # then the timing harness, whose numbers are logged but not checked.
       - name: Input tests and timing (Windows)
         if: runner.os == 'Windows'
-        timeout-minutes: 15
+        timeout-minutes: 20
         run: pnpm e2e
 
       - name: Input tests and timing (Linux)

@@ -93,6 +93,27 @@ export function canOpen(item: ProjectItem): boolean {
   return item.kind === "text" || (item.kind === "other" && /\.txt$/i.test(item.path));
 }
 
+/**
+ * The items of a tree that was read again, with those of the old one wherever nothing has
+ * changed, in them either. The Explorer then leaves their rows alone.
+ */
+export function keepItems(old: readonly ProjectItem[], now: readonly ProjectItem[]): readonly ProjectItem[] {
+  const before = new Map(old.map((item) => [item.path, item]));
+  const kept = now.map((item) => {
+    const was = before.get(item.path);
+    if (!was) return item;
+    const items = keepItems(was.items, item.items);
+    const isSame =
+      items === was.items &&
+      item.name === was.name &&
+      item.kind === was.kind &&
+      item.fixed === was.fixed &&
+      item.problems.join() === was.problems.join();
+    return isSame ? was : { ...item, items };
+  });
+  return kept.length === old.length && kept.every((item, i) => item === old[i]) ? old : kept;
+}
+
 /** The places of all files that Lexi can open. */
 export function filesIn(items: readonly ProjectItem[]): string[] {
   return items.flatMap((i) => (canOpen(i) ? [i.path] : filesIn(i.items)));
@@ -188,6 +209,61 @@ export function rowsOf(
   add(items, "", 1);
   return rows;
 }
+
+/** The rows, with the old ones wherever nothing has changed. */
+export function keepRows(old: readonly Row[], now: readonly Row[]): Row[] {
+  const before = new Map(old.map((row) => [row.item?.path, row]));
+  return now.map((row) => {
+    const was = before.get(row.item?.path);
+    if (!row.item || !was?.item) return row;
+    const isSame =
+      row.item === was.item &&
+      row.level === was.level &&
+      row.open === was.open &&
+      row.position === was.position &&
+      row.count === was.count;
+    return isSame ? was : row;
+  });
+}
+
+/** What the tree puts in the page: a row, or the room of rows that it leaves out. */
+export type Part = { row: Row; rows?: undefined; key?: undefined } | { row?: undefined; rows: number; key: string };
+
+/**
+ * The rows from `from` up to `to`, with room for all others. Those at `keep` are there
+ * wherever they are: the row with the focus must not go when it is scrolled away.
+ */
+export function partsOf(rows: readonly Row[], from: number, to: number, keep: readonly number[]): Part[] {
+  const parts: Part[] = [];
+  /** The same part for a row each time, so that a row that stays is not looked at again. */
+  const partOf = (row: Row): Part => {
+    let part = partsOfRows.get(row);
+    if (!part) partsOfRows.set(row, (part = { row }));
+    return part;
+  };
+  let gaps = 0;
+  /** The first row that is in no part yet. */
+  let next = 0;
+  const leaveOut = (until: number): void => {
+    // No path of an item starts like this key.
+    if (until > next) parts.push({ rows: until - next, key: `/gap/${gaps++}` });
+    next = Math.max(next, until);
+  };
+  const show = (start: number, end: number): void => {
+    const first = Math.max(start, next);
+    const last = Math.min(end, rows.length);
+    if (last <= first) return;
+    leaveOut(first);
+    for (const row of rows.slice(first, last)) parts.push(partOf(row));
+    next = last;
+  };
+  const spans = [[Math.max(0, from), to], ...keep.map((at) => [at, at + 1])] as [number, number][];
+  for (const [start, end] of spans.sort((a, b) => a[0] - b[0])) show(start, end);
+  leaveOut(rows.length);
+  return parts;
+}
+
+const partsOfRows = new WeakMap<Row, Part>();
 
 // Selecting
 
