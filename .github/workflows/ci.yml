@@ -159,12 +159,16 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      # With a message bus of its own (dbus-run-session), here and for the input tests: on
+      # the one of GitHub's machines a service for desktop settings (xdg-desktop-portal) is
+      # known but cannot start. Each start of the app waited 30 to 40 s for it, and the page
+      # stood still for 5 s at a time.
       - name: Smoke test (Linux)
         if: runner.os == 'Linux'
         timeout-minutes: 2
         env:
           LEXI_SMOKE: "1"
-        run: xvfb-run -a ../target/debug/lexi-app
+        run: dbus-run-session -- xvfb-run -a ../target/debug/lexi-app
 
       # The driver must match the WebView2 runtime's version, or the session hangs.
       - name: Get msedgedriver for the WebView2 runtime (Windows)
@@ -200,4 +204,4 @@ jobs:
       - name: Input tests and timing (Linux)
         if: runner.os == 'Linux'
         timeout-minutes: 15
-        run: xvfb-run -a pnpm e2e --shard ${{ matrix.shard }}
+        run: dbus-run-session -- xvfb-run -a pnpm e2e --shard ${{ matrix.shard }}
