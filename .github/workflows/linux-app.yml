@@ -72,8 +72,14 @@ jobs:
       - name: Build the app
         run: pnpm --dir app tauri build --no-bundle
 
+      # Every build but a release has its commit in the name, so that two are not mixed up.
       - name: Pack it
+        id: pack
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
+          if [ "$GITHUB_REF_TYPE" != tag ]; then export LEXI_BUILD="${COMMIT:0:7}"; fi
+          echo "artifact=lexi-linux${LEXI_BUILD:+-$LEXI_BUILD}" >> "$GITHUB_OUTPUT"
           mkdir download
           scripts/package-linux.sh download
 
@@ -91,7 +97,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: lexi-linux
+          name: ${{ steps.pack.outputs.artifact }}
           path: download/*.tar.gz
           retention-days: 30
           if-no-files-found: error

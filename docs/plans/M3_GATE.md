@@ -49,17 +49,23 @@ The clipboard is not shared with Windows. That is intended: the usual way to sha
 
 ### A2. Lexi (again for each new build)
 
-1. In the virtual machine, open this page in Firefox and sign in to GitHub (its downloads need that until the version is published): https://github.com/brandalorian-dev/lexi/actions/workflows/linux-app.yml
-2. Open the latest run and download `lexi-linux` under Artifacts.
-3. In a terminal (Ctrl+Alt+T):
+1. Close Lexi and remove what an earlier build left in Downloads:
+
+   ```sh
+   cd ~/Downloads && rm -rf lexi-linux-*.zip lexi-*-linux-x86_64 lexi-*-linux-x86_64.tar.gz
+   ```
+
+2. In the virtual machine, open this page in Firefox and sign in to GitHub (its downloads need that until the version is published): https://github.com/brandalorian-dev/lexi/actions/workflows/linux-app.yml
+3. Open the latest run and download `lexi-linux-…` under Artifacts. The end of its name is the commit it was built from.
+4. In a terminal (Ctrl+Alt+T):
 
    ```sh
    sudo apt update && sudo apt install -y unzip libwebkit2gtk-4.1-0 libreoffice-writer libreoffice-gtk3
-   cd ~/Downloads && unzip -o lexi-linux.zip && tar xzf lexi-*.tar.gz && cd lexi-*/
+   cd ~/Downloads && unzip lexi-linux-*.zip && tar xzf lexi-*-linux-x86_64.tar.gz && cd lexi-*-linux-x86_64/
    ./lexi-app
    ```
 
-Report the name of the folder and the number of the run with your results.
+Report the name of the folder with your results: it has the version and the commit in it.
 
 ### A3. Rows
 

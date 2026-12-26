@@ -11,8 +11,8 @@
 // that can be found: someone must look then.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -27,7 +27,29 @@ const ALLOWED = new Set([
 /** Licenses whose text names nobody, so that it is the same for all, and how it starts. */
 const NAMELESS = { "MPL-2.0": /^Mozilla Public License/i, "BSL-1.0": /^Boost Software License/i };
 
-const LICENSE_FILE = /^(licen[sc]e|copying|copyright|notice|unlicense)/i;
+const LICENSE_FILE = /^(licen[sc]e|copying|copyright|notice|unlicense)(?!.*\.rs$)/i;
+/** A folder with nothing but license texts, whatever their names. */
+const LICENSE_FOLDER = /^\.?licen[sc]es?$/i;
+/** Not part of what is built. */
+const NOT_BUILT = new Set(["tests", "benches", "examples", "target", "node_modules", ".git"]);
+/** The same for one library: Lexi uses the system's libdbus, not the copy that comes along. */
+const NOT_BUILT_IN = { "libdbus-sys": "vendor" };
+
+/** What a real license text has in it, unlike a file that only says where the texts are. */
+const LICENSE_WORDING = new RegExp(
+  [
+    "Permission is hereby granted",
+    "Permission to use, copy, modify",
+    "Redistribution and use in source and binary forms",
+    "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION",
+    "Mozilla Public License Version 2\\.0",
+    "This software is provided 'as-is'",
+    "This is free and unencumbered software",
+    "CC0 1\\.0 Universal",
+    "SIL OPEN FONT LICENSE",
+  ].join("|").replace(/ /g, "\\s+"),
+  "i",
+);
 
 function fail(message) {
   console.error(`licenses: ${message}`);
@@ -54,12 +76,27 @@ function isAllowed(expression) {
 
 const read = (path) => readFileSync(path, "utf8").replace(/\r\n?/g, "\n").trim();
 
-/** The license texts in a library's folder, and the one its description names. */
-function textsIn(folder, named) {
-  const files = readdirSync(folder).filter((name) => LICENSE_FILE.test(name) && statSync(join(folder, name)).isFile());
-  if (named && !files.includes(named) && existsSync(join(folder, named))) files.push(named);
-  return files.sort().map((name) => read(join(folder, name)));
+/**
+ * The license texts in a library's folder, and the one its description names. Also those
+ * further down: they are for code in it that comes from elsewhere.
+ */
+function textsIn(library, folder, named) {
+  const files = new Set();
+  const look = (path) => {
+    for (const entry of readdirSync(path, { withFileTypes: true })) {
+      const inner = join(path, entry.name);
+      if (entry.isDirectory()) {
+        if (!NOT_BUILT.has(entry.name) && relative(folder, inner) !== NOT_BUILT_IN[library]) look(inner);
+      } else if (LICENSE_FILE.test(entry.name) || LICENSE_FOLDER.test(basename(path))) files.add(inner);
+    }
+  };
+  look(folder);
+  if (named && existsSync(join(folder, named))) files.add(join(folder, named));
+  return [...files].sort().map(read);
 }
+
+const repositoryOf = ({ repository }) =>
+  (repository?.url ?? repository)?.replace(/^git\+/, "").replace(/(\.git)?\/*$/, "");
 
 /** The Rust libraries that end up in the app or in the engine. */
 function crates() {
@@ -91,21 +128,26 @@ function crates() {
     version: p.version,
     license: p.license ?? "",
     source: `https://crates.io/crates/${p.name}/${p.version}`,
-    repository: p.repository?.replace(/(\.git)?\/*$/, ""),
+    repository: repositoryOf(p),
     authors: p.authors,
-    texts: textsIn(dirname(p.manifest_path), p.license_file),
+    texts: textsIn(p.name, dirname(p.manifest_path), p.license_file),
   }));
 }
 
-/** Finds a text for the libraries that come without one. */
+const hasLicense = ({ texts }) => texts.some((text) => LICENSE_WORDING.test(text));
+
+/** Finds a text for the libraries that come without one, or only with a pointer to it. */
 function complete(libraries, mit) {
-  const complete = libraries.filter((l) => l.texts.length > 0);
-  for (const library of libraries.filter((l) => l.texts.length === 0)) {
-    const { name, license, repository, authors } = library;
-    const sibling = complete.find((l) => repository && l.repository === repository && l.license === license);
+  const complete = libraries.filter(hasLicense);
+  const ids = (license) => license.split(/ OR |\//).map((id) => id.trim()).sort().join();
+  for (const library of libraries.filter((l) => !hasLicense(l))) {
+    const { name, license, repository, authors = [], texts } = library;
+    const sibling = complete.find((l) => repository && l.repository === repository && ids(l.license) === ids(license));
     const same = NAMELESS[license] && complete.flatMap((l) => l.texts).find((text) => NAMELESS[license].test(text));
-    if (sibling) library.texts = sibling.texts;
-    else if (same) library.texts = [same];
+    if (sibling) library.texts = [...texts, ...sibling.texts];
+    else if (same) library.texts = [...texts, same];
+    // What it says itself must be read first.
+    else if (texts.length > 0) fail(`${name} (${license}) only says where its license text is`);
     else if (/\bMIT\b/.test(license) && !/ AND /.test(license)) {
       const holders = authors.length > 0 ? authors.map((a) => a.replace(/\s*<.*>/, "")).join(", ") : `the ${name} authors`;
       library.texts = [`MIT License\n\nCopyright (c) ${holders}\n\n${mit}`];
@@ -124,7 +166,8 @@ function standardLibrary(folder) {
       .replace(/&lt;/g, "<")
       .replace(/&gt;/g, ">")
       .replace(/&quot;/g, '"')
-      .replace(/&#39;|&#x27;/g, "'")
+      .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCodePoint(parseInt(code, 16)))
+      .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(Number(code)))
       .replace(/&nbsp;/g, " ")
       .replace(/&amp;/g, "&")
       .replace(/^[ \t]+|[ \t]+$/gm, "")
@@ -137,6 +180,8 @@ function standardLibrary(folder) {
     return "(with the other texts of the Rust standard library)";
   });
   if (texts.length === 0) fail(`${path} is not as expected`);
+  const code = [plain(text), ...texts].join("\n").match(/&(#\w+|[a-z]+);/i);
+  if (code) fail(`${path} has an HTML code that is not translated: ${code[0]}`);
   return {
     name: "Rust standard library",
     version: output("rustc", ["--version"]).split(" ")[1],
@@ -150,16 +195,18 @@ function standardLibrary(folder) {
 function scripts() {
   const list = join(dist, ".vite", "license.json");
   if (!existsSync(list)) fail("run `vite build` first");
-  const found = JSON.parse(readFileSync(list, "utf8")).map(({ name, version, identifier, text }) => ({
-    name,
-    version,
-    license: identifier ?? "",
-    source: `https://www.npmjs.com/package/${name}/v/${version}`,
-    texts: text ? [text.replace(/\r\n?/g, "\n").trim()] : [],
-  }));
+  const found = JSON.parse(readFileSync(list, "utf8")).map(({ name, version, identifier, text }) => {
+    const about = join(root, "app", "node_modules", name, "package.json");
+    return {
+      name,
+      version,
+      license: identifier ?? "",
+      source: `https://www.npmjs.com/package/${name}/v/${version}`,
+      repository: existsSync(about) ? repositoryOf(JSON.parse(readFileSync(about, "utf8"))) : undefined,
+      texts: text ? [text.replace(/\r\n?/g, "\n").trim()] : [],
+    };
+  });
   if (!found.some(({ name }) => name === "svelte")) fail("Vite's list lacks Svelte, so it cannot be right");
-  const bare = found.find(({ texts }) => texts.length === 0);
-  if (bare) fail(`${bare.name} (${bare.license}) comes without a license text`);
   return found;
 }
 
@@ -168,12 +215,11 @@ const mitText = read(join(rustDocs, "licenses", "MIT.txt"));
 const permission = mitText.indexOf("Permission is hereby granted");
 if (permission < 0) fail("the MIT license text is not as expected");
 
-const rust = crates();
-complete(rust, mitText.slice(permission));
+const libraries = [...crates(), ...scripts()];
+complete(libraries, mitText.slice(permission));
 const all = [
-  ...rust,
+  ...libraries,
   standardLibrary(rustDocs),
-  ...scripts(),
   {
     name: "Gelasio",
     version: "(font)",
@@ -186,6 +232,11 @@ const all = [
 const refused = all.filter(({ license }) => !isAllowed(license));
 if (refused.length > 0) {
   fail(`look at these licenses first: ${refused.map((l) => `${l.name} (${l.license || "none"})`).join(", ")}`);
+}
+
+const pointers = all.filter((l) => !hasLicense(l));
+if (pointers.length > 0) {
+  fail(`no real license text found for: ${pointers.map((l) => `${l.name} (${l.license})`).join(", ")}`);
 }
 
 // Many have the very same text, so each text is there once, with those it belongs to.
