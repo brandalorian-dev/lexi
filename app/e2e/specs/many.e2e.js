@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { browser, expect } from "@wdio/globals";
-import { become, choose, field, focused, item, root, row } from "../explorer.js";
+import { become, choose, clickWith, field, focused, item, root, row } from "../explorer.js";
 import { Key, press, type } from "../helpers.js";
 
 const COUNT = 400;
@@ -82,6 +82,69 @@ describe("Many files", () => {
     await press(Key.ArrowDown);
     await become(focused, "Book");
     expect(await shown()).toContain("Book");
+  });
+
+  it("are all as high as each other, whatever script their names are in", async () => {
+    const other = path.join(root, "Research", "many", "zz物語.md");
+    fs.writeFileSync(other, "Note\n");
+    await scrollTo(1);
+    await item("zz物語").waitForExist({ timeout: 10_000 });
+    const [here, all] = await browser.execute(() => {
+      const height = (row) => row.getBoundingClientRect().height;
+      const rows = Array.from(document.querySelectorAll("[role=treeitem]"));
+      return [height(rows.find((r) => r.textContent.includes("物語"))), rows.map(height)];
+    });
+    expect(here).toBeGreaterThan(10);
+    expect(all.every((h) => h === here)).toBe(true);
+    fs.rmSync(other);
+    await item("zz物語").waitForExist({ timeout: 10_000, reverse: true });
+  });
+
+  it("are where they were when the Explorer shows again", async () => {
+    await scrollTo(0.5);
+    const before = await shown();
+    const isGone = () => browser.execute(() => document.querySelector("[role=tree]").offsetHeight === 0);
+    for (const key of ["F8", "F11"]) {
+      if (key === "F11") {
+        await item(name(COUNT / 2)).click();
+        await browser.waitUntil(async () => (await row()).includes(name(COUNT / 2)));
+      }
+      await press(Key[key]);
+      await browser.waitUntil(isGone);
+      await press(Key[key]);
+      await browser.waitUntil(async () => !(await isGone()));
+      await browser.pause(300);
+      expect(await shown()).toEqual(before);
+      expect(await room()).toBeGreaterThan(COUNT);
+    }
+  });
+
+  it("keep the focus on a row that is dragged far away and let go of", async () => {
+    await scrollTo(0.5);
+    const [first, last] = [name(COUNT / 2), name(COUNT / 2 + 4)];
+    await item(first).click();
+    await clickWith(Key.Shift, last);
+    await become(focused, last);
+    const at = await browser.execute((path) => {
+      const pane = document.querySelector("[role=tree]").closest(".pane").getBoundingClientRect();
+      const row = document.querySelector(`[data-path="${path}"]`).getBoundingClientRect();
+      return { x: Math.round(row.x + 40), y: Math.round(row.y + row.height / 2), edge: Math.round(pane.bottom - 8) };
+    }, `Research/many/${first}.md`);
+    const mouse = () => browser.action("pointer", { id: "mouse", parameters: { pointerType: "mouse" } });
+    await mouse()
+      .move({ x: at.x, y: at.y })
+      .down()
+      .move({ x: at.x + 3, y: at.y + 8, duration: 30 })
+      .move({ x: at.x, y: at.edge, duration: 100 })
+      .perform(true);
+    // At the edge the tree scrolls, until the row is far away.
+    await browser.waitUntil(async () => (await shown()).includes(name(COUNT - 1)), { timeout: 30_000 });
+    await press(Key.Escape);
+    await mouse().up().perform();
+    await become(focused, first);
+    await press(Key.ArrowDown);
+    await become(focused, name(COUNT / 2 + 1));
+    expect(await shown()).toContain(name(COUNT / 2 + 1));
   });
 
   it("can be opened and renamed wherever they are", async () => {

@@ -817,16 +817,22 @@ fn undoes_restoring_a_folder_that_a_record_names() {
         fs::write(archive.join("folder.yaml"), records).unwrap();
         let before = contents(project.root());
 
-        let done = project.restore(&["Archive/Book"]);
-        assert!(done.failed.is_none(), "{done:?}");
-        assert_eq!(shown(&project, &format!("{parent}/Book")), ["b", "a"]);
-        let undone = project.undo(&done.undo.unwrap()).unwrap();
-        assert!(undone.failed.is_none(), "{undone:?}");
-        assert_eq!(undone.notices, []);
-        assert_eq!(shown(&project, "Archive/Book"), ["b", "a"]);
-        let mut after = contents(project.root());
-        after.retain(|path, _| before.contains_key(path));
-        assert_eq!(after, before);
+        // Alone, and with the other one, which goes into it again.
+        for (paths, now) in [
+            (&["Archive/Book"][..], &["b", "a"][..]),
+            (&["Archive/Book", "Archive/x.md"], &["x", "b", "a"]),
+        ] {
+            let done = project.restore(paths);
+            assert!(done.failed.is_none(), "{done:?}");
+            assert_eq!(shown(&project, &format!("{parent}/Book")), now);
+            let undone = project.undo(&done.undo.unwrap()).unwrap();
+            assert!(undone.failed.is_none(), "{undone:?}");
+            assert_eq!(undone.notices, []);
+            assert_eq!(shown(&project, "Archive/Book"), ["b", "a"]);
+            let mut after = contents(project.root());
+            after.retain(|path, _| before.contains_key(path));
+            assert_eq!(after, before);
+        }
     }
 }
 

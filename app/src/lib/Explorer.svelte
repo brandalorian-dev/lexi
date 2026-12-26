@@ -87,25 +87,28 @@
   const SPARE = 30;
   /** The rows in the page change in steps of so many, not with each one that is scrolled. */
   const STEP = 10;
-  /** How high a row is, once one was measured. */
-  let rowHeight = $state(0);
+  /** How high every row is, in rem: the empty room must be as high as the rows it stands for. */
+  const ROW_REM = 1.3;
+  /** The same in pixels. */
+  let rowHeight = $state(ROW_REM * 16);
   /** How far the top of the tree is above that of its pane, and how high the pane is. */
   let above = $state(0);
   let paneHeight = $state(0);
-  const from = $derived(rowHeight > 0 ? Math.floor((above / rowHeight - SPARE) / STEP) * STEP : 0);
-  const to = $derived(
-    rowHeight > 0 ? Math.ceil(((above + paneHeight) / rowHeight + SPARE) / STEP) * STEP : 2 * SPARE + STEP,
-  );
+  const from = $derived(Math.floor((above / rowHeight - SPARE) / STEP) * STEP);
+  const to = $derived(Math.ceil(((above + paneHeight) / rowHeight + SPARE) / STEP) * STEP);
   /** Rows that stay wherever they are: the one that has or gets the focus, and the field for a name. */
   const kept = $derived(
     rows.flatMap((r, at) => (!r.item || r.item.path === current || r.item.path === renamed ? [at] : [])),
   );
   const parts = $derived(partsOf(rows, from, to, kept));
 
+  const remInPixels = (): number => parseFloat(getComputedStyle(document.documentElement).fontSize);
+
   function measure(): void {
     const pane = tree?.closest(".pane");
-    if (!tree || !pane) return;
-    rowHeight = tree.querySelector(".row")?.getBoundingClientRect().height ?? 0;
+    // Hidden, as in focus mode: what showed last shows again later.
+    if (!tree || !pane || pane.clientHeight === 0) return;
+    rowHeight = ROW_REM * remInPixels();
     above = pane.getBoundingClientRect().top - tree.getBoundingClientRect().top;
     paneHeight = pane.clientHeight;
   }
@@ -120,7 +123,7 @@
       resized.disconnect();
     };
   });
-  // What is above the tree may have changed with the rows, and the first row may have come.
+  // What is above the tree may have changed with the rows.
   $effect(() => {
     void rows;
     measure();
@@ -223,7 +226,8 @@
       start() {
         if (item.fixed || e.ctrlKey || e.shiftKey || e.metaKey) return false;
         // The items of the selection go together, any other one goes alone.
-        if (!selected.has(item.path)) onselect(item.path, "alone");
+        // Either way it is the current one now: it has the focus, and must stay in the page.
+        onselect(item.path, selected.has(item.path) ? "go" : "alone");
         const chosen = chosenItems(rows, projects.selection);
         if (chosen.length === 0 || chosen.some((i) => i.fixed)) return false;
         dragged = chosen.map((i) => i.path);
@@ -266,7 +270,7 @@
     const row = under ?? (last && y >= last.getBoundingClientRect().bottom ? last : null);
     if (row?.dataset.path === undefined) return null;
     const box = row.getBoundingClientRect();
-    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const rem = remInPixels();
     // As the rows are indented below.
     const level = 1 + Math.floor((x - box.left - 0.25 * rem) / (0.9 * rem));
     return { path: row.dataset.path, part: Math.min(1, (y - box.top) / box.height), level };
@@ -482,13 +486,14 @@
     aria-multiselectable="true"
     tabindex="-1"
     data-explorer
+    style:--row-height="{ROW_REM}rem"
     bind:this={tree}
     onkeydown={onKeyDown}
     oncontextmenu={onContextMenu}
   >
     {#each parts as part (part.row ? (part.row.item?.path ?? "") : part.key)}
       {#if !part.row}
-        <div role="none" style:height="{part.rows * rowHeight}px"></div>
+        <div role="none" style:height="{part.rows * ROW_REM}rem"></div>
       {:else if part.row.item && part.row.item.path !== renamed}
         {@render itemRow(part.row, part.row.item)}
       {:else}
@@ -541,10 +546,13 @@
     padding: 0.15rem 0.5rem 0.15rem calc(0.25rem + (var(--level) - 1) * 0.9rem);
   }
 
+  /* All of the same height, also those with a name in another script. */
   .row {
     position: relative;
     display: flex;
     align-items: center;
+    box-sizing: border-box;
+    height: var(--row-height);
     cursor: pointer;
     user-select: none;
     -webkit-user-select: none;

@@ -13,10 +13,12 @@ const title = () => browser.execute(() => document.title);
 
 async function waitForTitle(expected, timeout = 10_000) {
   const matches = (text) => (expected instanceof RegExp ? expected.test(text) : text === expected);
-  await browser.waitUntil(async () => matches(await title()), {
-    timeout,
-    timeoutMsg: `title did not become ${expected}`,
-  });
+  let last;
+  await browser
+    .waitUntil(async () => matches((last = await title())), { timeout })
+    .catch(() => {
+      throw new Error(`title did not become ${expected}, it is ${last}`);
+    });
 }
 
 async function waitForDisk(expected, timeout) {
