@@ -10,7 +10,7 @@ It brings together three ideas:
 
 Projects are ordinary folders of Markdown files, so your writing stays readable without Lexi. Lexi runs on your own computer, needs no account and sends nothing anywhere.
 
-> **Status:** early development. The app is not ready to be used yet. See the [project plan](docs/plans/PROJECT_PLAN.md).
+> **Status:** early development. Version 0.1, for Linux, is the first one to try: you can write in a project, but much is missing. See the [releases](https://github.com/brandalorian-dev/lexi/releases) and the [project plan](docs/plans/PROJECT_PLAN.md).
 
 ## Vocabulary packs
 

@@ -109,6 +109,7 @@ export interface CommandContext {
   toggleTypingAids(): void;
   focusToolbar(): void;
   toggleDebugPanel(): void;
+  showAbout(): void;
 }
 
 export interface Command {
@@ -504,6 +505,15 @@ export const SELECT_ALL: Command = {
   isAvailable: ({ view }) => view !== undefined,
 };
 
+export const ABOUT: Command = {
+  name: "about",
+  label: "About Lexi",
+  keys: [],
+  scope: "window",
+  movesFocus: true,
+  run: (context) => context.showAbout(),
+};
+
 export const COMMANDS: readonly Command[] = [
   NEW_PROJECT,
   OPEN_PROJECT,
@@ -519,6 +529,7 @@ export const COMMANDS: readonly Command[] = [
   DELETE,
   SORT,
   UNDO_OPERATION,
+  ABOUT,
   ...FILE_COMMANDS,
   ...TAB_COMMANDS,
   ...HISTORY_COMMANDS,

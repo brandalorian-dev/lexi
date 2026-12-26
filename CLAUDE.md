@@ -26,6 +26,7 @@ Lexi is a free, open-source, single-user desktop word processor for large creati
 - Speed (M3_PLAN section 5.3, measured by `budgets.e2e.js` with a release build). On Linux the webview draws without the graphics card (`app/src-tauri/src/webview.rs`): where one is only imitated, as in WSL and many virtual machines, each frame took 30 to 90 ms more. `LEXI_GPU=1` leaves the choice to the webview. When something in the window is slow, find out first whether the time goes into Lexi's work or into the webview's drawing (`made` and `painted` in that suite).
 - What the files of a project look like without a style of their own comes from `lexi.yaml`: it is changed through `Projects.setStyle`, and `Tabs` gives it to each document (`setDefaults`). It is never written into a file. Anything that hides, shows or resizes what is around the page goes through `changeLayout` in `app/src/App.svelte`, which keeps the reader's place.
 - Text files use LF line endings (`.gitattributes`). Files written by Windows tools must be converted back to LF before committing.
+- What is built into the app must have its license notice in it: `scripts/licenses.mjs` collects them in each `pnpm build` and stops at a license it does not know. Look at the license before adding it to the list there. Anything else that is added, such as a font or a picture, goes in by hand there and in `NOTICE`.
 - No network access from the app, except opening a saved web page in Research. No telemetry.
 
 ## Layout
@@ -70,6 +71,8 @@ pnpm --dir app tauri build --debug --no-bundle    # build with the interface emb
 cargo clippy -p lexi-app --all-targets -- -D warnings
 pnpm --dir app e2e                                # input tests and timing in the built app (below)
 ```
+
+Releases (from 0.1, Linux only until M10): the version is in `Cargo.toml` and `app/package.json` (then `cargo metadata` for both `Cargo.lock` files). `.github/workflows/linux-app.yml` builds and packs the download (`scripts/package-linux.sh`); for a tag `v<version>` it also makes a draft of the release, which the owner publishes. What works and what does not is in `scripts/linux-readme.txt`: update it with each version.
 
 Fuzzing (Linux or WSL) needs the nightly toolchain named in `.github/workflows/fuzz.yml` and `cargo install cargo-fuzz --locked`. Targets: `read`, `settle`, `paste` (with `markdown.dict`) and `style`, `pack`, `entries` and `project` (with `yaml.dict`; run `project` with `-len_control=0`, and under `taskset -c 0`, which makes it several times faster). From `fuzz/`: `cargo +nightly-2026-12-15 fuzz run settle -- -dict=markdown.dict -max_total_time=60`. In WSL its clock can jump and end the run early: use `timeout -s INT 60 …` instead of `-max_total_time`. CI runs them weekly. Write a unit test for whatever they find.
 

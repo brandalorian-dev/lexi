@@ -267,4 +267,24 @@ describe("The layout", () => {
     await browser.waitUntil(() => fs.readFileSync(settings, "utf8") === "format: 1\nname: My Saga\n");
     await browser.waitUntil(async () => (await pageSize()) === "16px");
   });
+
+  it("says which version it is, with the licenses of what is in it", async () => {
+    const { version } = JSON.parse(fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
+    await editor().click();
+    await $(".about").click();
+    const about = $("dialog[aria-labelledby=about-title]");
+    await expect(about).toBeDisplayed();
+    await expect($("#about-title")).toHaveText(`Lexi ${version}`);
+    await about.$("summary").click();
+    await about.$("pre").waitForExist();
+    const notices = await browser.execute(() => document.querySelector("dialog pre").textContent);
+    // The interface, the shell, the engine, the standard library and the font.
+    for (const name of ["svelte ", "tauri ", "pulldown-cmark ", "Rust standard library ", "Gelasio "]) {
+      expect(notices).toContain(`\n${name}`);
+    }
+    await press(Key.Escape);
+    await expect(about).not.toBeDisplayed();
+    await type("Back.");
+    await expectMarkdown(/Back\./);
+  });
 });
