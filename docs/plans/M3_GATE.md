@@ -7,8 +7,9 @@ How to run the acceptance checks of M3 ([M3_PLAN.md](M3_PLAN.md) section 5, step
 | A | An Ubuntu desktop in a virtual machine | Setup, and the rows that depend on a real desktop |
 | B | WSL | The rest of the checklist, and rows 1 to 4 of [M1_GATE.md](M1_GATE.md) |
 | C | WSL | The chapter, and one decision |
+| D (after 0.1) | Windows Sandbox | Step 14: the real Windows app |
 
-The parts can be done in any order. Checks on Windows wait for a later milestone and those in other languages until M5 (owner's decisions, 2026-12-24).
+Parts A to C can be done in any order. Part D waits until step 13 is merged, and checks in other languages until M5 (owner's decisions, 2026-12-24 and 2026-12-27).
 
 Not run yet: the setup in A1 and A2 was written from the documentation of Hyper-V and Ubuntu. If a step fails, stop there and send the message.
 
@@ -119,6 +120,29 @@ One decision is due once it is written (M3_PLAN 5.4):
 | Decision | Today | Note while writing |
 |---|---|---|
 | **Indent and line spacing per paragraph** | One setting for the whole file or project; only alignment is set per paragraph | Was there a passage, such as a letter or a poem, that needed its own? |
+
+## D. Windows Sandbox
+
+Not yet: this is step 14, after version 0.1 and step 13. It shows the real Windows app on your computer, without changing Smart App Control or any other security setting.
+
+**Everything in the Sandbox is deleted when you close it,** Lexi's list of projects included. Do the rows in one go, or copy the project to `C:\LexiGate`, which it shares with your PC, before closing it.
+
+1. Switch the Sandbox on, prepare the folder and start Lexi: [M2_GATE.md](M2_GATE.md) part C, sections C1 to C3. The first start is a check of its own.
+2. Do the checks of M1 and M2 named there in C4.
+3. Then these. Keep the project in the Sandbox's **Documents**:
+
+| # | Steps | Passes when |
+|---|---|---|
+| W1 | New Project in Documents. Cancel the folder dialog once first. Close the project and open it again with Open Project, then from the list | The dialogs start and end normally, and the project opens |
+| W2 | Rows P1 to P6 and P8 of part B | As there |
+| W3 | Name one scene `What? A "storm": part 1`, another `CON`, and rename `Storm` to `storm` | Each file is made or renamed, or Lexi says why not. The names show as Lexi says they are |
+| W4 | Delete a scene in Lexi. Open the Recycle Bin and restore it | It is in the bin, and shows in the Explorer again, in its old place |
+| W5 | With the project open in Lexi, rename a scene in File Explorer and add a new `.md` file. Open a scene in Lexi, change it in Notepad and save | Lexi follows within a few seconds |
+| W6 | Type a sentence, and within a second end Lexi in Task Manager. Start it and open the project | Lexi offers the text that was not saved, or it is in the file already |
+| W7 | Turn the mouse wheel over the page, the Explorer and the Information pane | What is under the mouse scrolls |
+| W8 | F11, type a sentence, Escape. Maximize the window and put it back. Press Windows+Left | The page fills the screen, and the window comes back as it was |
+| W9 | Look at Lexi with your screen at 200% and at 100%, if the Sandbox follows it | Text is sharp, and the mouse clicks where it points |
+| W10 | Give a letter its own indents and line spacing (step 13), save, close the file and open it again | It looks the same |
 
 ## Reporting
 

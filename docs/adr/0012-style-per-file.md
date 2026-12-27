@@ -78,4 +78,4 @@ Decided here because it follows from the settings; built in M6.
 - Files without a `style` look different after this step: indented, with no space between paragraphs. Their contents do not change.
 - Obsidian shows `style` as a property it cannot edit in its property view, and keeps it.
 - A default changed later changes how every file without that setting looks. Project-wide defaults (since M3 step 9) come between the file and these defaults.
-- Whether indent and spacing are also needed per paragraph is still decided at the end of M2 (ADR-0007).
+- Whether indent and spacing are also needed per paragraph was left open here. Decided on 2026-12-27: they are ([ADR-0016](0016-style-per-paragraph.md)).

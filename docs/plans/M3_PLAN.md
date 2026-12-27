@@ -1,12 +1,12 @@
 # M3 plan: Projects and Explorer (0.1)
 
-Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 11 done; step 12 is in progress: what the published app needs is built, and the checks by hand ([M3_GATE](M3_GATE.md)) are to be run. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 11 done; step 12 is in progress: what the published app needs is built, and the checks by hand ([M3_GATE](M3_GATE.md)) are being run. Steps 13 and 14 were added on 2026-12-27 and come after version 0.1. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
 Turn the editor for one file into a program for a whole book project: a folder of files shown in the Explorer, where scenes and chapters are created, renamed, reordered, moved, archived and deleted, and where text is safe without thinking about saving.
 
-**Done when:** the owner can write in a project day to day in WSL, the budgets in 5.3 are met, and version 0.1 is published for Linux. On Windows the same is shown by the tests in CI, because checks by hand there wait for a later milestone (owner's decision, 2026-12-24).
+**Done when:** the owner can write in a project day to day in WSL, the budgets in 5.3 are met, and version 0.1 is published for Linux. On Windows the same is shown by the tests in CI, until the owner checks the Windows app by hand in step 14 (owner's decision, 2026-12-27; before, these checks had no date).
 
 **Not in M3:**
 
@@ -35,6 +35,8 @@ The owner can write in a project from step 6 on.
 | 10 | **Split view:** two files next to each other | The input tests run in both halves |
 | 11 | **Hardening:** budgets with the large sample project, fuzzing of the project files, fixes | Budgets logged; fuzz job clean |
 | 12 | **Acceptance and 0.1:** the checklist by hand in WSL, the owner's chapter, a short check on a real Linux desktop, license notices, the published Linux app | Owner decision |
+| 13 | **Style per paragraph,** after 0.1: indents, line spacing and space after for single paragraphs, for letters and poems ([ADR-0016](../adr/0016-style-per-paragraph.md)) | Property tests and fuzzing of the format; input tests |
+| 14 | **Windows by hand:** the real Windows app in Windows Sandbox, on the owner's computer, and what has to be fixed there | The owner's checklist, [M3_GATE](M3_GATE.md) part D |
 
 Each step is one pull request. Claude asks before committing, pushing or opening one.
 
@@ -295,6 +297,16 @@ This is the step with the most risk for what already works. Apart from the tabs 
 - **Order:** the owner runs `M3_GATE.md` on the download that the pull request makes; what fails is fixed there; then merge, tag, and publish.
 - **Added to the checklist:** how long the start takes, because an app on Linux waits for the desktop's settings service when that is broken (found in step 11 on GitHub's machines); the middle mouse button, which pasted nothing in an earlier test; light and dark from the system.
 
+### 3.11 Windows by hand (step 14)
+
+The Windows app has only been run by the tests in CI, because Smart App Control blocks it on the owner's computer. **Windows Sandbox** is a clean, throwaway Windows in a window, where it can run without changing the security of the computer (owner's decision, 2026-12-27). What follows is Claude's:
+
+- **After step 13,** so that the rows for writing are done once, with the paragraph settings in it.
+- **The app is the one CI builds** for `main`, `lexi-app-windows-debug`. The setup is in [M2_GATE](M2_GATE.md) part C. It has not been tried: that Lexi starts there at all is the first check.
+- **The rows:** those of M1 and M2 that were put off, and in part D of `M3_GATE.md` what M3 added and what differs on Windows. Other languages still wait until M5.
+- **What the Sandbox cannot show:** it forgets everything when it is closed, so Lexi's list of projects is only kept while it is open; and Smart App Control and the warning for unsigned programs on a normal computer are not tried there.
+- **Later milestones** end with a short round in the Sandbox too. Whether the plain Windows app is published with a version before M10 is the owner's decision, once this step has passed.
+
 ## 4. Testing
 
 | Layer | Tests |
@@ -303,7 +315,7 @@ This is the step with the most risk for what already works. Apart from the tabs 
 | Engine (`lexi-core`) | Unit and property tests for the word count (counting per block equals counting the whole) and for changing the title |
 | Interface | Vitest for the rules of the tree, open documents and recovery, without Tauri |
 | Whole app | New suites for projects, the Explorer, the watcher, recovery and split view, on both systems in CI. The M2 suites keep running |
-| By hand | A checklist, `docs/plans/M3_GATE.md`, in WSL, with a short part for an Ubuntu desktop in a virtual machine |
+| By hand | A checklist, `docs/plans/M3_GATE.md`, in WSL, with a short part for an Ubuntu desktop in a virtual machine, and after 0.1 one for Windows Sandbox |
 
 Not covered by automatic tests: the system's folder dialog, and the recycle bin beyond "the file is gone from the project and in the bin".
 
@@ -317,7 +329,7 @@ The owner writes the chapter carried over from M2 in a real project, from step 6
 
 ### 5.2 Checklist by hand
 
-On the Ubuntu desktop: the short part of `M3_GATE.md` (3.10). In WSL: its other rows, and rows 1 to 4 of [M1_GATE.md](M1_GATE.md), because step 3 changes how the page and the engine are connected. Rows in other languages wait until M5, those on Windows for a later milestone (owner's decisions, 2026-12-24).
+On the Ubuntu desktop: the short part of `M3_GATE.md` (3.10). In WSL: its other rows, and rows 1 to 4 of [M1_GATE.md](M1_GATE.md), because step 3 changes how the page and the engine are connected. Rows in other languages wait until M5, those on Windows until step 14 (owner's decisions, 2026-12-24 and 2026-12-27).
 
 **Results** (owner):
 
@@ -325,6 +337,7 @@ On the Ubuntu desktop: the short part of `M3_GATE.md` (3.10). In WSL: its other 
 |---|---|---|---|---|
 | M1_GATE 1 to 4 | WSL | `62d81c5` | 2026-12-26 | Pass |
 | M3_GATE P1 to P8 | WSL | `62d81c5` | 2026-12-27 | Pass, with four suggestions (below) |
+| M3_GATE part C, the chapter | WSL | | 2026-12-27 | Pass. Paragraphs need their own indent and line spacing (5.4) |
 
 What became of the suggestions from P1 to P8 (choices are Claude's):
 
@@ -377,7 +390,7 @@ Lexi's own work for a keystroke stays at 4 ms; the rest is the webview drawing.
 
 ### 5.4 Decisions due at the end of M3
 
-1. ~~Indent and line spacing per paragraph, or per file as now.~~ Decided by the owner on 2026-12-27: per paragraph too, for letters, poems and the like. [ADR-0016](../adr/0016-style-per-paragraph.md) proposes how.
+1. ~~Indent and line spacing per paragraph, or per file as now.~~ Decided by the owner on 2026-12-27: per paragraph too, for letters, poems and the like. [ADR-0016](../adr/0016-style-per-paragraph.md) says how; step 13 builds it.
 2. ~~Whether M8's first step, the format of the word libraries and `lexi pack`, comes next.~~ Decided by the owner on 2026-12-24: it is done during M3, after step 4 ([M8_PLAN](M8_PLAN.md)).
 
 ## 6. Risks in this milestone

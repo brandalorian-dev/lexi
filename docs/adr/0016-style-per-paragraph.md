@@ -1,6 +1,6 @@
 # ADR-0016: The style of a paragraph
 
-Status: Proposed, 2026-12-27 (drafted by Claude; that paragraphs get their own indent and line spacing is the owner's decision)
+Status: Accepted, 2026-12-27 (drafted by Claude, accepted by the owner; built after version 0.1, as step 13 of M3)
 
 ## Context
 

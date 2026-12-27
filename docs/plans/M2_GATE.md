@@ -103,7 +103,7 @@ One decision is due once the chapter is written. The other, whether blank paragr
 
 ## C. Windows Sandbox
 
-Deferred: not part of M2.
+Not part of M2. Done in step 14 of M3, together with part D of [M3_GATE.md](M3_GATE.md).
 
 Windows Sandbox is a clean, throwaway Windows in a window. The unsigned app runs there without changing any security setting on your PC. **Everything inside is deleted when you close it**, except what is in `C:\LexiGate`, which it shares with your PC.
 
