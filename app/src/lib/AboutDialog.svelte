@@ -34,7 +34,7 @@
   <h2 id="about-title">Lexi {version}</h2>
   <p>A free, open-source word processor for creative writing projects.</p>
   <p>
-    Copyright 2026 The Lexi contributors. Licensed under the Apache License, Version 2.0.<br />
+    Copyright 2026 The Lexi Project. Licensed under the Apache License, Version 2.0.<br />
     <span class="address">https://github.com/brandalorian-dev/lexi</span>
   </p>
   <details ontoggle={(e) => e.currentTarget.open && void load()}>

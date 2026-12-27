@@ -197,7 +197,7 @@ The owner answered the plan's six open questions on 2026-12-19.
 
 Still to decide, each at its own step:
 
-1. **Per-paragraph indent and line spacing:** after the owner has written a chapter in the editor. Still open when M2 was closed; per file until then.
+1. **Per-paragraph indent and line spacing:** decided by the owner on 2026-12-27: paragraphs get them too ([ADR-0016](../adr/0016-style-per-paragraph.md), proposed).
 2. **Dictionary source:** Open English WordNet (smaller, plain definitions) or a Wiktionary extract (richer, much larger, share-alike license on the data), in M8.
 3. **Installers and Windows code signing:** deferred until the features are more mature, close to M10 (owner's decision, 2026-12-22). Installers were planned for M3. How to sign is chosen then.
 4. **Checks by hand on Windows:** deferred to a later milestone, not chosen yet (owner's decision, 2026-12-24). Until then the owner checks in WSL and CI covers Windows. They must be done before 1.0, which is released for both systems (Claude's reading). [M2_PLAN](M2_PLAN.md) section 4 lists what is waiting.

@@ -329,7 +329,7 @@ On the Ubuntu desktop: the short part of `M3_GATE.md` (3.10). In WSL: its other 
 What became of the suggestions from P1 to P8 (choices are Claude's):
 
 1. **Dismiss** stands next to Undo in the status bar. It takes the notice away, and with it the way to undo that operation.
-2. **Better support for other display scales**, such as 200% in Windows: open. At scale 2 on a test display Lexi draws at twice the size and sharply; what was wrong is still to be found out from the owner.
+2. **Better support for other display scales**, such as 200% in Windows: nothing to change in Lexi (owner's decision, 2026-12-27). In WSL at 200% the mouse pointer is too big and clicks near its top, but LibreOffice has the same there. Lexi itself draws at the right size and sharply at scale 2. Not tried yet: a smaller pointer with `gsettings set org.gnome.desktop.interface cursor-size 12`, and 200% on the Ubuntu desktop.
 3. **The mouse wheel** did nothing in the page and the panes. This was a fault from step 11: Lexi told the webview not to use the graphics card when the page was already there, and the webview then lost the wheel. Now it is told before it starts. A test in `layout.e2e.js` uses the wheel.
 4. **The path in the status bar** starts at the project's folder for a file in the project. The whole path is in the tooltip, and shows for files elsewhere.
 
@@ -377,7 +377,7 @@ Lexi's own work for a keystroke stays at 4 ms; the rest is the webview drawing.
 
 ### 5.4 Decisions due at the end of M3
 
-1. Indent and line spacing per paragraph, or per file as now. Carried over from M2; it needs the chapter.
+1. ~~Indent and line spacing per paragraph, or per file as now.~~ Decided by the owner on 2026-12-27: per paragraph too, for letters, poems and the like. [ADR-0016](../adr/0016-style-per-paragraph.md) proposes how.
 2. ~~Whether M8's first step, the format of the word libraries and `lexi pack`, comes next.~~ Decided by the owner on 2026-12-24: it is done during M3, after step 4 ([M8_PLAN](M8_PLAN.md)).
 
 ## 6. Risks in this milestone
