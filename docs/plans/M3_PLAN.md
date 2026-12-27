@@ -273,7 +273,7 @@ This is the step with the most risk for what already works. Apart from the tabs 
 
 - **Two more fuzz targets.** `entries`: whatever is in a YAML file, an entry is written exactly or refused, and nothing else in it changes. `project`: whatever `lexi.yaml` and the `folder.yaml` files hold, no operation and no undo loses or hides a file, leaves the project or writes to a file that Lexi does not understand. Deleting is left out, as it would fill the recycle bin; the property tests cover it. They found no fault. Faults put in on purpose were found, after the `project` target had been made to compare whole files and to start with long inputs.
 - **A suite for the budgets,** `budgets.e2e.js`, measures in the large sample project from the click or key until the result shows. It runs where `LEXI_SAMPLE` names that project; in CI that is Windows only, where Lexi cannot be measured on the owner's machine. It logs the numbers and does not fail on them. The results are in 5.3.
-- **On Linux the webview draws without the graphics card.** WSL, like many virtual machines, only imitates one, and the way through it took 30 to 90 ms more for each frame. The time from a key to the text on the page in 50,000 words fell from 37 to 17 ms as well, and scrolling stayed as smooth. On a computer with a real graphics card this has not been measured. `LEXI_GPU=1` leaves the choice to the webview (owner's decision, 2026-12-25), so that the two can be compared there before 1.0. If the graphics card is clearly faster, Lexi should choose by itself or get a setting. Only Linux is concerned: WebView2 chooses by itself.
+- **On Linux the webview draws without the graphics card.** WSL, like many virtual machines, only imitates one, and the way through it took 30 to 90 ms more for each frame. The time from a key to the text on the page in 50,000 words fell from 37 to 17 ms as well, and scrolling stayed as smooth. On a computer with a real graphics card this has not been measured. `LEXI_GPU=1` leaves the choice to the webview (owner's decision, 2026-12-25), so that the two can be compared there before 1.0. If the graphics card is clearly faster, Lexi should choose by itself or get a setting. Only Linux is concerned: WebView2 chooses by itself. As first built it stopped the mouse wheel; mended in step 12 (5.2), with the budgets still met.
 - **The tree is read in up to four threads.** It is read again after each operation. For the 2,000 files that takes 7 ms instead of 24, with the way to the interface and back.
 - **The Explorer leaves alone what has not changed** when the tree is read again, and has only the rows near what shows in the page, with empty room for the others. With 2,000 rows there, opening a file took twice as long. The current row and the field for a name are always there. All rows have the same height, 1.3 rem, whatever script a name is in, because the empty room is worked out from it. The suite `many.e2e.js` checks that every row can still be reached.
 - **A fault in undoing,** found by the property tests in CI: after a crash in the middle of an undo, restoring a folder together with a file that belongs in it, and undoing that, left the file's name in the folder's order. No text was lost, as names that are not there are skipped.
@@ -318,6 +318,20 @@ The owner writes the chapter carried over from M2 in a real project, from step 6
 ### 5.2 Checklist by hand
 
 On the Ubuntu desktop: the short part of `M3_GATE.md` (3.10). In WSL: its other rows, and rows 1 to 4 of [M1_GATE.md](M1_GATE.md), because step 3 changes how the page and the engine are connected. Rows in other languages wait until M5, those on Windows for a later milestone (owner's decisions, 2026-12-24).
+
+**Results** (owner):
+
+| Rows | Where | Build | Date | Result |
+|---|---|---|---|---|
+| M1_GATE 1 to 4 | WSL | `62d81c5` | 2026-12-26 | Pass |
+| M3_GATE P1 to P8 | WSL | `62d81c5` | 2026-12-27 | Pass, with four suggestions (below) |
+
+What became of the suggestions from P1 to P8 (choices are Claude's):
+
+1. **Dismiss** stands next to Undo in the status bar. It takes the notice away, and with it the way to undo that operation.
+2. **Better support for other display scales**, such as 200% in Windows: open. At scale 2 on a test display Lexi draws at twice the size and sharply; what was wrong is still to be found out from the owner.
+3. **The mouse wheel** did nothing in the page and the panes. This was a fault from step 11: Lexi told the webview not to use the graphics card when the page was already there, and the webview then lost the wheel. Now it is told before it starts. A test in `layout.e2e.js` uses the wheel.
+4. **The path in the status bar** starts at the project's folder for a file in the project. The whole path is in the tooltip, and shows for files elsewhere.
 
 ### 5.3 Budgets
 

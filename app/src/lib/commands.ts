@@ -58,6 +58,8 @@ export interface CommandExplorer {
   /** Whether there is an operation to undo. */
   readonly canUndo: boolean;
   undo(): Promise<void>;
+  /** Takes the notice about the operation away, and with it the way to undo it. */
+  dismiss(): void;
 }
 
 /** What the commands need from the tabs with the open files. */
@@ -296,6 +298,17 @@ export const UNDO_OPERATION: Command = {
   isAvailable: ({ explorer }) => explorer?.canUndo ?? false,
 };
 
+/** Next to it: the operation is as it should be. */
+export const DISMISS_OPERATION: Command = {
+  name: "dismissOperation",
+  label: "Dismiss",
+  keys: [],
+  scope: "explorer",
+  movesFocus: true,
+  run: ({ explorer }) => explorer?.dismiss(),
+  isAvailable: ({ explorer }) => explorer?.canUndo ?? false,
+};
+
 // The parts of the toolbar above the page, in order.
 
 export const HISTORY_COMMANDS: readonly Command[] = [
@@ -529,6 +542,7 @@ export const COMMANDS: readonly Command[] = [
   DELETE,
   SORT,
   UNDO_OPERATION,
+  DISMISS_OPERATION,
   ABOUT,
   ...FILE_COMMANDS,
   ...TAB_COMMANDS,

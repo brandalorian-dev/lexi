@@ -748,6 +748,21 @@ describe("work in the Explorer", () => {
     expect(names()).toBe("Start End? Part");
   });
 
+  it("takes the offer to undo away when it is dismissed", async () => {
+    const t = await setupOpen(START);
+    t.p.rename();
+    await t.p.finishNaming("New");
+    const { focus } = t.state();
+    t.p.dismiss(true);
+    expect(t.state().last).toBeNull();
+    expect(t.state().focus).toBe(focus);
+    // Nothing is left to undo, and the change stays.
+    await t.p.undo(true);
+    expect(t.item("Publications/One").items.map((i) => i.name)).toContain("New");
+    t.p.dismiss();
+    expect(t.state().focus).not.toBe(focus);
+  });
+
   it("offers to undo a rename and archiving, and nothing that came before a new one", async () => {
     const t = await setupOpen(START);
     t.p.rename();

@@ -841,6 +841,12 @@ export class Projects {
     });
   }
 
+  /** Takes the notice about the last operation away. `away`: the focus stays where it is. */
+  dismiss(away = false): void {
+    this.set({ last: null });
+    if (!away) this.focusTree();
+  }
+
   /** Selects moved items where they are now, unless the user has selected something since. */
   private showMoved(done: Done, selects: number): void {
     const places = done.moved.map(([, to]) => to);

@@ -83,6 +83,7 @@ Report the name of the folder with your results: it has the version and the comm
 | U10 | In Ubuntu's Settings, Appearance, switch between light and dark, with Lexi's theme on **System** | Lexi follows |
 | U11 | Type a sentence, and within a second run `pkill -9 lexi-app` in the terminal (prepare the command first). Start Lexi and open the project | Lexi offers the text that was not saved, or it is in the file already |
 | U12 | Click **Lexi 0.1.0** in the status bar and open the licenses | The version and the texts show, and scroll |
+| U13 | Open a scene longer than the window. Turn the mouse wheel over the page, the Explorer and the Information pane | What is under the mouse scrolls, if there is more of it than shows |
 
 For information only: close Lexi, start it with `LEXI_GPU=1 ./lexi-app` and scroll and type in a long scene. Is it faster, slower or the same? The virtual machine has no real graphics card, so this does not decide anything.
 
