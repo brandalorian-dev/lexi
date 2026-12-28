@@ -58,6 +58,52 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe("a command given while a file opens", () => {
+  it("runs after it, about the tab that was shown", async () => {
+    const t = setup();
+    await t.open("a");
+    await t.tabs.openNamed("/b.md", true);
+    // The second click of a double click, and F4 before it is done.
+    await Promise.all([t.tabs.openNamed("/b.md"), t.tabs.moveAcross()]);
+    expect(t.row()).toBe("[a.md] | [b.md]");
+    await Promise.all([t.tabs.openNamed("/c.md"), t.tabs.closeTab()]);
+    expect(t.row()).toBe("[a.md] | [c.md]");
+    t.view().type("!");
+    await Promise.all([t.tabs.openNamed("/b.md"), t.tabs.save()]);
+    expect(t.row()).toBe("[a.md] | c.md [b.md]");
+    expect(t.disk.files.get("/c.md")).toBe("text of c!");
+  });
+
+  it("runs once, however often it was given", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    await t.tabs.show(t.id("a.md"));
+    const opening = t.tabs.openNamed("/c.md");
+    await Promise.all([opening, t.tabs.nextTab(), t.tabs.nextTab(), t.tabs.nextTab()]);
+    expect(t.row()).toBe("a.md c.md [b.md]");
+  });
+
+  it("closes the window", async () => {
+    const t = setup();
+    const opening = t.tabs.openNamed("/a.md");
+    expect(await t.tabs.mayClose()).toBe(true);
+    await opening;
+    expect(t.row()).toBe("[a.md]");
+  });
+
+  it("is ignored while Lexi waits for the user", async () => {
+    const t = setup();
+    await t.open("a");
+    let during: Promise<void> | undefined;
+    t.disk.during = () => (during = t.tabs.newFile());
+    t.disk.picked = "/b.md";
+    await t.tabs.open();
+    await during;
+    expect(during).toBeDefined();
+    expect(t.row()).toBe("a.md [b.md]");
+  });
+});
+
 describe("the two halves", () => {
   /** What each page shows is what the state says. */
   const texts = (t: ReturnType<typeof setup>): Array<string | undefined> => t.pages.map((page) => page?.text);
@@ -686,9 +732,10 @@ describe("a file that is saved", () => {
     const t = setup();
     await t.open("a", "b");
     const first = t.tabs.show(t.id("a.md"));
+    // It is about the tab that was shown when it was given.
     await t.tabs.closeTab();
     await first;
-    expect(t.row()).toBe("[a.md] b.md");
+    expect(t.row()).toBe("[a.md]");
   });
 });
 
