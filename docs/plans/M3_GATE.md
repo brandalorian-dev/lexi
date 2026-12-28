@@ -124,13 +124,13 @@ One decision is due once it is written (M3_PLAN 5.4):
 
 ## D. Windows Sandbox
 
-Not yet: this is step 14, after version 0.1 and step 13. It shows the real Windows app on your computer, without changing Smart App Control or any other security setting.
+Step 14, after version 0.1 and step 13. It shows the real Windows app on your computer, without changing Smart App Control or any other security setting.
 
-**Everything in the Sandbox is deleted when you close it,** Lexi's list of projects included. Do the rows in one go, or copy the project to `C:\LexiGate`, which it shares with your PC, before closing it.
+**Everything in the Sandbox is deleted when you close it,** Lexi's list of projects included. The parts below need nothing from each other, so each can have a day of its own. Copy the project's folder to your PC first if you want to go on with it another time.
 
-1. Switch the Sandbox on, prepare the folder and start Lexi: [M2_GATE.md](M2_GATE.md) part C, sections C1 to C3. The first start is a check of its own.
-2. Do the checks of M1 and M2 named there in C4.
-3. Then these. Keep the project in the Sandbox's **Documents**:
+1. Switch the Sandbox on, prepare the folder and start Lexi: [M2_GATE.md](M2_GATE.md) part C, sections C1 to C3. Done on 2026-12-28.
+2. Do the rows W1 to W10 here. Keep the project in the Sandbox's **Documents**. They passed on 2026-12-28, except for one point in P2, which is mended since ([M3_PLAN.md](M3_PLAN.md) 5.2).
+3. Do the checks of M1 and M2, and the budgets: [M2_GATE.md](M2_GATE.md) section C4.
 
 | # | Steps | Passes when |
 |---|---|---|

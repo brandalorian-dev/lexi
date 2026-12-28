@@ -120,6 +120,8 @@ export class Tabs<D extends TabDocument> {
   private busy = false;
   /** Unless it only opens or shows files, which is done soon: this resolves then. */
   private brief: Promise<void> | null = null;
+  /** A tab is being shown that the user only looks at: the focus stays where it is. */
+  private leavesFocus = false;
   /** A command waits for that. Only one can: a key that is held down must not go on later. */
   private waiting = false;
   /** The open files are being compared with those on disk. */
@@ -185,11 +187,20 @@ export class Tabs<D extends TabDocument> {
 
   /**
    * Opens a file without asking which, or shows its tab if it has one. In a temporary
-   * tab it stays only until the next one is opened there. `across`: in the half that is not
+   * tab it stays only until the next one is opened there, and the focus stays in the tree: the
+   * keys are still about the file, for example to move it. `across`: in the half that is not
    * used now, even if it has a tab in this one.
    */
   openNamed(path: string, temporary = false, across = false): Promise<void> {
-    return this.command(() => this.openPath(path, temporary, across), BRIEF);
+    const open = async (): Promise<void> => {
+      this.leavesFocus = temporary;
+      try {
+        await this.openPath(path, temporary, across);
+      } finally {
+        this.leavesFocus = false;
+      }
+    };
+    return this.command(open, { focuses: !temporary, isBrief: true });
   }
 
   /**
@@ -696,7 +707,7 @@ export class Tabs<D extends TabDocument> {
   private display(half: Half, tab: Tab<D> | null): void {
     this.shown[half] = tab;
     if (tab) this.setDefaults(tab);
-    this.pages[half].show(tab?.document ?? null, half === this.half);
+    this.pages[half].show(tab?.document ?? null, half === this.half && !this.leavesFocus);
     this.emit();
   }
 

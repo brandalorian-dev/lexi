@@ -18,6 +18,10 @@ describe("The Explorer", () => {
     await item("storm").click();
     await become(row, "[storm]");
     await expectMarkdown("This is storm.\n");
+    // The keys stay with the tree, and Enter goes on in the text.
+    await become(focused, "storm");
+    await press(Key.Enter);
+    await expect(editor()).toBeFocused();
     await press(Key.End, { ctrl: true });
     await type("go");
     await item("Book").click();

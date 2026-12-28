@@ -156,7 +156,8 @@ describe("Projects", () => {
     await become(row, "[Who is there?]");
     await item("Chapter 1").click();
     await become(row, "Who is there? [~Chapter 1]");
-    // Ready to be written in.
+    // Typing in it keeps it.
+    await editor().click();
     await press(Key.End, { ctrl: true });
     await type(" upon");
     await become(row, "Who is there? [Chapter 1]");

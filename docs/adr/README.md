@@ -24,3 +24,4 @@ Each record states one decision, why it was made and what follows from it. Recor
 | [0014](0014-project-format.md) | The project format | Accepted |
 | [0015](0015-vocabulary-packs.md) | The format of vocabulary packs | Accepted |
 | [0016](0016-style-per-paragraph.md) | The style of a paragraph | Accepted |
+| [0017](0017-font-per-paragraph.md) | Font and size of a paragraph | Accepted |

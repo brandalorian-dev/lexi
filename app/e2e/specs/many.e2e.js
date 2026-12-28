@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { browser, expect } from "@wdio/globals";
-import { become, choose, clickWith, field, focused, item, root, row } from "../explorer.js";
+import { become, clickWith, field, focused, item, root, row } from "../explorer.js";
 import { Key, press, type } from "../helpers.js";
 
 const COUNT = 400;
@@ -152,8 +152,7 @@ describe("Many files", () => {
     await scrollTo(0.5);
     await item(far).click();
     await browser.waitUntil(async () => (await row()).includes(`[${far}]`));
-    // The keys are for the page now: the name is changed from the menu.
-    await choose(far, "Rename…");
+    await press(Key.F2);
     await expect(field()).toBeFocused();
     await expect(field()).toHaveValue(far);
     await type("zz");
