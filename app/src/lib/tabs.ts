@@ -93,6 +93,9 @@ const otherThan = (half: Half): Half => (half === 0 ? 1 : 0);
 /** Where the files and folders of an operation are now; null if one is gone. */
 export type Moves = ReadonlyMap<string, string | null>;
 
+/** Of a command that never waits for the user. */
+const BRIEF = { isBrief: true };
+
 interface Tab<D> {
   readonly id: number;
   readonly document: D;
@@ -115,6 +118,10 @@ export class Tabs<D extends TabDocument> {
   private message: string | null = null;
   /** A command is running, perhaps waiting for an answer. Others are ignored. */
   private busy = false;
+  /** Unless it only opens or shows files, which is done soon: this resolves then. */
+  private brief: Promise<void> | null = null;
+  /** A command waits for that. Only one can: a key that is held down must not go on later. */
+  private waiting = false;
   /** The open files are being compared with those on disk. */
   private looking = false;
   /** That is to be done again. */
@@ -154,10 +161,11 @@ export class Tabs<D extends TabDocument> {
     return this.tabs.filter((t) => t.half === half);
   }
 
-  // Commands. Each does nothing while another one is running.
+  // Commands. Each waits for a brief one, and does nothing while another one is running. It is
+  // about the tab that was shown when it was given.
 
   newFile(): Promise<void> {
-    return this.command(() => this.addUntitled());
+    return this.command(() => this.addUntitled(), BRIEF);
   }
 
   open(): Promise<void> {
@@ -181,7 +189,7 @@ export class Tabs<D extends TabDocument> {
    * used now, even if it has a tab in this one.
    */
   openNamed(path: string, temporary = false, across = false): Promise<void> {
-    return this.command(() => this.openPath(path, temporary, across));
+    return this.command(() => this.openPath(path, temporary, across), BRIEF);
   }
 
   /**
@@ -210,7 +218,7 @@ export class Tabs<D extends TabDocument> {
       this.emit();
       if (first) this.half = first.half;
       for (const tab of [second, first]) if (tab) await this.showNear(tab.half, this.row(tab.half).indexOf(tab));
-    });
+    }, BRIEF);
   }
 
   /** The tabs with a file, to restore them later. */
@@ -269,7 +277,7 @@ export class Tabs<D extends TabDocument> {
     return this.command(async () => {
       const tab = this.find(id);
       if (tab) await this.activate(tab);
-    });
+    }, BRIEF);
   }
 
   nextTab(): Promise<void> {
@@ -294,7 +302,7 @@ export class Tabs<D extends TabDocument> {
     return this.command(async () => {
       const tab = this.find(id);
       if (tab && this.canMoveAcross(tab.id)) await this.moveNow(tab, index);
-    });
+    }, BRIEF);
   }
 
   private async moveNow(tab: Tab<D>, index = this.tabs.length): Promise<void> {
@@ -350,22 +358,22 @@ export class Tabs<D extends TabDocument> {
     return closed;
   }
 
-  save(): Promise<void> {
-    return this.command(async () => this.active?.file.save());
+  save(id = this.active?.id): Promise<void> {
+    return this.command(async () => this.find(id)?.file.save());
   }
 
-  saveAs(): Promise<void> {
+  saveAs(id = this.active?.id): Promise<void> {
     return this.command(async () => {
-      const { active } = this;
-      const path = active?.state.path;
-      await active?.file.saveAs();
-      if (active && active.state.path !== path) this.keep(active.id);
+      const tab = this.find(id);
+      const path = tab?.state.path;
+      await tab?.file.saveAs();
+      if (tab && tab.state.path !== path) this.keep(tab.id);
     });
   }
 
   /** Answers a conflict of the shown file that autosave found. */
-  resolve(): Promise<void> {
-    return this.command(async () => this.active?.file.resolve());
+  resolve(id = this.active?.id): Promise<void> {
+    return this.command(async () => this.find(id)?.file.resolve());
   }
 
   /** Runs `work` with autosave of the shown document and all commands off. */
@@ -435,7 +443,7 @@ export class Tabs<D extends TabDocument> {
       } finally {
         for (const { tab } of held) if (this.tabs.includes(tab)) tab.file.release();
       }
-    }, false);
+    }, { focuses: false });
     if (failure) throw failure.error;
     return ran;
   }
@@ -623,7 +631,7 @@ export class Tabs<D extends TabDocument> {
       const at = this.active ? row.indexOf(this.active) : by > 0 ? -1 : count;
       const tab = row[(at + by + count) % count];
       if (tab) await this.activate(tab);
-    });
+    }, BRIEF);
   }
 
   /** Shows a tab and goes to its half. False if its file had to be read and could not be. */
@@ -774,10 +782,23 @@ export class Tabs<D extends TabDocument> {
     }
   }
 
-  /** `focuses`: the page gets the focus afterwards. */
-  private async command(run: () => Promise<void>, focuses = true): Promise<void> {
+  /**
+   * `focuses`: the page gets the focus afterwards. `isBrief`: it never waits for the user, so
+   * a command given meanwhile runs after it. Without that a key would be lost: the file of a
+   * double click already shows while its second click is still under way.
+   */
+  private async command(run: () => Promise<void>, { focuses = true, isBrief = false } = {}): Promise<void> {
+    if (this.brief) {
+      if (this.waiting) return;
+      this.waiting = true;
+      // Another brief one may have come first.
+      while (this.brief) await this.brief;
+      this.waiting = false;
+    }
     if (this.busy) return;
     this.busy = true;
+    let done = (): void => {};
+    if (isBrief) this.brief = new Promise((resolve) => (done = resolve));
     const shown = this.active;
     try {
       if (this.message !== null) {
@@ -791,6 +812,8 @@ export class Tabs<D extends TabDocument> {
       this.emit();
     } finally {
       this.busy = false;
+      this.brief = null;
+      done();
       // Another document is there to be written in. Otherwise the find bar may keep it.
       if (focuses) {
         if (this.active === shown) shown?.document.returnFocus();
