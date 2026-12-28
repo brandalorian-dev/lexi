@@ -14,7 +14,7 @@ import { editor, expectMarkdown, Key, press, type } from "../helpers.js";
 const textOf = (selector) => browser.execute((s) => document.querySelector(s)?.textContent ?? null, selector);
 const last = () => textOf(".status-bar .what");
 const title = () => textOf("#move-title");
-const undo = () => $(".status-bar .last button").click();
+const undo = () => $(".status-bar .last").$("button=Undo").click();
 const order = () =>
   Array.from(fs.readFileSync(path.join(book, "folder.yaml"), "utf8").matchAll(/^ +- (.*)$/gm), (m) => m[1]).join(" ");
 
@@ -185,6 +185,28 @@ describe("Moving in the Explorer", () => {
     await become(tree, `Publications Book [storm] part inside calm start [end] ${rest}`);
     await become(focused, "storm");
     await expect($(".notice")).not.toBeExisting();
+  });
+
+  it("takes the notice away when it is dismissed, and the change stays", async () => {
+    const notice = $(".status-bar .last button");
+    const dismiss = () => $(".status-bar .last").$("button=Dismiss");
+    await choose("start", "Rename…");
+    await type("begin");
+    await press(Key.Enter);
+    await become(last, "Renamed start to begin");
+    await dismiss().click();
+    await become(() => browser.execute(() => document.querySelector(".status-bar .last").textContent.trim()), "");
+    await become(focused, "begin");
+    expect(fs.existsSync(path.join(book, "begin.md"))).toBe(true);
+    // With the keys, the focus goes back to the tree.
+    await choose("begin", "Rename…");
+    await type("start");
+    await press(Key.Enter);
+    await become(last, "Renamed begin to start");
+    await browser.execute(() => document.querySelector(".status-bar .last button:last-child").focus());
+    await press(Key.Enter);
+    await expect(notice).not.toBeExisting();
+    await become(focused, "start");
   });
 
   it("undoes a rename and archiving", async () => {

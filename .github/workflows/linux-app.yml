@@ -1,0 +1,125 @@
+# The app for Linux as it is published (M3_PLAN section 3.10): built, packed, started once
+# from the packed folder and kept as a download. For a version tag it also makes a draft of
+# the release, which the owner looks at and publishes on GitHub.
+name: Linux app
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/linux-app.yml
+      - scripts/licenses.mjs
+      - scripts/linux-readme.txt
+      - scripts/package-linux.sh
+      - Cargo.lock
+      - app/pnpm-lock.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-app-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build and pack
+    # The oldest system it is for: the app does not run on older ones than it was built on.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: The tag is the version
+        if: github.ref_type == 'tag'
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev xvfb
+
+      - name: Install the toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-app
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: app/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        run: pnpm --dir app install --frozen-lockfile
+
+      # The tool must match the wasm-bindgen crate in Cargo.lock exactly.
+      - name: Install the wasm-bindgen tool
+        run: |
+          version=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')
+          cargo install wasm-bindgen-cli --version "$version" --locked
+
+      - name: Build the app
+        run: pnpm --dir app tauri build --no-bundle
+
+      # Every build but a release has its commit in the name, so that two are not mixed up.
+      - name: Pack it
+        id: pack
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" != tag ]; then export LEXI_BUILD="${COMMIT:0:7}"; fi
+          echo "artifact=lexi-linux${LEXI_BUILD:+-$LEXI_BUILD}" >> "$GITHUB_OUTPUT"
+          mkdir download
+          scripts/package-linux.sh download
+
+      # With a message bus of its own, as in ci.yml.
+      - name: Unpack it and start it
+        timeout-minutes: 2
+        env:
+          LEXI_SMOKE: "1"
+        run: |
+          mkdir "$RUNNER_TEMP/unpacked"
+          tar -C "$RUNNER_TEMP/unpacked" -xzf download/*.tar.gz
+          cd "$RUNNER_TEMP"/unpacked/*
+          ls -l
+          dbus-run-session -- xvfb-run -a ./lexi-app
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.pack.outputs.artifact }}
+          path: download/*.tar.gz
+          retention-days: 30
+          if-no-files-found: error
+
+  draft:
+    name: Draft the release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: lexi-linux
+
+      - name: Make a draft, not visible to others
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum -- *.tar.gz | tee SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --draft --prerelease --verify-tag \
+            --title "Lexi ${GITHUB_REF_NAME#v}" --notes "To be written before it is published." \
+            -- *.tar.gz SHA256SUMS

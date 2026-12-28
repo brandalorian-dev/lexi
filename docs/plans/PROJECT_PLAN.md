@@ -160,7 +160,7 @@ If the approach fails on a system, the alternative (a hidden input element with 
 
 - **Engine:** unit and property tests (every transaction inverts exactly; Markdown parse → serialize → parse is stable), plus fuzzing of the Markdown parser.
 - **Editor view and UI:** Vitest for units; Playwright in Chromium and WebKit against the UI with a stand-in backend.
-- **Whole app:** WebDriver tests through `tauri-driver` on Windows and Linux, plus a manual smoke checklist per release. Manual Linux checks run in the owner's WSL Ubuntu unless a native Linux machine is available (Claude's assumption).
+- **Whole app:** WebDriver tests through `tauri-driver` on Windows and Linux, plus a manual smoke checklist per release. Manual Linux checks run in the owner's WSL Ubuntu unless a native Linux machine is available (Claude's assumption), those for Windows in Windows Sandbox (owner's decision, 2026-12-27).
 - **Export:** ODT validated against `docs/standards/schemas/OpenDocument-v1.4-schema.rng`; EPUB checked with EPUBCheck; PDF checked for page count and extractable text.
 - **Fixtures:** a small sample project and a large one (about 5 novels, 2,000 files, 1 million words) for performance checks.
 
@@ -180,7 +180,7 @@ If the approach fails on a system, the alternative (a hidden input element with 
 | Markdown cannot express some formatting | Dialect fixed early; anything unsupported is preserved as a raw block, not dropped |
 | ODT, EPUB and PDF fidelity | Validators in CI from the first export step; presets kept few |
 | Smart App Control on the owner's Windows machine blocks build scripts of Tauri's dependencies (found in M0) | The crates build natively; the app is built and run in WSL; Windows app builds are covered by CI (M0_PLAN section 5) |
-| Unsigned builds show a warning on Windows, and Smart App Control blocks them on the owner's machine | Until signing at M10 the Windows app is checked in CI. Checks by hand on Windows wait for a later milestone (section 10); they can be done in Windows Sandbox ([M2_GATE](M2_GATE.md)). Daily writing is done in WSL. In M3 the tests in CI stand for "day to day on Windows" ([M3_PLAN](M3_PLAN.md)) |
+| Unsigned builds show a warning on Windows, and Smart App Control blocks them on the owner's machine | Until signing at M10 the Windows app is checked in CI. Checks by hand are done in Windows Sandbox, from step 14 of M3 on ([M3_PLAN](M3_PLAN.md) 3.11). Daily writing is done in WSL. In M3 the tests in CI stand for "day to day on Windows" ([M3_PLAN](M3_PLAN.md)) |
 
 ## 10. Owner answers and deferred decisions
 
@@ -197,8 +197,8 @@ The owner answered the plan's six open questions on 2026-12-19.
 
 Still to decide, each at its own step:
 
-1. **Per-paragraph indent and line spacing:** after the owner has written a chapter in the editor. Still open when M2 was closed; per file until then.
+1. **Per-paragraph indent and line spacing:** decided by the owner on 2026-12-27: paragraphs get them too ([ADR-0016](../adr/0016-style-per-paragraph.md)), in step 13 of M3.
 2. **Dictionary source:** Open English WordNet (smaller, plain definitions) or a Wiktionary extract (richer, much larger, share-alike license on the data), in M8.
 3. **Installers and Windows code signing:** deferred until the features are more mature, close to M10 (owner's decision, 2026-12-22). Installers were planned for M3. How to sign is chosen then.
-4. **Checks by hand on Windows:** deferred to a later milestone, not chosen yet (owner's decision, 2026-12-24). Until then the owner checks in WSL and CI covers Windows. They must be done before 1.0, which is released for both systems (Claude's reading). [M2_PLAN](M2_PLAN.md) section 4 lists what is waiting.
+4. **Checks by hand on Windows:** decided by the owner on 2026-12-27: in Windows Sandbox, as step 14 of M3, after version 0.1. [M2_PLAN](M2_PLAN.md) section 4 lists what is waiting from M1 and M2.
 5. **Checks by hand in other languages** (input methods, other keyboards): deferred until M5 (owner's decision, 2026-12-24). M5_PLAN takes up the rows listed in M2_PLAN section 4.

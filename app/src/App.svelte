@@ -3,14 +3,17 @@
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { flushSync, onMount, untrack } from "svelte";
+  import AboutDialog from "./lib/AboutDialog.svelte";
   import AskDialog from "./lib/AskDialog.svelte";
   import { readClipboard } from "./lib/clipboardBackend";
   import {
+    ABOUT,
     COMMANDS,
     FILE_COMMANDS,
     isAvailable,
     LAYOUT_COMMANDS,
     TYPING_AIDS,
+    DISMISS_OPERATION,
     UNDO_OPERATION,
     ZOOM_IN,
     ZOOM_OUT,
@@ -96,7 +99,9 @@
   let newProjectDialog: NewProjectDialog;
   let moveDialog: MoveDialog;
   let recoveryDialog: RecoveryDialog;
+  let aboutDialog: AboutDialog;
   let undoButton: HTMLButtonElement | undefined = $state();
+  let dismissButton: HTMLButtonElement | undefined = $state();
   let toolbar: Toolbar;
   let contextMenu: ContextMenu;
   let findBar: FindBar;
@@ -172,6 +177,7 @@
         canUndo: projectsState.last !== null,
         // The button goes, so its focus must go somewhere. A click leaves the focus alone.
         undo: () => p.undo(document.activeElement !== undoButton),
+        dismiss: () => p.dismiss(document.activeElement !== dismissButton),
       };
     },
     get selection() {
@@ -199,6 +205,7 @@
     toggleTypingAids: () => settings.toggleTypingAids(),
     focusToolbar: () => toolbar.focus(),
     toggleDebugPanel: () => (debugShown = !debugShown),
+    showAbout: () => aboutDialog.open(),
   };
 
   // The layout (M3_PLAN section 3.8)
@@ -338,6 +345,13 @@
     const { project } = projectsState;
     return project !== null && (path === null || placeIn(project.root, path) !== null);
   }
+
+  /** Where the file is: in the project from its folder on, the whole path if it is elsewhere. */
+  const shownPath = $derived.by(() => {
+    const path = shownFile?.path ?? null;
+    const { project } = projectsState;
+    return (project && path !== null ? placeIn(project.root, path) : null) ?? path;
+  });
 
   function onready(half: HalfName, view: EditorView): void {
     loaded[half] = view;
@@ -686,7 +700,7 @@
 
   <footer class="status-bar">
     <span class="path" title={shownFile?.path}>
-      {shownFile ? (shownFile.path ?? "Not saved to a file yet") : "No file is open"}{shownFile?.dirty ? " · Unsaved changes" : ""}
+      {shownFile ? (shownPath ?? "Not saved to a file yet") : "No file is open"}{shownFile?.dirty ? " · Unsaved changes" : ""}
     </span>
     <!-- Both always there, so that screen readers notice when something comes in. -->
     <span class="news" role="status">{shownFile?.news ? NEWS[shownFile.news] : ""}</span>
@@ -700,10 +714,22 @@
           onmousedown={(e) => e.preventDefault()}
           onclick={() => UNDO_OPERATION.run(commandContext)}>{UNDO_OPERATION.label}</button
         >
+        <button
+          type="button"
+          bind:this={dismissButton}
+          onmousedown={(e) => e.preventDefault()}
+          onclick={() => DISMISS_OPERATION.run(commandContext)}>{DISMISS_OPERATION.label}</button
+        >
       {/if}
     </span>
     {#if stats.words}<span class="words">{wordsText(stats.words)}</span>{/if}
-    <span class="muted">Engine {engine}</span>
+    <button
+      type="button"
+      class="about"
+      title={ABOUT.label}
+      onmousedown={(e) => e.preventDefault()}
+      onclick={() => ABOUT.run(commandContext)}>Lexi {engine}</button
+    >
     <button
       type="button"
       class="typing-aids"
@@ -746,6 +772,7 @@
   onforget={(copy) => forgetCopy(copy.key)}
   onclosed={() => shownFile && view?.focus()}
 />
+<AboutDialog bind:this={aboutDialog} version={engine} onclosed={() => shownFile && view?.focus()} />
 <ContextMenu bind:this={contextMenu} context={commandContext} />
 {#if tabsState.picking || projectsState.picking}
   <PickingNotice />
@@ -975,6 +1002,7 @@
   }
 
   .last button,
+  .about,
   .typing-aids,
   .zoom button {
     font: inherit;
@@ -987,6 +1015,7 @@
   }
 
   .last button:hover,
+  .about:hover,
   .typing-aids:hover,
   .zoom button:hover {
     color: var(--text);

@@ -267,4 +267,51 @@ describe("The layout", () => {
     await browser.waitUntil(() => fs.readFileSync(settings, "utf8") === "format: 1\nname: My Saga\n");
     await browser.waitUntil(async () => (await pageSize()) === "16px");
   });
+
+  it("scrolls the page and the panes with the mouse wheel", async () => {
+    await editor().click();
+    await press(Key.End, { ctrl: true });
+    await press(Key.Enter, { times: 60 });
+    await press(Key.Home, { ctrl: true });
+    // Something to scroll in the pane, whatever the size of the window.
+    await browser.execute(() => {
+      const filler = Object.assign(document.createElement("div"), { id: "filler" });
+      filler.style.height = "3000px";
+      document.querySelector(".information").append(filler);
+    });
+    for (const part of [".current .desk", ".information"]) {
+      const top = () => browser.execute((s) => document.querySelector(s).scrollTop, part);
+      const { x, y } = await browser.execute((s) => {
+        const box = document.querySelector(s).getBoundingClientRect();
+        return { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+      }, part);
+      const wheel = (deltaY) => browser.action("wheel").scroll({ x, y, deltaX: 0, deltaY, duration: 0 }).perform();
+      await browser.execute((s) => (document.querySelector(s).scrollTop = 0), part);
+      await wheel(200);
+      await browser.waitUntil(async () => (await top()) > 0, { timeoutMsg: `the wheel did not scroll ${part}` });
+      await wheel(-400);
+      await become(top, 0);
+    }
+    await browser.execute(() => document.querySelector("#filler").remove());
+  });
+
+  it("says which version it is, with the licenses of what is in it", async () => {
+    const { version } = JSON.parse(fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
+    await editor().click();
+    await $(".about").click();
+    const about = $("dialog[aria-labelledby=about-title]");
+    await expect(about).toBeDisplayed();
+    await expect($("#about-title")).toHaveText(`Lexi ${version}`);
+    await about.$("summary").click();
+    await about.$("pre").waitForExist();
+    const notices = await browser.execute(() => document.querySelector("dialog pre").textContent);
+    // The interface, the shell, the engine, the standard library and the font.
+    for (const name of ["svelte ", "tauri ", "pulldown-cmark ", "Rust standard library ", "Gelasio "]) {
+      expect(notices).toContain(`\n${name}`);
+    }
+    await press(Key.Escape);
+    await expect(about).not.toBeDisplayed();
+    await type("Back.");
+    await expectMarkdown(/Back\./);
+  });
 });

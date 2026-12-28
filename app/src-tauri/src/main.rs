@@ -57,16 +57,14 @@ fn frontend_ready(app: tauri::AppHandle, engine: String) {
 }
 
 fn main() {
+    #[cfg(target_os = "linux")]
+    webview::draw_without_graphics_card();
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(projects::Locks::default())
         .manage(projects::Watching::default())
         .manage(recovery::Recovery::default())
-        .setup(|app| {
-            #[cfg(target_os = "linux")]
-            webview::draw_without_graphics_card(app);
-            #[cfg(not(target_os = "linux"))]
-            let _ = app;
+        .setup(|_| {
             if smoke_mode() {
                 std::thread::spawn(|| {
                     std::thread::sleep(SMOKE_TIMEOUT);

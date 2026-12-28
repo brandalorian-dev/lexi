@@ -86,6 +86,7 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
     typingAids: false,
     toggleTypingAids: vi.fn(),
     toggleDebugPanel,
+    showAbout: vi.fn(),
   };
   const send = (e: KeyPress, place: KeyPlace | boolean = "page"): boolean =>
     handleKey(e, COMMANDS, context, place === true ? "page" : place === false ? "elsewhere" : place);
@@ -197,6 +198,7 @@ describe("the keys of the Explorer", () => {
       sort: vi.fn(),
       canUndo: false,
       undo: vi.fn(),
+      dismiss: vi.fn(),
     };
     const send = (keys: string, place: KeyPlace, context = { ...t.context, explorer }): boolean =>
       handleKey(press(keys), COMMANDS, context, place);

@@ -58,6 +58,8 @@ export interface CommandExplorer {
   /** Whether there is an operation to undo. */
   readonly canUndo: boolean;
   undo(): Promise<void>;
+  /** Takes the notice about the operation away, and with it the way to undo it. */
+  dismiss(): void;
 }
 
 /** What the commands need from the tabs with the open files. */
@@ -109,6 +111,7 @@ export interface CommandContext {
   toggleTypingAids(): void;
   focusToolbar(): void;
   toggleDebugPanel(): void;
+  showAbout(): void;
 }
 
 export interface Command {
@@ -292,6 +295,17 @@ export const UNDO_OPERATION: Command = {
   scope: "explorer",
   movesFocus: true,
   run: ({ explorer }) => void explorer?.undo(),
+  isAvailable: ({ explorer }) => explorer?.canUndo ?? false,
+};
+
+/** Next to it: the operation is as it should be. */
+export const DISMISS_OPERATION: Command = {
+  name: "dismissOperation",
+  label: "Dismiss",
+  keys: [],
+  scope: "explorer",
+  movesFocus: true,
+  run: ({ explorer }) => explorer?.dismiss(),
   isAvailable: ({ explorer }) => explorer?.canUndo ?? false,
 };
 
@@ -504,6 +518,15 @@ export const SELECT_ALL: Command = {
   isAvailable: ({ view }) => view !== undefined,
 };
 
+export const ABOUT: Command = {
+  name: "about",
+  label: "About Lexi",
+  keys: [],
+  scope: "window",
+  movesFocus: true,
+  run: (context) => context.showAbout(),
+};
+
 export const COMMANDS: readonly Command[] = [
   NEW_PROJECT,
   OPEN_PROJECT,
@@ -519,6 +542,8 @@ export const COMMANDS: readonly Command[] = [
   DELETE,
   SORT,
   UNDO_OPERATION,
+  DISMISS_OPERATION,
+  ABOUT,
   ...FILE_COMMANDS,
   ...TAB_COMMANDS,
   ...HISTORY_COMMANDS,

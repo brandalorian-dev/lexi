@@ -1,7 +1,6 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Lexi",
-  "version": "0.0.0",
   "identifier": "io.github.brandalorian-dev.lexi",
   "build": {
     "beforeDevCommand": "pnpm dev",

@@ -103,12 +103,11 @@ describe("Another program", () => {
   it("renames the folder with the open files", async () => {
     await rename(book, path.join(root, "Publications", "Novel"));
     await item("Novel").waitForExist();
-    const moved = path.join("Novel", "more.md");
-    await browser.waitUntil(() => browser.execute((end) => document.querySelector(".path").textContent.includes(end), moved));
+    // In the project, the status bar says where the file is from the project's folder on.
+    const shown = () => browser.execute(() => document.querySelector(".path").textContent.trim());
+    await become(shown, "Publications/Novel/more.md");
     await rename(path.join(root, "Publications", "Novel"), book);
-    await browser.waitUntil(() =>
-      browser.execute((end) => document.querySelector(".path").textContent.includes(end), path.join("Book", "more.md")),
-    );
+    await become(shown, "Publications/Book/more.md");
     await become(row, "start [more]");
   });
 

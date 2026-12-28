@@ -1,12 +1,12 @@
 # M3 plan: Projects and Explorer (0.1)
 
-Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 11 done; step 12 is next. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 11 done; for step 12 what the published app needs is built, and all checks by hand for version 0.1 ([M3_GATE](M3_GATE.md) parts A to C) passed on 2026-12-27. What is left of it is to merge, tag and publish. Steps 13 and 14 were added on 2026-12-27 and come after version 0.1. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
 Turn the editor for one file into a program for a whole book project: a folder of files shown in the Explorer, where scenes and chapters are created, renamed, reordered, moved, archived and deleted, and where text is safe without thinking about saving.
 
-**Done when:** the owner can write in a project day to day in WSL, the budgets in 5.3 are met, and version 0.1 is published for Linux. On Windows the same is shown by the tests in CI, because checks by hand there wait for a later milestone (owner's decision, 2026-12-24).
+**Done when:** the owner can write in a project day to day in WSL, the budgets in 5.3 are met, and version 0.1 is published for Linux. On Windows the same is shown by the tests in CI, until the owner checks the Windows app by hand in step 14 (owner's decision, 2026-12-27; before, these checks had no date).
 
 **Not in M3:**
 
@@ -35,6 +35,8 @@ The owner can write in a project from step 6 on.
 | 10 | **Split view:** two files next to each other | The input tests run in both halves |
 | 11 | **Hardening:** budgets with the large sample project, fuzzing of the project files, fixes | Budgets logged; fuzz job clean |
 | 12 | **Acceptance and 0.1:** the checklist by hand in WSL, the owner's chapter, a short check on a real Linux desktop, license notices, the published Linux app | Owner decision |
+| 13 | **Style per paragraph,** after 0.1: indents, line spacing and space after for single paragraphs, for letters and poems ([ADR-0016](../adr/0016-style-per-paragraph.md)) | Property tests and fuzzing of the format; input tests |
+| 14 | **Windows by hand:** the real Windows app in Windows Sandbox, on the owner's computer, and what has to be fixed there | The owner's checklist, [M3_GATE](M3_GATE.md) part D |
 
 Each step is one pull request. Claude asks before committing, pushing or opening one.
 
@@ -273,7 +275,7 @@ This is the step with the most risk for what already works. Apart from the tabs 
 
 - **Two more fuzz targets.** `entries`: whatever is in a YAML file, an entry is written exactly or refused, and nothing else in it changes. `project`: whatever `lexi.yaml` and the `folder.yaml` files hold, no operation and no undo loses or hides a file, leaves the project or writes to a file that Lexi does not understand. Deleting is left out, as it would fill the recycle bin; the property tests cover it. They found no fault. Faults put in on purpose were found, after the `project` target had been made to compare whole files and to start with long inputs.
 - **A suite for the budgets,** `budgets.e2e.js`, measures in the large sample project from the click or key until the result shows. It runs where `LEXI_SAMPLE` names that project; in CI that is Windows only, where Lexi cannot be measured on the owner's machine. It logs the numbers and does not fail on them. The results are in 5.3.
-- **On Linux the webview draws without the graphics card.** WSL, like many virtual machines, only imitates one, and the way through it took 30 to 90 ms more for each frame. The time from a key to the text on the page in 50,000 words fell from 37 to 17 ms as well, and scrolling stayed as smooth. On a computer with a real graphics card this has not been measured. `LEXI_GPU=1` leaves the choice to the webview (owner's decision, 2026-12-25), so that the two can be compared there before 1.0. If the graphics card is clearly faster, Lexi should choose by itself or get a setting. Only Linux is concerned: WebView2 chooses by itself.
+- **On Linux the webview draws without the graphics card.** WSL, like many virtual machines, only imitates one, and the way through it took 30 to 90 ms more for each frame. The time from a key to the text on the page in 50,000 words fell from 37 to 17 ms as well, and scrolling stayed as smooth. On a computer with a real graphics card this has not been measured. `LEXI_GPU=1` leaves the choice to the webview (owner's decision, 2026-12-25), so that the two can be compared there before 1.0. If the graphics card is clearly faster, Lexi should choose by itself or get a setting. Only Linux is concerned: WebView2 chooses by itself. As first built it stopped the mouse wheel; mended in step 12 (5.2), with the budgets still met.
 - **The tree is read in up to four threads.** It is read again after each operation. For the 2,000 files that takes 7 ms instead of 24, with the way to the interface and back.
 - **The Explorer leaves alone what has not changed** when the tree is read again, and has only the rows near what shows in the page, with empty room for the others. With 2,000 rows there, opening a file took twice as long. The current row and the field for a name are always there. All rows have the same height, 1.3 rem, whatever script a name is in, because the empty room is worked out from it. The suite `many.e2e.js` checks that every row can still be reached.
 - **A fault in undoing,** found by the property tests in CI: after a crash in the middle of an undo, restoring a folder together with a file that belongs in it, and undoing that, left the file's name in the folder's order. No text was lost, as names that are not there are skipped.
@@ -286,6 +288,25 @@ This is the step with the most risk for what already works. Apart from the tabs 
 - **License notices:** an app that is given to others must carry those of the libraries and the font in it. A script collects them; they are in the download and in an About window.
 - **A real Linux desktop first** (owner's decision): so far only WSL has been tried. The owner runs a short checklist in an Ubuntu desktop in a virtual machine, with Hyper-V, which is part of Windows 11 Pro. `M3_GATE.md` says how to set it up. The rows are those that depend on the desktop: typing, the clipboard, dialogs, dragging, full screen, the recycle bin and the watcher.
 
+**As built** (choices are Claude's):
+
+- **The version** is in `Cargo.toml` (all crates, the engine and the app shell) and `app/package.json`. The status bar shows it, and a click there opens the About window.
+- **License notices:** `scripts/licenses.mjs` runs at the end of each `pnpm build`, so they always fit what was built. It takes in the Rust libraries of the app and the engine for the system it runs on, the Rust standard library, the JavaScript in the bundle, as Vite lists it, and the font. The same text is there only once, with the names of all it belongs to. The texts for code inside a library that comes from elsewhere are taken in too. The build stops at a license that is not on the script's list, or when a library has no real license text, only a pointer to one. Libraries that come without a text, or only with a pointer to it, get that of their sister library, or the standard text with their authors' names.
+- **The download:** `scripts/package-linux.sh` packs the release build, `LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt` and `README.txt` (from `scripts/linux-readme.txt`). A build that is not a release has its commit in the name.
+- **The workflow** `linux-app.yml` builds, packs, unpacks and starts it on Ubuntu 24.04. It runs for pull requests that change what goes into the download, by hand, and for a version tag. For a tag it also makes a **draft** of the pre-release, which nobody else sees; the owner publishes it. A tag that is not the version in `Cargo.toml` stops it.
+- **Order:** the owner runs `M3_GATE.md` on the download that the pull request makes; what fails is fixed there; then merge, tag, and publish.
+- **Added to the checklist:** how long the start takes, because an app on Linux waits for the desktop's settings service when that is broken (found in step 11 on GitHub's machines); the middle mouse button, which pasted nothing in an earlier test; light and dark from the system.
+
+### 3.11 Windows by hand (step 14)
+
+The Windows app has only been run by the tests in CI, because Smart App Control blocks it on the owner's computer. **Windows Sandbox** is a clean, throwaway Windows in a window, where it can run without changing the security of the computer (owner's decision, 2026-12-27). What follows is Claude's:
+
+- **After step 13,** so that the rows for writing are done once, with the paragraph settings in it.
+- **The app is the one CI builds** for `main`, `lexi-app-windows-debug`. The setup is in [M2_GATE](M2_GATE.md) part C. It has not been tried: that Lexi starts there at all is the first check.
+- **The rows:** those of M1 and M2 that were put off, and in part D of `M3_GATE.md` what M3 added and what differs on Windows. Other languages still wait until M5.
+- **What the Sandbox cannot show:** it forgets everything when it is closed, so Lexi's list of projects is only kept while it is open; and Smart App Control and the warning for unsigned programs on a normal computer are not tried there.
+- **Later milestones** end with a short round in the Sandbox too. Whether the plain Windows app is published with a version before M10 is the owner's decision, once this step has passed.
+
 ## 4. Testing
 
 | Layer | Tests |
@@ -294,7 +315,7 @@ This is the step with the most risk for what already works. Apart from the tabs 
 | Engine (`lexi-core`) | Unit and property tests for the word count (counting per block equals counting the whole) and for changing the title |
 | Interface | Vitest for the rules of the tree, open documents and recovery, without Tauri |
 | Whole app | New suites for projects, the Explorer, the watcher, recovery and split view, on both systems in CI. The M2 suites keep running |
-| By hand | A checklist, `docs/plans/M3_GATE.md`, in WSL, with a short part for an Ubuntu desktop in a virtual machine |
+| By hand | A checklist, `docs/plans/M3_GATE.md`, in WSL, with a short part for an Ubuntu desktop in a virtual machine, and after 0.1 one for Windows Sandbox |
 
 Not covered by automatic tests: the system's folder dialog, and the recycle bin beyond "the file is gone from the project and in the bin".
 
@@ -308,7 +329,23 @@ The owner writes the chapter carried over from M2 in a real project, from step 6
 
 ### 5.2 Checklist by hand
 
-On the Ubuntu desktop: the short part of `M3_GATE.md` (3.10). In WSL: its other rows, and rows 1 to 4 of [M1_GATE.md](M1_GATE.md), because step 3 changes how the page and the engine are connected. Rows in other languages wait until M5, those on Windows for a later milestone (owner's decisions, 2026-12-24).
+On the Ubuntu desktop: the short part of `M3_GATE.md` (3.10). In WSL: its other rows, and rows 1 to 4 of [M1_GATE.md](M1_GATE.md), because step 3 changes how the page and the engine are connected. Rows in other languages wait until M5, those on Windows until step 14 (owner's decisions, 2026-12-24 and 2026-12-27).
+
+**Results** (owner):
+
+| Rows | Where | Build | Date | Result |
+|---|---|---|---|---|
+| M1_GATE 1 to 4 | WSL | `62d81c5` | 2026-12-26 | Pass |
+| M3_GATE P1 to P8 | WSL | `62d81c5` | 2026-12-27 | Pass, with four suggestions (below) |
+| M3_GATE part C, the chapter | WSL | | 2026-12-27 | Pass. Paragraphs need their own indent and line spacing (5.4) |
+| M3_GATE U1 to U13 | Ubuntu desktop | `d7f4535` | 2026-12-27 | Pass. Lexi starts in 0.79 and 0.85 s (U1). The middle mouse button pastes the selected words (U5). After a crash Lexi asks whether to restore or discard the text that was not saved (U11) |
+
+What became of the suggestions from P1 to P8 (choices are Claude's):
+
+1. **Dismiss** stands next to Undo in the status bar. It takes the notice away, and with it the way to undo that operation.
+2. **Better support for other display scales**, such as 200% in Windows: nothing to change in Lexi (owner's decision, 2026-12-27). In WSL at 200% the mouse pointer is too big and clicks near its top, but LibreOffice has the same there. Lexi itself draws at the right size and sharply at scale 2. Not tried yet: a smaller pointer with `gsettings set org.gnome.desktop.interface cursor-size 12`, and 200% on the Ubuntu desktop.
+3. **The mouse wheel** did nothing in the page and the panes. This was a fault from step 11: Lexi told the webview not to use the graphics card when the page was already there, and the webview then lost the wheel. Now it is told before it starts. A test in `layout.e2e.js` uses the wheel.
+4. **The path in the status bar** starts at the project's folder for a file in the project. The whole path is in the tooltip, and shows for files elsewhere.
 
 ### 5.3 Budgets
 
@@ -354,7 +391,7 @@ Lexi's own work for a keystroke stays at 4 ms; the rest is the webview drawing.
 
 ### 5.4 Decisions due at the end of M3
 
-1. Indent and line spacing per paragraph, or per file as now. Carried over from M2; it needs the chapter.
+1. ~~Indent and line spacing per paragraph, or per file as now.~~ Decided by the owner on 2026-12-27: per paragraph too, for letters, poems and the like. [ADR-0016](../adr/0016-style-per-paragraph.md) says how; step 13 builds it.
 2. ~~Whether M8's first step, the format of the word libraries and `lexi pack`, comes next.~~ Decided by the owner on 2026-12-24: it is done during M3, after step 4 ([M8_PLAN](M8_PLAN.md)).
 
 ## 6. Risks in this milestone

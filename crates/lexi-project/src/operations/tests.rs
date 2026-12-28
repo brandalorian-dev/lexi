@@ -507,6 +507,32 @@ fn the_archive_does_not_mix_up_items() {
     );
 }
 
+/// A record of the Archive can hold any text, and restoring one item reads them all.
+/// Where a project could name another computer, Windows would sign the user in there.
+#[test]
+fn does_not_look_outside_the_project() {
+    let temp = Temp::new();
+    let project = book(&temp);
+    let outside = Temp::new();
+    fs::create_dir_all(outside.0.join("folder")).unwrap();
+    let outside = outside.0.join("folder");
+    for folder in [
+        outside.to_str().unwrap(),
+        "..",
+        "Research/../..",
+        r"\\localhost\none\x",
+        "//localhost/none/x",
+        "C:/",
+    ] {
+        assert!(project.order_of(folder).is_none(), "{folder}");
+    }
+    // A fixed folder counts as there, also when it is missing.
+    fs::remove_dir_all(project.root().join("Archive")).unwrap();
+    for folder in ["Archive", "Research", BOOK, ""] {
+        assert!(project.order_of(folder).is_some(), "{folder}");
+    }
+}
+
 #[test]
 fn works_with_long_paths() {
     let temp = Temp::new();

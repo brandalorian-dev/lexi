@@ -40,7 +40,7 @@ struct Step {
 
 /// The order of a folder before the operation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct OrderBefore {
+pub(super) struct OrderBefore {
     folder: String,
     /// All names in the order they were shown; `None` where names decided it.
     shown: Option<Vec<String>>,
@@ -228,12 +228,16 @@ impl Project {
     /// it is not there. (A fixed folder always counts as there: it is made when needed.)
     /// A record of the Archive can name a folder that comes back with the operation:
     /// [`Project::restore`] names the place in the Archive too, where it is before.
-    fn order_of(&self, folder: &str) -> Option<OrderBefore> {
-        if !is_folder(&self.root().join(folder)) && self.fixed_in(folder).is_none() {
+    pub(super) fn order_of(&self, folder: &str) -> Option<OrderBefore> {
+        // That record can hold any text. A full path, such as one on another computer, would
+        // take the place of the project's own, and on Windows even a look there signs the
+        // user in.
+        let disk = self.on_disk(folder).ok()?;
+        if !is_folder(&disk) && self.fixed_in(folder).is_none() {
             return None;
         }
         let shown = self.list(folder);
-        let settings = Settings::read(&super::folder_file(&self.root().join(folder))).ok()?;
+        let settings = Settings::read(&super::folder_file(&disk)).ok()?;
         let written = order(&settings).ok()?;
         let all = super::all_names(&shown, &written);
         let has_order = settings.get("order").is_ok_and(|o| o.is_some());

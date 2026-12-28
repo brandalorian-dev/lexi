@@ -1,7 +1,7 @@
 {
   "name": "lexi-app",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "license": "Apache-2.0",
   "type": "module",
   "packageManager": "pnpm@12.21.0",
@@ -12,7 +12,7 @@
     "wasm": "node ../scripts/build-wasm.mjs",
     "wasm:release": "node ../scripts/build-wasm.mjs --release",
     "dev": "pnpm wasm && vite",
-    "build": "pnpm wasm:release && vite build",
+    "build": "pnpm wasm:release && vite build && node ../scripts/licenses.mjs",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "test": "vitest run",
     "tauri": "tauri",
