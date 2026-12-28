@@ -1,6 +1,6 @@
 # M3 plan: Projects and Explorer (0.1)
 
-Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 11 done; for step 12 what the published app needs is built, and all checks by hand for version 0.1 ([M3_GATE](M3_GATE.md) parts A to C) passed on 2026-12-27. What is left of it is to merge, tag and publish. Steps 13 and 14 were added on 2026-12-27 and come after version 0.1. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 12 done: all checks by hand for version 0.1 ([M3_GATE](M3_GATE.md) parts A to C) passed on 2026-12-27. [Version 0.1](https://github.com/brandalorian-dev/lexi/releases/tag/v0.1.0) was published the same day (#49). Steps 13 and 14 were added on 2026-12-27 and come after it; step 13 is built (3.12). Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -306,6 +306,20 @@ The Windows app has only been run by the tests in CI, because Smart App Control 
 - **The rows:** those of M1 and M2 that were put off, and in part D of `M3_GATE.md` what M3 added and what differs on Windows. Other languages still wait until M5.
 - **What the Sandbox cannot show:** it forgets everything when it is closed, so Lexi's list of projects is only kept while it is open; and Smart App Control and the warning for unsigned programs on a normal computer are not tried there.
 - **Later milestones** end with a short round in the Sandbox too. Whether the plain Windows app is published with a version before M10 is the owner's decision, once this step has passed.
+
+### 3.12 Style per paragraph (step 13)
+
+[ADR-0016](../adr/0016-style-per-paragraph.md) fixes the settings, the comment in the file and what the editor does with them.
+
+**As built** (choices are Claude's):
+
+- **Where:** a block's alignment and settings are one value, `Format`, in `format.rs` of `lexi-core`. All changes of it are one kind of step, so undo, Enter, joining and pasting treat both alike.
+- **A value that changes nothing is not kept,** as with the style of a file: an indent from the left or right of zero, and a line spacing or space after that is the file's. The first-line indent always stays as it was set, because without it the place of the paragraph would count again.
+- **The panel shows how the paragraph looks,** so the first-line indent is 0 after a heading or a scene break. Where the selected paragraphs differ, the field is empty with "Mixed" in grey. On a heading the fields are off, and a line says why.
+- **"Selected paragraphs" can be chosen without a project too,** so the choice now always shows. Font and size are not in it.
+- **A comment with settings before a heading** stays a raw block of its own, and the heading can be edited as before.
+- **A first line that starts further out than the paper** stops at its edge on the screen, as it could not be read beyond that. The file keeps the value.
+- **Pasting into text** takes on the settings that are there. Pasting a whole paragraph into an empty one brings its own along, as with the alignment.
 
 ## 4. Testing
 

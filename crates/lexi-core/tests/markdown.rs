@@ -2,7 +2,8 @@
 
 use lexi_core::markdown::{Source, read, saved_form, write};
 use lexi_core::{
-    Align, BlockContent, BlockKind, Document, Editor, Marks, Position, Run, Selection, Step,
+    Align, BlockContent, BlockKind, Document, Editor, Format, Marks, ParagraphSetting, Position,
+    Run, Selection, Step,
 };
 use proptest::prelude::*;
 
@@ -926,7 +927,8 @@ fn arb_block() -> impl Strategy<Value = BlockContent> {
         1 => Just(Align::Justify),
     ];
     let chars = prop::collection::vec((prop::sample::select(ALPHABET), 0..12usize), 0..24);
-    (kind, align, chars).prop_map(|(kind, align, chars)| {
+    let format = (align, arb_settings()).prop_map(|(align, settings)| settings.with_align(align));
+    (kind, format, chars).prop_map(|(kind, format, chars)| {
         if kind == BlockKind::SceneBreak {
             return BlockContent::scene_break();
         }
@@ -951,8 +953,31 @@ fn arb_block() -> impl Strategy<Value = BlockContent> {
             .unwrap()
             .with_runs(runs)
             .unwrap()
-            .with_align(align)
+            .with_format(format.for_kind(kind))
             .unwrap()
+    })
+}
+
+/// A format with some settings, in any unit, and no alignment.
+fn arb_settings() -> impl Strategy<Value = Format> {
+    let unit = prop::sample::select(&["in", "cm", "mm", "pt"][..]);
+    let one = (0usize..5, -4000i32..4000, unit);
+    prop::collection::vec(one, 0..4).prop_map(|settings| {
+        let mut format = Format::default();
+        for (setting, thousandths, unit) in settings {
+            let setting = ParagraphSetting::ALL[setting];
+            let unit = if setting == ParagraphSetting::LineSpacing {
+                ""
+            } else {
+                unit
+            };
+            // Those out of range are left out.
+            let _ = format.set(
+                setting,
+                &format!("{}{unit}", lexi_core::style::Decimal(thousandths)),
+            );
+        }
+        format
     })
 }
 
@@ -1013,6 +1038,10 @@ const TOKENS: &[&str] = &[
     "[^1]",
     "[^1]: n",
     "[r]: /u",
+    "<!-- indent: 0in -->\n",
+    "<!-- center; left-indent: 1in -->\n",
+    "<!-- indent: 9in -->\n",
+    "<!-- center -->\n",
     "<div>",
     "</div>",
     "=",
@@ -1128,6 +1157,62 @@ fn apply_edit(ed: &mut Editor, edit: Edit) {
             let _ = ed.set_block_kind(kind, 0.0);
         }
     }
+}
+
+/// The settings of a paragraph stand in the comment before it (ADR-0016).
+#[test]
+fn paragraphs_have_settings() {
+    let text = "<!-- left-indent: 0.5in; line-spacing: 1 -->\nMy dear Anna,\n\n\
+                > <!-- center; indent: 0in -->\n> The sea\n>\n> gives\n";
+    let file = read(text);
+    let formats: Vec<String> = file
+        .document
+        .blocks()
+        .iter()
+        .map(|b| b.format().to_string())
+        .collect();
+    assert_eq!(
+        formats,
+        [
+            "left-indent: 0.5in; line-spacing: 1",
+            "center; indent: 0in",
+            ""
+        ]
+    );
+    assert_eq!(write(&file.document, &file.source), text);
+    assert_eq!(fresh(&file.document), text);
+
+    // As someone else may write it: kept, and tidied once the paragraph is edited.
+    let text = "<!-- LINE-SPACING:1.50;center -->\nOne\n";
+    let file = read(text);
+    assert_eq!(write(&file.document, &file.source), text);
+    assert_eq!(
+        fresh(&file.document),
+        "<!-- center; line-spacing: 1.5 -->\nOne\n"
+    );
+}
+
+#[test]
+fn other_comments_stay_as_they_are() {
+    for comment in [
+        "<!-- indent: 9in -->",
+        "<!-- center; todo -->",
+        "<!-- indent: 1in; indent: 1in -->",
+        "<!-- size: 12pt -->",
+    ] {
+        let text = format!("{comment}\nOne\n");
+        let blocks = read(&text).document.contents();
+        assert_eq!(blocks[0].kind(), BlockKind::Raw, "{comment}");
+        assert_eq!(blocks.last().unwrap().format(), Format::default());
+        let quoted = read(&format!("> {comment}\n> One\n")).document.contents();
+        assert_eq!(quoted[0].kind(), BlockKind::Raw, "{comment}");
+    }
+    // A heading cannot have settings, and stays one that can be edited.
+    let text = "<!-- center; indent: 1in -->\n# One\n";
+    let file = read(text);
+    let kinds: Vec<BlockKind> = file.document.blocks().iter().map(|b| b.kind()).collect();
+    assert_eq!(kinds, [BlockKind::Raw, BlockKind::Heading(1)]);
+    assert_eq!(write(&file.document, &file.source), text);
 }
 
 /// An indented definition is one only below another: apart from it, it would be code.

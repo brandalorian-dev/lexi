@@ -6,24 +6,24 @@
 use std::fmt;
 
 /// A decimal number, in thousandths.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Decimal(pub u32);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Decimal(pub i32);
 
 impl Decimal {
-    /// Reads "12", "0.25" or ".5". More than three places are rounded.
+    /// Reads "12", "0.25" or ".5", without a sign. More than three places are rounded.
     pub fn parse(text: &str) -> Option<Self> {
         let (whole, places) = text.split_once('.').unwrap_or((text, ""));
         let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
         if (whole.is_empty() && places.is_empty()) || !digits(whole) || !digits(places) {
             return None;
         }
-        let whole: u32 = if whole.is_empty() {
+        let whole: i32 = if whole.is_empty() {
             0
         } else {
             whole.parse().ok()?
         };
-        let place = |i: usize| places.as_bytes().get(i).map_or(0, |b| u32::from(b - b'0'));
-        let round = u32::from(place(3) >= 5);
+        let place = |i: usize| places.as_bytes().get(i).map_or(0, |b| i32::from(b - b'0'));
+        let round = i32::from(place(3) >= 5);
         let thousandths = place(0) * 100 + place(1) * 10 + place(2) + round;
         Some(Self(whole.checked_mul(1000)?.checked_add(thousandths)?))
     }
@@ -35,14 +35,16 @@ impl Decimal {
 
 impl fmt::Display for Decimal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let places = format!("{:03}", self.0 % 1000);
+        let sign = if self.0 < 0 { "-" } else { "" };
+        let thousandths = self.0.unsigned_abs();
+        let places = format!("{:03}", thousandths % 1000);
         let places = places.trim_end_matches('0');
         let point = if places.is_empty() { "" } else { "." };
-        write!(f, "{}{point}{places}", self.0 / 1000)
+        write!(f, "{sign}{}{point}{places}", thousandths / 1000)
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Unit {
     Pt,
     In,
@@ -73,23 +75,28 @@ impl Unit {
 }
 
 /// A length in the unit it was given in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Length {
     pub value: Decimal,
     pub unit: Unit,
 }
 
 impl Length {
-    pub const fn pt(thousandths: u32) -> Self {
+    pub const fn pt(thousandths: i32) -> Self {
         Self {
             value: Decimal(thousandths),
             unit: Unit::Pt,
         }
     }
 
-    /// Reads "0.2in", "5 mm" or "12" (points).
+    /// Reads "0.2in", "5 mm", "-1cm" or "12" (points).
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
+        if let Some(rest) = text.strip_prefix('-') {
+            let mut length = Self::parse(rest).filter(|_| !rest.trim_start().starts_with('-'))?;
+            length.value.0 = -length.value.0;
+            return Some(length);
+        }
         let (number, unit) = Unit::ALL
             .into_iter()
             .find_map(|unit| Some((text.strip_suffix(unit.name())?.trim_end(), unit)))
@@ -205,10 +212,7 @@ impl Style {
     }
 
     fn set_value(&mut self, setting: Setting, text: &str) -> bool {
-        let length = |min: f64, max: f64| {
-            // The tolerance lets a metric length equal a limit given in inches.
-            Length::parse(text).filter(|l| (min - 0.01..=max + 0.01).contains(&l.points()))
-        };
+        let length = |min: f64, max: f64| length_within(text, min, max);
         match setting {
             Setting::Font => {
                 let name = text.trim();
@@ -222,10 +226,7 @@ impl Style {
             }
             Setting::Size => replace(&mut self.size, length(6.0, 72.0)),
             Setting::Indent => replace(&mut self.indent, length(0.0, 144.0)),
-            Setting::LineSpacing => replace(
-                &mut self.line_spacing,
-                Decimal::parse(text.trim()).filter(|n| (1000..=3000).contains(&n.0)),
-            ),
+            Setting::LineSpacing => replace(&mut self.line_spacing, line_spacing_from(text)),
             Setting::ParagraphSpacing => replace(&mut self.paragraph_spacing, length(0.0, 72.0)),
         }
     }
@@ -301,6 +302,16 @@ impl Style {
     }
 }
 
+/// A length from its text, if it lies between two lengths in points.
+pub(crate) fn length_within(text: &str, min: f64, max: f64) -> Option<Length> {
+    // The tolerance lets a metric length equal a limit given in inches.
+    Length::parse(text).filter(|l| (min - 0.01..=max + 0.01).contains(&l.points()))
+}
+
+pub(crate) fn line_spacing_from(text: &str) -> Option<Decimal> {
+    Decimal::parse(text.trim()).filter(|n| (1000..=3000).contains(&n.0))
+}
+
 fn replace<T>(field: &mut Option<T>, value: Option<T>) -> bool {
     let usable = value.is_some();
     if usable {
@@ -341,6 +352,9 @@ mod tests {
         assert!((points("2.54cm") - 72.0).abs() < 1e-9);
         assert!((points("5mm") - 14.173).abs() < 1e-3);
         assert_eq!(Length::parse("5mm").unwrap().to_string(), "5mm");
+        assert_eq!(points("-0.5in"), -36.0);
+        assert_eq!(Length::parse("-0.25in").unwrap().to_string(), "-0.25in");
+        assert_eq!(Length::parse("--1in"), None);
         assert_eq!(Length::parse("12px"), None);
         assert_eq!(Length::parse("in"), None);
     }

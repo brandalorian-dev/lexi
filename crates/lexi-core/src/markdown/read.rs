@@ -8,8 +8,9 @@ use pulldown_cmark::{Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd
 use super::header::read_style;
 use super::saved::is_blank;
 use super::{Group, MarkdownFile, Source};
-use crate::block::{Align, BlockContent, BlockKind};
+use crate::block::{BlockContent, BlockKind};
 use crate::document::Document;
+use crate::format::Format;
 use crate::marks::{Marks, Run};
 
 /// The parser's extensions: those whose constructs must be recognised (and kept
@@ -31,7 +32,7 @@ pub(super) fn read(text: &str) -> MarkdownFile {
     let text = normalize_line_endings(text);
     let (header, body) = split_header(&text);
 
-    let items = merge_alignment(body, top_level_items(body));
+    let items = merge_formats(body, top_level_items(body));
     let mut builder = Builder {
         body,
         pos: 0,
@@ -93,14 +94,14 @@ struct Item {
     range: Range<usize>,
     /// The blocks it reads as, or `None` for a raw block.
     blocks: Option<Vec<BlockContent>>,
-    /// For an HTML block that is an alignment comment: its alignment.
-    align_comment: Option<Align>,
-    /// A paragraph or heading, which an alignment comment can apply to.
-    alignable: bool,
+    /// For an HTML block that is a format comment: the format.
+    format_comment: Option<Format>,
+    /// The kind of a paragraph or heading, which a format comment can apply to.
+    kind: Option<BlockKind>,
     /// A footnote definition.
     footnote: bool,
     /// For a block quote: the source of each of its paragraphs, from the start
-    /// of its first line (its alignment comment, if any) to its end.
+    /// of its first line (its format comment, if any) to its end.
     parts: Vec<Range<usize>>,
 }
 
@@ -109,8 +110,8 @@ impl Item {
         Item {
             range,
             blocks,
-            align_comment: None,
-            alignable: false,
+            format_comment: None,
+            kind: None,
             footnote: false,
             parts: Vec::new(),
         }
@@ -165,12 +166,13 @@ fn convert(body: &str, events: &[(Event<'_>, Range<usize>)]) -> Item {
     match &events[0].0 {
         Event::Start(Tag::FootnoteDefinition(_)) => item.footnote = true,
         Event::Start(Tag::Paragraph) => {
-            item.alignable = true;
+            item.kind = Some(BlockKind::Paragraph);
             item.blocks = inline(inner, BlockKind::Paragraph).map(|b| vec![b]);
         }
         Event::Start(Tag::Heading { level, .. }) => {
-            item.alignable = true;
-            item.blocks = inline(inner, BlockKind::Heading(heading_level(*level))).map(|b| vec![b]);
+            let kind = BlockKind::Heading(heading_level(*level));
+            item.kind = Some(kind);
+            item.blocks = inline(inner, kind).map(|b| vec![b]);
         }
         Event::Start(Tag::BlockQuote(None)) => {
             if let Some((blocks, parts)) = quote(body, &item.range, inner) {
@@ -186,7 +188,7 @@ fn convert(body: &str, events: &[(Event<'_>, Range<usize>)]) -> Item {
                     _ => None,
                 })
                 .collect();
-            item.align_comment = alignment_comment(&html);
+            item.format_comment = comment_format(&html);
         }
         _ => {}
     }
@@ -204,20 +206,9 @@ fn heading_level(level: HeadingLevel) -> u8 {
     }
 }
 
-/// The alignment named by a comment such as `<!-- center -->`, if `html` is one.
-fn alignment_comment(html: &str) -> Option<Align> {
-    let inside = html
-        .trim()
-        .strip_prefix("<!--")?
-        .strip_suffix("-->")?
-        .trim();
-    match inside.to_ascii_lowercase().as_str() {
-        "left" => Some(Align::Left),
-        "center" => Some(Align::Center),
-        "right" => Some(Align::Right),
-        "justify" => Some(Align::Justify),
-        _ => None,
-    }
+/// The format in a comment such as `<!-- center; indent: 0in -->`, if `html` is one.
+fn comment_format(html: &str) -> Option<Format> {
+    Format::parse(html.trim().strip_prefix("<!--")?.strip_suffix("-->")?)
 }
 
 /// The paragraphs of a block quote with the source of each (see `Item::parts`),
@@ -273,8 +264,8 @@ fn quote(
 
     let mut blocks = Vec::new();
     let mut parts = Vec::new();
-    // A pending alignment comment: its alignment, where it ends, where its line starts.
-    let mut align: Option<(Align, usize, usize)> = None;
+    // A pending format comment: the format, where it ends, where its line starts.
+    let mut format: Option<(Format, usize, usize)> = None;
     for child in children {
         let range = &child[0].1;
         match &child[0].0 {
@@ -284,19 +275,19 @@ fn quote(
                 }
                 let mut block = inline(&child[1..child.len() - 1], BlockKind::BlockQuote)?;
                 let mut start = line_start(range.start);
-                if let Some((a, end, comment_start)) = align.take() {
+                if let Some((f, end, comment_start)) = format.take() {
                     // The comment must be on the line just before the paragraph.
                     if body[end..range.start].contains('\n') {
                         return None;
                     }
-                    block = block.with_align(a).ok()?;
+                    block = block.with_format(f).ok()?;
                     start = comment_start;
                 }
                 let end = range.start + body[range.clone()].trim_end_matches('\n').len();
                 blocks.push(block);
                 parts.push(start..end);
             }
-            Event::Start(Tag::HtmlBlock) if align.is_none() => {
+            Event::Start(Tag::HtmlBlock) if format.is_none() => {
                 let html: String = child
                     .iter()
                     .filter_map(|(e, _)| match e {
@@ -307,16 +298,12 @@ fn quote(
                 if !html.ends_with('\n') {
                     return None;
                 }
-                align = Some((
-                    alignment_comment(&html)?,
-                    range.end,
-                    line_start(range.start),
-                ));
+                format = Some((comment_format(&html)?, range.end, line_start(range.start)));
             }
             _ => return None,
         }
     }
-    if align.is_some() || blocks.is_empty() {
+    if format.is_some() || blocks.is_empty() {
         return None;
     }
     Some((blocks, parts))
@@ -416,28 +403,30 @@ fn inline(events: &[(Event<'_>, Range<usize>)], kind: BlockKind) -> Option<Block
         .ok()
 }
 
-/// Applies each alignment comment to the paragraph or heading on the next line.
-fn merge_alignment(body: &str, items: Vec<Item>) -> Vec<Item> {
+/// Applies each format comment to the paragraph or heading on the next line. One with
+/// settings that a heading cannot have stays a raw block before it.
+fn merge_formats(body: &str, items: Vec<Item>) -> Vec<Item> {
     let mut out: Vec<Item> = Vec::with_capacity(items.len());
     let mut iter = items.into_iter().peekable();
     while let Some(item) = iter.next() {
-        let applies = item.align_comment.is_some()
-            && body[item.range.clone()].ends_with('\n')
-            && iter.peek().is_some_and(|next| {
-                next.alignable && !body[item.range.end..next.range.start].contains('\n')
-            });
-        if !applies {
+        let format = item.format_comment.filter(|format| {
+            body[item.range.clone()].ends_with('\n')
+                && iter.peek().is_some_and(|next| {
+                    next.kind.is_some_and(|k| format.for_kind(k) == *format)
+                        && !body[item.range.end..next.range.start].contains('\n')
+                })
+        });
+        let Some(format) = format else {
             out.push(item);
             continue;
-        }
-        let align = item.align_comment.unwrap_or_default();
+        };
         let next = iter.next().expect("peeked");
         out.push(Item::new(
             item.range.start..next.range.end,
             next.blocks.and_then(|blocks| {
                 blocks
                     .into_iter()
-                    .map(|b| b.with_align(align).ok())
+                    .map(|b| b.with_format(format).ok())
                     .collect()
             }),
         ));

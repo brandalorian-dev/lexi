@@ -98,6 +98,33 @@ describe("The clipboard", () => {
     await expectMarkdown("");
   });
 
+  it("takes the settings of paragraphs along", async () => {
+    await type("Dear Anna,");
+    await press("r", { ctrl: true });
+    await $("label=Selected paragraphs").click();
+    for (const [name, value] of [["indent", "-0.5"], ["left-indent", "1"], ["line-spacing", "1"]]) {
+      await browser.execute(
+        (name, value) => {
+          const field = document.querySelector(`#style-${name}`);
+          field.focus();
+          field.value = value;
+          field.dispatchEvent(new Event("change", { bubbles: true }));
+        },
+        name,
+        value,
+      );
+    }
+    await expectMarkdown(/line-spacing: 1 -->/);
+    const written = await markdown();
+    await $("label=This file").click();
+    await editor().click();
+    await press("a", { ctrl: true });
+    await press("c", { ctrl: true });
+    await start();
+    await press("v", { ctrl: true });
+    await expectMarkdown(written);
+  });
+
   it("cuts and pastes a part of a paragraph into another", async () => {
     await type("one ");
     await press("b", { ctrl: true });

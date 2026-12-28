@@ -98,6 +98,7 @@ describe("engine", () => {
       strikethrough: "none",
       kinds: [{ kind: "heading", level: 2 }],
       aligns: ["left"],
+      paragraphs: [],
       canUndo: false,
       canRedo: false,
     });

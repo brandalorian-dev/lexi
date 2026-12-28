@@ -87,6 +87,8 @@
   const view = $derived(views?.[tabsState.half]);
   const stats = $derived(allStats[tabsState.half]);
   const style = $derived(stats.style);
+  /** As text, so that the same settings are the same value. */
+  const paragraphs = $derived(JSON.stringify(stats.selection?.paragraphs ?? []));
   const isSplit = (state: TabsState): boolean => state.halves[1].tabs.length > 0;
   const split = $derived(isSplit(tabsState));
   /** The file that is shown, if there is one. */
@@ -691,6 +693,7 @@
     <StylePanel
       view={shownFile ? view : undefined}
       {style}
+      {paragraphs}
       follows={shownFile !== null && isInProject(shownFile.path)}
       project={projectsState.project?.style ?? null}
       onproject={async (changes) => (await projects?.setStyle(changes)) ?? null}

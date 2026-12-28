@@ -6,9 +6,10 @@
 //! it was. Every step also says how positions move, so a selection or a bookmark
 //! can follow the text it pointed at.
 
-use crate::block::{Align, Block, BlockContent, BlockId, BlockKind};
+use crate::block::{Block, BlockContent, BlockId, BlockKind};
 use crate::document::Document;
 use crate::error::ModelError;
+use crate::format::Format;
 use crate::marks::{Run, normalize_runs};
 use crate::position::Position;
 use crate::style::Style;
@@ -42,20 +43,21 @@ pub enum Step {
         runs: Vec<Run>,
     },
     /// Splits a block at `at`. The text after `at` moves into a new block with id
-    /// `new_id`, kind `kind` and alignment `align`, placed right after.
+    /// `new_id`, kind `kind` and format `format`, placed right after.
     SplitBlock {
         at: Position,
         new_id: BlockId,
         kind: BlockKind,
-        align: Align,
+        format: Format,
     },
     /// Appends the next block's text to `block` and removes the next block. The
-    /// joined block keeps `block`'s kind and alignment.
+    /// joined block keeps `block`'s kind and format.
     JoinBlocks { block: BlockId },
-    /// Changes a text block into another kind of text block.
+    /// Changes a text block into another kind of text block. One with settings that the new
+    /// kind cannot have must lose them first.
     SetKind { block: BlockId, kind: BlockKind },
-    /// Changes a text block's alignment.
-    SetAlign { block: BlockId, align: Align },
+    /// Changes a text block's format.
+    SetFormat { block: BlockId, format: Format },
     /// Inserts a block so that it ends up at `index`.
     InsertBlock {
         index: usize,
@@ -173,11 +175,11 @@ impl Document {
                 at,
                 new_id,
                 kind,
-                align,
-            } => self.split_block(*at, *new_id, *kind, *align),
+                format,
+            } => self.split_block(*at, *new_id, *kind, *format),
             Step::JoinBlocks { block } => self.join_blocks(*block),
             Step::SetKind { block, kind } => self.set_kind(*block, *kind),
-            Step::SetAlign { block, align } => self.set_block_align(*block, *align),
+            Step::SetFormat { block, format } => self.set_block_format(*block, *format),
             Step::InsertBlock { index, id, content } => {
                 self.insert_block(*index, *id, content.clone())
             }
@@ -294,7 +296,7 @@ impl Document {
         at: Position,
         new_id: BlockId,
         kind: BlockKind,
-        align: Align,
+        format: Format,
     ) -> Result<(Step, StepMap), ModelError> {
         let i = self.text_block_index(at.block)?;
         if !kind.is_text() {
@@ -308,13 +310,13 @@ impl Document {
         let len = old.text.len();
         let head = BlockContent {
             kind: old.kind,
-            align: old.align,
+            format: old.format,
             text: old.text[..o].to_owned(),
             runs: runs_in(&old.runs, 0, o),
         };
         let tail = BlockContent {
             kind,
-            align,
+            format,
             text: old.text[o..].to_owned(),
             runs: runs_in(&old.runs, o, len),
         };
@@ -356,7 +358,7 @@ impl Document {
             at: Position::new(block, first_len),
             new_id: next.id,
             kind: second.kind,
-            align: second.align,
+            format: second.format,
         };
         let map = StepMap::Join {
             first: block,
@@ -391,19 +393,19 @@ impl Document {
         ))
     }
 
-    fn set_block_align(
+    fn set_block_format(
         &mut self,
         block: BlockId,
-        align: Align,
+        format: Format,
     ) -> Result<(Step, StepMap), ModelError> {
         let i = self.text_block_index(block)?;
         let content = &mut self.blocks[i].content;
-        let previous = content.align;
-        content.set_align(align)?;
+        let previous = content.format;
+        content.set_format(format)?;
         Ok((
-            Step::SetAlign {
+            Step::SetFormat {
                 block,
-                align: previous,
+                format: previous,
             },
             StepMap::Identity,
         ))
@@ -531,7 +533,7 @@ fn rebuild(old: &BlockContent, text: String, runs: Vec<Run>) -> Result<BlockCont
     let runs = normalize_runs(runs, text.len())?;
     let content = BlockContent {
         kind: old.kind,
-        align: old.align,
+        format: old.format,
         text,
         runs,
     };
@@ -602,6 +604,7 @@ fn shifted(runs: &[Run], by: usize) -> impl Iterator<Item = Run> + '_ {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::block::Align;
     use crate::marks::Marks;
 
     fn doc() -> Document {
@@ -741,7 +744,7 @@ mod tests {
                 at: Position::new(h, 5),
                 new_id,
                 kind: BlockKind::Paragraph,
-                align: Align::Center,
+                format: Align::Center.into(),
             },
         );
         assert_eq!(d.len(), 5);
@@ -758,7 +761,7 @@ mod tests {
                 at: Position::new(p, 8),
                 new_id: second,
                 kind: BlockKind::Paragraph,
-                align: Align::Left,
+                format: Format::default(),
             },
         );
         assert_eq!(d.block(p).unwrap().runs(), &[Run::new(6, 8, Marks::bold())]);
@@ -808,7 +811,7 @@ mod tests {
                     at: Position::new(h, 0),
                     new_id: p,
                     kind: BlockKind::Paragraph,
-                    align: Align::Left,
+                    format: Format::default(),
                 },
                 ModelError::IdInUse(p),
             ),
@@ -850,7 +853,7 @@ mod tests {
                 at: Position::new(first, 0),
                 new_id: bad,
                 kind: BlockKind::Paragraph,
-                align: Align::Left,
+                format: Format::default(),
             };
             assert_eq!(d.apply_step(&split), Err(ModelError::IdNotIssued(bad)));
         }

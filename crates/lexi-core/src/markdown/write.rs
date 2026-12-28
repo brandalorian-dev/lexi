@@ -4,8 +4,9 @@ use std::collections::HashSet;
 
 use super::header::with_style;
 use super::{Group, Source, read, saved_form, with_title};
-use crate::block::{Align, Block, BlockContent, BlockKind};
+use crate::block::{Block, BlockContent, BlockKind};
 use crate::document::{Document, empty_paragraph};
+use crate::format::Format;
 use crate::marks::{Marks, Run};
 
 /// What was written last, to know whether the blank text read before the next
@@ -438,17 +439,15 @@ fn reads_back(written: &str, expected: &BlockContent) -> bool {
     doc.len() == 1 && doc.blocks()[0].content() == expected
 }
 
-fn align_comment(align: Align) -> Option<&'static str> {
-    match align {
-        Align::Left => None,
-        Align::Center => Some("<!-- center -->"),
-        Align::Right => Some("<!-- right -->"),
-        Align::Justify => Some("<!-- justify -->"),
-    }
+/// The comment before a block with its format, if it has one (ADR-0016).
+fn format_comment(content: &BlockContent) -> Option<String> {
+    let format = content.format();
+    (format != Format::default()).then(|| format!("<!-- {format} -->"))
 }
 
 fn render(content: &BlockContent, style: Style) -> String {
-    let comment = align_comment(content.align());
+    let comment = format_comment(content);
+    let comment = comment.as_deref();
     let mut out = String::new();
     match content.kind() {
         BlockKind::SceneBreak => out.push_str("***"),

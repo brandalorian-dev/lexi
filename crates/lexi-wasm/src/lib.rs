@@ -39,6 +39,13 @@ impl Fragment {
         js(self.fragment.start_block(kind, level, align))
     }
 
+    /// Gives the block started last a setting, such as "left-indent" and "0.5in". Returns
+    /// whether it could be used.
+    #[wasm_bindgen(js_name = setSetting)]
+    pub fn set_setting(&mut self, name: &str, value: &str) -> bool {
+        self.fragment.set_setting(name, value)
+    }
+
     /// Adds text to the block started last.
     #[wasm_bindgen(js_name = addText)]
     pub fn add_text(
@@ -296,6 +303,24 @@ impl Editor {
     #[wasm_bindgen(js_name = setAlign)]
     pub fn set_align(&mut self, align: &str, now: f64) -> Result<(), JsError> {
         js(self.session.set_align(align, now))
+    }
+
+    /// Sets a setting of the selected paragraphs by its name (ADR-0016), from its text, or
+    /// takes it out.
+    #[wasm_bindgen(js_name = setParagraphs)]
+    pub fn set_paragraphs(
+        &mut self,
+        name: &str,
+        value: Option<String>,
+        now: f64,
+    ) -> Result<(), JsError> {
+        js(self.session.set_paragraphs(name, value.as_deref(), now))
+    }
+
+    /// Takes every setting but the alignment out of the selected paragraphs.
+    #[wasm_bindgen(js_name = resetParagraphs)]
+    pub fn reset_paragraphs(&mut self, now: f64) -> Result<(), JsError> {
+        js(self.session.reset_paragraphs(now))
     }
 
     pub fn undo(&mut self) -> Result<bool, JsError> {

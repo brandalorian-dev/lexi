@@ -19,6 +19,8 @@ pub enum ModelError {
     BadHeadingLevel(u8),
     /// Only paragraphs, headings and block quotes can be aligned.
     AlignNotAllowed,
+    /// Only paragraphs and block quotes have settings of their own.
+    SettingsNotAllowed,
     /// Scene breaks hold no text.
     TextNotAllowed,
     /// A raw block's source is empty or only whitespace.
@@ -75,6 +77,12 @@ impl fmt::Display for ModelError {
                 write!(f, "heading level {level} is not between 1 and 6")
             }
             Self::AlignNotAllowed => write!(f, "only text blocks can be aligned"),
+            Self::SettingsNotAllowed => {
+                write!(
+                    f,
+                    "only paragraphs and block quotes have settings of their own"
+                )
+            }
             Self::TextNotAllowed => write!(f, "a scene break holds no text"),
             Self::BlankRaw => write!(f, "a raw block needs source text"),
             Self::BadCharacter(c) => write!(f, "character {c:?} is not allowed here"),

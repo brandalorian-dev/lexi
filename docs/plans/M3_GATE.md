@@ -8,6 +8,7 @@ How to run the acceptance checks of M3 ([M3_PLAN.md](M3_PLAN.md) section 5, step
 | B | WSL | The rest of the checklist, and rows 1 to 4 of [M1_GATE.md](M1_GATE.md) |
 | C | WSL | The chapter, and one decision |
 | D (after 0.1) | Windows Sandbox | Step 14: the real Windows app |
+| E (after 0.1) | WSL | Step 13: a letter and a poem |
 
 Parts A to C can be done in any order. Part D waits until step 13 is merged, and checks in other languages until M5 (owner's decisions, 2026-12-24 and 2026-12-27).
 
@@ -143,6 +144,18 @@ Not yet: this is step 14, after version 0.1 and step 13. It shows the real Windo
 | W8 | F11, type a sentence, Escape. Maximize the window and put it back. Press Windows+Left | The page fills the screen, and the window comes back as it was |
 | W9 | Look at Lexi with your screen at 200% and at 100%, if the Sandbox follows it | Text is sharp, and the mouse clicks where it points |
 | W10 | Give a letter its own indents and line spacing (step 13), save, close the file and open it again | It looks the same |
+
+## E. A letter and a poem
+
+For step 13, in WSL and before part D. Build the branch of that step as in part B.
+
+| # | Steps | Passes when |
+|---|---|---|
+| L1 | In a scene, select the paragraphs of a letter. In the Information pane choose **Selected paragraphs** and set them in from both sides, with closer lines and space after the last one | You find it without help, and it looks like a letter |
+| L2 | Write a poem: first-line indent 0, some lines centred, others set in. Go on with Enter, and break lines with Shift+Enter | New lines carry on as the one before |
+| L3 | Select the letter and the text around it | Fields in which they differ say "Mixed". A new value goes to all of them, and one Ctrl+Z takes it back |
+| L4 | Copy the letter into another scene, and into LibreOffice | In Lexi it looks the same. In LibreOffice, note what arrives |
+| L5 | Close the scene and open it again. Then press **Use the file's style** with the letter selected | It is as you left it, and then like the rest of the scene |
 
 ## Reporting
 

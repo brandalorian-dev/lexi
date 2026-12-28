@@ -48,12 +48,23 @@ const top = () =>
     return at + (y - box.top) / box.height;
   });
 
+/** Chooses what the style panel is about. */
+const scope = (label) => $(`label=${label}`).click();
+
+/** How far a block's text is set in from the left and the right, in px. */
+const sides = (index) =>
+  browser.execute((index) => {
+    const style = getComputedStyle(document.querySelectorAll(".current .editor > *")[index]);
+    return [parseFloat(style.paddingLeft), parseFloat(style.paddingRight)];
+  }, index);
+
 /** What has the focus: the field's id, or the label. */
 const focusedField = async () => (await browser.execute(() => document.activeElement?.id)) || (await focused());
 
 describe("Style", () => {
   beforeEach(async () => {
     await emptyDocument();
+    await scope("This file");
     await fill('[aria-label="Unit of length"]', "in");
     await editor().click();
   });
@@ -134,6 +145,107 @@ describe("Style", () => {
     await browser.waitUntil(() =>
       browser.execute(() => document.querySelectorAll("#style-font option").length > 3),
     );
+  });
+
+  it("gives the selected paragraphs indents and spacing of their own", async () => {
+    await type("a");
+    await press(Key.Enter);
+    await type("b");
+    await press(Key.Enter);
+    await type("c");
+    await press(Key.ArrowUp, { shift: true });
+    await scope("Selected paragraphs");
+    await fill("#style-left-indent", "0.5");
+    await fill("#style-right-indent", "1");
+    await fill("#style-indent", "-0.25");
+    await fill("#style-line-spacing", "1");
+    await fill("#style-paragraph-spacing", "6");
+    const comment = "<!-- indent: -0.25in; left-indent: 0.5in; right-indent: 1in; line-spacing: 1; paragraph-spacing: 6pt -->";
+    await expectMarkdown(`a\n\n${comment}\nb\n\n${comment}\nc\n`);
+    expect((await layout()).slice(1)).toEqual([
+      [-24, 16, 19.2, 8],
+      [-24, 16, 19.2, 8],
+    ]);
+    expect(await sides(1)).toEqual([48, 96]);
+
+    // The zoom counts for them too.
+    await press("=", { ctrl: true, times: 5 });
+    expect((await layout())[1]).toEqual([-48, 32, 38.4, 16]);
+    await press("0", { ctrl: true });
+
+    // Each change is one step, and all of them go at once with the button.
+    await $("button=Use the file's style").click();
+    await expectMarkdown("a\n\nb\n\nc\n");
+    await expect($("button=Use the file's style")).toBeDisabled();
+    await press("z", { ctrl: true, times: 2 });
+    await expectMarkdown(/line-spacing: 1 -->/);
+    await expect(field("paragraph-spacing")).toHaveValue("0");
+  });
+
+  it("keeps a first line that starts further out on the paper", async () => {
+    await type("Out");
+    await scope("Selected paragraphs");
+    await fill("#style-indent", "-2");
+    await expectMarkdown("<!-- indent: -2in -->\nOut\n");
+    const out = () =>
+      browser.execute(() => {
+        const page = document.querySelector(".current .editor");
+        const range = document.createRange();
+        range.selectNodeContents(page.firstElementChild);
+        return Math.round(range.getBoundingClientRect().left - page.getBoundingClientRect().left);
+      });
+    expect(await out()).toBe(0);
+    await press("=", { ctrl: true, times: 5 });
+    expect(await out()).toBe(0);
+    await press("0", { ctrl: true });
+  });
+
+  it("shows what the selected paragraphs have, and nothing where they differ", async () => {
+    await type("a");
+    await press(Key.Enter);
+    await scope("Selected paragraphs");
+    await fill("#style-left-indent", "1");
+    // The caret of an empty paragraph stands where its text will: 1in and 0.2in.
+    await editor().click();
+    expect((await caret()).left).toBe(115);
+    await type("b");
+    // Enter carries it on, and a heading has none.
+    await press(Key.Enter);
+    await type("c");
+    await expect(field("left-indent")).toHaveValue("1");
+    await expect(field("indent")).toHaveValue("0.2");
+    await press("1", { ctrl: true, alt: true });
+    await expect(field("left-indent")).toBeDisabled();
+    await expectMarkdown("a\n\n<!-- left-indent: 1in -->\nb\n\n# c\n");
+    await press("z", { ctrl: true });
+    await press("a", { ctrl: true });
+    await expect(field("left-indent")).toHaveValue("");
+    await expect(field("line-spacing")).toHaveValue("1.25");
+    // A value for all of them.
+    await fill("#style-left-indent", "0");
+    await expectMarkdown("a\n\nb\n\nc\n");
+    await scope("This file");
+    await expect(field("size")).toHaveValue("12");
+  });
+
+  it("changes paragraphs with real keys, and keeps the focus in the panel", async () => {
+    await type("a");
+    await scope("Selected paragraphs");
+    await field("paragraph-spacing").click();
+    await press(Key.ArrowUp, { times: 3 });
+    await expectMarkdown("<!-- paragraph-spacing: 3pt -->\na\n");
+    expect(await focusedField()).toBe("style-paragraph-spacing");
+    await press("a", { ctrl: true });
+    await type("99");
+    await press(Key.Enter);
+    await expect(field("paragraph-spacing")).toHaveValue("3");
+    await expect($(".messages .error")).toBeExisting();
+    // A value still being typed goes to the paragraph it was meant for.
+    await press("a", { ctrl: true });
+    await type("9");
+    await editor().click();
+    await type("b");
+    await expectMarkdown(/^<!-- paragraph-spacing: 9pt -->\n(ab|ba)\n$/);
   });
 
   it("zooms the page and the caret without changing the file", async () => {

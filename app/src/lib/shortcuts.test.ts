@@ -32,6 +32,7 @@ const PLAIN: SelectionState = {
   strikethrough: "none",
   kinds: [{ kind: "paragraph", level: 0 }],
   aligns: ["left"],
+  paragraphs: [{ settings: {}, startsFlush: true }],
   canUndo: true,
   canRedo: true,
 };

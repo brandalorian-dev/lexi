@@ -2,9 +2,9 @@
 //! interface, so that the package needs no JSON parser.
 
 use lexi_core::markdown;
-use lexi_core::{BlockContent, BlockKind, Marks, Run, clean_text};
+use lexi_core::{Align, BlockContent, BlockKind, Marks, ParagraphSetting, Run, clean_text};
 
-use crate::session::{Result, align_named};
+use crate::session::Result;
 
 #[derive(Default)]
 pub struct Fragment {
@@ -26,10 +26,23 @@ impl Fragment {
             other => return Err(format!("unknown block kind {other:?}")),
         };
         let block = BlockContent::new(kind, "")
-            .and_then(|b| b.with_align(align_named(align).unwrap_or_default()))
+            .and_then(|b| b.with_align(Align::from_name(align).unwrap_or_default()))
             .map_err(|e| e.to_string())?;
         self.blocks.push(block);
         Ok(())
+    }
+
+    /// Gives the last block a setting by its name (ADR-0016). Returns false, and changes
+    /// nothing, if there is no such setting, the value cannot be used or the block cannot
+    /// have it.
+    pub fn set_setting(&mut self, name: &str, value: &str) -> bool {
+        let (Some(last), Some(setting)) =
+            (self.blocks.last_mut(), ParagraphSetting::from_key(name))
+        else {
+            return false;
+        };
+        let mut format = last.format();
+        format.set(setting, value) && last.set_format(format).is_ok()
     }
 
     /// Adds formatted text at the end of the last block.
@@ -49,7 +62,7 @@ impl Fragment {
         runs.push(Run::new(start, start + text.len(), marks));
         let block = BlockContent::new(last.kind(), format!("{}{text}", last.text()))
             .and_then(|b| b.with_runs(runs))
-            .and_then(|b| b.with_align(last.align()))
+            .and_then(|b| b.with_format(last.format()))
             .map_err(|e| e.to_string())?;
         self.blocks.push(block);
         Ok(())
@@ -94,6 +107,15 @@ mod tests {
         );
         assert_eq!(title.runs(), [Run::new(3, 6, Marks::bold())]);
         assert_eq!(brk.kind(), BlockKind::SceneBreak);
+        assert!(!f.set_setting("indent", "1in"));
+        f.start_block("quote", 0, "right").unwrap();
+        assert!(f.set_setting("indent", "-1in") && f.set_setting("line-spacing", "2"));
+        assert!(!f.set_setting("indent", "9in") && !f.set_setting("size", "9pt"));
+        f.add_text("x", Marks::none()).unwrap();
+        let format = f.blocks()[2].format().to_string();
+        assert_eq!(format, "right; indent: -1in; line-spacing: 2");
+        f.start_block("heading", 1, "left").unwrap();
+        assert!(!f.set_setting("indent", "1in"));
         assert!(f.start_block("heading", 9, "left").is_err());
         assert!(f.start_block("shape", 0, "left").is_err());
     }
