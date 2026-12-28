@@ -120,6 +120,14 @@ describe("The clipboard", () => {
     await editor().click();
     await press("a", { ctrl: true });
     await press("c", { ctrl: true });
+    // For LibreOffice, no style that the webview adds may stand before them.
+    const style = await browser.execute(async () => {
+      const { html } = await window.__TAURI_INTERNALS__.invoke("read_clipboard");
+      const { body } = new DOMParser().parseFromString(html, "text/html");
+      return body.querySelector("[data-lexi-settings]").getAttribute("style");
+    });
+    expect(style).toMatch(/margin-left: 1(in|cm)/);
+    expect(style).not.toMatch(/(^|; ?)-/);
     await start();
     await press("v", { ctrl: true });
     await expectMarkdown(written);

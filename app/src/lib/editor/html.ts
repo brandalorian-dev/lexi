@@ -77,7 +77,11 @@ function readSettings(text: string): BlockContent["settings"] {
   return Object.fromEntries(text.split(";").map((part) => part.split(":").map((s) => s.trim())));
 }
 
-/** Blocks as HTML. Text without a block of its own goes in without one. */
+/**
+ * Blocks as HTML. Text without a block of its own goes in without one. The others are in a
+ * `div`: WebKitGTK adds styles of its own to the outermost elements, and LibreOffice reads
+ * nothing in a style after the first name that starts with a dash.
+ */
 export function toHtml(blocks: readonly BlockContent[]): string {
   const [only] = blocks;
   if (blocks.length === 1 && only?.kind === "paragraph" && only.align === "left" && !only.settings) {
@@ -104,7 +108,7 @@ export function toHtml(blocks: readonly BlockContent[]): string {
   });
   // A raw block has its own mark, so the end of the selection needs another place.
   if (ended && shown[shown.length - 1]?.kind === "raw") html += `<span ${LEXI}="ended"></span>`;
-  return html;
+  return `<div>${html}</div>`;
 }
 
 // Reading

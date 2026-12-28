@@ -100,7 +100,7 @@ describe("copied text", () => {
     const ed = Editor.fromMarkdown("## One\n\n> **a** < b\n>\n> c\n\n***\n");
     ed.setSelection(1, 0, 4, 0);
     const html = toHtml(selectedBlocks(ed)).replace(/ (data-lexi|style)(="[^"]*")?/g, "");
-    expect(html).toBe("<h2>One</h2><blockquote><p><b>a</b> &lt; b</p><p>c</p></blockquote><hr>");
+    expect(html).toBe("<div><h2>One</h2><blockquote><p><b>a</b> &lt; b</p><p>c</p></blockquote><hr></div>");
     // A part of a paragraph is no paragraph.
     ed.setSelection(1, 1, 1, 3);
     expect(toHtml(selectedBlocks(ed))).toMatch(/^<span [^>]*>ne<\/span>$/);
