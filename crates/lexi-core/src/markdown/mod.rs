@@ -53,7 +53,7 @@ pub struct Source {
 }
 
 /// Blocks read from one piece of source: usually one block, a whole block quote,
-/// or a block with its alignment comment.
+/// or a block with its format comment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Group {
     /// The blank text between the previous group (or the header, or the start of
@@ -64,7 +64,7 @@ struct Group {
     blocks: Vec<(BlockId, BlockContent)>,
     /// For a block quote, one entry per block: the text between the previous
     /// part (or the start of the group) and this one, such as `\n>\n`, and the
-    /// part's own source, `>` markers and alignment comment included. Empty for
+    /// part's own source, `>` markers and format comment included. Empty for
     /// other groups.
     parts: Vec<(String, String)>,
 }

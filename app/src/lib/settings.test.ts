@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   inUnit,
+  lengthIn,
   loadPane,
   loadSplit,
   loadTypingAids,
@@ -112,5 +113,13 @@ describe("the unit of length", () => {
     expect(inUnit(14.4, "in")).toBe(0.2);
     expect(inUnit(14.4, "cm")).toBe(0.51);
     expect(inUnit(28.3464567, "cm")).toBe(1);
+  });
+
+  it("converts the lengths in a file, and leaves those in the same unit as they are", () => {
+    expect(lengthIn("-0.125in", "in")).toBe(-0.125);
+    expect(lengthIn("0.5in", "cm")).toBe(1.27);
+    expect(lengthIn("5mm", "cm")).toBe(0.5);
+    expect(lengthIn("36pt", "in")).toBe(0.5);
+    expect(lengthIn("1cm", "pt")).toBe(28.35);
   });
 });

@@ -65,6 +65,8 @@ describe("copied text", () => {
       "<!-- center -->\nLine one\\\nline *two*",
       "<!-- justify -->\nJustified & 5 \\< 6, [[Anna|her]] name",
       "> Quoted\n>\n> <!-- right -->\n> twice",
+      "<!-- left-indent: 0.5in; line-spacing: 1.15 -->\nDear Anna,",
+      "> <!-- center; indent: -1cm; right-indent: 5mm; paragraph-spacing: 6pt -->\n> in a quote",
       "***",
       "- a list\n  - with <b>tags</b>",
       "```\ncode\n\n  more\n```",
@@ -98,10 +100,35 @@ describe("copied text", () => {
     const ed = Editor.fromMarkdown("## One\n\n> **a** < b\n>\n> c\n\n***\n");
     ed.setSelection(1, 0, 4, 0);
     const html = toHtml(selectedBlocks(ed)).replace(/ (data-lexi|style)(="[^"]*")?/g, "");
-    expect(html).toBe("<h2>One</h2><blockquote><p><b>a</b> &lt; b</p><p>c</p></blockquote><hr>");
+    expect(html).toBe("<div><h2>One</h2><blockquote><p><b>a</b> &lt; b</p><p>c</p></blockquote><hr></div>");
     // A part of a paragraph is no paragraph.
     ed.setSelection(1, 1, 1, 3);
     expect(toHtml(selectedBlocks(ed))).toMatch(/^<span [^>]*>ne<\/span>$/);
+  });
+});
+
+describe("the settings of a paragraph", () => {
+  it("are CSS for other programs", () => {
+    const ed = Editor.fromMarkdown("<!-- indent: -0.5in; left-indent: 1in; line-spacing: 1.5 -->\nDear\n");
+    ed.setSelection(1, 0, 1, 4);
+    const html = toHtml(selectedBlocks(ed));
+    expect(html).toContain("text-indent: -0.5in; margin-left: 1in; line-height: 1.8");
+    // A part of the paragraph is only text.
+    ed.setSelection(1, 0, 1, 3);
+    expect(toHtml(selectedBlocks(ed))).not.toContain("indent");
+  });
+
+  it("stay behind when they come from another program", () => {
+    const settings = 'data-lexi-settings="indent: 1in" style="text-indent: 1in; margin-left: 1in; line-height: 3"';
+    expect(fromHtml(`<p ${settings}>a</p>`)[0]).not.toHaveProperty("settings");
+    expect(fromHtml(`<p data-lexi ${settings}>a</p>`)[0]?.settings).toEqual({ indent: "1in" });
+  });
+
+  it("do no harm if they were tampered with", () => {
+    const html = '<p data-lexi data-lexi-settings="indent: 99in; x; :; left-indent: 1in">a</p>';
+    const ed = Editor.fromMarkdown("");
+    ed.pasteBlocks(toFragment(fromHtml(html)), 0);
+    expect(ed.markdown()).toBe("<!-- left-indent: 1in -->\na\n");
   });
 });
 

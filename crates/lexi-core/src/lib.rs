@@ -7,7 +7,7 @@
 //! # Model
 //!
 //! A [`Document`] is a flat list of [`Block`]s, each with a stable [`BlockId`]. A
-//! block has a [`BlockKind`], an [`Align`]ment, its text as one string, and a sorted
+//! block has a [`BlockKind`], a [`Format`], its text as one string, and a sorted
 //! list of formatting [`Run`]s carrying [`Marks`]. Offsets are UTF-8 byte offsets on
 //! character boundaries; the WebAssembly binding converts them for the webview.
 //!
@@ -25,13 +25,15 @@
 //! # Markdown
 //!
 //! The [`markdown`] module reads and writes the Lexi Markdown dialect (ADR-0010),
-//! with the file's [`Style`] in its YAML header (ADR-0012).
+//! with the file's [`Style`] in its YAML header (ADR-0012) and the [`Format`] of a
+//! paragraph in a comment before it (ADR-0016).
 
 mod block;
 mod document;
 mod editor;
 mod error;
 pub mod find;
+mod format;
 pub mod markdown;
 mod marks;
 mod position;
@@ -45,9 +47,11 @@ pub mod yaml;
 pub use block::{Align, Block, BlockContent, BlockId, BlockKind};
 pub use document::Document;
 pub use editor::{
-    Changes, Coverage, Editor, GROUP_PAUSE_MS, HISTORY_LIMIT, MarkKind, SelectionState, clean_text,
+    Changes, Coverage, Editor, GROUP_PAUSE_MS, HISTORY_LIMIT, MarkKind, ParagraphState,
+    SelectionState, clean_text,
 };
 pub use error::ModelError;
+pub use format::{Format, ParagraphSetting};
 pub use marks::{Marks, Run, normalize_runs};
 pub use position::{Position, Selection};
 pub use step::{Bias, Mapping, Step, StepMap};

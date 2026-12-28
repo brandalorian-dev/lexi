@@ -5,7 +5,10 @@
 use std::fmt::Write;
 
 use lexi_core::markdown::{HeaderProblem, HeaderStyle, RawKind};
-use lexi_core::{Align, Block, BlockContent, BlockKind, Coverage, Marks, SelectionState, Style};
+use lexi_core::{
+    Block, BlockContent, BlockKind, Coverage, Format, Marks, ParagraphSetting, SelectionState,
+    Style,
+};
 
 use crate::convert::to_utf16;
 
@@ -38,13 +41,18 @@ fn kind_name(kind: BlockKind) -> (&'static str, u8) {
     }
 }
 
-pub fn align_name(align: Align) -> &'static str {
-    match align {
-        Align::Left => "left",
-        Align::Center => "center",
-        Align::Right => "right",
-        Align::Justify => "justify",
+/// Appends the settings of a paragraph as a JSON object: their names and values as in the
+/// file, such as `{"indent":"0.5in","line-spacing":"1"}`.
+fn settings(out: &mut String, format: &Format) {
+    out.push('{');
+    let mut comma = "";
+    for setting in ParagraphSetting::ALL {
+        if let Some(value) = format.text(setting) {
+            let _ = write!(out, "{comma}\"{}\":\"{value}\"", setting.key());
+            comma = ",";
+        }
     }
+    out.push('}');
 }
 
 /// Appends the fields of `marks` (without braces).
@@ -69,7 +77,7 @@ pub fn marks(out: &mut String, marks: &Marks) {
 
 /// Appends the state of the selection as a JSON object:
 /// `{"bold","italic","underline","strikethrough":"all"|"some"|"none",
-/// "kinds":[{"kind","level"}],"aligns":[names],"canUndo","canRedo"}`.
+/// "kinds":[{"kind","level"}],"aligns":[names],"paragraphs":[{"settings","startsFlush"}],"canUndo","canRedo"}`.
 pub fn selection_state(out: &mut String, state: &SelectionState, can_undo: bool, can_redo: bool) {
     let name = |coverage| match coverage {
         Coverage::All => "all",
@@ -92,7 +100,17 @@ pub fn selection_state(out: &mut String, state: &SelectionState, can_undo: bool,
     out.push_str("],\"aligns\":[");
     for (i, align) in state.aligns.iter().enumerate() {
         let comma = if i > 0 { "," } else { "" };
-        let _ = write!(out, "{comma}\"{}\"", align_name(*align));
+        let _ = write!(out, "{comma}\"{}\"", align.name());
+    }
+    out.push_str("],\"paragraphs\":[");
+    for (i, paragraph) in state.settings.iter().enumerate() {
+        out.push_str(if i > 0 {
+            ",{\"settings\":"
+        } else {
+            "{\"settings\":"
+        });
+        settings(out, &paragraph.format);
+        let _ = write!(out, ",\"startsFlush\":{}}}", paragraph.starts_flush);
     }
     let _ = write!(out, "],\"canUndo\":{can_undo},\"canRedo\":{can_redo}}}");
 }
@@ -142,7 +160,8 @@ pub fn style(out: &mut String, style: &Style, defaults: &Style, header: &HeaderS
 
 /// Appends a block as a JSON object:
 /// `{"id","kind","level","align","text","runs":[{"start","end",marks...}]}`. A raw
-/// block also has `"raw":"list"|"table"|"code"|"image"|"other"`, what it holds.
+/// block also has `"raw":"list"|"table"|"code"|"image"|"other"`, what it holds, and a
+/// paragraph or quote with settings of its own `"settings"`.
 pub fn block(out: &mut String, block: &Block) {
     let _ = write!(out, "{{\"id\":{},", block.id().0);
     block_fields(out, block.content());
@@ -159,9 +178,15 @@ fn block_fields(out: &mut String, block: &BlockContent) {
     let (kind, level) = kind_name(block.kind());
     let _ = write!(
         out,
-        "\"kind\":\"{kind}\",\"level\":{level},\"align\":\"{}\",\"text\":",
-        align_name(block.align())
+        "\"kind\":\"{kind}\",\"level\":{level},\"align\":\"{}\",",
+        block.align().name()
     );
+    if block.format().has_settings() {
+        out.push_str("\"settings\":");
+        settings(out, &block.format());
+        out.push(',');
+    }
+    out.push_str("\"text\":");
     string(out, block.text());
     out.push_str(",\"runs\":[");
     for (i, run) in block.runs().iter().enumerate() {
@@ -213,6 +238,22 @@ mod tests {
             concat!(
                 r#"{"id":1,"kind":"raw","level":0,"align":"left","text":"- a","#,
                 r#""runs":[],"raw":"list"}"#
+            )
+        );
+    }
+
+    #[test]
+    fn writes_the_settings_of_a_paragraph() {
+        let format = Format::parse("right; paragraph-spacing: 6; indent: -.5in").unwrap();
+        let quote = BlockContent::quote("a").unwrap();
+        let mut out = String::new();
+        content(&mut out, &quote.with_format(format).unwrap());
+        assert_eq!(
+            out,
+            concat!(
+                r#"{"kind":"quote","level":0,"align":"right","#,
+                r#""settings":{"indent":"-0.5in","paragraph-spacing":"6pt"},"#,
+                r#""text":"a","runs":[]}"#
             )
         );
     }

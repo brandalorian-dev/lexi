@@ -13,6 +13,11 @@ export interface Drawing {
   rebuildPending: boolean;
 }
 
+/** Whether two elements for a block differ at most in their style. */
+function isSameText(old: HTMLElement, el: HTMLElement): boolean {
+  return old.tagName === el.tagName && old.textContent === el.textContent && old.innerHTML === el.innerHTML;
+}
+
 export class Page {
   private elements = new Map<number, HTMLElement>();
   private data = new Map<number, BlockData>();
@@ -167,9 +172,15 @@ export class Page {
     }
     for (const block of changes.updated) {
       const el = renderBlock(document, block);
-      this.elements.get(block.id)?.replaceWith(el);
-      this.elements.set(block.id, el);
+      const old = this.elements.get(block.id);
       this.data.set(block.id, block);
+      if (old && isSameText(old, el)) {
+        // Only the format changed. A click that is on its way keeps its place in the text.
+        old.style.cssText = el.style.cssText;
+        continue;
+      }
+      old?.replaceWith(el);
+      this.elements.set(block.id, el);
     }
     if (changes.order) {
       let prev: Element | null = null;

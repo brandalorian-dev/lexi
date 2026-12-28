@@ -28,6 +28,7 @@ import {
   type Position,
   type SelectionData,
   type SelectionState,
+  type ParagraphSetting,
   type StyleData,
   type StyleSetting,
   type WordCount,
@@ -84,6 +85,7 @@ function scrollPane(el: HTMLElement): HTMLElement | null {
 
 /** The find bar and the field for a new name, which keep the focus while the page changes. */
 const KEEPS_FOCUS = "[data-keeps-focus]";
+const STYLE_PANEL = "[data-style-panel]";
 
 function focusIsKept(): boolean {
   return document.activeElement?.closest(KEEPS_FOCUS) != null;
@@ -115,6 +117,8 @@ export class EditorView implements DocumentPage {
   private lastPlace: Place | null | undefined;
   /** The right button was pressed in the page, and the menu for it has not opened yet. */
   private rightPressed = false;
+  /** A command from outside the page runs that must not move the focus to it. */
+  private leavesFocus = false;
   /** What was pasted last, for the debug panel. */
   lastPasted: Pasted | null = null;
   /** Whether quotes, dashes and ellipses are improved as they are typed. */
@@ -520,11 +524,27 @@ export class EditorView implements DocumentPage {
   }
 
   undo(): void {
-    this.command((ed) => ed.undo());
+    this.step((ed) => ed.undo());
   }
 
   redo(): void {
-    this.command((ed) => ed.redo());
+    this.step((ed) => ed.redo());
+  }
+
+  /** From the style panel, the focus stays there: what is typed next is for its field. */
+  private step(run: (ed: Editor) => unknown): void {
+    if (document.activeElement?.closest(STYLE_PANEL)) this.fromPanel(() => this.command(run));
+    else this.command(run);
+  }
+
+  /** Makes a change from the style panel, without moving the focus or the reader's place. */
+  private fromPanel(change: () => void): void {
+    this.leavesFocus = true;
+    try {
+      this.keepPlace(change);
+    } finally {
+      this.leavesFocus = false;
+    }
   }
 
   toggleMark(mark: MarkName): void {
@@ -597,6 +617,25 @@ export class EditorView implements DocumentPage {
     return this.styleCommand((ed, t0) => ed.resetStyle(t0));
   }
 
+  /**
+   * Sets a setting of the selected paragraphs, as for `setStyle`. The focus stays in the
+   * style panel.
+   */
+  setParagraphs(setting: ParagraphSetting, value: string): string | null {
+    return this.paragraphCommand((ed, t0) => ed.setParagraphs(setting, value, t0));
+  }
+
+  /** Puts the selected paragraphs back to the file's style. */
+  resetParagraphs(): string | null {
+    return this.paragraphCommand((ed, t0) => ed.resetParagraphs(t0));
+  }
+
+  private paragraphCommand(run: (ed: Editor, t0: number) => void): string | null {
+    let message: string | null = null;
+    this.fromPanel(() => (message = this.styleCommand(run)));
+    return message;
+  }
+
   private styleCommand(run: (ed: Editor, t0: number) => void): string | null {
     let message: string | null = null;
     this.command((ed, t0) => {
@@ -660,7 +699,10 @@ export class EditorView implements DocumentPage {
       pane.scrollTop = 0;
       return;
     }
-    const box = place.block.getBoundingClientRect();
+    // The change may have drawn the block anew.
+    const block = place.block.isConnected ? place.block : this.page.element(blockId(place.block));
+    if (!block) return;
+    const box = block.getBoundingClientRect();
     const above = place.part > 0 ? -place.part * box.height : place.gap;
     pane.scrollTop += box.top - (pane.getBoundingClientRect().top + above);
   }
@@ -743,11 +785,11 @@ export class EditorView implements DocumentPage {
         this.keepPlace(() => this.showStyle(doc));
       }
       doc.changed();
-      // Setting the selection moves the focus to the page. A change of style alone
+      // Setting the selection moves the focus to the page. A change of style
       // must not take it from the style panel, and no change from the page of the other half:
       // the text of an input method comes after the click that went there.
       const redrawn = changes.updated.length > 0 || changes.removed.length > 0 || changes.order !== null;
-      const isAway = focusIsKept() || isPage(document.activeElement);
+      const isAway = this.leavesFocus || focusIsKept() || isPage(document.activeElement);
       if (document.activeElement === this.host || (redrawn && !isAway)) syncDomSelection(ed, this.page);
     }
     this.updateCaret();

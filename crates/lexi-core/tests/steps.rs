@@ -8,7 +8,7 @@
 //! - mapping moves every valid position to a valid position.
 
 use lexi_core::{
-    Align, Bias, BlockContent, BlockKind, Document, Marks, Position, Run, Selection, Step,
+    Bias, BlockContent, BlockKind, Document, Format, Marks, Position, Run, Selection, Step,
     Transaction,
 };
 use proptest::prelude::*;
@@ -75,8 +75,9 @@ fn text_kind(n: u16) -> BlockKind {
     }
 }
 
-fn align(n: u16) -> Align {
-    [Align::Left, Align::Center, Align::Right, Align::Justify][n as usize % 4]
+fn format(n: u16) -> Format {
+    let all = ["left", "center", "indent: -1in", "right; line-spacing: 2"];
+    Format::parse(all[n as usize % 4]).unwrap()
 }
 
 /// Turns a random op into a step for this document. Some steps are invalid on
@@ -118,16 +119,16 @@ fn step_for(doc: &mut Document, op: &Op) -> Step {
             at: Position::new(id, pick_offset(&text, op.b)),
             new_id: doc.new_block_id(),
             kind: text_kind(op.c),
-            align: align(op.c / 4),
+            format: format(op.c / 4),
         },
         4 => Step::JoinBlocks { block: id },
         5 => Step::SetKind {
             block: id,
             kind: text_kind(op.c),
         },
-        6 => Step::SetAlign {
+        6 => Step::SetFormat {
             block: id,
-            align: align(op.c),
+            format: format(op.c),
         },
         7 => {
             let content = match op.c % 3 {

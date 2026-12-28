@@ -7,7 +7,7 @@
 // gets a placeholder <br> so it has a line to put the caret on; the placeholder
 // holds no text and does not count in offsets.
 
-import type { BlockData, RawKind, Run } from "../engine";
+import type { BlockData, ParagraphSettings, RawKind, Run } from "../engine";
 
 export const BLOCK_ATTR = "data-block-id";
 
@@ -57,6 +57,21 @@ function span(doc: Document, text: string, run: Run): HTMLElement {
   return el;
 }
 
+/** The settings of a paragraph in place of those of the file (Editor.svelte), with the zoom. */
+function layOut(el: HTMLElement, settings: ParagraphSettings): void {
+  const zoomed = (length: string): string => `calc(${length} * var(--zoom, 1))`;
+  if (settings.indent) {
+    // To the edge of the paper at most: text beyond it could not be read.
+    const edge = `calc(-1 * ${zoomed(settings["left-indent"] ?? "0in")} - var(--margin, 0in))`;
+    el.style.textIndent = `max(${zoomed(settings.indent)}, ${edge})`;
+  }
+  // Inside, as a quote has indents of its own outside.
+  if (settings["left-indent"]) el.style.paddingLeft = zoomed(settings["left-indent"]);
+  if (settings["right-indent"]) el.style.paddingRight = zoomed(settings["right-indent"]);
+  if (settings["line-spacing"]) el.style.lineHeight = `calc(1.2 * ${settings["line-spacing"]})`;
+  if (settings["paragraph-spacing"]) el.style.marginBottom = zoomed(settings["paragraph-spacing"]);
+}
+
 export function renderBlock(doc: Document, block: BlockData): HTMLElement {
   const el = doc.createElement(tagFor(block));
   el.setAttribute(BLOCK_ATTR, String(block.id));
@@ -64,6 +79,7 @@ export function renderBlock(doc: Document, block: BlockData): HTMLElement {
   if (block.align !== "left") el.style.textAlign = block.align;
   // The first-line indent would move the line off centre, or do nothing.
   if (block.align === "center" || block.align === "right") el.style.textIndent = "0";
+  if (block.settings) layOut(el, block.settings);
 
   if (block.kind === "sceneBreak" || block.kind === "raw") {
     el.setAttribute("data-atomic", "true");

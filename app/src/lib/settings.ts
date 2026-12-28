@@ -9,7 +9,7 @@ export type LengthUnit = "in" | "cm";
 const ZOOM_KEY = "lexi.zoom";
 const UNIT_KEY = "lexi.unit";
 const TYPING_AIDS_KEY = "lexi.typingAids";
-const POINTS: Record<LengthUnit, number> = { in: 72, cm: 72 / 2.54 };
+const POINTS = { in: 72, cm: 72 / 2.54, mm: 72 / 25.4, pt: 1 };
 
 /** The regions that measure in inches. */
 const INCH_REGIONS = new Set(["US", "LR", "MM"]);
@@ -114,7 +114,14 @@ export function saveSplit(percent: number, storage: Pick<Storage, "setItem"> = l
   storage.setItem(SPLIT_KEY, String(Math.round(percent * 10) / 10));
 }
 
+/** A length as in a file, such as "5mm", as a number in `unit`. */
+export function lengthIn(length: string, unit: keyof typeof POINTS): number {
+  const own = (Object.keys(POINTS) as Array<keyof typeof POINTS>).find((u) => length.endsWith(u)) ?? "pt";
+  const value = parseFloat(length);
+  return own === unit ? value : inUnit(value * POINTS[own], unit);
+}
+
 /** A length in points as a number in `unit`, with at most two places. */
-export function inUnit(points: number, unit: LengthUnit): number {
+export function inUnit(points: number, unit: keyof typeof POINTS): number {
   return Math.round((points / POINTS[unit]) * 100) / 100;
 }

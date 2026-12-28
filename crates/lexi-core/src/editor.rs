@@ -19,6 +19,7 @@ use crate::block::{Align, Block, BlockContent, BlockId, BlockKind};
 use crate::document::{Document, empty_paragraph};
 use crate::error::ModelError;
 use crate::find::Match;
+use crate::format::Format;
 use crate::marks::{Marks, Run};
 use crate::position::{Position, Selection};
 use crate::step::{Step, StepMap, check_range, runs_in};
@@ -108,6 +109,18 @@ pub struct SelectionState {
     pub kinds: Vec<BlockKind>,
     /// The alignments of the same blocks, each once, in document order.
     pub aligns: Vec<Align>,
+    /// The settings of those that can have their own ([`Editor::change_settings`]), each
+    /// once, in document order.
+    pub settings: Vec<ParagraphState>,
+}
+
+/// The settings of a paragraph or block quote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParagraphState {
+    /// Without the alignment.
+    pub format: Format,
+    /// Without an indent of its own the first line has none, whatever the file's is.
+    pub starts_flush: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,7 +183,7 @@ impl Tracker {
                 Step::DeleteText { block, .. }
                 | Step::SetRuns { block, .. }
                 | Step::SetKind { block, .. }
-                | Step::SetAlign { block, .. },
+                | Step::SetFormat { block, .. },
                 _,
             ) => self.update(*block),
             _ => {}
@@ -302,6 +315,15 @@ impl Editor {
             if !state.aligns.contains(&block.align()) {
                 state.aligns.push(block.align());
             }
+            if block.kind().allows_settings() {
+                let paragraph = ParagraphState {
+                    format: block.format().with_align(Align::Left),
+                    starts_flush: starts_flush(&self.doc, block),
+                };
+                if !state.settings.contains(&paragraph) {
+                    state.settings.push(paragraph);
+                }
+            }
         }
 
         let coverage: [Coverage; 4] = if self.selection.is_collapsed() {
@@ -406,7 +428,7 @@ impl Editor {
                 let part = single && (start > 0 || end < b.text().len());
                 BlockContent {
                     kind: if part { BlockKind::Paragraph } else { b.kind() },
-                    align: if part { Align::Left } else { b.align() },
+                    format: if part { Format::default() } else { b.format() },
                     text: b.text()[start..end].to_owned(),
                     runs: runs_in(b.runs(), start, end),
                 }
@@ -521,7 +543,7 @@ impl Editor {
     /// Pastes blocks with their formatting over the selection, as one undo group.
     ///
     /// One text block goes into the text at the caret; into an empty block, it brings
-    /// its kind and alignment along. Of several, the first joins the text before the
+    /// its kind and format along. Of several, the first joins the text before the
     /// caret and the last the text after it, if they are paragraphs or of the kind of
     /// the block there. A heading or quote stays a block of its own.
     pub fn paste_blocks(&mut self, blocks: Vec<BlockContent>, now: f64) -> Result<(), ModelError> {
@@ -780,7 +802,7 @@ impl Editor {
     }
 
     /// Changes every text block the selection touches into `kind`. Line breaks
-    /// become spaces in a heading.
+    /// become spaces in a heading, and it loses the settings of the paragraph.
     pub fn set_block_kind(&mut self, kind: BlockKind, now: f64) -> Result<(), ModelError> {
         if !kind.is_text() {
             return Err(ModelError::NotTextKind(kind));
@@ -790,9 +812,7 @@ impl Editor {
                 if !kind.allows_line_breaks() {
                     flatten_line_breaks(d, id)?;
                 }
-                if d.block_kind(id) != kind {
-                    d.apply(Step::SetKind { block: id, kind })?;
-                }
+                set_kind_and_format(d, id, kind, d.block_format(id))?;
             }
             Ok(sel)
         })
@@ -802,8 +822,25 @@ impl Editor {
     pub fn set_align(&mut self, align: Align, now: f64) -> Result<(), ModelError> {
         self.edit(EditKind::Other, now, |d, sel| {
             for id in text_block_ids(d.doc, sel)? {
-                if d.doc.block(id).map(|b| b.align()) != Some(align) {
-                    d.apply(Step::SetAlign { block: id, align })?;
+                set_format(d, id, d.block_format(id).with_align(align))?;
+            }
+            Ok(sel)
+        })
+    }
+
+    /// Changes the settings of every paragraph and block quote the selection touches, as one
+    /// undo group.
+    pub fn change_settings(
+        &mut self,
+        change: impl Fn(&mut Format),
+        now: f64,
+    ) -> Result<(), ModelError> {
+        self.edit(EditKind::Other, now, |d, sel| {
+            for id in text_block_ids(d.doc, sel)? {
+                if d.block_kind(id).allows_settings() {
+                    let mut format = d.block_format(id);
+                    change(&mut format);
+                    set_format(d, id, format)?;
                 }
             }
             Ok(sel)
@@ -1156,6 +1193,12 @@ impl<'a> Draft<'a> {
             .map_or(BlockKind::Paragraph, |b| b.kind())
     }
 
+    fn block_format(&self, id: BlockId) -> Format {
+        self.doc
+            .block(id)
+            .map_or_else(Format::default, |b| b.format())
+    }
+
     fn block_index(&self, id: BlockId) -> Result<usize, ModelError> {
         self.doc.index_of(id).ok_or(ModelError::UnknownBlock(id))
     }
@@ -1166,6 +1209,30 @@ impl<'a> Draft<'a> {
 }
 
 // The commands, written against a draft.
+
+fn set_format(d: &mut Draft<'_>, block: BlockId, format: Format) -> Result<(), ModelError> {
+    if d.block_format(block) != format {
+        d.apply(Step::SetFormat { block, format })?;
+    }
+    Ok(())
+}
+
+/// Gives a text block another kind, and as much of a format as that kind can have.
+fn set_kind_and_format(
+    d: &mut Draft<'_>,
+    block: BlockId,
+    kind: BlockKind,
+    format: Format,
+) -> Result<(), ModelError> {
+    // In the order in which both kinds can have the format in between.
+    if !kind.allows_settings() {
+        set_format(d, block, format.for_kind(kind))?;
+    }
+    if d.block_kind(block) != kind {
+        d.apply(Step::SetKind { block, kind })?;
+    }
+    set_format(d, block, format.for_kind(kind))
+}
 
 fn insert(
     d: &mut Draft<'_>,
@@ -1205,7 +1272,7 @@ fn paste_blocks(
         .map(|b| {
             let rest = &b.text()[to.offset..];
             let breaks: Vec<usize> = rest.match_indices('\n').map(|(o, _)| o).collect();
-            (b.kind(), b.align(), breaks)
+            (b.kind(), b.format(), breaks)
         });
     let caret = clear_for_text(d, sel)?.caret();
     let here = caret.block;
@@ -1216,18 +1283,16 @@ fn paste_blocks(
         && block.kind.is_text()
     {
         if len == 0 {
-            if block.kind != BlockKind::Paragraph && block.kind != kind {
-                d.apply(Step::SetKind {
-                    block: here,
-                    kind: block.kind,
-                })?;
-            }
-            if block.align != Align::Left {
-                d.apply(Step::SetAlign {
-                    block: here,
-                    align: block.align,
-                })?;
-            }
+            let kind = match block.kind {
+                BlockKind::Paragraph => kind,
+                other => other,
+            };
+            let format = if block.format == Format::default() {
+                d.block_format(here)
+            } else {
+                block.format
+            };
+            set_kind_and_format(d, here, kind, format)?;
         }
         return Ok(Selection::caret(insert_content(d, caret, block)?));
     }
@@ -1241,23 +1306,22 @@ fn paste_blocks(
     // The block with the text after the caret.
     let mut tail = after.then_some(here);
     if before && after {
-        let align = d.doc.block(here).map_or(Align::Left, |b| b.align());
+        let format = d.block_format(here);
         let new_id = d.doc.new_block_id();
         d.apply(Step::SplitBlock {
             at: caret,
             new_id,
             kind,
-            align,
+            format,
         })?;
         tail = Some(new_id);
     }
     let mut tail_kind = kind;
-    if let (Some(tail), Some((kind, align, breaks))) = (tail, ending) {
+    if let (Some(tail), Some((kind, format, breaks))) = (tail, ending) {
         if !kind.allows_line_breaks() {
             flatten_line_breaks(d, tail)?;
         }
-        d.apply(Step::SetKind { block: tail, kind })?;
-        d.apply(Step::SetAlign { block: tail, align })?;
+        set_kind_and_format(d, tail, kind, format)?;
         // Joining it to a heading made spaces of them.
         replace_characters(d, tail, breaks, "\n")?;
         tail_kind = kind;
@@ -1630,7 +1694,7 @@ fn split_at(d: &mut Draft<'_>, caret: Position, enter: bool) -> Result<Position,
         .doc
         .block(caret.block)
         .ok_or(ModelError::UnknownBlock(caret.block))?;
-    let (kind, align, len) = (block.kind(), block.align(), block.text().len());
+    let (kind, format, len) = (block.kind(), block.format(), block.text().len());
     if enter && kind == BlockKind::BlockQuote && len == 0 {
         d.apply(Step::SetKind {
             block: caret.block,
@@ -1638,16 +1702,16 @@ fn split_at(d: &mut Draft<'_>, caret: Position, enter: bool) -> Result<Position,
         })?;
         return Ok(caret);
     }
-    let (new_kind, new_align) = match kind {
-        BlockKind::Heading(_) if caret.offset == len => (BlockKind::Paragraph, Align::Left),
-        _ => (kind, align),
+    let (new_kind, new_format) = match kind {
+        BlockKind::Heading(_) if caret.offset == len => (BlockKind::Paragraph, Format::default()),
+        _ => (kind, format),
     };
     let new_id = d.doc.new_block_id();
     d.apply(Step::SplitBlock {
         at: caret,
         new_id,
         kind: new_kind,
-        align: new_align,
+        format: new_format,
     })?;
     Ok(Position::new(new_id, 0))
 }
@@ -1726,6 +1790,19 @@ fn text_blocks_in(doc: &Document, sel: Selection) -> Result<Vec<&Block>, ModelEr
         .filter(|b| b.kind().is_text())
         .filter(|b| b.id() == from.block || b.id() != to.block || to.offset > 0)
         .collect())
+}
+
+/// Whether the first line of a paragraph or quote without an indent of its own has none: in
+/// a quote, if it is centred or to the right, and as in printed novels at a new start. The
+/// editor view draws it so (Editor.svelte).
+fn starts_flush(doc: &Document, block: &Block) -> bool {
+    let before = doc.index_of(block.id()).and_then(|i| i.checked_sub(1));
+    block.kind() == BlockKind::BlockQuote
+        || matches!(block.align(), Align::Center | Align::Right)
+        || before.is_none_or(|i| {
+            let kind = doc.blocks()[i].kind();
+            matches!(kind, BlockKind::Heading(_) | BlockKind::SceneBreak)
+        })
 }
 
 fn text_block_ids(doc: &Document, sel: Selection) -> Result<Vec<BlockId>, ModelError> {

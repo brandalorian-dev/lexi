@@ -7,7 +7,8 @@ use lexi_core::markdown::{self, HeaderProblem, Source};
 use lexi_core::style::Setting;
 use lexi_core::words::WordCount;
 use lexi_core::{
-    Align, BlockContent, BlockId, BlockKind, Document, Editor, MarkKind, Position, Selection, Style,
+    Align, BlockContent, BlockId, BlockKind, Document, Editor, Format, MarkKind, ParagraphSetting,
+    Position, Selection, Style,
 };
 
 use crate::convert::{from_utf16, to_utf16};
@@ -365,8 +366,41 @@ impl Session {
 
     /// `align`: "left", "center", "right" or "justify".
     pub fn set_align(&mut self, align: &str, now: f64) -> Result<()> {
-        let align = align_named(align).ok_or_else(|| format!("unknown alignment {align:?}"))?;
+        let align =
+            Align::from_name(align).ok_or_else(|| format!("unknown alignment {align:?}"))?;
         self.editor.set_align(align, now).map_err(|e| e.to_string())
+    }
+
+    /// Sets a setting of the selected paragraphs and quotes by its name (ADR-0016), from its
+    /// text, such as "0.5in", or takes it out. An error leaves them as they were.
+    pub fn set_paragraphs(&mut self, name: &str, value: Option<&str>, now: f64) -> Result<()> {
+        let setting =
+            ParagraphSetting::from_key(name).ok_or_else(|| format!("unknown setting {name:?}"))?;
+        let file = self.editor.document().style().over(&self.defaults);
+        if let Some(value) = value
+            && !Format::default().set(setting, value)
+        {
+            return Err(format!("Lexi cannot use {value:?} here."));
+        }
+        self.editor
+            .change_settings(
+                |format| {
+                    // The value is one that can be used.
+                    if !value.is_some_and(|value| format.choose(setting, value, &file)) {
+                        format.drop_setting(setting);
+                    }
+                },
+                now,
+            )
+            .map_err(|e| e.to_string())
+    }
+
+    /// Takes every setting but the alignment out of the selected paragraphs, as one undo
+    /// step.
+    pub fn reset_paragraphs(&mut self, now: f64) -> Result<()> {
+        self.editor
+            .change_settings(|format| *format = format.align.into(), now)
+            .map_err(|e| e.to_string())
     }
 
     pub fn undo(&mut self) -> Result<bool> {
@@ -453,17 +487,6 @@ impl Session {
             .ok_or_else(|| format!("no block with id {block}"))?;
         let offset16 = whole(offset16).ok_or_else(|| format!("bad offset {offset16}"))?;
         Ok(Position::new(id, from_utf16(block.text(), offset16)?))
-    }
-}
-
-/// "left", "center", "right" or "justify".
-pub fn align_named(name: &str) -> Option<Align> {
-    match name {
-        "left" => Some(Align::Left),
-        "center" => Some(Align::Center),
-        "right" => Some(Align::Right),
-        "justify" => Some(Align::Justify),
-        _ => None,
     }
 }
 
@@ -625,9 +648,48 @@ mod tests {
             concat!(
                 r#"{"bold":"some","italic":"all","underline":"none","strikethrough":"none","#,
                 r#""kinds":[{"kind":"heading","level":1},{"kind":"paragraph","level":0}],"#,
-                r#""aligns":["left","center"],"canUndo":true,"canRedo":false}"#
+                r#""aligns":["left","center"],"paragraphs":[{"settings":{},"startsFlush":true}],"#,
+                r#""canUndo":true,"canRedo":false}"#
             )
         );
+    }
+
+    #[test]
+    fn changes_the_settings_of_the_selected_paragraphs() {
+        let mut s = Session::from_markdown("# T\n\nOne\n\n<!-- center -->\nTwo\n\nThree\n");
+        s.set_selection(1.0, 0.0, 3.0, 1.0).unwrap();
+        s.set_paragraphs("left-indent", Some("0.5in"), 0.0).unwrap();
+        s.set_paragraphs("line-spacing", Some("1"), 0.0).unwrap();
+        assert_eq!(
+            s.markdown(),
+            concat!(
+                "# T\n\n<!-- left-indent: 0.5in; line-spacing: 1 -->\nOne\n\n",
+                "<!-- center; left-indent: 0.5in; line-spacing: 1 -->\nTwo\n\nThree\n"
+            )
+        );
+        assert!(s.set_paragraphs("line-spacing", Some("9"), 0.0).is_err());
+        assert!(s.set_paragraphs("size", Some("9"), 0.0).is_err());
+        // What the file has anyway is not kept, and neither is a zero that changes nothing.
+        assert!(s.set_default("line-spacing", Some("2")));
+        s.set_paragraphs("line-spacing", Some("2"), 0.0).unwrap();
+        s.set_paragraphs("left-indent", Some("0cm"), 0.0).unwrap();
+        s.set_paragraphs("indent", Some("0in"), 0.0).unwrap();
+        let state = s.selection_state_json();
+        let expected = r#""paragraphs":[{"settings":{"indent":"0in"},"startsFlush":true}]"#;
+        assert!(state.contains(expected), "{state}");
+        s.set_paragraphs("indent", None, 0.0).unwrap();
+        assert_eq!(
+            s.markdown(),
+            "# T\n\nOne\n\n<!-- center -->\nTwo\n\nThree\n"
+        );
+        s.undo().unwrap();
+        s.reset_paragraphs(0.0).unwrap();
+        assert_eq!(
+            s.markdown(),
+            "# T\n\nOne\n\n<!-- center -->\nTwo\n\nThree\n"
+        );
+        s.undo().unwrap();
+        assert!(s.markdown().contains("<!-- center; indent: 0in -->"));
     }
 
     #[test]

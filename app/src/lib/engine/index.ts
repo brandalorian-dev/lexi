@@ -28,12 +28,20 @@ export interface Run extends Marks {
   end: number;
 }
 
+/** The settings a paragraph can have of its own, by their names in the file (ADR-0016). */
+export type ParagraphSetting = "indent" | "left-indent" | "right-indent" | "line-spacing" | "paragraph-spacing";
+
+/** Those that are set, as in the file, such as "0.5in". */
+export type ParagraphSettings = Partial<Record<ParagraphSetting, string>>;
+
 /** A block without its place in a document. */
 export interface BlockContent {
   kind: BlockKind;
   /** Heading level 1–6; 0 for other kinds. */
   level: number;
   align: Align;
+  /** Only on a paragraph or quote that has some. */
+  settings?: ParagraphSettings;
   text: string;
   runs: Run[];
   /** Only on a raw block. */
@@ -67,11 +75,19 @@ export interface SelectionData {
 /** How much of the selected text has a mark. */
 export type Coverage = "all" | "some" | "none";
 
+export interface ParagraphState {
+  settings: ParagraphSettings;
+  /** Without an indent of its own the first line has none, whatever the file's is. */
+  startsFlush: boolean;
+}
+
 /** What the toolbar shows about the selection. */
 export interface SelectionState extends Record<MarkName, Coverage> {
   /** The kinds of the text blocks the selection touches, each once. */
   kinds: Array<Pick<BlockData, "kind" | "level">>;
   aligns: Align[];
+  /** The settings of the selected paragraphs and quotes, each combination once. */
+  paragraphs: ParagraphState[];
   canUndo: boolean;
   canRedo: boolean;
 }

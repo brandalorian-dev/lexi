@@ -4,8 +4,8 @@ use lexi_core::find::{Finder, Query};
 use lexi_core::style::Setting;
 use lexi_core::words::{WordCount, count_words};
 use lexi_core::{
-    Align, BlockContent, BlockKind, Coverage, Document, Editor, GROUP_PAUSE_MS, MarkKind, Marks,
-    Position, Run, Selection, SelectionState,
+    Align, BlockContent, BlockKind, Coverage, Document, Editor, Format, GROUP_PAUSE_MS, MarkKind,
+    Marks, ParagraphSetting, Position, Run, Selection, SelectionState,
 };
 use proptest::prelude::*;
 
@@ -1293,7 +1293,86 @@ fn typing_continues_the_formatting_before_the_caret_but_not_links() {
     assert_eq!(ed.document().blocks()[0].marks_at(4), Marks::bold());
 }
 
-// Block kind and alignment
+// Block kind, alignment and settings
+
+fn formats(ed: &Editor) -> Vec<String> {
+    ed.document()
+        .blocks()
+        .iter()
+        .map(|b| b.format().to_string())
+        .collect()
+}
+
+fn formatted(content: BlockContent, format: &str) -> BlockContent {
+    content.with_format(Format::parse(format).unwrap()).unwrap()
+}
+
+#[test]
+fn settings_go_to_paragraphs_and_quotes_and_with_enter() {
+    let blocks = vec![
+        heading("H"),
+        para("one"),
+        BlockContent::scene_break(),
+        BlockContent::quote("two").unwrap(),
+        para("three"),
+    ];
+    let mut ed = Editor::new(Document::from_contents(blocks).unwrap());
+    let id = |ed: &Editor, i: usize| ed.document().blocks()[i].id();
+    let all = Selection::new(Position::new(id(&ed, 0), 0), Position::new(id(&ed, 4), 5));
+    ed.set_selection(all).unwrap();
+    let flush: Vec<bool> = ed
+        .selection_state()
+        .settings
+        .iter()
+        .map(|p| p.starts_flush)
+        .collect();
+    assert_eq!(flush, [true, false]);
+    let indent = |f: &mut Format| assert!(f.set(ParagraphSetting::LeftIndent, "1in"));
+    ed.change_settings(indent, 0.0).unwrap();
+    let set = "left-indent: 1in";
+    assert_eq!(formats(&ed), ["", set, "", set, set]);
+
+    // Enter in the middle and at the end carries them on.
+    ed.set_selection(Selection::caret(Position::new(id(&ed, 1), 1)))
+        .unwrap();
+    ed.split_block(0.0).unwrap();
+    assert_eq!(formats(&ed), ["", set, set, "", set, set]);
+    ed.undo().unwrap();
+
+    // A heading has none, and undo brings them back in one step.
+    ed.set_selection(all).unwrap();
+    ed.set_block_kind(BlockKind::Heading(2), 0.0).unwrap();
+    assert_eq!(formats(&ed), [""; 5]);
+    assert!(ed.selection_state().settings.is_empty());
+    ed.undo().unwrap();
+    assert_eq!(formats(&ed), ["", set, "", set, set]);
+    ed.undo().unwrap();
+    assert_eq!(formats(&ed), [""; 5]);
+}
+
+#[test]
+fn pasted_paragraphs_bring_their_settings() {
+    let letter = formatted(para("Dear"), "right; indent: 1in");
+    // Into an empty paragraph.
+    let mut ed = Editor::new(Document::new());
+    ed.paste_blocks(vec![letter.clone()], 0.0).unwrap();
+    assert_eq!(formats(&ed), ["right; indent: 1in"]);
+    // An empty heading stays one, and has only the alignment.
+    let mut ed = Editor::new(Document::from_contents(vec![heading("")]).unwrap());
+    ed.paste_blocks(vec![letter.clone()], 0.0).unwrap();
+    assert_eq!(formats(&ed), ["right"]);
+    // Into text, it takes on what is there; copied whole it goes along.
+    let mut ed = Editor::new(Document::from_contents(vec![para("a")]).unwrap());
+    ed.paste_blocks(vec![letter.clone()], 0.0).unwrap();
+    assert_eq!(formats(&ed), [""]);
+    let ed = &mut Editor::new(Document::from_contents(vec![letter.clone()]).unwrap());
+    let id = ed.document().blocks()[0].id();
+    let select = |to| Selection::new(Position::new(id, 0), Position::new(id, to));
+    ed.set_selection(select(4)).unwrap();
+    assert_eq!(ed.selected_blocks(), [letter]);
+    ed.set_selection(select(3)).unwrap();
+    assert_eq!(ed.selected_blocks(), [para("Dea")]);
+}
 
 #[test]
 fn block_kind_and_alignment_over_a_selection() {
@@ -1356,6 +1435,7 @@ enum Cmd {
     Mark(u8),
     Kind(u8),
     Align(u8),
+    Setting(u8, Option<u8>),
     Style(u8),
     Undo,
     Redo,
@@ -1381,6 +1461,7 @@ fn cmd() -> impl Strategy<Value = Cmd> {
         1 => any::<u8>().prop_map(Cmd::Mark),
         1 => any::<u8>().prop_map(Cmd::Kind),
         1 => any::<u8>().prop_map(Cmd::Align),
+        2 => any::<(u8, Option<u8>)>().prop_map(|(s, v)| Cmd::Setting(s, v)),
         1 => any::<u8>().prop_map(Cmd::Style),
         1 => Just(Cmd::Undo),
         1 => Just(Cmd::Redo),
@@ -1395,7 +1476,7 @@ fn any_content() -> impl Strategy<Value = BlockContent> {
         3 => BlockContent::quote(format!("{text}\nq")).unwrap(),
         4 => BlockContent::paragraph(text)
             .unwrap()
-            .with_align(Align::Center)
+            .with_format(Format::parse("center; left-indent: 1in").unwrap())
             .unwrap(),
         _ => {
             let run = Run::new(0, text.len(), Marks::italic());
@@ -1470,6 +1551,16 @@ fn run(ed: &mut Editor, cmd: &Cmd, now: f64) {
         Cmd::Align(a) => {
             let aligns = [Align::Left, Align::Center, Align::Right, Align::Justify];
             ed.set_align(aligns[*a as usize % 4], now)
+        }
+        Cmd::Setting(setting, value) => {
+            let setting = ParagraphSetting::ALL[*setting as usize % 5];
+            ed.change_settings(
+                |format| match value {
+                    Some(n) => assert!(format.set(setting, &format!("{}", 1 + n % 3))),
+                    None => format.drop_setting(setting),
+                },
+                now,
+            )
         }
         Cmd::Undo => ed.undo().map(|_| ()),
         Cmd::Redo => ed.redo().map(|_| ()),

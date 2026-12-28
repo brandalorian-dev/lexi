@@ -59,6 +59,8 @@
   .frame {
     position: relative;
     width: 100%;
+    /* For the margins of the page. */
+    container-type: inline-size;
   }
 
   .page {
@@ -71,7 +73,8 @@
     margin: 0 auto;
     /* In a narrow pane the margins shrink before the lines do. The last value is the
        real margin of a page of 8.5in with lines of 6.5in. */
-    padding: calc(1in * var(--zoom)) clamp(1.5rem, calc((100% - 6.5in * var(--zoom)) / 2), calc(1in * var(--zoom)));
+    --margin: clamp(1.5rem, calc((100cqw - 6.5in * var(--zoom)) / 2), calc(1in * var(--zoom)));
+    padding: calc(1in * var(--zoom)) var(--margin);
     /* The view keeps the reader's place itself (keepPlace), as WebKitGTK does not. */
     overflow-anchor: none;
     background: var(--paper);

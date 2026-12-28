@@ -3,7 +3,7 @@
 #![no_main]
 
 use lexi_core::markdown::{read, write};
-use lexi_core::{Document, Editor, Marks, Position, Selection};
+use lexi_core::{Document, Editor, Marks, ParagraphSetting, Position, Selection};
 use lexi_fuzz::assert_reads_back;
 use lexi_wasm::fragment::Fragment;
 use libfuzzer_sys::arbitrary::{self, Arbitrary};
@@ -23,6 +23,7 @@ enum Piece<'a> {
         kind: u8,
         level: u8,
         align: u8,
+        settings: Vec<(u8, &'a str)>,
     },
     Text {
         text: &'a str,
@@ -49,10 +50,20 @@ fuzz_target!(|input: Input| {
     for piece in &input.pieces {
         // Refused pieces are left out, as the interface does.
         match *piece {
-            Piece::Block { kind, level, align } => {
+            Piece::Block {
+                kind,
+                level,
+                align,
+                ref settings,
+            } => {
                 let kind = ["paragraph", "quote", "heading", "sceneBreak"][usize::from(kind % 4)];
                 let align = ["left", "center", "right", "justify"][usize::from(align % 4)];
-                let _ = fragment.start_block(kind, level % 8, align);
+                if fragment.start_block(kind, level % 8, align).is_ok() {
+                    for (setting, value) in settings {
+                        let setting = ParagraphSetting::ALL[usize::from(setting % 5)];
+                        fragment.set_setting(setting.key(), value);
+                    }
+                }
             }
             Piece::Text {
                 text,

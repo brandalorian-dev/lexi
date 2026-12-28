@@ -4,7 +4,7 @@
 // Pasted HTML is parsed into a document that is never shown, so nothing in it runs or
 // loads. Only text and the formatting Lexi knows are taken from it.
 
-import { Fragment, type BlockContent, type Marks, type Run } from "../engine";
+import { Fragment, type BlockContent, type Marks, type ParagraphSetting, type Run } from "../engine";
 
 /**
  * Marks HTML that Lexi wrote, which reads back exactly. Its value is "raw" on a raw
@@ -12,6 +12,8 @@ import { Fragment, type BlockContent, type Marks, type Run } from "../engine";
  */
 const LEXI = "data-lexi";
 const LINK = "data-lexi-link";
+/** The settings of a paragraph, as in the file: `indent: 0.5in; line-spacing: 1`. */
+const SETTINGS = "data-lexi-settings";
 
 // Writing
 
@@ -54,10 +56,35 @@ function inline(block: BlockContent): string {
   return block.text === "" || block.text.endsWith("\n") ? `${html}<br>` : html;
 }
 
-/** Blocks as HTML. Text without a block of its own goes in without one. */
+/** The settings of a block as attributes: for Lexi, and in CSS for other programs. */
+function settingsOf({ settings = {} }: BlockContent): { css: string; attribute: string } {
+  const entries = Object.entries(settings);
+  if (entries.length === 0) return { css: "", attribute: "" };
+  const css: Record<ParagraphSetting, (value: string) => string> = {
+    indent: (v) => `text-indent: ${v}`,
+    "left-indent": (v) => `margin-left: ${v}`,
+    "right-indent": (v) => `margin-right: ${v}`,
+    "line-spacing": (v) => `line-height: ${Math.round(Number(v) * 120) / 100}`,
+    "paragraph-spacing": (v) => `margin-bottom: ${v}`,
+  };
+  return {
+    css: entries.map(([name, value]) => `; ${css[name as ParagraphSetting](value)}`).join(""),
+    attribute: ` ${SETTINGS}="${entries.map(([name, value]) => `${name}: ${value}`).join("; ")}"`,
+  };
+}
+
+function readSettings(text: string): BlockContent["settings"] {
+  return Object.fromEntries(text.split(";").map((part) => part.split(":").map((s) => s.trim())));
+}
+
+/**
+ * Blocks as HTML. Text without a block of its own goes in without one. The others are in a
+ * `div`: WebKitGTK adds styles of its own to the outermost elements, and LibreOffice reads
+ * nothing in a style after the first name that starts with a dash.
+ */
 export function toHtml(blocks: readonly BlockContent[]): string {
   const [only] = blocks;
-  if (blocks.length === 1 && only?.kind === "paragraph" && only.align === "left") {
+  if (blocks.length === 1 && only?.kind === "paragraph" && only.align === "left" && !only.settings) {
     return `<span ${LEXI} style="white-space: pre-wrap">${inline(only)}</span>`;
   }
   const last = blocks[blocks.length - 1];
@@ -67,7 +94,8 @@ export function toHtml(blocks: readonly BlockContent[]): string {
   shown.forEach((block, i) => {
     const mark = ended && i === shown.length - 1 ? `${LEXI}="ended"` : LEXI;
     const align = block.align === "left" ? "" : `; text-align: ${block.align}`;
-    const attributes = `${mark} style="white-space: pre-wrap${align}"`;
+    const { css, attribute } = settingsOf(block);
+    const attributes = `${mark}${attribute} style="white-space: pre-wrap${align}${css}"`;
     const quoted = (at: number): boolean => shown[at]?.kind === "quote";
     if (quoted(i) && !quoted(i - 1)) html += "<blockquote>";
     if (block.kind === "sceneBreak") html += `<hr ${mark}>`;
@@ -80,7 +108,7 @@ export function toHtml(blocks: readonly BlockContent[]): string {
   });
   // A raw block has its own mark, so the end of the selection needs another place.
   if (ended && shown[shown.length - 1]?.kind === "raw") html += `<span ${LEXI}="ended"></span>`;
-  return html;
+  return `<div>${html}</div>`;
 }
 
 // Reading
@@ -103,6 +131,7 @@ const BLOCKS = new Set(
 /** What the elements around a text say about it. */
 interface Context extends Marks {
   align: BlockContent["align"];
+  settings?: BlockContent["settings"];
   quote: boolean;
   /** Level of the heading around it, or 0. */
   level: number;
@@ -264,6 +293,9 @@ class Reader {
     c.strikethrough ||= lines ? lines.includes("line-through") : /^(s|strike|del)$/.test(tag);
     if (tag === "a" && el.hasAttribute("href")) c.linked = true;
     if (c.linked) c.underline = false;
+    // Those of other programs are not taken: the writer never chose them (ADR-0016).
+    const settings = this.own ? el.getAttribute(SETTINGS) : null;
+    if (settings) c.settings = readSettings(settings);
     if (this.own) c.link = el.getAttribute(LINK) ?? c.link;
 
     const level = /^h([1-6])$/.exec(tag);
@@ -340,6 +372,7 @@ class Reader {
       kind: context.level > 0 ? "heading" : context.quote ? "quote" : "paragraph",
       level: context.level,
       align: context.align,
+      ...(context.settings && { settings: context.settings }),
       text: "",
       runs: [],
     };
@@ -539,6 +572,7 @@ export function toFragment(blocks: readonly BlockContent[]): Fragment {
       continue;
     }
     fragment.startBlock(block.kind, block.level, block.align);
+    for (const [name, value] of Object.entries(block.settings ?? {})) fragment.setSetting(name, value ?? "");
     for (const { text, marks } of pieces(block)) {
       const { bold, italic, underline, strikethrough, link } = marks;
       fragment.addText(text, bold, italic, underline, strikethrough, link);

@@ -151,13 +151,14 @@ function lineStart(el: HTMLElement, style: CSSStyleDeclaration, isFirst = false)
   const box = el.getBoundingClientRect();
   const left = box.left + (parseFloat(style.borderLeftWidth) || 0) + (parseFloat(style.paddingLeft) || 0);
   const right = box.right - (parseFloat(style.borderRightWidth) || 0) - (parseFloat(style.paddingRight) || 0);
+  const indent = isFirst ? parseFloat(style.textIndent) || 0 : 0;
   switch (style.textAlign) {
     case "center":
-      return (left + right) / 2;
+      return (left + indent + right) / 2;
     case "right":
     case "end":
       return right;
     default:
-      return left + (isFirst ? parseFloat(style.textIndent) || 0 : 0);
+      return left + indent;
   }
 }

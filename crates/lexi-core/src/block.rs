@@ -4,6 +4,7 @@
 use std::fmt;
 
 use crate::error::ModelError;
+use crate::format::Format;
 use crate::marks::{Marks, Run, normalize_runs, runs_are_canonical};
 
 /// A block's identity within one document. It stays the same while the block is
@@ -49,6 +50,11 @@ impl BlockKind {
     pub fn allows_line_breaks(self) -> bool {
         matches!(self, Self::Paragraph | Self::BlockQuote | Self::Raw)
     }
+
+    /// True for the kinds that can have settings of their own besides the alignment.
+    pub fn allows_settings(self) -> bool {
+        matches!(self, Self::Paragraph | Self::BlockQuote)
+    }
 }
 
 /// Paragraph alignment.
@@ -61,13 +67,30 @@ pub enum Align {
     Justify,
 }
 
+impl Align {
+    pub const ALL: [Self; 4] = [Self::Left, Self::Center, Self::Right, Self::Justify];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Center => "center",
+            Self::Right => "right",
+            Self::Justify => "justify",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.name() == name)
+    }
+}
+
 /// Everything about a block except its id.
 ///
 /// Values are always valid: every constructor and setter checks the model's rules.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct BlockContent {
     pub(crate) kind: BlockKind,
-    pub(crate) align: Align,
+    pub(crate) format: Format,
     pub(crate) text: String,
     pub(crate) runs: Vec<Run>,
 }
@@ -77,7 +100,7 @@ impl BlockContent {
     pub fn new(kind: BlockKind, text: impl Into<String>) -> Result<Self, ModelError> {
         let content = Self {
             kind,
-            align: Align::Left,
+            format: Format::default(),
             text: text.into(),
             runs: Vec::new(),
         };
@@ -100,7 +123,7 @@ impl BlockContent {
     pub fn scene_break() -> Self {
         Self {
             kind: BlockKind::SceneBreak,
-            align: Align::Left,
+            format: Format::default(),
             text: String::new(),
             runs: Vec::new(),
         }
@@ -119,8 +142,14 @@ impl BlockContent {
     }
 
     /// The same block with this alignment.
-    pub fn with_align(mut self, align: Align) -> Result<Self, ModelError> {
-        self.set_align(align)?;
+    pub fn with_align(self, align: Align) -> Result<Self, ModelError> {
+        let format = self.format.with_align(align);
+        self.with_format(format)
+    }
+
+    /// The same block with this format.
+    pub fn with_format(mut self, format: Format) -> Result<Self, ModelError> {
+        self.set_format(format)?;
         Ok(self)
     }
 
@@ -129,7 +158,11 @@ impl BlockContent {
     }
 
     pub fn align(&self) -> Align {
-        self.align
+        self.format.align
+    }
+
+    pub fn format(&self) -> Format {
+        self.format
     }
 
     pub fn text(&self) -> &str {
@@ -180,12 +213,11 @@ impl BlockContent {
         Ok(())
     }
 
-    /// Changes the alignment. Only text blocks can be aligned other than left.
-    pub fn set_align(&mut self, align: Align) -> Result<(), ModelError> {
-        if align != Align::Left && !self.kind.is_text() {
-            return Err(ModelError::AlignNotAllowed);
-        }
-        self.align = align;
+    /// Changes the format. Only text blocks can be aligned other than left, and of those
+    /// a heading has no settings.
+    pub fn set_format(&mut self, format: Format) -> Result<(), ModelError> {
+        check_format(self.kind, format)?;
+        self.format = format;
         Ok(())
     }
 
@@ -214,9 +246,7 @@ impl BlockContent {
                 }
             }
         }
-        if self.align != Align::Left && !self.kind.is_text() {
-            return Err(ModelError::AlignNotAllowed);
-        }
+        check_format(self.kind, self.format)?;
         if !self.kind.is_text() && !self.runs.is_empty() {
             return Err(ModelError::RunsNotAllowed);
         }
@@ -229,6 +259,16 @@ impl BlockContent {
         }
         Ok(())
     }
+}
+
+fn check_format(kind: BlockKind, format: Format) -> Result<(), ModelError> {
+    if format.align != Align::Left && !kind.is_text() {
+        return Err(ModelError::AlignNotAllowed);
+    }
+    if format.has_settings() && !kind.allows_settings() {
+        return Err(ModelError::SettingsNotAllowed);
+    }
+    Ok(())
 }
 
 /// A block in a document: an id plus its content.
@@ -256,7 +296,11 @@ impl Block {
     }
 
     pub fn align(&self) -> Align {
-        self.content.align
+        self.content.align()
+    }
+
+    pub fn format(&self) -> Format {
+        self.content.format
     }
 
     pub fn text(&self) -> &str {
@@ -395,5 +439,19 @@ mod tests {
             BlockContent::scene_break().with_align(Align::Right),
             Err(ModelError::AlignNotAllowed)
         );
+    }
+
+    #[test]
+    fn paragraphs_and_quotes_have_settings() {
+        let format = Format::parse("right; left-indent: 1in").unwrap();
+        for (content, allowed) in [
+            (BlockContent::paragraph("p").unwrap(), true),
+            (BlockContent::quote("q").unwrap(), true),
+            (BlockContent::heading(1, "h").unwrap(), false),
+        ] {
+            let result = content.with_format(format).map(|c| c.format());
+            let expected = allowed.then_some(format);
+            assert_eq!(result, expected.ok_or(ModelError::SettingsNotAllowed));
+        }
     }
 }
