@@ -1,6 +1,6 @@
 # M3 plan: Projects and Explorer (0.1)
 
-Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 11 done; step 12 is in progress: what the published app needs is built, and the checks by hand ([M3_GATE](M3_GATE.md)) are being run. Steps 13 and 14 were added on 2026-12-27 and come after version 0.1. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 11 done; for step 12 what the published app needs is built, and all checks by hand for version 0.1 ([M3_GATE](M3_GATE.md) parts A to C) passed on 2026-12-27. What is left of it is to merge, tag and publish. Steps 13 and 14 were added on 2026-12-27 and come after version 0.1. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -338,6 +338,7 @@ On the Ubuntu desktop: the short part of `M3_GATE.md` (3.10). In WSL: its other 
 | M1_GATE 1 to 4 | WSL | `62d81c5` | 2026-12-26 | Pass |
 | M3_GATE P1 to P8 | WSL | `62d81c5` | 2026-12-27 | Pass, with four suggestions (below) |
 | M3_GATE part C, the chapter | WSL | | 2026-12-27 | Pass. Paragraphs need their own indent and line spacing (5.4) |
+| M3_GATE U1 to U13 | Ubuntu desktop | `d7f4535` | 2026-12-27 | Pass. Lexi starts in 0.79 and 0.85 s (U1). The middle mouse button pastes the selected words (U5). After a crash Lexi asks whether to restore or discard the text that was not saved (U11) |
 
 What became of the suggestions from P1 to P8 (choices are Claude's):
 

@@ -11,7 +11,7 @@ How to run the acceptance checks of M3 ([M3_PLAN.md](M3_PLAN.md) section 5, step
 
 Parts A to C can be done in any order. Part D waits until step 13 is merged, and checks in other languages until M5 (owner's decisions, 2026-12-24 and 2026-12-27).
 
-Not run yet: the setup in A1 and A2 was written from the documentation of Hyper-V and Ubuntu. If a step fails, stop there and send the message.
+Parts A to C passed for version 0.1 on 2026-12-27; the results are in [M3_PLAN.md](M3_PLAN.md) section 5.2. If a step of the setup fails, stop there and send the message.
 
 ## A. The Ubuntu desktop
 
@@ -76,7 +76,7 @@ Report the name of the folder with your results: it has the version and the comm
 | U2 | New Project from the start screen, in Documents. Cancel the folder dialog once first. Close the project and open it again with Open Project | The dialogs start and end normally, and the project opens |
 | U3 | Make a scene and type a page in it, also fast, with Enter, Backspace, the arrow keys and a key held down | Each key does exactly one thing, where the caret is, and the text keeps up with you |
 | U4 | Copy text with bold and italics from LibreOffice Writer into Lexi and back. Paste text from Firefox | Text, bold and italics arrive both ways |
-| U5 | Select some words, then click with the middle mouse button (or the wheel) somewhere else in the page | On Linux this usually pastes the selected words. In an earlier test nothing arrived: note what happens |
+| U5 | Select some words, then click with the middle mouse button (or the wheel) somewhere else in the page | The selected words are pasted there, as is usual on Linux |
 | U6 | Make six scenes and two folders. Drag scenes to another place, into a folder and out again, also two at once. Drag the edges of the panes | The line shows where they go, they end up there, and dragging feels right |
 | U7 | F11, type a sentence, Escape. Then maximize the window and put it back | The page fills the whole screen without the bars of Ubuntu, and comes back as it was |
 | U8 | Delete a scene in Lexi. Open the Trash in Files and restore it | It is in the Trash, and shows in the Explorer again, in its old place |
