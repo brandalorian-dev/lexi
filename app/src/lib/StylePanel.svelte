@@ -227,7 +227,7 @@
   </span>
 {/snippet}
 
-<section class="style" aria-label="Style">
+<section class="style" aria-label="Style" data-style-panel>
   <h3>Style</h3>
   <div class="scope" role="radiogroup" aria-label="Style of">
     {@render choice("paragraphs", "Selected paragraphs")}
@@ -252,7 +252,8 @@
       </select>
       {@render number("size", "Size", "pt", 6, 72, 1)}
     {/if}
-    {@render number("indent", "First-line indent", settings.unit, scope === "paragraphs" ? -inches(2) : 0, inches(2), 0.1)}
+    <!-- The arrow keys count from the lowest value, so that is a whole number: 0 is reached. A lower one can be typed. -->
+    {@render number("indent", "First-line indent", settings.unit, scope === "paragraphs" ? -Math.floor(inches(2)) : 0, inches(2), 0.1)}
     {#if scope === "paragraphs"}
       {@render number("left-indent", "Indent from left", settings.unit, 0, inches(4), 0.1)}
       {@render number("right-indent", "Indent from right", settings.unit, 0, inches(4), 0.1)}

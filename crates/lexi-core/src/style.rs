@@ -92,19 +92,17 @@ impl Length {
     /// Reads "0.2in", "5 mm", "-1cm" or "12" (points).
     pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim();
-        if let Some(rest) = text.strip_prefix('-') {
-            let mut length = Self::parse(rest).filter(|_| !rest.trim_start().starts_with('-'))?;
-            length.value.0 = -length.value.0;
-            return Some(length);
-        }
+        let (sign, text) = match text.strip_prefix('-') {
+            Some(rest) => (-1, rest.trim_start()),
+            None => (1, text),
+        };
         let (number, unit) = Unit::ALL
             .into_iter()
             .find_map(|unit| Some((text.strip_suffix(unit.name())?.trim_end(), unit)))
             .unwrap_or((text, Unit::Pt));
-        Some(Self {
-            value: Decimal::parse(number)?,
-            unit,
-        })
+        // It takes no sign, so a second one is refused.
+        let value = Decimal(sign * Decimal::parse(number)?.0);
+        Some(Self { value, unit })
     }
 
     pub fn points(self) -> f64 {
@@ -355,6 +353,7 @@ mod tests {
         assert_eq!(points("-0.5in"), -36.0);
         assert_eq!(Length::parse("-0.25in").unwrap().to_string(), "-0.25in");
         assert_eq!(Length::parse("--1in"), None);
+        assert_eq!(Length::parse(&"-".repeat(1_000_000)), None);
         assert_eq!(Length::parse("12px"), None);
         assert_eq!(Length::parse("in"), None);
     }

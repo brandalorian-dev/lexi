@@ -85,6 +85,7 @@ function scrollPane(el: HTMLElement): HTMLElement | null {
 
 /** The find bar and the field for a new name, which keep the focus while the page changes. */
 const KEEPS_FOCUS = "[data-keeps-focus]";
+const STYLE_PANEL = "[data-style-panel]";
 
 function focusIsKept(): boolean {
   return document.activeElement?.closest(KEEPS_FOCUS) != null;
@@ -523,11 +524,27 @@ export class EditorView implements DocumentPage {
   }
 
   undo(): void {
-    this.command((ed) => ed.undo());
+    this.step((ed) => ed.undo());
   }
 
   redo(): void {
-    this.command((ed) => ed.redo());
+    this.step((ed) => ed.redo());
+  }
+
+  /** From the style panel, the focus stays there: what is typed next is for its field. */
+  private step(run: (ed: Editor) => unknown): void {
+    if (document.activeElement?.closest(STYLE_PANEL)) this.fromPanel(() => this.command(run));
+    else this.command(run);
+  }
+
+  /** Makes a change from the style panel, without moving the focus or the reader's place. */
+  private fromPanel(change: () => void): void {
+    this.leavesFocus = true;
+    try {
+      this.keepPlace(change);
+    } finally {
+      this.leavesFocus = false;
+    }
   }
 
   toggleMark(mark: MarkName): void {
@@ -615,12 +632,7 @@ export class EditorView implements DocumentPage {
 
   private paragraphCommand(run: (ed: Editor, t0: number) => void): string | null {
     let message: string | null = null;
-    this.leavesFocus = true;
-    try {
-      this.keepPlace(() => (message = this.styleCommand(run)));
-    } finally {
-      this.leavesFocus = false;
-    }
+    this.fromPanel(() => (message = this.styleCommand(run)));
     return message;
   }
 

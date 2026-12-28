@@ -240,12 +240,59 @@ describe("Style", () => {
     await press(Key.Enter);
     await expect(field("paragraph-spacing")).toHaveValue("3");
     await expect($(".messages .error")).toBeExisting();
-    // A value still being typed goes to the paragraph it was meant for.
+    // Undo and redo leave the focus too, so that no number gets into the text.
+    await press("z", { ctrl: true });
+    await expect(field("paragraph-spacing")).toHaveValue("2");
+    await press("y", { ctrl: true });
+    await expect(field("paragraph-spacing")).toHaveValue("3");
+    expect(await focusedField()).toBe("style-paragraph-spacing");
+    await press("a", { ctrl: true });
+    await type("7");
+    await press(Key.Tab);
+    await expectMarkdown("<!-- paragraph-spacing: 7pt -->\na\n");
+  });
+
+  it("puts the caret where the click went that ended a value being typed", async () => {
+    for (const word of ["first", "second", "third", "fourth"]) {
+      await type(`${word} paragraph`);
+      if (word !== "fourth") await press(Key.Enter);
+    }
+    await press(Key.ArrowUp);
+    await scope("Selected paragraphs");
+    await field("paragraph-spacing").click();
     await press("a", { ctrl: true });
     await type("9");
-    await editor().click();
-    await type("b");
-    await expectMarkdown(/^<!-- paragraph-spacing: 9pt -->\n(ab|ba)\n$/);
+    // Between "third" and the space.
+    const at = await browser.execute(() => {
+      const range = document.createRange();
+      const text = document.querySelectorAll(".current .editor > *")[2].firstChild;
+      range.setStart(text, 5);
+      range.setEnd(text, 6);
+      const box = range.getBoundingClientRect();
+      return { x: Math.round(box.left), y: Math.round(box.top + box.height / 2) };
+    });
+    await browser.action("pointer").move(at).down().up().perform();
+    await type("X");
+    await expectMarkdown(
+      "first paragraph\n\nsecond paragraph\n\n<!-- paragraph-spacing: 9pt -->\nthirdX paragraph\n\nfourth paragraph\n",
+    );
+  });
+
+  it("steps the indent through zero in either unit", async () => {
+    await type("a");
+    await scope("Selected paragraphs");
+    for (const unit of ["cm", "in"]) {
+      await fill('[aria-label="Unit of length"]', unit);
+      await fill("#style-indent", "0");
+      await field("indent").click();
+      await press(Key.ArrowUp);
+      await expect(field("indent")).toHaveValue("0.1");
+      await press(Key.ArrowDown, { times: 2 });
+      await expect(field("indent")).toHaveValue("-0.1");
+      await press(Key.ArrowUp);
+      await expect(field("indent")).toHaveValue("0");
+      await expectMarkdown(`<!-- indent: 0${unit} -->\na\n`);
+    }
   });
 
   it("zooms the page and the caret without changing the file", async () => {
