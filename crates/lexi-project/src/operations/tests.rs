@@ -395,6 +395,42 @@ fn works_around_a_damaged_order() {
     assert_eq!(shown(&project, "Archive"), Vec::<String>::new());
 }
 
+/// Whatever is damaged in it, and whatever would be written.
+#[test]
+fn writes_nothing_to_a_damaged_folder_file() {
+    let temp = Temp::new();
+    let project = book(&temp);
+    let c = "Publications/Book/c.md";
+    for damaged in ["order:\n from: ", "order: c.md\n", "title: a\ntitle: b\n"] {
+        // The record of where an item came from.
+        put_file(&project, "Archive/folder.yaml", damaged);
+        let archived = project.archive(&[c]);
+        assert!(
+            matches!(archived, Err(OperationError::Damaged)),
+            "{damaged}"
+        );
+        assert_eq!(shown(&project, "Archive"), Vec::<String>::new());
+        assert_eq!(text(&project, "Archive/folder.yaml"), damaged);
+
+        // Whether the order is the user's. Without an order there is nothing to change.
+        put_file(&project, "Research/folder.yaml", damaged);
+        let sorted = project.sort_by_name("Research");
+        assert_eq!(sorted.is_err(), damaged.starts_with("order"), "{damaged}");
+        assert_eq!(text(&project, "Research/folder.yaml"), damaged);
+
+        // The full name of a folder. It is renamed, and Lexi says what is not kept.
+        put_file(&project, "Research/Old/folder.yaml", damaged);
+        let renamed = project.rename("Research/Old", "Who?").unwrap();
+        let title = Notice::Title("Research/Who".to_owned());
+        assert!(renamed.notices.contains(&title), "{damaged}");
+        assert_eq!(text(&project, "Research/Who/folder.yaml"), damaged);
+        // Without one there is nothing to say.
+        let renamed = project.rename("Research/Who", "Old").unwrap();
+        let is_title = |n: &Notice| matches!(n, Notice::Title(_));
+        assert!(!renamed.notices.iter().any(is_title), "{damaged}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn does_not_go_through_links() {

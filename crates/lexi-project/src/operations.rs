@@ -21,7 +21,7 @@ use crate::file::{self, Expect, FileError, retry};
 use crate::names::{compare, disk_name, same_name};
 use crate::project::{
     ARCHIVE, FIXED, FOLDER_FILE, Fixed, Folder, FolderProblem, PROJECT_FILE, PUBLICATIONS, Project,
-    inside, read_folder, read_title, taken, text_stem, title_for,
+    inside, order_and_title, read_folder, read_title, taken, text_stem, title_for,
 };
 use crate::recycle_bin;
 use crate::settings::Settings;
@@ -795,7 +795,8 @@ impl Project {
     // `folder.yaml`
 
     /// Reads a folder's `folder.yaml`, changes it and writes it if that made a
-    /// difference. If another program changes it meanwhile, it is done again.
+    /// difference. If another program changes it meanwhile, it is done again. One that Lexi
+    /// does not understand is not written to, whatever the change is (ADR-0014).
     fn edit_folder_file(
         &self,
         folder: &str,
@@ -810,6 +811,7 @@ impl Project {
             if settings == before {
                 return Ok(());
             }
+            order_and_title(&before).map_err(|_| OperationError::Damaged)?;
             before_change();
             // Nothing in it any more: only Lexi's entries were.
             let written = if settings.is_blank() {
