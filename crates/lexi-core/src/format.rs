@@ -88,6 +88,10 @@ impl Format {
         for part in text.split(';') {
             if let Some((name, value)) = part.split_once(':') {
                 let setting = ParagraphSetting::from_key(&name.trim().to_ascii_lowercase())?;
+                // Only in the name of a font the case is kept.
+                let lower = value.to_ascii_lowercase();
+                let is_font = setting == ParagraphSetting::Font;
+                let value = if is_font { value } else { &lower };
                 if format.text(setting).is_some() || !format.set(setting, value) {
                     return None;
                 }
@@ -252,6 +256,10 @@ mod tests {
                 "left-indent: 1cm; right-indent: 10mm; line-spacing: 1; paragraph-spacing: 6pt",
             ),
             ("indent: -0in", "indent: 0in"),
+            (
+                "SIZE: 11PT; Indent: 1IN; left-indent: 1 Cm; right-indent: 5MM",
+                "size: 11pt; indent: 1in; left-indent: 1cm; right-indent: 5mm",
+            ),
             (
                 "Size: 11; indent: 0in; FONT:  Courier New ",
                 "font: Courier New; size: 11pt; indent: 0in",
