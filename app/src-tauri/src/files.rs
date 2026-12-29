@@ -80,7 +80,7 @@ pub fn write_file(
     expect: ExpectArg,
 ) -> Result<String, CommandError> {
     let version = file::write(path, text, &expect.into())?;
-    indexes.written(path);
+    indexes.written();
     Ok(version.as_str().to_owned())
 }
 

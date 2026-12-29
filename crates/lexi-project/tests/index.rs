@@ -128,6 +128,12 @@ fn a_link_finds_its_file() {
         ("Research/", Target::Nothing),
         ("", Target::Nothing),
         ("#Youth", Target::Here),
+        // Over two lines.
+        ("Mara\nVoss", file("Compendium/Characters/Mara Voss.md")),
+        (
+            "Mara  \r\n  Voss",
+            file("Compendium/Characters/Mara Voss.md"),
+        ),
     ] {
         assert_eq!(index.resolve(target), to, "{target:?}");
     }
@@ -219,6 +225,46 @@ fn knows_what_files_say_and_what_links_to_them() {
     assert_eq!(to(&index, mara), []);
     assert_eq!(to(&index, guild).len(), 1);
     assert!(index.contents(scene).is_none());
+}
+
+#[test]
+fn files_that_change_places_are_read_again() {
+    let (_temp, project) = Temp::project();
+    let (a, b, aside) = ("Research/a.md", "Research/Part/a.md", "Research/x");
+    put(&project, a, "[[one]]\n");
+    put(&project, b, "[[two]]\n");
+    let at = |path: &str| project.root().join(path);
+    for path in [a, b] {
+        // The same time and size, as from an archive.
+        let file = fs::File::options().write(true).open(at(path)).unwrap();
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+        file.set_modified(time).unwrap();
+    }
+    let mut index = index(&project);
+    let target = |index: &Index, path| index.contents(path).unwrap().links[0].target.clone();
+    assert_eq!(target(&index, a), "one");
+    fs::rename(at(a), at(aside)).unwrap();
+    fs::rename(at(b), at(a)).unwrap();
+    fs::rename(at(aside), at(b)).unwrap();
+    assert!(index.look_again());
+    assert_eq!(target(&index, a), "two");
+    assert_eq!(target(&index, b), "one");
+}
+
+#[test]
+fn stops_when_told_to() {
+    let (_temp, project) = Temp::project();
+    for i in 0..20 {
+        put(&project, &format!("Research/{i}.md"), "[[0]]");
+    }
+    let files = listed(&project.tree());
+    let mut index = Index::new(project.root());
+    let asked = AtomicU32::new(0);
+    let goes_on = || asked.fetch_add(1, Ordering::Relaxed) < 10;
+    assert_eq!(index.update_while(files.clone(), &goes_on), None);
+    assert_eq!(index.files().count(), 0);
+    assert_eq!(index.update_while(files, &|| true), Some(true));
+    assert_eq!(index.links_to("Research/0.md").count(), 20);
 }
 
 /// The rules of ADR-0018 once more, slow and simple: all files, one rule after the other.

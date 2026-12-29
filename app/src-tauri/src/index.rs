@@ -1,13 +1,15 @@
 //! The index of each open project (`lexi_project::index`). It is made and brought up to date
 //! in the background each time the project's tree is read, so nothing waits for it, and
 //! nothing has to say what has changed.
+//!
+//! Windows does not rename or move a folder while a file in it is open. So the operations and
+//! the reading for the index take turns, and an operation goes first ([`Indexes::operating`]).
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
-use lexi_project::index::{Index, listed};
+use lexi_project::index::{Index, Listed, listed};
 use lexi_project::project::Folder;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -20,10 +22,21 @@ pub struct Indexes(Mutex<Vec<Arc<Shared>>>);
 
 struct Shared {
     root: PathBuf,
-    /// How often its tree has begun to be read.
-    begun: AtomicU64,
-    /// The index, and which of these trees it has.
-    index: Mutex<(u64, Index)>,
+    turns: Mutex<Turns>,
+    /// Told when `operations` or `is_read` goes down.
+    free: Condvar,
+    index: Mutex<Index>,
+}
+
+#[derive(Default)]
+struct Turns {
+    /// How often the tree has begun to be read, and which of these trees the index has.
+    begun: u64,
+    done: u64,
+    /// Operations that run or wait.
+    operations: usize,
+    /// Files are being read for the index.
+    is_read: bool,
 }
 
 /// A tree that is being read.
@@ -32,14 +45,21 @@ pub struct Reading {
     turn: u64,
 }
 
+/// An operation on the files of a project. As long as it exists the index opens none of them.
+pub struct Operating(Option<Arc<Shared>>);
+
+/// The files are being read for the index.
+struct Turn<'a>(&'a Shared);
+
 impl Indexes {
     pub fn open(&self, root: &Path) {
         let mut projects = lock(&self.0);
         if !projects.iter().any(|p| p.root == root) {
             projects.push(Arc::new(Shared {
                 root: root.to_owned(),
-                begun: AtomicU64::new(0),
-                index: Mutex::new((0, Index::new(root))),
+                turns: Mutex::default(),
+                free: Condvar::new(),
+                index: Mutex::new(Index::new(root)),
             }));
         }
     }
@@ -48,23 +68,40 @@ impl Indexes {
         lock(&self.0).retain(|p| p.root != root);
     }
 
+    fn of(&self, root: &Path) -> Option<Arc<Shared>> {
+        lock(&self.0).iter().find(|p| p.root == root).cloned()
+    }
+
     /// To call before the tree of an open project is read; `None` if it is not open.
     pub fn reading(&self, root: &Path) -> Option<Reading> {
-        let project = lock(&self.0).iter().find(|p| p.root == root)?.clone();
-        let turn = project.begun.fetch_add(1, Ordering::Relaxed) + 1;
+        let project = self.of(root)?;
+        let mut turns = lock(&project.turns);
+        turns.begun += 1;
+        let turn = turns.begun;
+        drop(turns);
         Some(Reading { project, turn })
     }
 
-    /// To call when Lexi has written a file.
-    pub fn written(&self, path: &Path) {
-        let project = lock(&self.0)
-            .iter()
-            .find(|p| path.starts_with(&p.root))
-            .cloned();
-        if let Some(project) = project {
-            in_background(move || {
-                lock(&project.index).1.look_again();
-            });
+    /// To call before an operation on the files of a project. It waits until the index has
+    /// closed the files that it has open just now.
+    pub fn operating(&self, root: &Path) -> Operating {
+        let project = self.of(root);
+        if let Some(project) = &project {
+            let mut turns = lock(&project.turns);
+            turns.operations += 1;
+            while turns.is_read {
+                turns = project.wait(turns);
+            }
+        }
+        Operating(project)
+    }
+
+    /// To call when Lexi has written a file, whatever it is: a path can be spelled in many ways,
+    /// or lead into a project through a link, and to look at all files takes little.
+    pub fn written(&self) {
+        for project in lock(&self.0).iter() {
+            let project = Arc::clone(project);
+            in_background(move || project.follow(None));
         }
     }
 }
@@ -73,14 +110,65 @@ impl Reading {
     /// Brings the index up to date with the tree.
     pub fn done(self, tree: &Folder) {
         let files = listed(tree);
-        in_background(move || {
-            let mut index = lock(&self.project.index);
-            // A tree that was read faster may be there already.
-            if index.0 < self.turn {
-                index.1.update(files);
-                index.0 = self.turn;
+        in_background(move || self.project.follow(Some((self.turn, files))));
+    }
+}
+
+impl Shared {
+    fn wait<'a>(&self, turns: MutexGuard<'a, Turns>) -> MutexGuard<'a, Turns> {
+        self.free
+            .wait(turns)
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Reads what has changed: with the files of a tree, or of those that are known. If an
+    /// operation comes, it begins again after that.
+    fn follow(&self, tree: Option<(u64, Vec<Listed>)>) {
+        loop {
+            let mut turns = lock(&self.turns);
+            while turns.operations > 0 || turns.is_read {
+                turns = self.wait(turns);
             }
-        });
+            // A tree that was read faster may be there already.
+            if tree.as_ref().is_some_and(|(turn, _)| *turn <= turns.done) {
+                return;
+            }
+            turns.is_read = true;
+            drop(turns);
+
+            let turn = Turn(self);
+            let mut index = lock(&self.index);
+            let files = match &tree {
+                Some((_, files)) => files.clone(),
+                None => index.files().cloned().collect(),
+            };
+            let goes_on = || lock(&self.turns).operations == 0;
+            let is_done = index.update_while(files, &goes_on).is_some();
+            if is_done && let Some((turn, _)) = &tree {
+                lock(&self.turns).done = *turn;
+            }
+            drop(index);
+            drop(turn);
+            if is_done {
+                return;
+            }
+        }
+    }
+}
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.turns).is_read = false;
+        self.0.free.notify_all();
+    }
+}
+
+impl Drop for Operating {
+    fn drop(&mut self) {
+        if let Some(project) = &self.0 {
+            lock(&project.turns).operations -= 1;
+            project.free.notify_all();
+        }
     }
 }
 
@@ -103,7 +191,7 @@ mod tests {
     fn wait_for(indexes: &Indexes, what: &str, is_so: impl Fn(&Index) -> bool) {
         for _ in 0..500 {
             let project = lock(&indexes.0)[0].clone();
-            if is_so(&lock(&project.index).1) {
+            if is_so(&lock(&project.index)) {
                 return;
             }
             thread::sleep(Duration::from_millis(10));
@@ -136,10 +224,58 @@ mod tests {
 
         let path = root.join("Research/a.md");
         fs::write(&path, "[[Chapter 1]] [[Chapter 1]]").unwrap();
-        indexes.written(&path);
+        indexes.written();
         wait_for(&indexes, "a written file is not there", |i| links(i) == 2);
+
+        // While an operation runs, nothing is read.
+        let operating = indexes.operating(root);
+        fs::write(&path, "[[Chapter 1]]").unwrap();
+        indexes.written();
+        indexes.reading(root).unwrap().done(&project.tree());
+        thread::sleep(Duration::from_millis(100));
+        wait_for(&indexes, "a file was read", |i| links(i) == 2);
+        // One at the same time does not end that.
+        drop(indexes.operating(root));
+        thread::sleep(Duration::from_millis(100));
+        wait_for(&indexes, "a file was read", |i| links(i) == 2);
+        drop(operating);
+        wait_for(&indexes, "it did not go on", |i| links(i) == 1);
         indexes.close(root);
+        drop(indexes.operating(root));
         assert!(lock(&indexes.0).is_empty());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// Windows refuses it while a file in the folder is open.
+    #[test]
+    fn a_folder_can_be_renamed_while_the_index_is_made() {
+        let base = std::env::temp_dir().join(format!("lexi-turns-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let (project, _) = Project::create(&base, "Mine", None).unwrap();
+        let folder = project.root().join("Research/0");
+        fs::create_dir(&folder).unwrap();
+        for i in 0..200 {
+            fs::write(folder.join(format!("{i}.md")), "[[0]] ".repeat(2_000)).unwrap();
+        }
+        let indexes = Indexes::default();
+        indexes.open(project.root());
+        for i in 0..20 {
+            let reading = indexes.reading(project.root()).unwrap();
+            reading.done(&project.tree());
+            thread::sleep(Duration::from_millis(i));
+            let _operating = indexes.operating(project.root());
+            let done = project.rename(&format!("Research/{i}"), &(i + 1).to_string());
+            assert!(done.is_ok_and(|d| d.failed.is_none()), "{i}");
+        }
+        indexes
+            .reading(project.root())
+            .unwrap()
+            .done(&project.tree());
+        let linked = |i: &Index| i.links_to("Research/20/0.md").count();
+        wait_for(&indexes, "the last tree is not there", |i| {
+            linked(i) == 400_000
+        });
         fs::remove_dir_all(&base).unwrap();
     }
 }

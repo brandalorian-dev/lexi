@@ -367,7 +367,13 @@ pub fn create_project_folder(
 }
 
 #[tauri::command(async)]
-pub fn rename_item(root: &Path, path: &str, name: &str) -> Result<DoneData, CommandError> {
+pub fn rename_item(
+    indexes: State<'_, Indexes>,
+    root: &Path,
+    path: &str,
+    name: &str,
+) -> Result<DoneData, CommandError> {
+    let _operating = indexes.operating(root);
     Ok(Project::open(root)?.rename(path, name)?.into())
 }
 
@@ -383,6 +389,7 @@ pub enum PlaceData {
 /// or where their names put them.
 #[tauri::command(async)]
 pub fn move_items(
+    indexes: State<'_, Indexes>,
     root: &Path,
     paths: Vec<String>,
     folder: &str,
@@ -392,6 +399,7 @@ pub fn move_items(
         PlaceData::First => Place::First,
         PlaceData::After(name) => Place::After(name),
     });
+    let _operating = indexes.operating(root);
     let done = Project::open(root)?.move_items(&refs(&paths), folder, place.as_ref())?;
     Ok(done.into())
 }
@@ -403,23 +411,43 @@ pub fn sort_folder(root: &Path, folder: &str) -> Result<DoneData, CommandError> 
 
 /// Undoes the last operation: `undo` is what came with it.
 #[tauri::command(async)]
-pub fn undo_operation(root: &Path, undo: Undo) -> Result<DoneData, CommandError> {
+pub fn undo_operation(
+    indexes: State<'_, Indexes>,
+    root: &Path,
+    undo: Undo,
+) -> Result<DoneData, CommandError> {
+    let _operating = indexes.operating(root);
     Ok(Project::open(root)?.undo(&undo)?.into())
 }
 
 #[tauri::command(async)]
-pub fn archive_items(root: &Path, paths: Vec<String>) -> Result<DoneData, CommandError> {
+pub fn archive_items(
+    indexes: State<'_, Indexes>,
+    root: &Path,
+    paths: Vec<String>,
+) -> Result<DoneData, CommandError> {
+    let _operating = indexes.operating(root);
     Ok(Project::open(root)?.archive(&refs(&paths))?.into())
 }
 
 #[tauri::command(async)]
-pub fn restore_items(root: &Path, paths: Vec<String>) -> Result<DoneData, CommandError> {
+pub fn restore_items(
+    indexes: State<'_, Indexes>,
+    root: &Path,
+    paths: Vec<String>,
+) -> Result<DoneData, CommandError> {
+    let _operating = indexes.operating(root);
     Ok(Project::open(root)?.restore(&refs(&paths)).into())
 }
 
 /// Puts items in the system's recycle bin.
 #[tauri::command(async)]
-pub fn delete_items(root: &Path, paths: Vec<String>) -> Result<DoneData, CommandError> {
+pub fn delete_items(
+    indexes: State<'_, Indexes>,
+    root: &Path,
+    paths: Vec<String>,
+) -> Result<DoneData, CommandError> {
+    let _operating = indexes.operating(root);
     Ok(Project::open(root)?.delete(&refs(&paths))?.into())
 }
 

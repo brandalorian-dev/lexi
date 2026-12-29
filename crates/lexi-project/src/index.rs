@@ -6,7 +6,8 @@
 //! afresh where all links lead. What an event says does not matter to it.
 
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, Metadata};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -96,9 +97,15 @@ pub struct Reference {
 struct Stamp {
     modified: SystemTime,
     len: u64,
-    /// Changes also where a program sets the time back.
-    #[cfg(unix)]
-    changed: (i64, i64, u64),
+    own: Own,
+}
+
+/// What tells a file from another one that takes its place, also with the same time and size:
+/// its number, and when anything about it changed, which no program can set back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Own {
+    number: u64,
+    changed: (i64, i64),
 }
 
 /// How old a change must be for the time to tell it from a later one: file systems count in
@@ -108,19 +115,66 @@ const SETTLED: Duration = Duration::from_secs(3);
 impl Stamp {
     /// `None` if the file cannot be looked at, or has just been changed.
     fn of(path: &Path) -> Option<Self> {
-        let data = fs::metadata(path).ok()?;
+        let (data, own) = look_at(path).ok()?;
         let modified = data.modified().ok()?;
         let age = SystemTime::now().duration_since(modified).ok()?;
-        (age >= SETTLED).then(|| Self {
+        if age < SETTLED {
+            return None;
+        }
+        Some(Self {
             modified,
             len: data.len(),
-            #[cfg(unix)]
-            changed: {
-                use std::os::unix::fs::MetadataExt;
-                (data.ctime(), data.ctime_nsec(), data.ino())
-            },
+            own,
         })
     }
+}
+
+#[cfg(unix)]
+fn look_at(path: &Path) -> io::Result<(Metadata, Own)> {
+    use std::os::unix::fs::MetadataExt;
+    let data = fs::metadata(path)?;
+    let own = Own {
+        number: data.ino(),
+        changed: (data.ctime(), data.ctime_nsec()),
+    };
+    Ok((data, own))
+}
+
+// Not the time a file was made: Windows gives a file that of the one which had its name shortly
+// before.
+#[cfg(windows)]
+#[allow(unsafe_code)] // The standard library has neither of the two.
+fn look_at(path: &Path) -> io::Result<(Metadata, Own)> {
+    use std::mem::size_of;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_BASIC_INFO, FILE_READ_ATTRIBUTES, FileBasicInfo,
+        GetFileInformationByHandle, GetFileInformationByHandleEx,
+    };
+
+    let file = fs::File::options()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .open(path)?;
+    let mut basic = FILE_BASIC_INFO::default();
+    let mut about = BY_HANDLE_FILE_INFORMATION::default();
+    let size = u32::try_from(size_of::<FILE_BASIC_INFO>()).unwrap_or(0);
+    // SAFETY: `file` is open during both calls, and each gets a structure of the kind and size
+    // that it fills.
+    let is_known = unsafe {
+        let handle = file.as_raw_handle();
+        GetFileInformationByHandleEx(handle, FileBasicInfo, (&raw mut basic).cast(), size) != 0
+            && GetFileInformationByHandle(handle, &raw mut about) != 0
+    };
+    if !is_known {
+        return Err(io::Error::last_os_error());
+    }
+    let own = Own {
+        number: u64::from(about.nFileIndexHigh) << 32 | u64::from(about.nFileIndexLow),
+        changed: (basic.ChangeTime, 0),
+    };
+    Ok((file.metadata()?, own))
 }
 
 struct Entry {
@@ -156,6 +210,16 @@ impl Index {
     /// Makes it an index of these files, as they are on disk now. Returns whether anything
     /// in it has changed.
     pub fn update(&mut self, files: Vec<Listed>) -> bool {
+        self.update_while(files, &|| true).unwrap_or(false)
+    }
+
+    /// The same as long as `goes_on` says so, which is asked before each file. Otherwise it
+    /// returns `None` and the index stays as it is.
+    pub fn update_while(
+        &mut self,
+        files: Vec<Listed>,
+        goes_on: &(dyn Fn() -> bool + Sync),
+    ) -> Option<bool> {
         let read: Vec<_> = {
             let known = |file: &Listed| {
                 let i = self.by_path.get(&file.path)?;
@@ -163,13 +227,13 @@ impl Index {
             };
             side_by_side(files.len(), |i| {
                 let file = &files[i];
-                if file.is_text {
-                    read(&self.root.join(&file.path), known(file))
-                } else {
-                    (None, None)
+                if !file.is_text {
+                    return Some((None, None));
                 }
+                goes_on().then(|| read(&self.root.join(&file.path), known(file)))
             })
         };
+        let read: Vec<_> = read.into_iter().collect::<Option<_>>()?;
         let is_same = files.len() == self.entries.len()
             && (files.iter().zip(&read).zip(&self.entries))
                 .all(|((file, (_, contents)), e)| *file == e.file && *contents == e.contents);
@@ -177,7 +241,7 @@ impl Index {
             for (entry, (stamp, _)) in self.entries.iter_mut().zip(read) {
                 entry.stamp = stamp;
             }
-            return false;
+            return Some(false);
         }
         let entries = files.into_iter().zip(read);
         self.entries = entries
@@ -190,7 +254,7 @@ impl Index {
             })
             .collect();
         self.connect();
-        true
+        Some(true)
     }
 
     /// Reads the files again that have changed on disk. What was made, moved or deleted since
@@ -265,6 +329,13 @@ impl Index {
     /// What a target, as it stands in `[[…]]` before a `|`, leads to.
     #[must_use]
     pub fn resolve(&self, target: &str) -> Target {
+        // A line break is a space, as everywhere in a paragraph (ADR-0010).
+        let target = if target.contains('\n') {
+            let lines: Vec<&str> = target.lines().map(str::trim).collect();
+            &*lines.join(" ")
+        } else {
+            target
+        };
         let (name, place) = match target.split_once('#') {
             Some((name, _)) => (name.trim(), true),
             None => (target.trim(), false),
