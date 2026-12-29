@@ -167,9 +167,19 @@ impl Project {
 
     fn put_back(&self, undo: &Undo) -> Result<Done> {
         let mut done = Done::default();
-        // As in the operations: records and names are there before the items are.
-        if let Some(records) = &undo.archived {
-            self.records_back(records, true)?;
+        // As in the operations: records and names are there before the items are. Without a
+        // record the Archive could not give an item back, so then it does not get any.
+        let back = |keep| match &undo.archived {
+            Some(records) => self.records_back(records, keep),
+            None => Ok(()),
+        };
+        let into_archive =
+            |i: &Step| self.is_archive(split(&i.from).0) && !self.is_archive(split(&i.to).0);
+        let recorded = back(true);
+        if undo.items.iter().any(into_archive) {
+            recorded?;
+        } else {
+            done.note(recorded, Notice::Records);
         }
         for order in &undo.folders {
             // A folder may only get its old path back below.
@@ -193,10 +203,8 @@ impl Project {
                 }
             }
         }
-        if let Some(records) = &undo.archived {
-            // Without those of items that are no longer there. They do no harm.
-            let _ = self.records_back(records, done.failed.is_some());
-        }
+        // Without those of items that are no longer there. They do no harm.
+        let _ = back(done.failed.is_some());
         Ok(done)
     }
 

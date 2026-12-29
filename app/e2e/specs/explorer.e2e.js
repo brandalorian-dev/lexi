@@ -216,4 +216,19 @@ describe("The Explorer", () => {
     await expect($("dialog[open]")).not.toBeExisting();
     await expect(field()).not.toBeExisting();
   });
+
+  it("says when the Archive cannot keep track of where its items came from", async () => {
+    await choose("storm", "Move to Archive");
+    const file = path.join(root, "Archive", "folder.yaml");
+    await browser.waitUntil(() => fs.existsSync(file));
+    const damaged = `order: x\n${fs.readFileSync(file, "utf8")}`;
+    expect(damaged).toContain("Publications/Book");
+    fs.writeFileSync(file, damaged);
+    await choose("Book", "Rename…");
+    await type("novel");
+    await press(Key.Enter);
+    await expect($(".notice")).toHaveText(expect.stringContaining("where archived items came from"));
+    expect(fs.existsSync(path.join(root, "Publications", "novel"))).toBe(true);
+    expect(fs.readFileSync(file, "utf8")).toBe(damaged);
+  });
 });

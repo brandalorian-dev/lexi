@@ -276,7 +276,7 @@ describe("selecting", () => {
 });
 
 describe("an operation", () => {
-  const done = (more: Partial<Done>): Done => ({ moved: [], failed: null, unordered: [], undo: null, untitled: [], ...more });
+  const done = (more: Partial<Done>): Done => ({ moved: [], failed: null, unordered: [], untitled: [], unrecorded: false, undo: null, ...more });
 
   it("tells where things are after it", () => {
     const moved = done({ moved: [["", "a/new.md"], ["a/b", "a/c"], ["a/x.md", ""]] });
@@ -290,6 +290,8 @@ describe("an operation", () => {
     expect(text).toContain("called End? now");
     expect(text).toContain("order in the project could");
     expect(text).toContain("order in One could");
+    expect(text).not.toContain("Archive");
+    expect(noticeOf(done({ unrecorded: true }), items)).toContain("where archived items came from");
   });
 
   it("names what is deleted", () => {
@@ -418,7 +420,7 @@ describe("moving", () => {
 
   it("finds an item that went out of a folder that moved too", () => {
     const moved = [["a", "b/a"], ["a/x.md", "c/x.md"]] as const;
-    const done: Done = { moved, failed: null, unordered: [], untitled: [], undo: null };
+    const done: Done = { moved, failed: null, unordered: [], untitled: [], unrecorded: false, undo: null };
     expect(placeAfter(done, "a/x.md")).toBe("c/x.md");
     expect(placeAfter(done, "a/y.md")).toBe("b/a/y.md");
   });

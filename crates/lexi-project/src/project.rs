@@ -535,7 +535,13 @@ fn called(entries: &[(String, DirEntry)], name: &str) -> Option<usize> {
 
 /// The `order` and `title` in a `folder.yaml`.
 fn read_folder_file(path: &Path) -> Result<(Option<Vec<String>>, Option<String>), FolderProblem> {
-    let settings = Settings::read(path).map_err(|_| FolderProblem::Order)?;
+    order_and_title(&Settings::read(path).map_err(|_| FolderProblem::Order)?)
+}
+
+/// The same for one that is read already.
+pub(crate) fn order_and_title(
+    settings: &Settings,
+) -> Result<(Option<Vec<String>>, Option<String>), FolderProblem> {
     let get = |key| settings.get(key).map_err(|_| FolderProblem::Order);
     let order = match get("order")? {
         None => None,
