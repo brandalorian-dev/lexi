@@ -200,6 +200,9 @@ describe("the keys of the Explorer", () => {
       canUndo: false,
       undo: vi.fn(),
       dismiss: vi.fn(),
+      hasLinksLeft: false,
+      updateLinks: vi.fn(),
+      leaveLinks: vi.fn(),
     };
     const send = (keys: string, place: KeyPlace, context = { ...t.context, explorer }): boolean =>
       handleKey(press(keys), COMMANDS, context, place);

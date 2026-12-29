@@ -19,6 +19,7 @@ import {
   type DocumentView,
   type FileBackend,
   type FileState,
+  type LinkChanges,
 } from "./files";
 import { fullPath } from "./project";
 import { NO_COPIES, type Copy, type CopyStore } from "./recovery";
@@ -92,6 +93,12 @@ const otherThan = (half: Half): Half => (half === 0 ? 1 : 0);
 
 /** Where the files and folders of an operation are now; null if one is gone. */
 export type Moves = ReadonlyMap<string, string | null>;
+
+/** What an operation did: where its items are now, and what links to files say since. */
+export interface Relocated {
+  readonly moves: Moves;
+  readonly links: LinkChanges;
+}
 
 /** Of a command that never waits for the user. */
 const BRIEF = { isBrief: true };
@@ -412,10 +419,18 @@ export class Tabs<D extends TabDocument> {
    * tabs follow them, or close if the file is gone. `settled` is called right before that.
    * The focus stays where the page leaves it.
    *
+   * Links in the other open files of the project in the folder `root` can change too. `run`
+   * gets what links name in open documents.
+   *
    * False if the user cancelled, or while another command runs: `run` was not called.
    * Throws what `run` throws.
    */
-  async relocate(paths: readonly string[], run: () => Promise<Moves>, settled: () => void): Promise<boolean> {
+  async relocate(
+    paths: readonly string[],
+    root: string,
+    run: (names: string[]) => Promise<Relocated>,
+    settled: () => void,
+  ): Promise<boolean> {
     let ran = false;
     let failure: { error: unknown } | undefined;
     await this.command(async () => {
@@ -428,6 +443,7 @@ export class Tabs<D extends TabDocument> {
         return null;
       };
       const held: Array<{ tab: Tab<D>; at: string; rest: string }> = [];
+      const linked: Array<Tab<D>> = [];
       try {
         for (const tab of this.tabs) {
           if (!placeOf(tab)) continue;
@@ -437,14 +453,23 @@ export class Tabs<D extends TabDocument> {
           if (place) held.push({ tab, ...place });
           else tab.file.release();
         }
+        const rootIdentity = await this.backend.identity(root).catch(() => root);
+        const isMoving = (tab: Tab<D>): boolean => held.some((h) => h.tab === tab);
+        for (const tab of this.tabs) {
+          if (tab.asleep || isMoving(tab) || tab.file.within(root, rootIdentity) === null) continue;
+          if (tab.file.linkNames.length > 0 && (await tab.file.holdForLinks())) linked.push(tab);
+        }
+        const open = [...held.map((h) => h.tab), ...linked].filter((tab) => !tab.asleep);
+        const names = new Set(open.flatMap((tab) => tab.file.linkNames));
         ran = true;
-        const moves = await run();
+        const { moves, links } = await run([...names]);
         const gone = new Set<Tab<D>>();
         const follow: Array<() => void> = [];
+        if (links.length > 0) for (const tab of linked) follow.push(await tab.file.followed(null, links));
         for (const { tab, at, rest } of held) {
           const to = moves.get(at);
           if (to === null) gone.add(tab);
-          else if (to !== undefined) follow.push(await tab.file.moved(rest === "" ? to : fullPath(to, rest)));
+          else follow.push(await tab.file.followed(to === undefined ? null : rest === "" ? to : fullPath(to, rest), links));
         }
         settled();
         for (const move of follow) move();
@@ -452,7 +477,7 @@ export class Tabs<D extends TabDocument> {
       } catch (error) {
         failure = { error };
       } finally {
-        for (const { tab } of held) if (this.tabs.includes(tab)) tab.file.release();
+        for (const tab of [...held.map((h) => h.tab), ...linked]) if (this.tabs.includes(tab)) tab.file.release();
       }
     }, { focuses: false });
     if (failure) throw failure.error;

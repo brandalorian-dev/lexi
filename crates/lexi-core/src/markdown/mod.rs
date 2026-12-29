@@ -23,16 +23,17 @@ use std::collections::HashMap;
 use crate::block::{BlockContent, BlockId};
 use crate::document::Document;
 use crate::metadata::Metadata;
+use crate::relink::Relink;
 use crate::style::Style;
 
 pub use header::{HeaderProblem, HeaderStyle, with_yaml_style, yaml_style};
-pub use links::{TextLink, links, with_targets};
+pub use links::{TextLink, links, with_links, with_targets};
 pub use metadata::{
     HeaderMetadata, with_yaml_metadata, with_yaml_relationships, yaml_metadata, yaml_relationships,
 };
 pub use raw::RawKind;
 pub use saved::{link_target_is_writable, saved_form};
-pub use title::{metadata_of, with_metadata, with_title};
+pub use title::{metadata_of, title_of, with_metadata, with_title};
 
 /// A Markdown file read into a document.
 #[derive(Clone, Debug)]
@@ -119,15 +120,51 @@ impl Source {
     }
 
     /// Takes over a title that was changed in the file, from the text `before` to `after`,
-    /// so that writing keeps it. Returns false, and changes nothing, if `after` differs
-    /// from `before` in anything else.
-    pub fn follow_title(&mut self, before: &str, after: &str) -> bool {
-        let title = title::title_of(after);
-        let is_all = with_title(before, title.as_deref()).is_ok_and(|text| text == after);
-        if is_all {
+    /// so that writing keeps it.
+    pub fn follow_title(&mut self, before: &str, after: &str) {
+        let title = title_of(after);
+        if title != title_of(before) {
             self.title = Some(title);
         }
-        is_all
+    }
+
+    /// Lets the links in what was read follow, as [`with_links`] did in the file. The document
+    /// follows by [`Editor::follow_links`](crate::Editor::follow_links).
+    pub fn follow_links(&mut self, to: &Relink) {
+        if to.is_empty() {
+            return;
+        }
+        let mut metadata = self.header_metadata.metadata.clone();
+        if to.metadata(&mut metadata) > 0
+            && let Ok(header) = self.with_metadata(self.header(), &metadata)
+        {
+            self.header = header;
+            self.header_metadata.metadata = metadata;
+        }
+        let change = |text: &str| with_targets(text, |target| to.target(target)).0;
+        for group in &mut self.groups {
+            let mut changed = false;
+            for (_, content) in &mut group.blocks {
+                changed |= to.content(content);
+            }
+            if !changed {
+                continue;
+            }
+            if group.parts.is_empty() {
+                group.text = change(&group.text);
+                continue;
+            }
+            // The text of a block quote is that of its parts, and what comes after them.
+            let len: usize = group.parts.iter().map(|(b, t)| b.len() + t.len()).sum();
+            let rest = group.text.get(len..).unwrap_or("").to_owned();
+            group.text.clear();
+            for (before, text) in &mut group.parts {
+                *text = change(text);
+                group.text.push_str(before);
+                group.text.push_str(text);
+            }
+            group.text.push_str(&rest);
+        }
     }
 
     /// The same file details (header, byte order mark, line ending) without the

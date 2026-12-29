@@ -156,6 +156,44 @@ async function toExplorer() {
   await browser.waitUntil(isThere);
 }
 
+/** The entry that the most files link to by its name, with how many those are. */
+function mostLinked() {
+  const linking = new Map();
+  const names = new Map();
+  for (const place of fs.readdirSync(root, { recursive: true })) {
+    if (!place.endsWith(".md")) continue;
+    names.set(path.basename(place, ".md"), place.split(path.sep).join("/"));
+    const text = fs.readFileSync(path.join(root, place), "utf8");
+    for (const target of new Set(Array.from(text.matchAll(/\[\[([^\]|#]*)/g), (m) => m[1]))) {
+      linking.set(target, (linking.get(target) ?? 0) + 1);
+    }
+  }
+  const [name, count] = [...linking].filter(([name]) => names.has(name)).sort((a, b) => b[1] - a[1])[0];
+  return { name, count, place: names.get(name) };
+}
+
+/** Renames the entry with the most links, and takes it back. */
+async function renameLinked() {
+  const { name, count, place } = mostLinked();
+  const folder = path.posix.dirname(place);
+  await openFolders(folder);
+  const times = [];
+  // In small letters: Shift does nothing after a right click.
+  for (const i of [1, 2]) {
+    await (await find(place)).click();
+    await browser.pause(500);
+    await toExplorer();
+    await press(Key.F2);
+    await expect(field()).toBeFocused();
+    await type(`linked ${i}`);
+    times.push(await time("Enter", "item", [`${folder}/linked ${i}.md`], () => press(Key.Enter)));
+    expect(mostLinked()).toMatchObject({ name: `linked ${i}`, count });
+    times.push(await time("click", "item", [place], () => $(".status-bar").$("button=Undo").click()));
+    expect(mostLinked()).toMatchObject({ name, count });
+  }
+  log(`Rename an entry that ${count} files link to, and undo it (2 s)`, times);
+}
+
 async function reopen(count) {
   await $('button[aria-label="Project menu"]').click();
   await $('//*[@role="menuitem"][span="Close project"]').click();
@@ -256,6 +294,7 @@ async function measure(part, novels) {
     await measure(2, NOVELS);
     await openFolders("");
     await measure(3, NOVELS);
+    await renameLinked();
     console.log(["", "Lexi budgets (logged, not checked):", ...report, ""].join("\n"));
   });
 });

@@ -49,6 +49,7 @@ fn only_the_target_changes() {
         ),
         ("`[[Mara]]` \\[[Mara]]", "`[[Mara]]` \\[[Mara]]"),
         ("![[Mara|300]]", "![[Nora Voss|300]]"),
+        ("[[Mara|Nora Voss]]", "[[Nora Voss]]"),
     ] {
         assert_eq!(renamed(before), (after.to_owned(), 0));
     }
@@ -83,7 +84,7 @@ fn one_that_cannot_be_written_holds_back_no_other() {
                 .then(|| to.to_owned())
         }
     };
-    // Over two lines, and another target that cannot be written.
+    // Another target that cannot be written.
     let many = "[[Mara]] ran.\n\n".repeat(4000);
     let text = format!("[[Mara\nVoss]]\n\n{many}");
     let change = |t: &str| Some(if t == "Mara" { "Nora" } else { "x]" }.to_owned());

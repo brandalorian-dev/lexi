@@ -385,6 +385,15 @@ export class EditorView implements DocumentPage {
     if (doc?.editor) this.keepPlace(() => this.showStyle(doc));
   }
 
+  /** Draws the links that lead elsewhere since a file was renamed or moved. */
+  relinked(): void {
+    const ed = this.document?.editor;
+    if (!ed) return;
+    this.keepPlace(() => this.finder.update(this.page.applyChanges(ed)));
+    if (document.activeElement === this.host) syncDomSelection(ed, this.page);
+    this.updateCaret();
+  }
+
   /** The document as Markdown, as saving would write it. */
   markdown(): string {
     return this.document?.markdown() ?? "";

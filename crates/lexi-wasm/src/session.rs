@@ -8,7 +8,7 @@ use lexi_core::style::Setting;
 use lexi_core::words::WordCount;
 use lexi_core::{
     Align, BlockContent, BlockId, BlockKind, Document, Editor, Format, MarkKind, ParagraphSetting,
-    Position, Selection, Style,
+    Position, Relink, Selection, Style,
 };
 
 use crate::convert::{from_utf16, to_utf16};
@@ -66,10 +66,38 @@ impl Session {
         Ok(Self::new(doc, Source::default()))
     }
 
-    /// The file's title was changed on disk, from the text `before` to `after`. Returns
-    /// false, and changes nothing, if something else changed too.
-    pub fn follow_title(&mut self, before: &str, after: &str) -> bool {
-        self.source.follow_title(before, after)
+    /// The file's title was changed on disk, from the text `before` to `after`.
+    pub fn follow_title(&mut self, before: &str, after: &str) {
+        self.source.follow_title(before, after);
+    }
+
+    /// Links have got other targets on disk: the files `old`, by the names in the links, are
+    /// called `new` in them now. The undo history follows too.
+    pub fn follow_links(&mut self, old: Vec<String>, new: Vec<String>) {
+        let to: Relink = old.into_iter().zip(new).collect();
+        self.editor.follow_links(&to);
+        self.source.follow_links(&to);
+    }
+
+    /// Whether a file that had the text `before` has `after` because its title and these links
+    /// have changed (see [`Session::follow_links`]), and for no other reason. How it is
+    /// written does not matter.
+    pub fn explains(before: &str, after: &str, old: Vec<String>, new: Vec<String>) -> bool {
+        let to: Relink = old.into_iter().zip(new).collect();
+        let (followed, _) = markdown::with_links(before, &to);
+        let title = markdown::title_of(after);
+        let Ok(followed) = markdown::with_title(&followed, title.as_deref()) else {
+            return false;
+        };
+        let (a, b) = (markdown::read(&followed), markdown::read(after));
+        a.document.same_content(&b.document)
+            && a.document.style() == b.document.style()
+            && a.document.metadata() == b.document.metadata()
+    }
+
+    /// The files that links name, now or in the undo history.
+    pub fn link_names(&self) -> Vec<String> {
+        self.editor.link_names().into_iter().collect()
     }
 
     /// All blocks in order, as a JSON array.
@@ -557,14 +585,32 @@ mod tests {
         s.set_selection(1.0, 3.0, 1.0, 3.0).unwrap();
         s.insert_text("!", 0.0).unwrap();
         let titled = "---\ntitle: \"Who?\"\n---\n\nOne!\n";
-        assert!(!s.follow_title("One!\n", &titled.replace("One", "Two")));
-        assert_eq!(s.markdown(), "One!\n");
-        assert!(s.follow_title("One!\n", titled));
+        s.follow_title("One!\n", titled);
         assert_eq!(s.markdown(), titled);
         assert!(s.undo().unwrap());
         assert_eq!(s.markdown(), titled.replace('!', ""));
-        assert!(s.follow_title(titled, "One!\n"));
+        s.follow_title(titled, "One!\n");
         assert_eq!(s.markdown(), "One\n");
+    }
+
+    #[test]
+    fn follows_links() {
+        let mut s = Session::from_markdown("[[Mara]] ran.\n");
+        s.set_selection(1.0, 0.0, 1.0, 4.0).unwrap();
+        s.insert_text("She", 0.0).unwrap();
+        s.take_changes_json();
+        assert_eq!(s.link_names(), ["Mara"]);
+        s.follow_links(vec!["Mara".into()], vec!["Nora".into()]);
+        assert!(s.undo().unwrap());
+        assert_eq!(s.markdown(), "[[Nora|Mara]] ran.\n");
+        assert!(s.take_changes_json().contains("Nora"));
+        let explains = |after: &str| {
+            let (old, new) = (vec!["Mara".into()], vec!["Nora".into()]);
+            Session::explains("[[Mara]] ran.\n", after, old, new)
+        };
+        assert!(explains("---\ntitle: x\n---\n\n[[Nora|Mara]] ran."));
+        assert!(!explains("[[Nora|Mara]] walked.\n"));
+        assert!(!explains("[[Mara]] ran.\n"));
     }
 
     #[test]

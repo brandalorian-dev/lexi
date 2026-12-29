@@ -60,6 +60,11 @@ export interface CommandExplorer {
   undo(): Promise<void>;
   /** Takes the notice about the operation away, and with it the way to undo it. */
   dismiss(): void;
+  /** Whether links name files that another program has renamed or moved. */
+  readonly hasLinksLeft: boolean;
+  /** Lets them follow. */
+  updateLinks(): Promise<void>;
+  leaveLinks(): void;
 }
 
 /** What the commands need from the tabs with the open files. */
@@ -298,7 +303,29 @@ export const UNDO_OPERATION: Command = {
   isAvailable: ({ explorer }) => explorer?.canUndo ?? false,
 };
 
-/** Next to it: the operation is as it should be. */
+/** In the status bar after another program has renamed or moved a file that links lead to. */
+export const UPDATE_LINKS: Command = {
+  name: "updateLinks",
+  label: "Update Links",
+  keys: [],
+  scope: "explorer",
+  movesFocus: true,
+  run: ({ explorer }) => void explorer?.updateLinks(),
+  isAvailable: ({ explorer }) => explorer?.hasLinksLeft ?? false,
+};
+
+/** Next to it: the links are to stay as they are. */
+export const LEAVE_LINKS: Command = {
+  name: "leaveLinks",
+  label: "Dismiss",
+  keys: [],
+  scope: "explorer",
+  movesFocus: true,
+  run: ({ explorer }) => explorer?.leaveLinks(),
+  isAvailable: ({ explorer }) => explorer?.hasLinksLeft ?? false,
+};
+
+/** Next to UNDO_OPERATION: the operation is as it should be. */
 export const DISMISS_OPERATION: Command = {
   name: "dismissOperation",
   label: "Dismiss",
@@ -543,6 +570,8 @@ export const COMMANDS: readonly Command[] = [
   SORT,
   UNDO_OPERATION,
   DISMISS_OPERATION,
+  UPDATE_LINKS,
+  LEAVE_LINKS,
   ABOUT,
   ...FILE_COMMANDS,
   ...TAB_COMMANDS,

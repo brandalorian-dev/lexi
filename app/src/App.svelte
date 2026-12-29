@@ -14,6 +14,8 @@
     LAYOUT_COMMANDS,
     TYPING_AIDS,
     DISMISS_OPERATION,
+    LEAVE_LINKS,
+    UPDATE_LINKS,
     UNDO_OPERATION,
     ZOOM_IN,
     ZOOM_OUT,
@@ -36,7 +38,7 @@
   import PickingNotice from "./lib/PickingNotice.svelte";
   import PaneEdge from "./lib/PaneEdge.svelte";
   import { focusFirst, goToPane, isDisplayed, type Pane } from "./lib/panes";
-  import { findItem, placeIn } from "./lib/project";
+  import { findItem, leftNotice, placeIn, type LinksLeft } from "./lib/project";
   import { tauriProjects } from "./lib/projectBackend";
   import { NO_PROJECTS, Projects, type ProjectsState } from "./lib/projects";
   import { forgetCopy, foundCopies, tauriCopies, type FoundCopy } from "./lib/recovery";
@@ -123,6 +125,15 @@
     return `${width("explorer")} auto minmax(0, 1fr) auto ${width("information")}`;
   });
 
+  /** What the status bar says about the project, and what can be done about it. */
+  const noticed = $derived.by(() => {
+    const { left, last, project } = projectsState;
+    if (left.length > 0) {
+      return { text: leftNotice(left, project?.items ?? []), act: UPDATE_LINKS, dismiss: LEAVE_LINKS };
+    }
+    return last && { text: last.text, act: UNDO_OPERATION, dismiss: DISMISS_OPERATION };
+  });
+
   const commandContext: CommandContext = {
     get view() {
       return shownFile ? view : undefined;
@@ -180,6 +191,9 @@
         // The button goes, so its focus must go somewhere. A click leaves the focus alone.
         undo: () => p.undo(document.activeElement !== undoButton),
         dismiss: () => p.dismiss(document.activeElement !== dismissButton),
+        hasLinksLeft: projectsState.left.length > 0,
+        updateLinks: () => p.catchUp(document.activeElement !== undoButton),
+        leaveLinks: () => p.leaveLinks(document.activeElement !== dismissButton),
       };
     },
     get selection() {
@@ -502,12 +516,14 @@
     let stop: (() => void) | undefined;
     let stopClose: (() => void) | undefined;
     let stopWatch: (() => void) | undefined;
+    let stopLinks: (() => void) | undefined;
     themeState.start().then((s) => (stop = s));
     if (isTauri()) {
       invoke<boolean>("debug_panel_wanted")
         .then((wanted) => (debugShown ||= wanted))
         .catch(console.error);
       listen("project-changed", () => void projects?.diskChanged()).then((s) => (stopWatch = s), console.error);
+      listen<LinksLeft>("links-left", (e) => projects?.linksLeft(e.payload)).then((s) => (stopLinks = s), console.error);
       const win = getCurrentWindow();
       win
         .onCloseRequested(async (e) => {
@@ -528,6 +544,7 @@
       stop?.();
       stopClose?.();
       stopWatch?.();
+      stopLinks?.();
       projects?.destroy();
       tabs?.destroy();
     };
@@ -708,20 +725,20 @@
     <!-- Both always there, so that screen readers notice when something comes in. -->
     <span class="news" role="status">{shownFile?.news ? NEWS[shownFile.news] : ""}</span>
     <span class="last" role="status">
-      {#if projectsState.last}
-        <span class="what" title={projectsState.last.text}>{projectsState.last.text}</span>
+      {#if noticed}
+        <span class="what" title={noticed.text}>{noticed.text}</span>
         ·
         <button
           type="button"
           bind:this={undoButton}
           onmousedown={(e) => e.preventDefault()}
-          onclick={() => UNDO_OPERATION.run(commandContext)}>{UNDO_OPERATION.label}</button
+          onclick={() => noticed?.act.run(commandContext)}>{noticed.act.label}</button
         >
         <button
           type="button"
           bind:this={dismissButton}
           onmousedown={(e) => e.preventDefault()}
-          onclick={() => DISMISS_OPERATION.run(commandContext)}>{DISMISS_OPERATION.label}</button
+          onclick={() => noticed?.dismiss.run(commandContext)}>{noticed.dismiss.label}</button
         >
       {/if}
     </span>

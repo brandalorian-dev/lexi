@@ -20,12 +20,17 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Default)]
 pub struct Indexes(Mutex<Vec<Arc<Shared>>>);
 
+type TellLeft = Box<dyn Fn(&[(String, String)]) + Send + Sync>;
+
 struct Shared {
     root: PathBuf,
     turns: Mutex<Turns>,
     /// Told when `operations` or `is_read` goes down.
     free: Condvar,
     index: Mutex<Index>,
+    /// Is told of links to files that another program has moved, when they are others than before.
+    tell_left: TellLeft,
+    told: Mutex<Vec<(String, String)>>,
 }
 
 #[derive(Default)]
@@ -52,7 +57,13 @@ pub struct Operating(Option<Arc<Shared>>);
 struct Turn<'a>(&'a Shared);
 
 impl Indexes {
-    pub fn open(&self, root: &Path) {
+    /// `tell_left` is called with links to files that another program has renamed or moved
+    /// ([`Index::left_behind`]) whenever they are others than before.
+    pub fn open(
+        &self,
+        root: &Path,
+        tell_left: impl Fn(&[(String, String)]) + Send + Sync + 'static,
+    ) {
         let mut projects = lock(&self.0);
         if !projects.iter().any(|p| p.root == root) {
             projects.push(Arc::new(Shared {
@@ -60,6 +71,8 @@ impl Indexes {
                 turns: Mutex::default(),
                 free: Condvar::new(),
                 index: Mutex::new(Index::new(root)),
+                tell_left: Box::new(tell_left),
+                told: Mutex::default(),
             }));
         }
     }
@@ -147,9 +160,15 @@ impl Shared {
             if is_done && let Some((turn, _)) = &tree {
                 lock(&self.turns).done = *turn;
             }
+            let left = index.left_behind().to_vec();
             drop(index);
             drop(turn);
             if is_done {
+                let mut told = lock(&self.told);
+                if *told != left {
+                    (self.tell_left)(&left);
+                    *told = left;
+                }
                 return;
             }
         }
@@ -160,6 +179,17 @@ impl Drop for Turn<'_> {
     fn drop(&mut self) {
         lock(&self.0.turns).is_read = false;
         self.0.free.notify_all();
+    }
+}
+
+impl Operating {
+    /// Gives the index of the project to an operation that has to change links.
+    pub fn with_index<T>(&self, root: &Path, work: impl FnOnce(&mut Index) -> T) -> T {
+        match &self.0 {
+            Some(project) => work(&mut lock(&project.index)),
+            // It is not open.
+            None => work(&mut Index::new(root)),
+        }
     }
 }
 
@@ -208,8 +238,8 @@ mod tests {
         let (root, first) = (project.root(), first.unwrap());
         let indexes = Indexes::default();
         assert!(indexes.reading(root).is_none());
-        indexes.open(root);
-        indexes.open(root);
+        indexes.open(root, |_| {});
+        indexes.open(root, |_| {});
 
         // The one that began first is done last.
         let early = indexes.reading(root).unwrap();
@@ -259,7 +289,7 @@ mod tests {
             fs::write(folder.join(format!("{i}.md")), "[[0]] ".repeat(2_000)).unwrap();
         }
         let indexes = Indexes::default();
-        indexes.open(project.root());
+        indexes.open(project.root(), |_| {});
         for i in 0..20 {
             let reading = indexes.reading(project.root()).unwrap();
             reading.done(&project.tree());

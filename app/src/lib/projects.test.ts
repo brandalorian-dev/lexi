@@ -32,7 +32,7 @@ function setup() {
     if (!project) throw new FileError("notAProject", "no");
     return project;
   };
-  const did = (moved: Done["moved"], failed: Done["failed"] = null): Done => ({ moved, failed, unordered: [], untitled: [], unrecorded: false, undo: null });
+  const did = (moved: Done["moved"], failed: Done["failed"] = null): Done => ({ moved, failed, unordered: [], untitled: [], unrecorded: false, unlinked: [], links: [], undo: null });
   const put = (root: string, place: string, item: ProjectItem): void => {
     const into = (of: readonly ProjectItem[]): ProjectItem[] =>
       of.map((i) => ({ ...i, items: i.path === place ? [...i.items, item] : into(i.items) }));
@@ -58,6 +58,8 @@ function setup() {
     }
     return to;
   };
+  /** What open documents name, each time that links caught up. */
+  const caughtUp: string[][] = [];
   /** Where the items of the last operation were. */
   let lastMoved: string[] = [];
   /** The item that an operation on several fails at. */
@@ -159,6 +161,13 @@ function setup() {
       undoable(root, () => each(paths, (path) => move(root, path, `Archive/${path.split("/").pop()}`))),
     restore: (root, paths) =>
       each(paths, (path) => move(root, path, path.replace("Archive", "Publications/One"))),
+    async catchUp(root, names) {
+      caughtUp.push([...names]);
+      for (const [path, content] of disk.files) {
+        if (path.startsWith(`${root}/`)) disk.files.set(path, content.replaceAll("[[Old name]]", "[[New]]"));
+      }
+      return { ...did([]), links: [["Old name", "New"]] };
+    },
     remove: (root, paths) => each(paths, (path) => move(root, path, "")),
     recent: async () => opened.map((root) => ({ root, name: root.slice(1) })),
     isThere: async (root) => projects.has(root),
@@ -204,7 +213,7 @@ function setup() {
       .join(" ");
   const view = (): FakeView => (tabs as unknown as { active: { document: FakeView } }).active.document;
   const selected = (): string[] => [...state.selection.items];
-  return { p, tabs, disk, projects, sessions, answers, asked, fail, backend, move, put, watched, released, item, row, view, selected, state: () => state };
+  return { p, tabs, disk, projects, sessions, answers, asked, caughtUp, fail, backend, move, put, watched, released, item, row, view, selected, state: () => state };
 }
 
 beforeEach(() => {
@@ -585,7 +594,7 @@ describe("work in the Explorer", () => {
     const { archive } = t.backend;
     t.backend.archive = (root, paths) => {
       t.fail.at = null;
-      return archive(root, paths);
+      return archive(root, paths, []);
     };
     await t.p.remove();
     expect(t.state().message).toBeNull();
@@ -794,7 +803,7 @@ describe("work in the Explorer", () => {
     const t = await setupOpen();
     t.p.select(START);
     const { move, rename } = t.backend;
-    t.backend.move = async (root, [path = ""]) => rename(root, path, "Start 2");
+    t.backend.move = async (root, [path = ""]) => rename(root, path, "Start 2", []);
     await t.p.moveTo({ folder: PART, place: null });
     expect(t.state().last?.text).toBe("Moved Start to Part as Start 2");
     t.backend.move = move;
@@ -1131,6 +1140,30 @@ describe("changes by another program", () => {
     start();
     await vi.advanceTimersByTimeAsync(0);
     expect(t.watched).toEqual(["/Saga", "/Saga"]);
+  });
+});
+
+describe("links to files that another program has renamed", () => {
+  it("follow when the user says so", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    t.disk.files.set("/Saga/Publications/One/End.md", "see [[Old name]]");
+    await t.tabs.openNamed("/Saga/Publications/One/End.md");
+    t.p.linksLeft({ root: "/Other", links: [["x", "y.md"]] });
+    expect(t.state().left).toEqual([]);
+    t.p.linksLeft({ root: "/Saga", links: [["Old name", "Research/New.md"]] });
+    expect(t.state().left).toHaveLength(1);
+    await t.p.catchUp();
+    expect(t.caughtUp).toEqual([["Old name"]]);
+    expect(t.state().left).toEqual([]);
+    expect(t.view().text).toBe("see [[New]]");
+    t.p.linksLeft({ root: "/Saga", links: [["Old name", "Research/New.md"]] });
+    t.p.leaveLinks();
+    await t.p.catchUp();
+    expect(t.caughtUp).toHaveLength(1);
+    t.p.linksLeft({ root: "/Saga", links: [["Old name", "Research/New.md"]] });
+    await t.p.close();
+    expect(t.state().left).toEqual([]);
   });
 });
 

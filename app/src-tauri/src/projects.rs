@@ -8,6 +8,7 @@ use std::sync::{Mutex, PoisonError};
 use lexi_core::markdown::{HeaderProblem, HeaderStyle};
 use lexi_core::style::Setting;
 use lexi_project::file::FileError;
+use lexi_project::index::Index;
 use lexi_project::operations::{Done, Notice, OperationError, Place, Undo};
 use lexi_project::project::{Content, Folder, FolderProblem, Item, Project, ProjectError};
 use serde::{Deserialize, Serialize};
@@ -176,6 +177,10 @@ pub struct DoneData {
     untitled: Vec<String>,
     /// Where archived items came from could not be kept right.
     unrecorded: bool,
+    /// The files in which not all links could follow.
+    unlinked: Vec<String>,
+    /// What links named, and what they name now.
+    links: Vec<(String, String)>,
     /// For `undo_operation`; the interface only keeps it.
     undo: Option<Undo>,
 }
@@ -189,11 +194,13 @@ pub struct FailedItem {
 impl From<Done> for DoneData {
     fn from(done: Done) -> Self {
         let (mut unordered, mut untitled, mut unrecorded) = (Vec::new(), Vec::new(), false);
+        let mut unlinked = Vec::new();
         for notice in done.notices {
             match notice {
                 Notice::Order(folder) => unordered.push(folder),
                 Notice::Title(item) => untitled.push(item),
                 Notice::Records => unrecorded = true,
+                Notice::Links(file) => unlinked.push(file),
             }
         }
         let failed = done.failed.map(|(path, e)| FailedItem {
@@ -206,6 +213,8 @@ impl From<Done> for DoneData {
             unordered,
             untitled,
             unrecorded,
+            unlinked,
+            links: done.links,
             undo: done.undo,
         }
     }
@@ -254,11 +263,59 @@ pub fn open_project(
             Value::Null
         }
     };
-    indexes.open(project.root());
+    if project.has_unfinished_links() {
+        let failed = project
+            .finish_links(&mut Index::new(project.root()))
+            .notices;
+        if !failed.is_empty() {
+            eprintln!("lexi: links could not follow after a crash: {failed:?}");
+        }
+    }
+    let to = project.root().to_owned();
+    indexes.open(project.root(), move |links| {
+        // It fails only while Lexi closes.
+        let _ = app.emit("links-left", LinksLeft { root: &to, links });
+    });
     Ok(OpenedProject {
         project: ProjectData::read(&project, &indexes),
         session,
     })
+}
+
+/// `LinksLeft` in `project.ts`: links to files that another program has renamed or moved.
+#[derive(Clone, Serialize)]
+struct LinksLeft<'a> {
+    root: &'a Path,
+    /// What they name, and where that file is now.
+    links: &'a [(String, String)],
+}
+
+/// Runs an operation on the files of a project, which links follow. `names` are what links in
+/// open documents name.
+fn follow(
+    indexes: &Indexes,
+    root: &Path,
+    names: &[String],
+    operation: impl FnOnce(&Project) -> Result<Done, OperationError>,
+) -> Result<DoneData, CommandError> {
+    let operating = indexes.operating(root);
+    let project = Project::open(root)?;
+    let done = operating.with_index(root, |index| project.following(index, names, operation))?;
+    Ok(done.into())
+}
+
+/// Lets links follow the files that another program has renamed or moved.
+#[tauri::command(async)]
+pub fn catch_up_links(
+    indexes: State<'_, Indexes>,
+    root: &Path,
+    names: Vec<String>,
+) -> Result<DoneData, CommandError> {
+    let operating = indexes.operating(root);
+    let project = Project::open(root)?;
+    Ok(operating
+        .with_index(root, |index| project.catch_up(index, &names))
+        .into())
 }
 
 /// Lets other Lexis open the project again.
@@ -343,14 +400,17 @@ pub fn create_project(
 /// Makes a file in `folder`, after the item `after` or as the last one.
 #[tauri::command(async)]
 pub fn create_project_file(
+    indexes: State<'_, Indexes>,
     root: &Path,
     folder: &str,
     name: &str,
     after: Option<String>,
+    names: Vec<String>,
 ) -> Result<DoneData, CommandError> {
     let place = after.map(Place::After);
-    let done = Project::open(root)?.create_file(folder, name, place.as_ref())?;
-    Ok(done.into())
+    follow(&indexes, root, &names, |project| {
+        project.create_file(folder, name, place.as_ref())
+    })
 }
 
 /// Makes a folder, like `create_project_file`.
@@ -372,9 +432,9 @@ pub fn rename_item(
     root: &Path,
     path: &str,
     name: &str,
+    names: Vec<String>,
 ) -> Result<DoneData, CommandError> {
-    let _operating = indexes.operating(root);
-    Ok(Project::open(root)?.rename(path, name)?.into())
+    follow(&indexes, root, &names, |project| project.rename(path, name))
 }
 
 /// Where moved items go in their new folder.
@@ -394,14 +454,15 @@ pub fn move_items(
     paths: Vec<String>,
     folder: &str,
     place: Option<PlaceData>,
+    names: Vec<String>,
 ) -> Result<DoneData, CommandError> {
     let place = place.map(|place| match place {
         PlaceData::First => Place::First,
         PlaceData::After(name) => Place::After(name),
     });
-    let _operating = indexes.operating(root);
-    let done = Project::open(root)?.move_items(&refs(&paths), folder, place.as_ref())?;
-    Ok(done.into())
+    follow(&indexes, root, &names, |project| {
+        project.move_items(&refs(&paths), folder, place.as_ref())
+    })
 }
 
 #[tauri::command(async)]
@@ -415,9 +476,9 @@ pub fn undo_operation(
     indexes: State<'_, Indexes>,
     root: &Path,
     undo: Undo,
+    names: Vec<String>,
 ) -> Result<DoneData, CommandError> {
-    let _operating = indexes.operating(root);
-    Ok(Project::open(root)?.undo(&undo)?.into())
+    follow(&indexes, root, &names, |project| project.undo(&undo))
 }
 
 #[tauri::command(async)]
@@ -425,9 +486,11 @@ pub fn archive_items(
     indexes: State<'_, Indexes>,
     root: &Path,
     paths: Vec<String>,
+    names: Vec<String>,
 ) -> Result<DoneData, CommandError> {
-    let _operating = indexes.operating(root);
-    Ok(Project::open(root)?.archive(&refs(&paths))?.into())
+    follow(&indexes, root, &names, |project| {
+        project.archive(&refs(&paths))
+    })
 }
 
 #[tauri::command(async)]
@@ -435,9 +498,11 @@ pub fn restore_items(
     indexes: State<'_, Indexes>,
     root: &Path,
     paths: Vec<String>,
+    names: Vec<String>,
 ) -> Result<DoneData, CommandError> {
-    let _operating = indexes.operating(root);
-    Ok(Project::open(root)?.restore(&refs(&paths)).into())
+    follow(&indexes, root, &names, |project| {
+        Ok(project.restore(&refs(&paths)))
+    })
 }
 
 /// Puts items in the system's recycle bin.

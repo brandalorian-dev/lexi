@@ -1,0 +1,542 @@
+//! Links follow the files that an operation renames or moves (M4_PLAN 3.4, ADR-0018).
+//!
+//! The operation says where files will go right before it changes anything
+//! ([`Project::announce`]). If links have to follow, that is written down in the project's
+//! `.lexi` folder first. So if Lexi is stopped halfway, [`Project::finish_links`] can do the
+//! rest when the project is opened again.
+
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use lexi_core::markdown::{title_of, with_links, with_title};
+use lexi_core::{Relink, link_name};
+use serde::{Deserialize, Serialize};
+
+use super::{Done, Notice, Result, Undo, before_change, same_or_in, split};
+use crate::file::{self, Expect, FileError, retry};
+use crate::index::{Contents, Index, Listed, Places, Target, listed};
+use crate::project::{Project, text_stem};
+
+/// Lexi's own folder in a project, and the file in it.
+const OWN: &str = ".lexi";
+const JOURNAL: &str = "links.json";
+/// How often a file that another program changes meanwhile is read again.
+const TRIES: usize = 3;
+
+/// What the project's operation tells about the files that it moves; nothing if no links
+/// follow it.
+#[derive(Clone, Default)]
+pub(crate) struct Links(Option<Arc<Mutex<Pending>>>);
+
+// It says nothing about the project.
+impl PartialEq for Links {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Links {}
+
+impl fmt::Debug for Links {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Links").field(&self.0.is_some()).finish()
+    }
+}
+
+impl Links {
+    fn pending(&self) -> Option<MutexGuard<'_, Pending>> {
+        let pending = self.0.as_ref()?;
+        Some(pending.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// An operation that links follow.
+#[derive(Default)]
+struct Pending {
+    /// The files before it.
+    files: Vec<Listed>,
+    /// The names in links that lead to one file, and which.
+    targets: Vec<(String, String)>,
+    /// Those that do not.
+    vague: Vec<String>,
+    /// Where it said that files go, from the old to the new path, one after the other.
+    steps: Vec<(String, String)>,
+    /// The journal was written.
+    written: bool,
+    /// For undoing: what the links said before, by what they say now.
+    before: HashMap<String, String>,
+    kept: Vec<Kept>,
+}
+
+/// The text of a file from before its links followed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct Kept {
+    path: String,
+    /// The version it has got with its new links.
+    version: String,
+    text: String,
+}
+
+/// What is to be done, for after a crash.
+#[derive(Serialize, Deserialize)]
+struct Journal {
+    steps: Vec<(String, String)>,
+    targets: Vec<(String, String)>,
+}
+
+/// What links say from now on.
+#[derive(Default)]
+struct Plan {
+    /// The names in links that change, and what they change to.
+    links: Vec<(String, String)>,
+    /// Those that no link can say.
+    impossible: HashSet<String>,
+}
+
+impl Plan {
+    /// `targets` are the names in links with the file that each has to lead to in `places`.
+    fn new(
+        places: &Places,
+        targets: &[(String, String)],
+        before: &HashMap<String, String>,
+    ) -> Self {
+        let leads =
+            |name: &str, path: &str| matches!(places.resolve(name), Target::File(to) if to == path);
+        let mut plan = Self::default();
+        let mut open = Vec::new();
+        for (name, path) in targets.iter().filter(|(_, path)| places.has(path)) {
+            match before.get(name).filter(|old| leads(old, path)) {
+                Some(old) => plan.links.push((name.clone(), old.clone())),
+                None if leads(name, path) => {}
+                None => open.push((name, path)),
+            }
+        }
+        // None gets a name that changes too: if Lexi is stopped in between, it could not be
+        // told whether a link that has it was changed already.
+        let changing: HashSet<&str> = open.iter().map(|(name, _)| &***name).collect();
+        for (name, path) in open {
+            let new = places.target_for(path, |new| !changing.contains(new));
+            match new.or_else(|| places.target_for(path, |_| true)) {
+                Some(new) => plan.links.push((name.clone(), new)),
+                None => {
+                    plan.impossible.insert(name.clone());
+                }
+            }
+        }
+        plan
+    }
+
+    fn is_empty(&self) -> bool {
+        self.links.is_empty() && self.impossible.is_empty()
+    }
+}
+
+/// The names in the links of a file. One can come several times.
+fn names(contents: &Contents) -> impl Iterator<Item = String> {
+    let in_header = contents.header.metadata.links.iter().map(|l| l.target());
+    let in_text = contents.links.iter().map(|l| &*l.target);
+    in_header.chain(in_text).map(|target| link_name(target).0)
+}
+
+/// Where the files are after these steps, one after the other.
+fn after_steps(mut files: Vec<Listed>, steps: &[(String, String)]) -> Vec<Listed> {
+    for (from, to) in steps {
+        if from.is_empty() {
+            files.push(file_at(to.clone()));
+            continue;
+        }
+        for file in &mut files {
+            if let Some(path) = gone_with(&file.path, from, to) {
+                *file = file_at(path);
+            }
+        }
+    }
+    files
+}
+
+/// Nothing here needs the title.
+fn file_at(path: String) -> Listed {
+    Listed {
+        is_text: text_stem(split(&path).1).is_some(),
+        title: None,
+        path,
+    }
+}
+
+/// Where a file is after something else went from `from` to `to`, if it went along.
+fn gone_with(path: &str, from: &str, to: &str) -> Option<String> {
+    let is_in = !from.is_empty() && same_or_in(path, from);
+    is_in.then(|| format!("{to}{}", &path[from.len()..]))
+}
+
+/// Where a file is after an operation; `None` if it was deleted.
+fn place_after(done: &Done, path: &str) -> Option<String> {
+    let moves = done.moved.iter();
+    let moves = moves.filter(|(from, _)| !from.is_empty() && same_or_in(path, from));
+    // An item can go out of a folder that moves too: the nearest one counts.
+    match moves.max_by_key(|(from, _)| from.len()) {
+        Some((_, to)) if to.is_empty() => None,
+        Some((from, to)) => gone_with(path, from, to),
+        None => Some(path.to_owned()),
+    }
+}
+
+/// A file whose links have followed.
+struct Changed {
+    path: String,
+    before: String,
+    after: String,
+    version: String,
+}
+
+impl Project {
+    /// Runs an operation of this project, and lets all links follow the files that it renames
+    /// and moves. A link that only named a file by its name gets its path when another file
+    /// has that name too now. `index` is that of the project; `names` are what links in open
+    /// documents say besides, for example in their undo history.
+    ///
+    /// What the links say now is in [`Done::links`], and undoing the operation with
+    /// [`Project::undo`], run through this too, takes it back.
+    ///
+    /// # Errors
+    /// Those of the operation. Then no link has changed.
+    pub fn following(
+        &self,
+        index: &mut Index,
+        names: &[String],
+        operation: impl FnOnce(&Self) -> Result<Done>,
+    ) -> Result<Done> {
+        index.update(listed(&self.tree()));
+        let files: Vec<Listed> = index.files().cloned().collect();
+        let (targets, vague) = targets(index, names);
+        let pending = Arc::new(Mutex::new(Pending {
+            targets,
+            vague,
+            files: files.clone(),
+            ..Pending::default()
+        }));
+        let mut project = self.clone();
+        project.links = Links(Some(Arc::clone(&pending)));
+        let done = operation(&project);
+        let pending = std::mem::take(&mut *pending.lock().unwrap_or_else(PoisonError::into_inner));
+        let done = done.map(|mut done| {
+            self.follow_links(index, files, &pending, &mut done);
+            done
+        });
+        if pending.written {
+            self.remove_journal();
+        }
+        done
+    }
+
+    fn follow_links(&self, index: &Index, files: Vec<Listed>, pending: &Pending, done: &mut Done) {
+        if done.moved.iter().all(|(from, to)| from == to) {
+            return;
+        }
+        let made = done.moved.iter().filter(|(from, _)| from.is_empty());
+        let made = made
+            .map(|(_, to)| to)
+            .filter(|to| self.root().join(to).is_file());
+        let made: Vec<Listed> = made.map(|to| file_at(to.clone())).collect();
+        let stay = |file: Listed| Some(file_at(place_after(done, &file.path)?));
+        let places = Places::new(files.into_iter().filter_map(stay).chain(made).collect());
+        let targets = pending.targets.iter();
+        let targets: Vec<_> = targets
+            .filter_map(|(name, path)| Some((name.clone(), place_after(done, path)?)))
+            .collect();
+        let plan = Plan::new(&places, &targets, &pending.before);
+        let changed = self.change_links(index, &plan, &pending.kept, done);
+        if let Some(mut undo) = done.undo.take() {
+            (undo.links, undo.texts) = back(&plan, changed);
+            let leads = |name: &&String| matches!(places.resolve(name), Target::File(_));
+            undo.vague = pending.vague.iter().filter(leads).cloned().collect();
+            // Links that have not changed can say the same as those that have.
+            let known = pending.targets.iter().map(|(name, _)| name);
+            let known: HashSet<&String> = known.chain(&pending.vague).collect();
+            let new = undo.links.iter().map(|(new, _)| new);
+            let mixed: HashSet<&String> = new.filter(|n| known.contains(n)).collect();
+            let mixed = |c: &Contents| !mixed.is_empty() && names(c).any(|n| mixed.contains(&n));
+            for file in index.files() {
+                if index.contents(&file.path).is_some_and(mixed)
+                    && let Some(path) = place_after(done, &file.path)
+                    && !undo.texts.iter().any(|k| k.path == path)
+                    && let Ok((text, version)) = file::read(&self.root().join(&path))
+                {
+                    undo.texts.push(Kept {
+                        path,
+                        version: version.as_str().to_owned(),
+                        text,
+                    });
+                }
+            }
+            done.undo = Some(undo);
+        }
+        done.links = plan.links;
+    }
+
+    /// Changes the links in all files that the index knows, which are where `done` has put
+    /// them.
+    fn change_links(
+        &self,
+        index: &Index,
+        plan: &Plan,
+        kept: &[Kept],
+        done: &mut Done,
+    ) -> Vec<Changed> {
+        if plan.is_empty() {
+            return Vec::new();
+        }
+        let relink: Relink = plan.links.iter().cloned().collect();
+        let mut all = Vec::new();
+        for file in index.files() {
+            let Some(contents) = index.contents(&file.path) else {
+                continue;
+            };
+            let (mut changes, mut fails) = (false, false);
+            for name in names(contents) {
+                fails |= plan.impossible.contains(&name);
+                changes |= relink.target(&name).is_some();
+            }
+            let Some(path) = place_after(done, &file.path).filter(|_| changes || fails) else {
+                continue;
+            };
+            let kept = kept
+                .iter()
+                .find(|k| k.path == file.path && k.version == contents.version.as_str());
+            match self.change_links_in(&path, &relink, kept) {
+                Ok((changed, failed)) => {
+                    all.extend(changed);
+                    fails |= failed > 0;
+                }
+                Err(_) => fails = true,
+            }
+            if fails {
+                done.notices.push(Notice::Links(path));
+            }
+        }
+        all
+    }
+
+    /// Changes the links in one file. Returns how many could not be, too.
+    fn change_links_in(
+        &self,
+        path: &str,
+        relink: &Relink,
+        kept: Option<&Kept>,
+    ) -> Result<(Option<Changed>, usize)> {
+        let disk = self.root().join(path);
+        if disk.is_symlink() {
+            // What it leads to is not in this project, or is changed there.
+            return Err(super::OperationError::NotInProject);
+        }
+        let mut tries = TRIES;
+        loop {
+            let (before, version) = file::read(&disk)?;
+            let (after, failed) = match kept.and_then(|k| as_it_was(k, &before)) {
+                Some(text) => (text, 0),
+                None => with_links(&before, relink),
+            };
+            if after == before {
+                return Ok((None, failed));
+            }
+            before_change();
+            match file::write(&disk, &after, &Expect::Same(version)) {
+                Ok(version) => {
+                    let changed = Changed {
+                        path: path.to_owned(),
+                        before,
+                        after,
+                        version: version.as_str().to_owned(),
+                    };
+                    return Ok((Some(changed), failed));
+                }
+                Err(FileError::Changed) if tries > 1 => tries -= 1,
+                Err(e) => return Err(e.into()),
+            }
+        }
+    }
+
+    /// Says that an operation is about to move files, from the first to the second path of
+    /// each, one after the other; an empty first one stands for a new file. Nothing of it has
+    /// been changed on disk yet.
+    pub(super) fn announce(&self, steps: impl IntoIterator<Item = (String, String)>) {
+        let Some(mut pending) = self.links.pending() else {
+            return;
+        };
+        let known = pending.steps.len();
+        pending
+            .steps
+            .extend(steps.into_iter().filter(|(a, b)| a != b));
+        if pending.steps.len() == known {
+            return;
+        }
+        let places = Places::new(after_steps(pending.files.clone(), &pending.steps));
+        let targets = at_the_end(&pending.targets, &pending.steps);
+        if !pending.written && Plan::new(&places, &targets, &pending.before).is_empty() {
+            return;
+        }
+        // Without it the operation is still done, and only a crash would do harm.
+        pending.written |= self.write_journal(&pending).is_ok();
+    }
+
+    /// Says what the links were before the operation that is being undone.
+    pub(super) fn announce_undo(&self, undo: &Undo) {
+        if let Some(mut pending) = self.links.pending() {
+            pending.before = undo.links.iter().cloned().collect();
+            pending.kept.clone_from(&undo.texts);
+            // They led to one file only since another had gone, and need not go on doing so.
+            let is_new = |name: &String| undo.links.iter().any(|(new, _)| new == name);
+            let led = |name: &String| undo.vague.contains(name) && !is_new(name);
+            pending.targets.retain(|(name, _)| !led(name));
+        }
+    }
+
+    fn journal(&self) -> PathBuf {
+        self.root().join(OWN).join(JOURNAL)
+    }
+
+    fn write_journal(&self, pending: &Pending) -> Result<()> {
+        let journal = Journal {
+            steps: pending.steps.clone(),
+            targets: pending.targets.clone(),
+        };
+        let text = serde_json::to_string(&journal).map_err(std::io::Error::from)?;
+        let folder = self.root().join(OWN);
+        if !folder.is_dir() {
+            before_change();
+            fs::create_dir(&folder)?;
+        }
+        before_change();
+        file::write(&self.journal(), &text, &Expect::Any)?;
+        Ok(())
+    }
+
+    fn remove_journal(&self) {
+        before_change();
+        // One that stays only does again what was done.
+        let _ = retry(|| fs::remove_file(self.journal()));
+    }
+
+    /// Whether Lexi was stopped while links followed an operation.
+    #[must_use]
+    pub fn has_unfinished_links(&self) -> bool {
+        self.journal().is_file()
+    }
+
+    /// Does the rest if Lexi was stopped while links followed an operation: they follow what
+    /// it had moved by then.
+    pub fn finish_links(&self, index: &mut Index) -> Done {
+        let mut done = Done::default();
+        if !self.has_unfinished_links() {
+            return done;
+        }
+        let journal = file::read(&self.journal()).ok();
+        let journal = journal.and_then(|(text, _)| serde_json::from_str::<Journal>(&text).ok());
+        if let Some(Journal { steps, targets }) = journal {
+            let files = listed(&self.tree());
+            // The last one that was done. Those before it were done too.
+            let is_done = |(from, to): &&(String, String)| {
+                let there = |path: &str| files.iter().any(|f| same_or_in(&f.path, path));
+                there(to) && (from.is_empty() || !there(from))
+            };
+            let count = steps.iter().rposition(|s| is_done(&s)).map_or(0, |i| i + 1);
+            let targets = at_the_end(&targets, &steps[..count]);
+            let plan = Plan::new(&Places::new(files.clone()), &targets, &HashMap::new());
+            index.update(files);
+            self.change_links(index, &plan, &[], &mut done);
+            done.links = plan.links;
+        }
+        self.remove_journal();
+        done
+    }
+
+    /// Lets links follow files that another program has renamed or moved
+    /// ([`Index::left_behind`]). `names` are what links in open documents say besides.
+    pub fn catch_up(&self, index: &mut Index, names: &[String]) -> Done {
+        index.update(listed(&self.tree()));
+        let mut left: Vec<(String, String)> = index.left_behind().to_vec();
+        // An open document can have written a name in another way.
+        let known: HashSet<String> = left.iter().map(|(name, _)| name.clone()).collect();
+        let others = names.iter().filter(|name| !known.contains(*name));
+        let same = |name: &str| {
+            left.iter()
+                .find(|(l, _)| l.to_lowercase() == name.to_lowercase())
+        };
+        let more: Vec<_> = others
+            .filter_map(|name| Some((name.clone(), same(name)?.1.clone())))
+            .collect();
+        left.extend(more);
+        let places = Places::new(index.files().cloned().collect());
+        let plan = Plan::new(&places, &left, &HashMap::new());
+        let mut done = Done::default();
+        self.change_links(index, &plan, &[], &mut done);
+        done.links = plan.links;
+        done
+    }
+}
+
+/// What the links of a project say, and `more`: what leads to one file, with that file, and
+/// the rest. What is said most often comes first.
+fn targets(index: &Index, more: &[String]) -> (Vec<(String, String)>, Vec<String>) {
+    let mut counts: HashMap<String, usize> = more.iter().map(|name| (name.clone(), 0)).collect();
+    let files = index.files().filter_map(|f| index.contents(&f.path));
+    for name in files.flat_map(names) {
+        *counts.entry(name).or_default() += 1;
+    }
+    let mut all: Vec<_> = counts.into_iter().collect();
+    all.sort_by(|(a, m), (b, n)| n.cmp(m).then_with(|| a.cmp(b)));
+    let (mut to_file, mut vague) = (Vec::new(), Vec::new());
+    for (name, _) in all {
+        match index.resolve(&name) {
+            Target::File(path) => to_file.push((name, path)),
+            _ => vague.push(name),
+        }
+    }
+    (to_file, vague)
+}
+
+/// The targets with the places of their files after these steps.
+fn at_the_end(targets: &[(String, String)], steps: &[(String, String)]) -> Vec<(String, String)> {
+    let follow = |path: &String| {
+        steps.iter().fold(path.clone(), |path, (from, to)| {
+            gone_with(&path, from, to).unwrap_or(path)
+        })
+    };
+    let all = targets.iter();
+    all.map(|(name, path)| (name.clone(), follow(path)))
+        .collect()
+}
+
+/// How to take the changes back: what each link said, or for a file where that is not enough,
+/// because two links that differed say the same now, its text.
+fn back(plan: &Plan, changed: Vec<Changed>) -> (Vec<(String, String)>, Vec<Kept>) {
+    let mut links: Vec<(String, String)> = Vec::new();
+    for (old, new) in &plan.links {
+        if !links.iter().any(|(n, _)| n == new) {
+            links.push((new.clone(), old.clone()));
+        }
+    }
+    let relink: Relink = links.iter().cloned().collect();
+    let differs = changed
+        .into_iter()
+        .filter(|c| with_links(&c.after, &relink).0 != c.before);
+    let texts = differs.map(|c| Kept {
+        path: c.path,
+        version: c.version,
+        text: c.before,
+    });
+    let texts = texts.collect();
+    (links, texts)
+}
+
+/// The text from before the links followed, with the title that the file has now.
+fn as_it_was(kept: &Kept, now: &str) -> Option<String> {
+    let title = title_of(now);
+    if title == title_of(&kept.text) {
+        return Some(kept.text.clone());
+    }
+    with_title(&kept.text, title.as_deref()).ok()
+}

@@ -2,8 +2,8 @@
 //! (ADR-0018).
 #![no_main]
 
-use lexi_core::BlockKind;
-use lexi_core::markdown::{links, read, with_targets};
+use lexi_core::markdown::{links, read, with_links, with_targets};
+use lexi_core::{BlockKind, Editor, Relink, link_name};
 use libfuzzer_sys::arbitrary::{self, Arbitrary};
 use libfuzzer_sys::fuzz_target;
 
@@ -51,5 +51,30 @@ fuzz_target!(|input: Input| {
         if a.kind() != BlockKind::Raw {
             assert_eq!(a.text(), b.text(), "{written}");
         }
+    }
+
+    // An open document whose links follow says the same as the file that is written, with a
+    // target as Lexi makes them: the name of a file.
+    if link_name(input.target) != (input.target.to_owned(), String::new())
+        || input
+            .target
+            .contains(|c: char| c.is_control() || "[]|\\".contains(c))
+    {
+        return;
+    }
+    let to: Relink = chosen
+        .iter()
+        .map(|t| (link_name(t).0.to_string(), input.target.to_owned()))
+        .collect();
+    let mut editor = Editor::new(old.document);
+    editor.follow_links(&to);
+    let (written, failed) = with_links(text, &to);
+    if failed == 0 {
+        let new = read(&written).document;
+        assert!(
+            editor.document().same_content(&new),
+            "{written:?}\n{:?}\n{new:?}",
+            editor.document()
+        );
     }
 });

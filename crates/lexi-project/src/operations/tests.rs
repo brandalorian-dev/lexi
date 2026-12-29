@@ -25,7 +25,7 @@ pub(super) fn before_change() {
 
 /// Runs an operation that is stopped, as if Lexi was killed, before change number
 /// `after`. Returns `None` if it was.
-fn stopped<T>(after: Option<u32>, operation: impl FnOnce() -> T) -> Option<T> {
+pub(super) fn stopped<T>(after: Option<u32>, operation: impl FnOnce() -> T) -> Option<T> {
     LEFT.set(after);
     let result = catch_unwind(AssertUnwindSafe(operation));
     LEFT.set(None);
@@ -37,10 +37,10 @@ fn stopped<T>(after: Option<u32>, operation: impl FnOnce() -> T) -> Option<T> {
 }
 
 /// A folder for one test, removed when it ends.
-struct Temp(PathBuf);
+pub(super) struct Temp(PathBuf);
 
 impl Temp {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!("lexi-ops-{}-{n}", std::process::id()));
@@ -49,7 +49,7 @@ impl Temp {
     }
 
     /// A project with these files in it, in this order where the user decides it.
-    fn project(&self, files: &[&str]) -> Project {
+    pub(super) fn project(&self, files: &[&str]) -> Project {
         let (project, _) = Project::create(&self.0, "P", None).unwrap();
         for file in files {
             put_file(&project, file, &format!("text of {file}\n"));
@@ -76,13 +76,13 @@ impl Drop for Temp {
     }
 }
 
-fn put_file(project: &Project, path: &str, text: &str) {
+pub(super) fn put_file(project: &Project, path: &str, text: &str) {
     let path = project.root().join(path);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
 }
 
-fn text(project: &Project, path: &str) -> String {
+pub(super) fn text(project: &Project, path: &str) -> String {
     fs::read_to_string(project.root().join(path)).unwrap()
 }
 
@@ -92,7 +92,7 @@ fn shown(project: &Project, folder: &str) -> Vec<String> {
 }
 
 /// The new paths of an operation that worked without anything to report.
-fn new_paths(done: Done) -> Vec<String> {
+pub(super) fn new_paths(done: Done) -> Vec<String> {
     assert!(done.failed.is_none(), "{done:?}");
     assert_eq!(done.notices, []);
     done.moved.into_iter().map(|(_, new)| new).collect()
@@ -1116,7 +1116,7 @@ fn texts_in(folder: &Path, out: &mut Vec<String>) {
 
 /// Every file of the project with what is in it. The entries of a `folder.yaml` are
 /// sorted: which one is first makes no difference.
-fn contents(folder: &Path) -> BTreeMap<PathBuf, String> {
+pub(super) fn contents(folder: &Path) -> BTreeMap<PathBuf, String> {
     let mut files = BTreeMap::new();
     for entry in fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();

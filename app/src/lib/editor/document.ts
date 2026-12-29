@@ -3,7 +3,7 @@
 // tab; the page (view.ts) shows one document at a time.
 
 import { blocks, Editor, selection, setDefaults, takeChanges, type StyleData, type StyleValues } from "../engine";
-import type { DocumentView } from "../files";
+import type { DocumentView, LinkChanges } from "../files";
 import { followSpot, type Spot } from "../session";
 import type { Drawing } from "./page";
 import { BLOCK_ATTR, blockId } from "./render";
@@ -19,6 +19,8 @@ export interface DocumentPage extends Pick<
   reloaded(t0: number): void;
   /** The document follows another style: draws it in that. */
   restyled(): void;
+  /** Links in it lead elsewhere: draws them. */
+  relinked(): void;
   /** The blocks as they show, in order, and where the reader is. */
   blockElements(): HTMLElement[];
   placeNow(): Place | null;
@@ -114,8 +116,39 @@ export class OpenDocument implements DocumentView {
     return this.editor?.markdown() ?? "";
   }
 
-  followTitle(before: string, after: string): boolean {
-    return this.editor?.followTitle(before, after) ?? false;
+  followTitle(before: string, after: string): void {
+    this.editor?.followTitle(before, after);
+  }
+
+  followLinks(links: LinkChanges): void {
+    const { editor } = this;
+    if (!editor) return;
+    const spot = this.page ? null : this.spot;
+    editor.followLinks(
+      links.map(([old]) => old),
+      links.map(([, now]) => now),
+    );
+    this.changed();
+    if (this.page) this.page.relinked();
+    else if (takeChanges(editor).updated.length > 0 && this.drawing) {
+      // It is drawn afresh when it shows.
+      this.drawing = null;
+      this.place = null;
+      this.comingBack = spot;
+    }
+  }
+
+  linkNames(): string[] {
+    return this.editor?.linkNames() ?? [];
+  }
+
+  explains(before: string, after: string, links: LinkChanges): boolean {
+    return Editor.explains(
+      before,
+      after,
+      links.map(([old]) => old),
+      links.map(([, now]) => now),
+    );
   }
 
   comeBackTo(spot: Spot): void {

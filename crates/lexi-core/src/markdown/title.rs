@@ -103,7 +103,7 @@ fn with_header(
 }
 
 /// The title in a file's header, if it is a text.
-pub(super) fn title_of(text: &str) -> Option<String> {
+pub fn title_of(text: &str) -> Option<String> {
     let body = text.strip_prefix('\u{feff}').unwrap_or(text);
     let (_, inner, _) = split(body)?;
     match yaml::get(&inner.replace("\r\n", "\n"), "title") {

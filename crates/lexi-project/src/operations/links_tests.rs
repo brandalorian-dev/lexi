@@ -1,0 +1,422 @@
+//! Tests for links that follow the files that an operation moves.
+
+use std::collections::BTreeMap;
+
+use proptest::prelude::*;
+
+use super::tests::{Temp, new_paths, put_file, stopped, text};
+use super::*;
+use crate::index::{Index, LinkPlace, Target, listed};
+
+fn index(project: &Project) -> Index {
+    let mut index = Index::new(project.root());
+    index.update(listed(&project.tree()));
+    index
+}
+
+fn following(project: &Project, run: impl FnOnce(&Project) -> Result<Done>) -> Done {
+    let mut index = Index::new(project.root());
+    project.following(&mut index, &[], run).unwrap()
+}
+
+const MARA: &str = "Compendium/Characters/Major/Mara.md";
+
+fn story(temp: &Temp) -> Project {
+    let project = temp.project(&["Publications/Book/a.md", MARA, "Research/map.png"]);
+    let mara = "---\nlinks:\n  - to: '[[a]]' # first\n---\n[[Mara]] ![[map.png]]\r\n";
+    put_file(&project, MARA, mara);
+    put_file(
+        &project,
+        "Publications/Book/a.md",
+        "[[Mara]], [[mara#Youth|she]], [[Major/Mara|M]] and [[no]].\n",
+    );
+    project
+}
+
+#[test]
+fn links_follow_a_new_name_and_come_back() {
+    let temp = Temp::new();
+    let project = story(&temp);
+    let a = "Publications/Book/a.md";
+    let before = (text(&project, a), text(&project, MARA));
+    let done = following(&project, |p| p.rename(MARA, "Nora: 1"));
+    let nora = "Compendium/Characters/Major/Nora - 1.md";
+    assert_eq!(
+        text(&project, a),
+        "[[Nora - 1|Mara]], [[Nora - 1#Youth|she]], [[Nora - 1|M]] and [[no]].\n"
+    );
+    assert_eq!(
+        text(&project, nora),
+        "---\nlinks:\n  - to: '[[a]]' # first\ntitle: \"Nora: 1\"\n---\n[[Nora - 1|Mara]] ![[map.png]]\r\n"
+    );
+    assert_eq!(done.links.len(), 3);
+    assert!(!project.has_unfinished_links());
+    let undo = done.undo.clone().unwrap();
+    new_paths(done);
+    // The three differed, and get their own forms back.
+    let undone = following(&project, |p| p.undo(&undo));
+    assert_eq!((text(&project, a), text(&project, MARA)), before);
+    new_paths(undone);
+
+    // The file has been changed since: then what the links say is enough.
+    let undo = following(&project, |p| p.rename(MARA, "Nora"))
+        .undo
+        .unwrap();
+    put_file(&project, a, "More. [[Nora|she]]\n");
+    new_paths(following(&project, |p| p.undo(&undo)));
+    let links = index(&project).links_to(MARA).count();
+    assert_eq!(links, 2, "{}", text(&project, a));
+}
+
+#[test]
+fn a_name_that_two_files_have_becomes_a_path() {
+    let temp = Temp::new();
+    let project = story(&temp);
+    let a = "Publications/Book/a.md";
+    new_paths(following(&project, |p| {
+        p.create_file("Research", "Mara", None)
+    }));
+    let path = "Compendium/Characters/Major/Mara";
+    assert!(text(&project, a).starts_with(&format!(
+        "[[{path}|Mara]], [[{path}#Youth|she]], [[Major/Mara|M]]"
+    )));
+    // The path is right for as long as the file is there.
+    let done = following(&project, |p| p.rename("Research/Mara.md", "Other"));
+    assert_eq!(done.links, []);
+    let to = "Compendium/Characters/Minor";
+    new_paths(following(&project, |p| p.move_items(&[MARA], to, None)));
+    assert!(text(&project, a).starts_with("[[Mara]], [[Mara#Youth|she]], [[Mara|M]]"));
+    // Pictures too, and what is in a folder. A name still leads there.
+    put_file(
+        &project,
+        "Research/x/y.md",
+        "![[Research/map.png]] [[Research/x/y]] [[y]]",
+    );
+    new_paths(following(&project, |p| {
+        p.archive(&["Research/map.png", "Research/x"])
+    }));
+    assert_eq!(
+        text(&project, "Archive/x/y.md"),
+        "![[map.png]] [[y|Research/x/y]] [[y]]"
+    );
+    let paths = ["Archive/map.png", "Archive/x"];
+    new_paths(following(&project, |p| Ok(p.restore(&paths))));
+    assert_eq!(
+        text(&project, "Research/x/y.md"),
+        "![[map.png]] [[y|Research/x/y]] [[y]]"
+    );
+}
+
+#[test]
+fn says_which_files_could_not_follow() {
+    let temp = Temp::new();
+    let project = story(&temp);
+    let damaged = "---\nx: a: b\nlinks:\n  - to: '[[Mara]]'\n---\n[[Mara]]\n";
+    put_file(&project, "Research/1.md", damaged);
+    let done = following(&project, |p| p.rename(MARA, "Nora"));
+    // What is in the text follows also where the header cannot be read.
+    assert_eq!(done.notices, []);
+    assert!(text(&project, "Research/1.md").ends_with("'[[Mara]]'\n---\n[[Nora|Mara]]\n"));
+
+    // From another program: no link can have such a path.
+    put_file(&project, "Research/n#1/Only.md", "[[Only]]\n");
+    let done = following(&project, |p| p.create_file("Research", "Only", None));
+    let file = "Research/n#1/Only.md".to_owned();
+    assert_eq!(done.notices, [Notice::Links(file)]);
+    assert_eq!(done.links, []);
+}
+
+#[test]
+fn open_documents_can_say_more() {
+    let temp = Temp::new();
+    let project = story(&temp);
+    let names = ["MARA".to_owned(), "no".to_owned()];
+    let mut index = Index::new(project.root());
+    let done = project.following(&mut index, &names, |p| p.rename(MARA, "Nora"));
+    let links = done.unwrap().links;
+    assert!(links.contains(&("MARA".into(), "Nora".into())), "{links:?}");
+    assert!(!links.iter().any(|(old, _)| old == "no"));
+}
+
+#[test]
+fn what_another_program_moved_can_follow() {
+    let temp = Temp::new();
+    let project = story(&temp);
+    let mut index = index(&project);
+    let (from, to) = (
+        project.root().join(MARA),
+        project.root().join("Research/Nora.md"),
+    );
+    // The new one first, as when it is copied.
+    fs::copy(&from, &to).unwrap();
+    index.update(listed(&project.tree()));
+    assert_eq!(index.left_behind(), []);
+    fs::remove_file(&from).unwrap();
+    index.update(listed(&project.tree()));
+    let names: Vec<&str> = index
+        .left_behind()
+        .iter()
+        .map(|(name, _)| &**name)
+        .collect();
+    assert_eq!(names, ["Major/Mara", "Mara", "mara"]);
+    let done = project.catch_up(&mut index, &["MARA".to_owned()]);
+    assert_eq!(done.links.len(), 4);
+    assert_eq!(
+        text(&project, "Research/Nora.md")
+            .matches("[[Nora|Mara]]")
+            .count(),
+        1
+    );
+    index.update(listed(&project.tree()));
+    assert_eq!(index.left_behind(), []);
+    // Two with the same contents: it could be either.
+    fs::copy(&to, project.root().join("Research/1.md")).unwrap();
+    fs::copy(&to, project.root().join("Research/2.md")).unwrap();
+    fs::remove_file(&to).unwrap();
+    index.update(listed(&project.tree()));
+    assert_eq!(index.left_behind(), []);
+}
+
+const FILES: [&str; 7] = [
+    "Publications/Book/a.md",
+    "Publications/Book/Mara.md",
+    "Compendium/Themes/Mara.md",
+    "Compendium/Themes/b.md",
+    "Research/x/a.md",
+    "Research/x/map.png",
+    "Research/c.md",
+];
+const FOLDERS: [&str; 5] = [
+    "Publications/Book",
+    "Compendium/Themes",
+    "Research",
+    "Research/x",
+    "Publications",
+];
+const NAMES: [&str; 8] = ["Mara", "mara", "a", "b", "map", "Who?", "x y", "c#1"];
+
+#[derive(Clone, Debug)]
+enum Op {
+    Rename(usize, usize),
+    Move(Vec<usize>, usize),
+    Archive(Vec<usize>),
+    Restore(Vec<usize>),
+    Create(usize, usize),
+}
+
+#[derive(Clone, Debug)]
+struct Tried {
+    op: Op,
+    undone: bool,
+    /// Before which change to the disk it is stopped, and then what finishes it.
+    stops: Option<(u32, Option<u32>)>,
+}
+
+fn tried() -> impl Strategy<Value = Tried> {
+    let items = prop::collection::vec(0..20usize, 1..4);
+    let op = prop_oneof![
+        3 => (0..20usize, 0..NAMES.len()).prop_map(|(i, n)| Op::Rename(i, n)),
+        3 => (items.clone(), 0..FOLDERS.len()).prop_map(|(i, f)| Op::Move(i, f)),
+        1 => items.clone().prop_map(Op::Archive),
+        2 => items.prop_map(Op::Restore),
+        1 => (0..FOLDERS.len(), 0..NAMES.len()).prop_map(|(f, n)| Op::Create(f, n)),
+    ];
+    let stops = prop::option::of((0..14u32, prop::option::of(0..5u32)));
+    (op, any::<bool>(), stops).prop_map(|(op, undone, stops)| Tried { op, undone, stops })
+}
+
+fn link() -> impl Strategy<Value = String> {
+    prop_oneof![
+        prop::sample::select(vec![
+            "[[a]]",
+            "[[Mara]]",
+            "[[mara|she]]",
+            "[[Themes/Mara#x]]",
+            "![[map.png]]",
+            "[[b]]",
+            "[[Research/x/a]]",
+            "[[Book/a.md|b]]",
+            "[[c]]",
+            "[[x/map.png|map]]",
+            "[[Who]]",
+        ])
+        .prop_map(str::to_owned),
+        Just("[[Compendium/Themes/Mara]]".to_owned()),
+    ]
+}
+
+/// The items that are there.
+fn items(project: &Project, folder: &str) -> Vec<String> {
+    let mut all = Vec::new();
+    for item in project.list(folder).items {
+        if item.folder().is_some() {
+            all.extend(items(project, &item.path));
+        }
+        if !item.fixed {
+            all.push(item.path);
+        }
+    }
+    all
+}
+
+/// The line that tells a file from the others.
+fn own(project: &Project, path: &str) -> String {
+    let text = text(project, path);
+    let line = text.lines().find(|l| l.starts_with("text of "));
+    line.unwrap_or("new").to_owned()
+}
+
+/// For each file, by its own line, the files that its links lead to.
+fn ends(project: &Project) -> BTreeMap<String, Vec<(LinkPlace, Option<String>)>> {
+    let index = index(project);
+    let files = index.files().map(|f| {
+        let links = index.links_from(&f.path).iter().map(|link| {
+            let end = match &link.to {
+                Target::File(path) => Some(own(project, path)),
+                _ => None,
+            };
+            (link.place, end)
+        });
+        (own(project, &f.path), links.collect())
+    });
+    files.collect()
+}
+
+fn run(project: &Project, op: &Op) -> Result<Done> {
+    let there = items(project, "");
+    let archived: Vec<&String> = there.iter().filter(|p| split(p).0 == ARCHIVE).collect();
+    let pick = |i: &[usize]| -> Vec<&str> { i.iter().map(|i| &*there[i % there.len()]).collect() };
+    match op {
+        Op::Rename(i, name) => project.rename(&there[i % there.len()], NAMES[*name]),
+        Op::Move(i, folder) => project.move_items(&pick(i), FOLDERS[*folder], None),
+        Op::Archive(i) => project.archive(&pick(i)),
+        Op::Restore(i) if archived.is_empty() => project.archive(&pick(i)),
+        Op::Restore(i) => {
+            let some: Vec<&str> = i.iter().map(|i| &**archived[i % archived.len()]).collect();
+            Ok(project.restore(&some))
+        }
+        Op::Create(folder, name) => project.create_file(FOLDERS[*folder], NAMES[*name], None),
+    }
+}
+
+/// Every link that led to a file still leads there, wherever Lexi was stopped.
+fn check(links: &[(usize, String)], ops: &[Tried]) -> Result<(), TestCaseError> {
+    let temp = Temp::new();
+    let project = temp.project(&FILES);
+    for (i, file) in FILES
+        .iter()
+        .enumerate()
+        .filter(|(_, f)| !f.ends_with(".png"))
+    {
+        let mine: Vec<&str> = links
+            .iter()
+            .filter(|(to, _)| *to == i)
+            .map(|(_, l)| &**l)
+            .collect();
+        let header = match mine.first().filter(|l| i % 2 == 0 && l.starts_with("[[")) {
+            Some(first) => format!("---\nlinks:\n  - to: \"{first}\"\n---\n"),
+            None => String::new(),
+        };
+        put_file(
+            &project,
+            file,
+            &format!("{header}text of {file}\n\n{}\n", mine.join(" ")),
+        );
+    }
+    let contents = || super::tests::contents(project.root());
+    for Tried { op, undone, stops } in ops {
+        let (before, files) = (ends(&project), contents());
+        let keeps = |what: &str| -> Result<(), TestCaseError> {
+            let now = ends(&project);
+            for (file, links) in &before {
+                for ((place, end), (_, now)) in links.iter().zip(&now[file]) {
+                    prop_assert!(
+                        end.is_none() || end == now,
+                        "{}: {:?} in {} led to {:?} and now to {:?}\n{:#?}",
+                        what,
+                        place,
+                        file,
+                        end,
+                        now,
+                        contents()
+                    );
+                }
+                prop_assert_eq!(links.len(), now[file].len());
+            }
+            Ok(())
+        };
+        let mut index = Index::new(project.root());
+        let mut stop = |after: Option<u32>, undo: Option<&Undo>| {
+            stopped(after, || {
+                project.following(&mut index, &[], |p| match undo {
+                    Some(undo) => p.undo(undo),
+                    None => run(p, op),
+                })
+            })
+        };
+        let finish = |then: Option<u32>| {
+            let finish = || project.finish_links(&mut Index::new(project.root()));
+            if stopped(then, finish).is_none() {
+                finish();
+            }
+            assert!(!project.has_unfinished_links());
+        };
+        let impossible = |done: &Done| done.notices.iter().any(|n| matches!(n, Notice::Links(_)));
+        let stops = stops.filter(|_| !matches!(op, Op::Rename(_, 7)));
+        let first = stops.filter(|_| !undone);
+        let done = match stop(first.map(|s| s.0), None) {
+            Some(Ok(done)) => done,
+            Some(Err(_)) => {
+                prop_assert_eq!(contents(), files);
+                continue;
+            }
+            None => {
+                finish(first.and_then(|s| s.1));
+                keeps(&format!("stopped {op:?}"))?;
+                continue;
+            }
+        };
+        if impossible(&done) {
+            // A name that no link can say. Undoing makes it right again.
+            let Some(undo) = done.undo else { return Ok(()) };
+            stop(None, Some(&undo)).unwrap().unwrap();
+            keeps("back from an impossible name")?;
+            continue;
+        }
+        keeps(&format!("{op:?}"))?;
+        let Some(undo) = done.undo.filter(|_| *undone) else {
+            continue;
+        };
+        match stop(stops.map(|s| s.0), Some(&undo)) {
+            Some(back) => {
+                let back = back.unwrap();
+                if back.failed.is_none() && back.notices.is_empty() {
+                    let mut now = contents();
+                    now.retain(|path, _| files.contains_key(path) || path.is_file());
+                    prop_assert_eq!(now, files, "undo of {:?}", op);
+                }
+            }
+            None => finish(stops.and_then(|s| s.1)),
+        }
+        keeps(&format!("undo of {op:?}"))?;
+    }
+    Ok(())
+}
+
+fn case() -> impl Strategy<Value = (Vec<(usize, String)>, Vec<Tried>)> {
+    let links = prop::collection::vec((0..FILES.len(), link()), 0..14);
+    (links, prop::collection::vec(tried(), 1..6))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(100))]
+
+    #[test]
+    fn links_still_lead_there_1((links, ops) in case()) { check(&links, &ops)?; }
+
+    #[test]
+    fn links_still_lead_there_2((links, ops) in case()) { check(&links, &ops)?; }
+
+    #[test]
+    fn links_still_lead_there_3((links, ops) in case()) { check(&links, &ops)?; }
+}

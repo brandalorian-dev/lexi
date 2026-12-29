@@ -26,8 +26,10 @@ use crate::project::{
 use crate::recycle_bin;
 use crate::settings::Settings;
 
+mod links;
 mod undo;
 
+pub(crate) use links::Links;
 pub use undo::Undo;
 
 /// How often a `folder.yaml` that another program changes meanwhile is read again.
@@ -106,6 +108,8 @@ pub enum Notice {
     /// Where archived items came from could not be kept right. Restoring them may fail, or
     /// lead to another place.
     Records,
+    /// Not all links in this file could follow.
+    Links(String),
 }
 
 /// What an operation has done.
@@ -118,6 +122,9 @@ pub struct Done {
     pub notices: Vec<Notice>,
     /// How to undo it, if it has changed something that can be.
     pub undo: Option<Undo>,
+    /// What links said, by [`lexi_core::link_name`], and what they say now. Only with
+    /// [`Project::following`].
+    pub links: Vec<(String, String)>,
 }
 
 type Result<T, E = OperationError> = std::result::Result<T, E>;
@@ -133,7 +140,7 @@ impl Project {
         let disk = format!("{}.md", disk_name(name));
         let title = full_name(name, &disk_name(name));
         let text = with_title("", title).map_err(|_| OperationError::Damaged)?;
-        self.make(folder, &disk, place, |path| {
+        self.make(folder, &disk, place, true, |path| {
             file::write(path, &text, &Expect::New)?;
             Ok(())
         })
@@ -146,7 +153,9 @@ impl Project {
     pub fn create_folder(&self, folder: &str, name: &str, place: Option<&Place>) -> Result<Done> {
         let disk = disk_name(name);
         let title = full_name(name, &disk).map(str::to_owned);
-        let mut done = self.make(folder, &disk, place, |path| Ok(fs::create_dir(path)?))?;
+        let mut done = self.make(folder, &disk, place, false, |path| {
+            Ok(fs::create_dir(path)?)
+        })?;
         let path = done.moved[0].1.clone();
         if title.is_some() {
             self.put_title(&path, title.as_deref(), &disk, &mut done);
@@ -159,11 +168,16 @@ impl Project {
         folder: &str,
         disk: &str,
         place: Option<&Place>,
+        is_file: bool,
         make: impl FnOnce(&Path) -> Result<()>,
     ) -> Result<Done> {
         let parent = self.folder(folder)?;
         if self.is_taken(folder, disk)? {
             return Err(OperationError::Exists);
+        }
+        if is_file {
+            // Links can name another file with this name.
+            self.announce([(String::new(), inside(folder, disk))]);
         }
         let mut done = Done::default();
         if self.is_archive(folder) {
@@ -214,6 +228,7 @@ impl Project {
             if !same_name(&new, old) && self.is_taken(folder, &new)? {
                 return Err(OperationError::Exists);
             }
+            self.announce([(path.to_owned(), to_path.clone())]);
             let ordered = self.edit_order(folder, false, |list| {
                 list.retain(|n| *n != new);
                 if let Some(at) = list.iter().position(|n| n == old) {
@@ -283,6 +298,10 @@ impl Project {
         }
         let stays = |i: usize| split(paths[i]).0 == folder;
 
+        self.announce((0..paths.len()).filter(|i| !stays(*i)).map(|i| {
+            let to = inside(folder, &names[i].name);
+            (paths[i].to_owned(), to)
+        }));
         let mut done = Done::default();
         let into_archive = self.is_archive(folder);
         if into_archive {
@@ -1201,5 +1220,7 @@ fn before_change() {}
 #[cfg(test)]
 use tests::before_change;
 
+#[cfg(test)]
+mod links_tests;
 #[cfg(test)]
 mod tests;

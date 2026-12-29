@@ -2,6 +2,7 @@
 //! stand, also in blocks that Lexi cannot edit (ADR-0018). Links in the header are part of
 //! its [`Metadata`](crate::Metadata).
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::ops::Range;
 
@@ -9,8 +10,9 @@ use pulldown_cmark::{CowStr, Event, LinkType, Parser, Tag, TagEnd};
 
 use super::link_target_is_writable;
 use super::read::options;
-use super::title::body_start;
+use super::title::{body_start, metadata_of, with_metadata};
 use super::write::link_to;
+use crate::relink::Relink;
 
 /// A link in a text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,6 +26,8 @@ pub struct TextLink {
     /// Whether it says which words it shows (after a `|`).
     named: bool,
     in_table: bool,
+    /// Where the closing brackets stand.
+    end: usize,
 }
 
 /// How much text is read at the most to find the links in a block that cannot be changed.
@@ -90,6 +94,7 @@ pub fn links(text: &str) -> Vec<TextLink> {
                     embed,
                     named,
                     in_table,
+                    end: start + range.end - 2,
                 });
             }
             _ => {}
@@ -108,12 +113,8 @@ pub fn with_targets(text: &str, change: impl Fn(&str) -> Option<String>) -> (Str
         let Some(new) = change(&link.target).filter(|new| *new != link.target) else {
             continue;
         };
-        match replacement(&link, &new) {
-            Some(written) => changes.push(Change {
-                at: link.range,
-                new,
-                written,
-            }),
+        match replacement(text, &link, &new) {
+            Some((at, written)) => changes.push(Change { at, new, written }),
             None => failed += 1,
         }
     }
@@ -153,6 +154,19 @@ pub fn with_targets(text: &str, change: impl Fn(&str) -> Option<String>) -> (Str
     };
     failed += chosen.iter().filter(|c| !**c).count();
     (written, failed)
+}
+
+/// A file's text with its links following, those in the header too, and how many of them had
+/// to stay as they were.
+pub fn with_links(text: &str, to: &Relink) -> (String, usize) {
+    let mut metadata = metadata_of(text).metadata;
+    let count = to.metadata(&mut metadata);
+    let (text, failed) = match with_metadata(text, &metadata) {
+        Ok(text) => (Cow::Owned(text), 0),
+        Err(_) => (Cow::Borrowed(text), count),
+    };
+    let (text, more) = with_targets(&text, |target| to.target(target));
+    (text, failed + more)
 }
 
 /// Where the blocks of a text stand that are in no other block.
@@ -242,22 +256,39 @@ struct Change {
     written: String,
 }
 
-/// What to write in the place of a link's target; `None` if a link cannot have the new one.
-fn replacement(link: &TextLink, new: &str) -> Option<String> {
+/// What to write in the place of a link's target, and where; `None` if a link cannot have the
+/// new one.
+fn replacement(text: &str, link: &TextLink, new: &str) -> Option<(Range<usize>, String)> {
     if !link_target_is_writable(new) {
         return None;
     }
-    if link.named || link.embed {
-        return Some(new.to_owned());
+    let at = link.range.clone();
+    if link.embed {
+        return Some((at, new.to_owned()));
     }
-    // The brackets around it are there already.
-    let written = link_to(new, &link.target)?;
-    let inner = written.strip_prefix("[[")?.strip_suffix("]]")?;
-    if !link.in_table {
-        return Some(inner.to_owned());
+    let bar = if link.in_table { "\\|" } else { "|" };
+    if link.named {
+        // Words that say the same need not be there, as in what Lexi writes.
+        let words = text[at.end..link.end].strip_prefix(bar);
+        let is_same = words == Some(new) && link_to(new, new)? == format!("[[{new}]]");
+        let end = if is_same { link.end } else { at.end };
+        return Some((at.start..end, new.to_owned()));
     }
-    let (target, words) = inner.split_once('|')?;
-    Some(format!("{target}\\|{words}"))
+    // It showed its target, which can go over several lines.
+    let mut words = String::new();
+    for line in link.target.split_inclusive('\n') {
+        let bare = line.trim();
+        let start = line.len() - line.trim_start().len();
+        let written = link_to(new, bare)?;
+        let inner = written.strip_prefix("[[")?.strip_suffix("]]")?;
+        words.push_str(&line[..start]);
+        words.push_str(inner.split_once('|').map_or(bare, |(_, words)| words));
+        words.push_str(&line[start + bare.len()..]);
+    }
+    if words == new {
+        return Some((at, words));
+    }
+    Some((at, format!("{new}{bar}{words}")))
 }
 
 /// What a text reads as, for comparing: `change` gives another target for the link whose

@@ -1,6 +1,6 @@
 # M4 plan: Compendium and linking (0.2)
 
-Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Steps 1 and 2 done (ADR-0018 accepted on 2026-12-29). Nothing of them shows in the app yet; that starts with step 4. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Steps 1 to 3 done (ADR-0018 accepted on 2026-12-29). Links follow their files since step 3; the rest shows in the app from step 4 on. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -113,7 +113,7 @@ fields:
 - **Operations go first.** Windows does not rename a folder while a file in it is open, so the index opens no file while an operation runs. If it is reading when one comes, it stops after the file it is at and begins again afterwards.
 - **All links are worked out afresh** after each change, as one new or renamed file can change where any of them leads.
 - **If several files fit** (ADR-0018), these go first, in this order: those whose path from the project's folder the link has; those whose full name with the ending it has, so that `[[map.png]]` is the picture and not a note called `map.png.md`; and those with the same capitals.
-- **A link over two lines** of a paragraph is found; the line break is a space. To solve in step 3: `with_targets` cannot change such a link yet if it shows its own target.
+- **A link over two lines** of a paragraph is found; the line break is a space. `with_targets` could not change such a link if it shows its own target; step 3 solved that.
 - **A link without a file,** such as `[[#Youth]]`, is a place in the file it is in, and does not count as a link to it.
 - **Tests:** a second, slow and simple version of the rules must find the same for random names, and what Lexi writes for a file must lead there. After random changes the index equals one made afresh.
 - **The sample project** now has 600 entries with a keyword and two relationships each, and links to them in all scenes. One character is linked in 212 files, for the budget of renaming.
@@ -135,6 +135,20 @@ fields:
 - **Archiving an entry** asks whether to keep the links to it or remove them (Q15). The words stay in both cases. Without links there is no question.
 - **Deleting an entry** asks the same within its own question. Links that are kept lead nowhere until the file is restored from the recycle bin.
 - **Renamed by another program:** Lexi cannot be sure what became of the file, and Obsidian updates links itself. If exactly one new file has the same content, Lexi offers in the status bar to update the links, and does nothing by itself.
+
+**As built** (choices are Claude's):
+
+- **Moved to step 5,** with the names of entries: the questions when an entry is renamed, archived or deleted. Until then an entry is like any other file: its links follow when it is renamed or archived, the words stay, and links to a deleted file lead nowhere.
+- **Where:** `Project::following` in `operations/links.rs` runs an operation and lets the links follow. It notes which file each link leads to, and afterwards gives a new target to those that no longer lead there. So links that a new file would take over are covered too: when a second `Mara.md` appears, `[[Mara]]` gets the path of the first.
+- **In open files** (`relink.rs` in `lexi-core`) the page, the undo history and the copied formatting change together, so no undo brings an old name back. The page is not read again: the caret, the selection and what can be undone stay. What is typed while the operation runs is kept and saved after it.
+- **Stopped halfway:** `.lexi/links.json` says what moves and where links led. It is there only while links change, and not at all if none have to. When the project is opened again, Lexi finishes the links for what had been moved by then. The operation itself is not continued.
+- **Undo** gives every file its bytes back. Where two links that differed say the same afterwards, Lexi keeps the text of that file for it.
+- **A name that no link can say** (ADR-0018), for example in a folder that another program called `n#1`, leaves the links as they are, and the notice names the files.
+- **In the header** only the target within the entry changes; its quotes and a comment beside it stay.
+- **Renamed by another program:** a new file counts if it came at most ten seconds before the old one went, has the same content, and is the only such file. The status bar then has "Update Links" and "Dismiss". This cannot be undone with the button in the status bar.
+- **Not covered:** links in a text that Lexi offers again after a crash, links over two lines in a block quote, and pictures and other files that are no Markdown when another program moves them. If a file is saved under a new name in the project, and another one has that name, links to the other are not given its path.
+- **Tests:** a property test runs random operations on files with random links, stops them before any change to the disk, also while Lexi finishes them, and checks that each link still leads to its file and that undo is exact. Another compares a document whose links follow with one that had the new links from the start, through undo and redo. The fuzz targets `project` and `links` do the same with odd names and texts; they found that an old kind of line break within a link was not read as one, which is fixed.
+- **Speed:** in the large sample project, with a release build in WSL, renaming the entry that 212 files link to shows after at most 760 ms, and undoing it as well (limit 2 s). All files are written by then. Renaming a file that nothing links to takes 58 to 66 ms, and 82 to 86 ms with text that was not saved yet (limit 100 ms). `budgets.e2e.js` measures both.
 
 ### 3.5 Information pane (step 4)
 

@@ -100,6 +100,7 @@ fn main() {
             projects::move_items,
             projects::sort_folder,
             projects::undo_operation,
+            projects::catch_up_links,
             projects::archive_items,
             projects::restore_items,
             projects::delete_items,
