@@ -28,8 +28,15 @@ export interface Run extends Marks {
   end: number;
 }
 
-/** The settings a paragraph can have of its own, by their names in the file (ADR-0016). */
-export type ParagraphSetting = "indent" | "left-indent" | "right-indent" | "line-spacing" | "paragraph-spacing";
+/** The settings a paragraph can have of its own, by their names in the file (ADR-0016, ADR-0017). */
+export type ParagraphSetting =
+  | "font"
+  | "size"
+  | "indent"
+  | "left-indent"
+  | "right-indent"
+  | "line-spacing"
+  | "paragraph-spacing";
 
 /** Those that are set, as in the file, such as "0.5in". */
 export type ParagraphSettings = Partial<Record<ParagraphSetting, string>>;

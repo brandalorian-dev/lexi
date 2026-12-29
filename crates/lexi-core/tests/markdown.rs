@@ -958,24 +958,33 @@ fn arb_block() -> impl Strategy<Value = BlockContent> {
     })
 }
 
+const FONT_PARTS: [&str; 16] = [
+    "Courier", " ", "  ", "-", ">", "<!", "&amp;", ":", "'", "\"", "\\", "é", "*", "`", "]]",
+    "\u{a0}",
+];
+
 /// A format with some settings, in any unit, and no alignment.
 fn arb_settings() -> impl Strategy<Value = Format> {
     let unit = prop::sample::select(&["in", "cm", "mm", "pt"][..]);
-    let one = (0usize..5, -4000i32..4000, unit);
+    // What a font can be called, as far as the comment or Markdown could care.
+    let name = prop::collection::vec(prop::sample::select(&FONT_PARTS[..]), 1..5);
+    let one = (0usize..7, -40_000i32..40_000, unit, name);
     prop::collection::vec(one, 0..4).prop_map(|settings| {
         let mut format = Format::default();
-        for (setting, thousandths, unit) in settings {
+        for (setting, thousandths, unit, name) in settings {
             let setting = ParagraphSetting::ALL[setting];
             let unit = if setting == ParagraphSetting::LineSpacing {
                 ""
             } else {
                 unit
             };
-            // Those out of range are left out.
-            let _ = format.set(
-                setting,
-                &format!("{}{unit}", lexi_core::style::Decimal(thousandths)),
-            );
+            let value = if setting == ParagraphSetting::Font {
+                name.concat()
+            } else {
+                format!("{}{unit}", lexi_core::style::Decimal(thousandths))
+            };
+            // Those that cannot be used are left out.
+            let _ = format.set(setting, &value);
         }
         format
     })
@@ -1183,12 +1192,12 @@ fn paragraphs_have_settings() {
     assert_eq!(fresh(&file.document), text);
 
     // As someone else may write it: kept, and tidied once the paragraph is edited.
-    let text = "<!-- LINE-SPACING:1.50;center -->\nOne\n";
+    let text = "<!-- LINE-SPACING:1.50;center;Font:Courier New -->\nOne\n";
     let file = read(text);
     assert_eq!(write(&file.document, &file.source), text);
     assert_eq!(
         fresh(&file.document),
-        "<!-- center; line-spacing: 1.5 -->\nOne\n"
+        "<!-- center; font: Courier New; line-spacing: 1.5 -->\nOne\n"
     );
 }
 
@@ -1198,12 +1207,12 @@ fn other_comments_stay_as_they_are() {
         "<!-- indent: 9in -->",
         "<!-- center; todo -->",
         "<!-- indent: 1in; indent: 1in -->",
-        "<!-- size: 12pt -->",
+        "<!-- size: 99pt -->",
     ] {
         let text = format!("{comment}\nOne\n");
         let blocks = read(&text).document.contents();
         assert_eq!(blocks[0].kind(), BlockKind::Raw, "{comment}");
-        assert_eq!(blocks.last().unwrap().format(), Format::default());
+        assert_eq!(blocks.last().unwrap().format(), &Format::default());
         let quoted = read(&format!("> {comment}\n> One\n")).document.contents();
         assert_eq!(quoted[0].kind(), BlockKind::Raw, "{comment}");
     }

@@ -60,7 +60,7 @@ fuzz_target!(|input: Input| {
                 let align = ["left", "center", "right", "justify"][usize::from(align % 4)];
                 if fragment.start_block(kind, level % 8, align).is_ok() {
                     for (setting, value) in settings {
-                        let setting = ParagraphSetting::ALL[usize::from(setting % 5)];
+                        let setting = ParagraphSetting::ALL[usize::from(setting % 7)];
                         fragment.set_setting(setting.key(), value);
                     }
                 }

@@ -66,6 +66,7 @@ describe("copied text", () => {
       "<!-- justify -->\nJustified & 5 \\< 6, [[Anna|her]] name",
       "> Quoted\n>\n> <!-- right -->\n> twice",
       "<!-- left-indent: 0.5in; line-spacing: 1.15 -->\nDear Anna,",
+      '<!-- font: The "Lamp": <1> & Co.; size: 11pt; indent: 0in -->\nTYPED',
       "> <!-- center; indent: -1cm; right-indent: 5mm; paragraph-spacing: 6pt -->\n> in a quote",
       "***",
       "- a list\n  - with <b>tags</b>",
@@ -116,6 +117,14 @@ describe("the settings of a paragraph", () => {
     // A part of the paragraph is only text.
     ed.setSelection(1, 0, 1, 3);
     expect(toHtml(selectedBlocks(ed))).not.toContain("indent");
+  });
+
+  it("have the font and size in CSS, whatever the font is called", () => {
+    const ed = Editor.fromMarkdown('<!-- font: A "B" \\ C; size: 11pt -->\nDear\n');
+    ed.setSelection(1, 0, 1, 4);
+    const { body } = new DOMParser().parseFromString(toHtml(selectedBlocks(ed)), "text/html");
+    const style = body.querySelector("p")?.getAttribute("style");
+    expect(style).toContain('font-family: "A \\"B\\" \\\\ C"; font-size: 11pt');
   });
 
   it("stay behind when they come from another program", () => {

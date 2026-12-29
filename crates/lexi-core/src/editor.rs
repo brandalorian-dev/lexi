@@ -115,7 +115,7 @@ pub struct SelectionState {
 }
 
 /// The settings of a paragraph or block quote.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParagraphState {
     /// Without the alignment.
     pub format: Format,
@@ -317,7 +317,7 @@ impl Editor {
             }
             if block.kind().allows_settings() {
                 let paragraph = ParagraphState {
-                    format: block.format().with_align(Align::Left),
+                    format: block.format().clone().with_align(Align::Left),
                     starts_flush: starts_flush(&self.doc, block),
                 };
                 if !state.settings.contains(&paragraph) {
@@ -428,7 +428,11 @@ impl Editor {
                 let part = single && (start > 0 || end < b.text().len());
                 BlockContent {
                     kind: if part { BlockKind::Paragraph } else { b.kind() },
-                    format: if part { Format::default() } else { b.format() },
+                    format: if part {
+                        Format::default()
+                    } else {
+                        b.format().clone()
+                    },
                     text: b.text()[start..end].to_owned(),
                     runs: runs_in(b.runs(), start, end),
                 }
@@ -1196,7 +1200,7 @@ impl<'a> Draft<'a> {
     fn block_format(&self, id: BlockId) -> Format {
         self.doc
             .block(id)
-            .map_or_else(Format::default, |b| b.format())
+            .map_or_else(Format::default, |b| b.format().clone())
     }
 
     fn block_index(&self, id: BlockId) -> Result<usize, ModelError> {
@@ -1226,7 +1230,7 @@ fn set_kind_and_format(
 ) -> Result<(), ModelError> {
     // In the order in which both kinds can have the format in between.
     if !kind.allows_settings() {
-        set_format(d, block, format.for_kind(kind))?;
+        set_format(d, block, format.clone().for_kind(kind))?;
     }
     if d.block_kind(block) != kind {
         d.apply(Step::SetKind { block, kind })?;
@@ -1272,7 +1276,7 @@ fn paste_blocks(
         .map(|b| {
             let rest = &b.text()[to.offset..];
             let breaks: Vec<usize> = rest.match_indices('\n').map(|(o, _)| o).collect();
-            (b.kind(), b.format(), breaks)
+            (b.kind(), b.format().clone(), breaks)
         });
     let caret = clear_for_text(d, sel)?.caret();
     let here = caret.block;
@@ -1290,7 +1294,7 @@ fn paste_blocks(
             let format = if block.format == Format::default() {
                 d.block_format(here)
             } else {
-                block.format
+                block.format.clone()
             };
             set_kind_and_format(d, here, kind, format)?;
         }
@@ -1694,7 +1698,7 @@ fn split_at(d: &mut Draft<'_>, caret: Position, enter: bool) -> Result<Position,
         .doc
         .block(caret.block)
         .ok_or(ModelError::UnknownBlock(caret.block))?;
-    let (kind, format, len) = (block.kind(), block.format(), block.text().len());
+    let (kind, format, len) = (block.kind(), block.format().clone(), block.text().len());
     if enter && kind == BlockKind::BlockQuote && len == 0 {
         d.apply(Step::SetKind {
             block: caret.block,

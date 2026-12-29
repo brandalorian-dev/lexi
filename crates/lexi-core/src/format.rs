@@ -1,14 +1,21 @@
-//! The format of a paragraph (ADR-0010, ADR-0016): its alignment, and the settings it has
-//! in place of those of the file's style.
+//! The format of a paragraph (ADR-0010, ADR-0016, ADR-0017): its alignment, and the settings
+//! it has in place of those of the file's style.
 
 use std::fmt;
+use std::sync::Arc;
 
 use crate::block::{Align, BlockKind};
-use crate::style::{Decimal, Length, Style, length_within, line_spacing_from};
+use crate::style::{
+    Decimal, Length, Style, font_from, length_within, line_spacing_from, size_from,
+};
 
 /// One of the settings of a [`Format`] besides the alignment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParagraphSetting {
+    /// A font family.
+    Font,
+    /// Of the text.
+    Size,
     /// Of the first line. Below zero, it starts further out than the others.
     Indent,
     LeftIndent,
@@ -20,7 +27,9 @@ pub enum ParagraphSetting {
 
 impl ParagraphSetting {
     /// All settings, in the order they are written.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
+        Self::Font,
+        Self::Size,
         Self::Indent,
         Self::LeftIndent,
         Self::RightIndent,
@@ -31,6 +40,8 @@ impl ParagraphSetting {
     /// The name in the comment before the paragraph.
     pub fn key(self) -> &'static str {
         match self {
+            Self::Font => "font",
+            Self::Size => "size",
             Self::Indent => "indent",
             Self::LeftIndent => "left-indent",
             Self::RightIndent => "right-indent",
@@ -46,9 +57,12 @@ impl ParagraphSetting {
 
 /// How a paragraph is laid out. A setting that is `None` comes from the file's style, and
 /// for the indents of the whole paragraph is zero.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Format {
     pub align: Align,
+    /// Shared, as each paragraph of a passage has the same.
+    font: Option<Arc<str>>,
+    size: Option<Length>,
     indent: Option<Length>,
     left_indent: Option<Length>,
     right_indent: Option<Length>,
@@ -71,9 +85,9 @@ impl Format {
     pub fn parse(text: &str) -> Option<Self> {
         let mut format = Self::default();
         let mut aligned = false;
-        for part in text.to_ascii_lowercase().split(';') {
+        for part in text.split(';') {
             if let Some((name, value)) = part.split_once(':') {
-                let setting = ParagraphSetting::from_key(name.trim())?;
+                let setting = ParagraphSetting::from_key(&name.trim().to_ascii_lowercase())?;
                 if format.text(setting).is_some() || !format.set(setting, value) {
                     return None;
                 }
@@ -82,7 +96,7 @@ impl Format {
                     return None;
                 }
                 aligned = true;
-                format.align = Align::from_name(part.trim())?;
+                format.align = Align::from_name(&part.trim().to_ascii_lowercase())?;
             }
         }
         Some(format)
@@ -93,6 +107,13 @@ impl Format {
     #[must_use]
     pub fn set(&mut self, setting: ParagraphSetting, text: &str) -> bool {
         let (field, value) = match setting {
+            ParagraphSetting::Font => {
+                // Either would end the setting or the comment too early.
+                let name = font_from(text).filter(|n| !n.contains(';') && !n.contains("--"));
+                self.font = name.map(Arc::from).or(self.font.take());
+                return name.is_some();
+            }
+            ParagraphSetting::Size => (&mut self.size, size_from(text)),
             ParagraphSetting::Indent => (&mut self.indent, length_within(text, -144.0, 144.0)),
             ParagraphSetting::LeftIndent => {
                 (&mut self.left_indent, length_within(text, 0.0, 288.0))
@@ -123,6 +144,11 @@ impl Format {
             own.is_some_and(|l| (l.points() - other).abs() < 1e-6)
         };
         let is_needless = match setting {
+            ParagraphSetting::Font => self
+                .font
+                .as_deref()
+                .is_some_and(|name| name.to_lowercase() == file.font().to_lowercase()),
+            ParagraphSetting::Size => same(self.size, file.size().points()),
             ParagraphSetting::Indent => false,
             ParagraphSetting::LeftIndent => same(self.left_indent, 0.0),
             ParagraphSetting::RightIndent => same(self.right_indent, 0.0),
@@ -139,6 +165,8 @@ impl Format {
 
     pub fn drop_setting(&mut self, setting: ParagraphSetting) {
         match setting {
+            ParagraphSetting::Font => self.font = None,
+            ParagraphSetting::Size => self.size = None,
             ParagraphSetting::Indent => self.indent = None,
             ParagraphSetting::LeftIndent => self.left_indent = None,
             ParagraphSetting::RightIndent => self.right_indent = None,
@@ -151,6 +179,8 @@ impl Format {
     pub fn text(&self, setting: ParagraphSetting) -> Option<String> {
         let length = |l: Option<Length>| l.map(|l| l.to_string());
         match setting {
+            ParagraphSetting::Font => self.font.as_deref().map(str::to_owned),
+            ParagraphSetting::Size => length(self.size),
             ParagraphSetting::Indent => length(self.indent),
             ParagraphSetting::LeftIndent => length(self.left_indent),
             ParagraphSetting::RightIndent => length(self.right_indent),
@@ -168,6 +198,11 @@ impl Format {
     /// Whether it sets more than the alignment.
     pub fn has_settings(&self) -> bool {
         *self != Self::from(self.align)
+    }
+
+    /// Whether a block of this kind can have all of it.
+    pub fn fits(&self, kind: BlockKind) -> bool {
+        self.clone().for_kind(kind) == *self
     }
 
     /// The part of it that a block of this kind can have: a heading only the alignment.
@@ -217,6 +252,11 @@ mod tests {
                 "left-indent: 1cm; right-indent: 10mm; line-spacing: 1; paragraph-spacing: 6pt",
             ),
             ("indent: -0in", "indent: 0in"),
+            (
+                "Size: 11; indent: 0in; FONT:  Courier New ",
+                "font: Courier New; size: 11pt; indent: 0in",
+            ),
+            ("font: A \"b\": <c> & -d-", "font: A \"b\": <c> & -d-"),
         ] {
             let format = Format::parse(text).expect(text);
             assert_eq!(format.to_string(), written);
@@ -240,8 +280,14 @@ mod tests {
             "line-spacing: 0.9",
             "line-spacing: 1in",
             "paragraph-spacing: 73pt",
-            "size: 12pt",
-            "indent: 1in; size: 12pt",
+            "size: 5pt",
+            "size: 73pt",
+            "font:",
+            "font: a--b",
+            "font: a\tb",
+            "font: a; font: b",
+            "weight: 700",
+            "indent: 1in; weight: 700",
         ] {
             assert_eq!(Format::parse(text), None, "{text}");
         }
@@ -253,6 +299,8 @@ mod tests {
         assert!(file.set(crate::style::Setting::LineSpacing, "2"));
         let mut format = Format::default();
         for (setting, same, other) in [
+            (ParagraphSetting::Font, "georgia", "Arial"),
+            (ParagraphSetting::Size, "12pt", "11pt"),
             (ParagraphSetting::LeftIndent, "0cm", "1cm"),
             (ParagraphSetting::RightIndent, "0", "1cm"),
             (ParagraphSetting::LineSpacing, "2", "1.25"),
@@ -260,7 +308,7 @@ mod tests {
         ] {
             assert!(format.choose(setting, other, &file));
             assert_eq!(format.text(setting).as_deref(), Some(other));
-            assert!(!format.choose(setting, "x", &file));
+            assert!(!format.choose(setting, ";", &file));
             assert_eq!(format.text(setting).as_deref(), Some(other));
             assert!(format.choose(setting, same, &file));
             assert_eq!(format.text(setting), None);
@@ -273,10 +321,11 @@ mod tests {
     fn a_heading_has_only_the_alignment() {
         let format = Format::parse("center; indent: 1in").unwrap();
         assert!(format.has_settings());
-        let heading = format.for_kind(BlockKind::Heading(1));
+        assert!(!format.fits(BlockKind::Heading(1)));
+        let heading = format.clone().for_kind(BlockKind::Heading(1));
         assert_eq!(heading, Format::from(Align::Center));
         assert!(!heading.has_settings());
-        assert_eq!(format.for_kind(BlockKind::BlockQuote), format);
+        assert!(format.fits(BlockKind::BlockQuote));
         assert_eq!(format.for_kind(BlockKind::Raw), Format::default());
     }
 }

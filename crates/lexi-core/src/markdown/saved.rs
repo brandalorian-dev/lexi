@@ -18,7 +18,7 @@ pub fn saved_form(content: &BlockContent) -> BlockContent {
     let (out, map) = squeeze(text);
     if is_blank(content.kind(), &out) {
         return BlockContent::new(content.kind(), "")
-            .and_then(|c| c.with_format(content.format()))
+            .and_then(|c| c.with_format(content.format().clone()))
             .unwrap_or_else(|_| content.clone());
     }
     let runs = content
@@ -38,7 +38,7 @@ pub fn saved_form(content: &BlockContent) -> BlockContent {
         .collect();
     let saved = BlockContent::new(content.kind(), out)
         .and_then(|c| c.with_runs(runs))
-        .and_then(|c| c.with_format(content.format()));
+        .and_then(|c| c.with_format(content.format().clone()));
     // The reduced block is always valid; keep the original rather than lose text
     // if that ever turns out wrong.
     saved.unwrap_or_else(|_| content.clone())

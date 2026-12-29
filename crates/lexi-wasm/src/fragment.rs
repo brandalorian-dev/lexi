@@ -41,7 +41,7 @@ impl Fragment {
         else {
             return false;
         };
-        let mut format = last.format();
+        let mut format = last.format().clone();
         format.set(setting, value) && last.set_format(format).is_ok()
     }
 
@@ -62,7 +62,7 @@ impl Fragment {
         runs.push(Run::new(start, start + text.len(), marks));
         let block = BlockContent::new(last.kind(), format!("{}{text}", last.text()))
             .and_then(|b| b.with_runs(runs))
-            .and_then(|b| b.with_format(last.format()))
+            .and_then(|b| b.with_format(last.format().clone()))
             .map_err(|e| e.to_string())?;
         self.blocks.push(block);
         Ok(())
@@ -110,7 +110,7 @@ mod tests {
         assert!(!f.set_setting("indent", "1in"));
         f.start_block("quote", 0, "right").unwrap();
         assert!(f.set_setting("indent", "-1in") && f.set_setting("line-spacing", "2"));
-        assert!(!f.set_setting("indent", "9in") && !f.set_setting("size", "9pt"));
+        assert!(!f.set_setting("indent", "9in") && !f.set_setting("weight", "700"));
         f.add_text("x", Marks::none()).unwrap();
         let format = f.blocks()[2].format().to_string();
         assert_eq!(format, "right; indent: -1in; line-spacing: 2");

@@ -143,7 +143,7 @@ impl BlockContent {
 
     /// The same block with this alignment.
     pub fn with_align(self, align: Align) -> Result<Self, ModelError> {
-        let format = self.format.with_align(align);
+        let format = self.format.clone().with_align(align);
         self.with_format(format)
     }
 
@@ -161,8 +161,8 @@ impl BlockContent {
         self.format.align
     }
 
-    pub fn format(&self) -> Format {
-        self.format
+    pub fn format(&self) -> &Format {
+        &self.format
     }
 
     pub fn text(&self) -> &str {
@@ -216,7 +216,7 @@ impl BlockContent {
     /// Changes the format. Only text blocks can be aligned other than left, and of those
     /// a heading has no settings.
     pub fn set_format(&mut self, format: Format) -> Result<(), ModelError> {
-        check_format(self.kind, format)?;
+        check_format(self.kind, &format)?;
         self.format = format;
         Ok(())
     }
@@ -246,7 +246,7 @@ impl BlockContent {
                 }
             }
         }
-        check_format(self.kind, self.format)?;
+        check_format(self.kind, &self.format)?;
         if !self.kind.is_text() && !self.runs.is_empty() {
             return Err(ModelError::RunsNotAllowed);
         }
@@ -261,7 +261,7 @@ impl BlockContent {
     }
 }
 
-fn check_format(kind: BlockKind, format: Format) -> Result<(), ModelError> {
+fn check_format(kind: BlockKind, format: &Format) -> Result<(), ModelError> {
     if format.align != Align::Left && !kind.is_text() {
         return Err(ModelError::AlignNotAllowed);
     }
@@ -299,8 +299,8 @@ impl Block {
         self.content.align()
     }
 
-    pub fn format(&self) -> Format {
-        self.content.format
+    pub fn format(&self) -> &Format {
+        &self.content.format
     }
 
     pub fn text(&self) -> &str {
@@ -449,8 +449,10 @@ mod tests {
             (BlockContent::quote("q").unwrap(), true),
             (BlockContent::heading(1, "h").unwrap(), false),
         ] {
-            let result = content.with_format(format).map(|c| c.format());
-            let expected = allowed.then_some(format);
+            let result = content
+                .with_format(format.clone())
+                .map(|c| c.format().clone());
+            let expected = allowed.then(|| format.clone());
             assert_eq!(result, expected.ok_or(ModelError::SettingsNotAllowed));
         }
     }

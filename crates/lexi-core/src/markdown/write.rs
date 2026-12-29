@@ -442,7 +442,7 @@ fn reads_back(written: &str, expected: &BlockContent) -> bool {
 /// The comment before a block with its format, if it has one (ADR-0016).
 fn format_comment(content: &BlockContent) -> Option<String> {
     let format = content.format();
-    (format != Format::default()).then(|| format!("<!-- {format} -->"))
+    (*format != Format::default()).then(|| format!("<!-- {format} -->"))
 }
 
 fn render(content: &BlockContent, style: Style) -> String {
