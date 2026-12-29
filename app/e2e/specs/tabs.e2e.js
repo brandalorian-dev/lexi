@@ -3,7 +3,7 @@
 
 import fs from "node:fs";
 import { browser, expect, $ } from "@wdio/globals";
-import { editor, expectMarkdown, insertText, Key, press, type } from "../helpers.js";
+import { editor, expectMarkdown, insertText, Key, press, showPart, type } from "../helpers.js";
 
 const START = "\ufeffFirst\r\n\r\nSecond\r\n";
 const tab = (name) => $(`[data-tab]*=${name}`);
@@ -12,7 +12,7 @@ const onDisk = () => fs.readFileSync(process.env.LEXI_OPEN ?? "", "utf8");
 /** The names in the row, the shown one in brackets. */
 const row = () =>
   browser.execute(() =>
-    Array.from(document.querySelectorAll("[role=tab]"), (t) => {
+    Array.from(document.querySelectorAll("[data-tab-row] [role=tab]"), (t) => {
       const name = t.lastChild?.textContent?.trim() ?? "";
       return t.getAttribute("aria-selected") === "true" ? `[${name}]` : name;
     }).join(" "),
@@ -28,6 +28,8 @@ async function expectRow(expected) {
 }
 
 const scrollTop = () => browser.execute(() => document.querySelector(".current .desk").scrollTop);
+
+before(() => showPart("style"));
 
 describe("Tabs", () => {
   it("starts with the file in a tab", async () => {
@@ -203,7 +205,7 @@ describe("Tabs", () => {
     await expect(list()).toBeDisplayed();
     // The new tab, at the end of the row, shows.
     const right = (selector) => browser.execute((s) => document.querySelector(s).getBoundingClientRect().right, selector);
-    expect(await right('[role=tab][aria-selected="true"]')).toBeLessThanOrEqual(await right("[role=tablist]"));
+    expect(await right('[data-tab-row] [role=tab][aria-selected="true"]')).toBeLessThanOrEqual(await right("[role=tablist]"));
     const menu = $('[role=menu][aria-label="All open files"]');
     // Closed without a choice, by a key or by its button: the next letters are for the text.
     await list().click();

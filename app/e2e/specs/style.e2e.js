@@ -1,7 +1,7 @@
 // The style of a file and the zoom (M2_PLAN section 3.5, ADR-0012).
 
 import { browser, expect, $ } from "@wdio/globals";
-import { editor, emptyDocument, expectMarkdown, focused, Key, press, type } from "../helpers.js";
+import { editor, emptyDocument, expectMarkdown, focused, Key, press, showPart, type } from "../helpers.js";
 
 const field = (name) => $(`#style-${name}`);
 
@@ -60,6 +60,8 @@ const sides = (index) =>
 
 /** What has the focus: the field's id, or the label. */
 const focusedField = async () => (await browser.execute(() => document.activeElement?.id)) || (await focused());
+
+before(() => showPart("style"));
 
 describe("Style", () => {
   beforeEach(async () => {
@@ -500,5 +502,29 @@ describe("Style", () => {
       if (key === Key.F11) expect(await width()).toBeGreaterThan(narrow);
     }
     await press("0", { ctrl: true });
+  });
+});
+
+describe("The details of a text without a file", () => {
+  it("have an abstract and tags, but no links", async () => {
+    await emptyDocument();
+    await showPart("details");
+    await $("#details-abstract").click();
+    await type("New");
+    await editor().click();
+    await expectMarkdown("---\nabstract: New\n---\n");
+    await expect($("#details-tags")).toBeEnabled();
+    await expect($(".details [role=combobox]")).not.toExist();
+    // The arrow keys go from one part to the other.
+    await $("#information-details").click();
+    await press(Key.ArrowRight);
+    await expect($("#style-size")).toHaveValue("12");
+    await press(Key.ArrowLeft);
+    await expect($("#details-abstract")).toHaveValue("New");
+    await editor().click();
+    await press("z", { ctrl: true });
+    await expect($("#details-abstract")).toHaveValue("");
+    await expectMarkdown("");
+    await showPart("style");
   });
 });

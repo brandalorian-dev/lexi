@@ -4,6 +4,7 @@
 //! what is in them ([`operations`]), knows what the files say about themselves and where
 //! their links lead ([`index`]), and reads and writes single files ([`file`]).
 
+pub mod details;
 pub mod file;
 pub mod index;
 pub mod names;

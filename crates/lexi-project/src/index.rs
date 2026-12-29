@@ -438,6 +438,12 @@ impl Index {
         self.entries.get(i)
     }
 
+    /// The file at a place in the project.
+    #[must_use]
+    pub fn file(&self, path: &str) -> Option<&Listed> {
+        self.places.files.get(*self.places.by_path.get(path)?)
+    }
+
     /// What is in a Markdown file; `None` for other files and those that cannot be read.
     #[must_use]
     pub fn contents(&self, path: &str) -> Option<&Contents> {
@@ -535,7 +541,6 @@ fn stem_of<'a>(file: &Listed, name: &'a str) -> &'a str {
     }
 }
 
-/// Reads a file, unless `known` still says what is in it.
 /// Puts the path where the file is now. False if it is gone.
 fn follow(path: &mut String, place: impl Fn(&str) -> Option<String>) -> bool {
     let now = place(path);
@@ -544,6 +549,7 @@ fn follow(path: &mut String, place: impl Fn(&str) -> Option<String>) -> bool {
     is_there
 }
 
+/// Reads a file, unless `known` still says what is in it.
 fn read(path: &Path, known: Option<&Entry>) -> (Option<Stamp>, Option<Arc<Contents>>) {
     // Taken before reading: a change after that has another one.
     let stamp = Stamp::of(path);

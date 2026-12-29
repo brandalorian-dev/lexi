@@ -8,6 +8,12 @@ export { Key };
 
 export const editor = () => $('.current .editor');
 
+/** Shows a part of the Information pane: "details" or "style". */
+export async function showPart(part) {
+  await $(`#information-${part}`).waitForDisplayed({ timeout: 30_000 });
+  await $(`#information-${part}`).click();
+}
+
 /** Waits for the engine, opens an empty document and puts the caret in it. */
 export async function emptyDocument() {
   const empty = await $("button=Empty");

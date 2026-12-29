@@ -16,7 +16,7 @@ const start = () => $('[aria-label="Start"]');
 
 const row = () =>
   browser.execute(() =>
-    Array.from(document.querySelectorAll("[role=tab]"), (t) => {
+    Array.from(document.querySelectorAll("[data-tab-row] [role=tab]"), (t) => {
       const name = (t.classList.contains("temporary") ? "~" : "") + (t.lastChild?.textContent?.trim() ?? "");
       return t.getAttribute("aria-selected") === "true" ? `[${name}]` : name;
     }).join(" "),

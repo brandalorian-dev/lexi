@@ -97,6 +97,19 @@ export function savePane(name: PaneName, pane: PaneLayout, storage: Pick<Storage
   storage.setItem(paneKey(name), `${pane.width}${pane.shown ? "" : " hidden"}`);
 }
 
+/** The parts of the Information pane: what the file says about itself, and its style. */
+export type InformationPart = "details" | "style";
+
+const INFORMATION_KEY = "lexi.information";
+
+export function loadInformation(storage: Pick<Storage, "getItem"> = localStorage): InformationPart {
+  return storage.getItem(INFORMATION_KEY) === "style" ? "style" : "details";
+}
+
+export function saveInformation(part: InformationPart, storage: Pick<Storage, "setItem"> = localStorage): void {
+  storage.setItem(INFORMATION_KEY, part);
+}
+
 const SPLIT_KEY = "lexi.split";
 /** The least and the most that the left half can have of the room for both, in percent. */
 export const SPLIT_LIMITS = { min: 20, max: 80 } as const;

@@ -76,10 +76,10 @@ struct Pending {
 /// The text of a file from before its links followed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Kept {
-    path: String,
+    pub(super) path: String,
     /// The version it has got with its new links.
-    version: String,
-    text: String,
+    pub(super) version: String,
+    pub(super) text: String,
 }
 
 /// What is to be done, for after a crash.

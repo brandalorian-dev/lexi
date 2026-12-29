@@ -2,13 +2,16 @@
 //! names instead of enums, and JSON out. Plain Rust, so it is tested natively;
 //! `lib.rs` only wraps it for WebAssembly.
 
+use std::fmt::Write;
+
 use lexi_core::find::{Finder, Match, Query};
 use lexi_core::markdown::{self, HeaderProblem, Source};
+use lexi_core::metadata::Link;
 use lexi_core::style::Setting;
 use lexi_core::words::WordCount;
 use lexi_core::{
-    Align, BlockContent, BlockId, BlockKind, Document, Editor, Format, MarkKind, ParagraphSetting,
-    Position, Relink, Selection, Style,
+    Align, BlockContent, BlockId, BlockKind, Document, Editor, Format, MarkKind, Metadata,
+    ParagraphSetting, Position, Relink, Selection, Style,
 };
 
 use crate::convert::{from_utf16, to_utf16};
@@ -123,7 +126,8 @@ impl Session {
     }
 
     /// What changed since the last call, as JSON:
-    /// `{"updated":[blocks],"removed":[ids],"order":[ids] or null,"style":bool}`. `order` lists
+    /// `{"updated":[blocks],"removed":[ids],"order":[ids] or null,"style":bool,
+    /// "metadata":bool}`. `order` lists
     /// every block id in order, and is only sent when blocks were added, removed or
     /// moved.
     pub fn take_changes_json(&mut self) -> String {
@@ -149,8 +153,8 @@ impl Session {
         } else {
             out.push_str("null");
         }
-        out.push_str(",\"style\":");
-        out.push_str(if changes.style { "true}" } else { "false}" });
+        let (style, metadata) = (changes.style, changes.metadata);
+        let _ = write!(out, ",\"style\":{style},\"metadata\":{metadata}}}");
         out
     }
 
@@ -232,6 +236,76 @@ impl Session {
             }
         })?;
         self.editor.set_style(style, now).map_err(|e| e.to_string())
+    }
+
+    /// What the file says about itself, as JSON (see [`json::metadata`]).
+    pub fn metadata_json(&self) -> String {
+        let mut out = String::new();
+        let header = self.source.header_metadata();
+        json::metadata(&mut out, self.editor.document().metadata(), header);
+        out
+    }
+
+    /// The files that the links in the text name, each once, in their order.
+    pub fn text_links(&self) -> Vec<String> {
+        self.editor.text_links()
+    }
+
+    /// Sets the abstract, as one undo step; one without words goes.
+    pub fn set_summary(&mut self, text: &str, now: f64) -> Result<()> {
+        let text = text.trim_end();
+        self.change_metadata(now, |m| {
+            m.summary = (!text.is_empty()).then(|| text.to_owned());
+        })
+    }
+
+    /// Sets the tags, or the keywords. Of those that are alike only the first stays.
+    pub fn set_words(&mut self, entry: &str, words: Vec<String>, now: f64) -> Result<()> {
+        let mut new: Vec<String> = Vec::new();
+        for word in &words {
+            let word = word.trim();
+            if !word.is_empty() && !new.iter().any(|w| w.to_lowercase() == word.to_lowercase()) {
+                new.push(word.to_owned());
+            }
+        }
+        match entry {
+            "tags" => self.change_metadata(now, |m| m.tags = new),
+            "keywords" => self.change_metadata(now, |m| m.keywords = new),
+            _ => Err(format!("unknown entry {entry:?}")),
+        }
+    }
+
+    /// Adds a link to the header. `target` is as in `[[…]]`.
+    pub fn add_link(&mut self, target: &str, now: f64) -> Result<()> {
+        self.change_metadata(now, |m| m.links.push(Link::new(target, None)))
+    }
+
+    /// Takes the links with these numbers out of the header, in one step. `targets` are what
+    /// they say: one that says something else by now stays.
+    pub fn remove_links(&mut self, links: &[u32], targets: &[String], now: f64) -> Result<()> {
+        self.change_metadata(now, |m| {
+            let mut n = 0..;
+            m.links.retain(|link| {
+                let i = n.next();
+                let mut gone = links.iter().zip(targets);
+                !gone.any(|(at, target)| i == Some(*at) && link.target() == target)
+            });
+        })
+    }
+
+    fn change_metadata(&mut self, now: f64, change: impl FnOnce(&mut Metadata)) -> Result<()> {
+        let mut metadata = self.editor.document().metadata().clone();
+        change(&mut metadata);
+        self.source.check_metadata(&metadata).map_err(|e| match e {
+            HeaderProblem::Invalid | HeaderProblem::NotEntries => {
+                "This cannot be changed, because the file's header cannot be read.".to_owned()
+            }
+            HeaderProblem::NotWritable => {
+                "This cannot be changed without damaging the file's header.".to_owned()
+            }
+        })?;
+        let set = self.editor.set_metadata(metadata, now);
+        set.map_err(|e| e.to_string())
     }
 
     /// The selection as `[anchorBlock, anchorOffset, headBlock, headOffset]`.
@@ -682,19 +756,19 @@ mod tests {
             s.take_changes_json(),
             concat!(
                 r#"{"updated":[{"id":1,"kind":"paragraph","level":0,"align":"left","#,
-                r#""text":"ab🙂","runs":[]}],"removed":[],"order":null,"style":false}"#
+                r#""text":"ab🙂","runs":[]}],"removed":[],"order":null,"style":false,"metadata":false}"#
             )
         );
         s.split_block(100.0).unwrap();
         let changes = s.take_changes_json();
         assert!(
-            changes.ends_with(r#""removed":[],"order":[1,2],"style":false}"#),
+            changes.ends_with(r#""removed":[],"order":[1,2],"style":false,"metadata":false}"#),
             "{changes}"
         );
         assert!(s.undo().unwrap());
         assert!(
             s.take_changes_json()
-                .ends_with(r#""removed":[2],"order":[1],"style":false}"#)
+                .ends_with(r#""removed":[2],"order":[1],"style":false,"metadata":false}"#)
         );
     }
 
@@ -836,6 +910,49 @@ mod tests {
         assert!(s.set_default("size", None));
         assert!(s.style_json().contains(r#""size":12"#));
         assert_eq!(s.markdown(), "One\n");
+    }
+
+    #[test]
+    fn changes_what_the_file_says_about_itself() {
+        let text = "---\nx: 1\nlinks:\n  - to: '[[A]]' # first\n    kind: member of\n---\n\n[[B|b]] [[C#d]] [[#here]]\n\n- [[B]] [[E]]\n";
+        let mut s = Session::from_markdown(text);
+        assert_eq!(s.text_links(), ["B", "C", "E"]);
+        assert_eq!(
+            s.metadata_json(),
+            concat!(
+                r#"{"summary":null,"tags":[],"keywords":[],"links":[{"target":"A","kind":"member of"}],"#,
+                r#""unusable":[],"problem":null}"#
+            )
+        );
+        s.set_summary("One\ntwo \n", 0.0).unwrap();
+        assert!(s.take_changes_json().ends_with(r#""metadata":true}"#));
+        let words = ["b", " a ", "B", ""].map(str::to_owned).to_vec();
+        s.set_words("tags", words.clone(), 0.0).unwrap();
+        s.set_words("keywords", words[1..2].to_vec(), 0.0).unwrap();
+        s.add_link("B", 0.0).unwrap();
+        s.remove_links(&[0, 5], &["B".into(), "B".into()], 0.0)
+            .unwrap();
+        assert!(s.set_words("names", Vec::new(), 0.0).is_err());
+        let json = s.metadata_json();
+        assert!(json.starts_with(
+            r#"{"summary":"One\ntwo","tags":["b","a"],"keywords":["a"],"links":[{"target":"A","kind":"member of"},{"target":"B","kind":null}]"#
+        ), "{json}");
+        s.remove_links(&[0], &["A".into()], 0.0).unwrap();
+        assert!(!s.markdown().contains("member of") && s.markdown().contains("to: \"[[B]]\""));
+        // Each is one step. Taking out what is not there is none.
+        for _ in 0..5 {
+            assert!(s.undo().unwrap());
+        }
+        assert!(!s.can_undo());
+        assert_eq!(s.markdown(), text);
+
+        let mut locked = Session::from_markdown("---\na: b: c\n---\n");
+        assert!(locked.metadata_json().ends_with(r#""problem":"invalid"}"#));
+        assert!(locked.set_summary("a", 0.0).is_err() && !locked.can_undo());
+        let mut other = Session::from_markdown("---\ntags:\n  a: b\n---\n");
+        assert!(other.metadata_json().contains(r#""unusable":["tags"]"#));
+        assert!(other.set_words("tags", vec!["a".into()], 0.0).is_err());
+        other.set_summary("a", 0.0).unwrap();
     }
 
     #[test]

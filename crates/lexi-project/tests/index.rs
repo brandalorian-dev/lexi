@@ -54,6 +54,54 @@ fn index_of(paths: &[&str]) -> Index {
     index
 }
 
+#[test]
+fn says_what_links_to_a_file_and_finds_entries() {
+    let (_temp, project) = Temp::project();
+    let major = "Compendium/Characters/Major";
+    let mara = format!("{major}/Mara Voss.md");
+    let header = "---\nnames:\n  - name: Red Sparrow\n  - kind: full\nkeywords:\n  - the keeper\n---\n[[Mara Voss]]\n";
+    put(&project, &mara, header);
+    put(&project, &format!("{major}/Tamar.md"), "");
+    put(&project, "Compendium/Settings/Old mara.md", "");
+    put(
+        &project,
+        "Research/Mara notes.md",
+        "[[Mara Voss]] [[mara voss]]",
+    );
+    let storm = "---\nlinks:\n  - to: '[[Mara Voss]]'\n  - to: '[[Mara Voss]]'\n    kind: about\n  - to: '[[Tamar]]'\n---\n[[Mara Voss]]\n";
+    put(&project, "Research/Storm.md", storm);
+    let index = index(&project);
+
+    let from = index.linked_from(&mara);
+    let from: Vec<_> = (from.iter())
+        .map(|l| (l.file.shown_name(), l.kinds.clone(), l.in_text))
+        .collect();
+    let about = Some("about".to_owned());
+    assert_eq!(
+        from,
+        [
+            ("Mara notes", vec![], true),
+            ("Storm", vec![None, about], true)
+        ]
+    );
+    assert!(index.linked_from("Research/none.md").is_empty());
+
+    let find = |query: &str, limit| -> Vec<String> {
+        let found = index.find_entries(query, limit).into_iter();
+        let shown = found.map(|f| match f.by {
+            Some(by) => format!("{} ({by})", f.file.shown_name()),
+            None => f.file.shown_name().to_owned(),
+        });
+        shown.collect()
+    };
+    assert_eq!(find("MARA ", 9), ["Mara Voss", "Old mara"]);
+    assert_eq!(find("mar", 9), ["Mara Voss", "Old mara", "Tamar"]);
+    assert_eq!(find("mar", 1), ["Mara Voss"]);
+    assert_eq!(find("keeper", 9), ["Mara Voss (the keeper)"]);
+    assert_eq!(find("red", 9), ["Mara Voss (Red Sparrow)"]);
+    assert!(find("  ", 9).is_empty() && find("notes", 9).is_empty());
+}
+
 fn is_text(path: &str) -> bool {
     let path = path.to_lowercase();
     path.ends_with(".md") || path.ends_with(".markdown")

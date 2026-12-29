@@ -67,6 +67,8 @@ export interface Changes {
   order: number[] | null;
   /** Whether the style of the file changed. */
   style: boolean;
+  /** Whether what the file says about itself changed. */
+  metadata: boolean;
 }
 
 export interface Position {
@@ -101,6 +103,25 @@ export interface SelectionState extends Record<MarkName, Coverage> {
 
 /** The settings of a file's style, by their names in the YAML header (ADR-0012). */
 export type StyleSetting = "font" | "size" | "indent" | "line-spacing" | "paragraph-spacing";
+
+/** A link in the header of a file (ADR-0018). */
+export interface HeaderLink {
+  /** As in `[[…]]`. */
+  target: string;
+  kind: string | null;
+}
+
+/** What a file says about itself (ADR-0018), as far as the interface shows it. */
+export interface MetadataData {
+  summary: string | null;
+  tags: string[];
+  keywords: string[];
+  links: HeaderLink[];
+  /** Entries whose form in the file Lexi cannot use. They stay as they are. */
+  unusable: string[];
+  /** Why the header can be neither read nor changed, if so. */
+  problem: "invalid" | "notEntries" | null;
+}
 
 /** Values for some settings, as text such as "14pt". */
 export type StyleValues = Partial<Record<StyleSetting, string>>;
@@ -174,6 +195,10 @@ export function takeChanges(editor: Editor): Changes {
 
 export function fileStyle(editor: Editor): StyleData {
   return JSON.parse(editor.style()) as StyleData;
+}
+
+export function fileMetadata(editor: Editor): MetadataData {
+  return JSON.parse(editor.metadata()) as MetadataData;
 }
 
 /** Sets the style for what a file does not set. Lexi's own is there for the rest. */

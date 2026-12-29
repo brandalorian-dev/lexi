@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { browser, expect, $ } from "@wdio/globals";
 import { choice, field, root } from "../explorer.js";
-import { editor, Key, press, type } from "../helpers.js";
+import { editor, Key, press, showPart, type } from "../helpers.js";
 
 const NOVELS = [1, 2, 3, 4, 5];
 const at = (place) => $(`[data-path="${place}"]`);
@@ -90,6 +90,9 @@ async function time(event, wanted, args, act) {
           document.querySelector(".half.current [role=tab][aria-selected=true]")?.textContent.includes(name) &&
           document.querySelector(".current .editor").textContent.length > 20_000,
         item: (place) => at(place) !== null,
+        details: (name) =>
+          document.querySelector(".half.current [role=tab][aria-selected=true]")?.textContent.includes(name) &&
+          document.querySelectorAll(".details .links li").length >= 20,
         order: (place, next) =>
           Boolean(at(place) && at(next) && at(place).compareDocumentPosition(at(next)) & Node.DOCUMENT_POSITION_FOLLOWING),
       }[wanted];
@@ -170,6 +173,24 @@ function mostLinked() {
   }
   const [name, count] = [...linking].filter(([name]) => names.has(name)).sort((a, b) => b[1] - a[1])[0];
   return { name, count, place: names.get(name) };
+}
+
+/** Opens the entry with the most links and a scene in turn, until their links show beside the page. */
+async function openDetails() {
+  const { name, count, place } = mostLinked();
+  const folder = path.posix.dirname(place);
+  const short = "Publications/Novel 1/Part 1";
+  await openFolders(folder);
+  await openFolders(short);
+  await showPart("details");
+  const times = [];
+  for (let i = 0; i < 4; i++) {
+    await (await find(`${short}/${filesOf(short)[i]}`)).click();
+    await browser.pause(500);
+    const row = await find(place);
+    times.push(await time("click", "details", [name], () => row.click()));
+  }
+  log(`Details of an entry that ${count} files link to (100 ms)`, times);
 }
 
 /** Renames the entry with the most links, and takes it back. */
@@ -294,6 +315,7 @@ async function measure(part, novels) {
     await measure(2, NOVELS);
     await openFolders("");
     await measure(3, NOVELS);
+    await openDetails();
     await renameLinked();
     console.log(["", "Lexi budgets (logged, not checked):", ...report, ""].join("\n"));
   });

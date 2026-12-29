@@ -34,6 +34,24 @@ pub struct Undo {
     pub(super) texts: Vec<Kept>,
     /// What links say that has led to one file only since.
     pub(super) vague: Vec<String>,
+    /// A file of which only the header was changed.
+    #[serde(default)]
+    changed: Option<Kept>,
+}
+
+impl Undo {
+    /// For an operation that has done nothing but give a file another text.
+    pub(super) fn of_text(changed: Kept) -> Self {
+        Self {
+            items: Vec::new(),
+            folders: Vec::new(),
+            archived: None,
+            links: Vec::new(),
+            texts: Vec::new(),
+            vague: Vec::new(),
+            changed: Some(changed),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,6 +151,7 @@ impl Project {
             links: Vec::new(),
             texts: Vec::new(),
             vague: Vec::new(),
+            changed: None,
         })
     }
 
@@ -178,6 +197,9 @@ impl Project {
 
     fn put_back(&self, undo: &Undo) -> Result<Done> {
         let mut done = Done::default();
+        if let Some(changed) = &undo.changed {
+            self.text_back(changed)?;
+        }
         self.announce(
             undo.items
                 .iter()

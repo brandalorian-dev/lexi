@@ -5,7 +5,7 @@
 
 import fs from "node:fs";
 import { browser, expect, $ } from "@wdio/globals";
-import { editor, expectMarkdown, Key, press, type } from "../helpers.js";
+import { editor, expectMarkdown, Key, press, showPart, type } from "../helpers.js";
 
 const file = () => process.env.LEXI_OPEN ?? "";
 const onDisk = () => fs.readFileSync(file(), "utf8");
@@ -46,6 +46,8 @@ async function requestClose() {
     });
   });
 }
+
+before(() => showPart("style"));
 
 describe("Files", () => {
   it("opens the file named at start", async () => {

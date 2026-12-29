@@ -4,6 +4,7 @@
 //! Lexi desktop application: the Tauri 2 shell around the Svelte interface.
 
 mod clipboard;
+mod details;
 mod files;
 mod fonts;
 mod index;
@@ -87,6 +88,9 @@ fn main() {
             files::check_file,
             files::find_same,
             files::file_identity,
+            details::look_up_links,
+            details::find_entries,
+            details::remove_links,
             projects::startup,
             projects::open_project,
             projects::release_project,

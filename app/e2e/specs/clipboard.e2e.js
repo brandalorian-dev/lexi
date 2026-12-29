@@ -3,7 +3,7 @@
 
 import fs from "node:fs";
 import { $, browser, expect } from "@wdio/globals";
-import { editor, emptyDocument, expectMarkdown, Key, press, type } from "../helpers.js";
+import { editor, emptyDocument, expectMarkdown, Key, press, showPart, type } from "../helpers.js";
 
 /** WebView2's test driver gives a paste event no data until it has clicked in the window. */
 async function start() {
@@ -79,6 +79,8 @@ const usable = () =>
   });
 
 const selectedText = () => browser.execute(() => document.getSelection().toString());
+
+before(() => showPart("style"));
 
 describe("The clipboard", () => {
   beforeEach(start);

@@ -194,6 +194,46 @@ impl Editor {
         js(self.session.reset_style(now))
     }
 
+    /// What the file says about itself (ADR-0018), as JSON (see `json::metadata`).
+    pub fn metadata(&self) -> String {
+        self.session.metadata_json()
+    }
+
+    /// The files that the links in the text name, each once.
+    #[wasm_bindgen(js_name = textLinks)]
+    pub fn text_links(&self) -> Vec<String> {
+        self.session.text_links()
+    }
+
+    /// Sets the abstract; an empty one goes.
+    #[wasm_bindgen(js_name = setSummary)]
+    pub fn set_summary(&mut self, text: &str, now: f64) -> Result<(), JsError> {
+        js(self.session.set_summary(text, now))
+    }
+
+    /// Sets the "tags" or the "keywords".
+    #[wasm_bindgen(js_name = setWords)]
+    pub fn set_words(&mut self, entry: &str, words: Vec<String>, now: f64) -> Result<(), JsError> {
+        js(self.session.set_words(entry, words, now))
+    }
+
+    /// Adds a link to the header.
+    #[wasm_bindgen(js_name = addLink)]
+    pub fn add_link(&mut self, target: &str, now: f64) -> Result<(), JsError> {
+        js(self.session.add_link(target, now))
+    }
+
+    /// Takes the links with these numbers out of the header, if they still say `targets`.
+    #[wasm_bindgen(js_name = removeLinks)]
+    pub fn remove_links(
+        &mut self,
+        links: Vec<u32>,
+        targets: Vec<String>,
+        now: f64,
+    ) -> Result<(), JsError> {
+        js(self.session.remove_links(&links, &targets, now))
+    }
+
     /// `[anchorBlock, anchorOffset, headBlock, headOffset]`.
     pub fn selection(&self) -> Vec<f64> {
         self.session.selection().to_vec()

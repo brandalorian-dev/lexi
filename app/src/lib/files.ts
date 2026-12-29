@@ -703,6 +703,12 @@ export class DocumentFile {
     this.autosaving = this.autosaveNow().finally(() => (this.autosaving = null));
   }
 
+  /** Saves as autosave does, without waiting for a pause: others are to see what has changed. */
+  saveSoon(): void {
+    clearTimeout(this.timer);
+    this.autosave();
+  }
+
   private async autosaveNow(): Promise<void> {
     try {
       // Undone back to what is on disk: nothing to write.

@@ -3,12 +3,14 @@ import {
   inUnit,
   lengthIn,
   loadPane,
+  loadInformation,
   loadSplit,
   loadTypingAids,
   loadUnit,
   loadZoom,
   nextZoom,
   paneWidth,
+  saveInformation,
   savePane,
   saveSplit,
   saveTypingAids,
@@ -122,4 +124,13 @@ describe("the unit of length", () => {
     expect(lengthIn("36pt", "in")).toBe(0.5);
     expect(lengthIn("1cm", "pt")).toBe(28.35);
   });
+});
+
+it("remembers the part of the Information pane", () => {
+  const s = storage();
+  expect(loadInformation(s)).toBe("details");
+  saveInformation("style", s);
+  expect(loadInformation(s)).toBe("style");
+  s.setItem("lexi.information", "other");
+  expect(loadInformation(s)).toBe("details");
 });

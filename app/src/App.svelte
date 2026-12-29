@@ -43,9 +43,11 @@
   import { NO_PROJECTS, Projects, type ProjectsState } from "./lib/projects";
   import { forgetCopy, foundCopies, tauriCopies, type FoundCopy } from "./lib/recovery";
   import RecoveryDialog from "./lib/RecoveryDialog.svelte";
-  import { paneWidth, SPLIT_LIMITS, widestPane, type PaneName } from "./lib/settings";
+  import { paneWidth, SPLIT_LIMITS, widestPane, type InformationPart, type PaneName } from "./lib/settings";
   import { settings } from "./lib/settingsState.svelte";
   import StartScreen from "./lib/StartScreen.svelte";
+  import type { Lookup } from "./lib/details";
+  import DetailsPanel from "./lib/DetailsPanel.svelte";
   import StylePanel from "./lib/StylePanel.svelte";
   import { indexAt } from "./lib/TabBar.svelte";
   import { NO_TABS, Tabs, type Half as HalfName, type TabsState } from "./lib/tabs";
@@ -89,6 +91,12 @@
   const view = $derived(views?.[tabsState.half]);
   const stats = $derived(allStats[tabsState.half]);
   const style = $derived(stats.style);
+  /** Goes up when something in the project's index has changed. */
+  let indexed = $state(0);
+  const INFORMATION: ReadonlyArray<readonly [InformationPart, string]> = [
+    ["details", "Details"],
+    ["style", "Style"],
+  ];
   /** As text, so that the same settings are the same value. */
   const paragraphs = $derived(JSON.stringify(stats.selection?.paragraphs ?? []));
   const isSplit = (state: TabsState): boolean => state.halves[1].tabs.length > 0;
@@ -287,7 +295,7 @@
         focus: () => ['[role=treeitem][tabindex="0"]', "[role=treeitem], button"].some((s) => focusFirst(explorerPane, s)),
       },
       ...halves,
-      { element: informationPane, focus: () => focusFirst(informationPane, "input:not([type=radio]:not(:checked)), select, button") },
+      { element: informationPane, focus: () => focusFirst(informationPane, "[role=tab][aria-selected=true]") },
     ];
     goToPane(panes.filter((p) => isDisplayed(p.element)), halves[tabsState.half] ?? halves[0]!, by);
   }
@@ -358,12 +366,27 @@
     return project !== null && (path === null || placeIn(project.root, path) !== null);
   }
 
-  /** Where the file is: in the project from its folder on, the whole path if it is elsewhere. */
-  const shownPath = $derived.by(() => {
+  /** The place of the file in the project, if it is in it. */
+  const shownPlace = $derived.by(() => {
     const path = shownFile?.path ?? null;
     const { project } = projectsState;
-    return (project && path !== null ? placeIn(project.root, path) : null) ?? path;
+    return project && path !== null ? placeIn(project.root, path) : null;
   });
+  /** Where the file is: in the project from its folder on, the whole path if it is elsewhere. */
+  const shownPath = $derived(shownPlace ?? shownFile?.path ?? null);
+
+  const lookUpLinks = async (path: string, targets: readonly string[]): Promise<Lookup | null> =>
+    (await projects?.lookUp(path, targets)) ?? null;
+
+  /** The arrow keys go from one part of the Information pane to the other. */
+  function onPartKey(e: KeyboardEvent & { currentTarget: HTMLElement }): void {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const at = INFORMATION.findIndex(([part]) => part === settings.information);
+    const [next] = INFORMATION[(at + 1) % INFORMATION.length] ?? ["details"];
+    settings.showInformation(next);
+    e.currentTarget.querySelector<HTMLElement>(`#information-${next}`)?.focus();
+  }
 
   function onready(half: HalfName, view: EditorView): void {
     loaded[half] = view;
@@ -513,6 +536,7 @@
     let stopClose: (() => void) | undefined;
     let stopWatch: (() => void) | undefined;
     let stopLinks: (() => void) | undefined;
+    let stopIndex: (() => void) | undefined;
     themeState.start().then((s) => (stop = s));
     if (isTauri()) {
       invoke<boolean>("debug_panel_wanted")
@@ -520,6 +544,7 @@
         .catch(console.error);
       listen("project-changed", () => void projects?.diskChanged()).then((s) => (stopWatch = s), console.error);
       listen<LinksLeft>("links-left", (e) => projects?.linksLeft(e.payload)).then((s) => (stopLinks = s), console.error);
+      listen("index-changed", () => indexed++).then((s) => (stopIndex = s), console.error);
       const win = getCurrentWindow();
       win
         .onCloseRequested(async (e) => {
@@ -541,6 +566,7 @@
       stopClose?.();
       stopWatch?.();
       stopLinks?.();
+      stopIndex?.();
       projects?.destroy();
       tabs?.destroy();
     };
@@ -702,16 +728,48 @@
     aria-label="Information"
     bind:this={informationPane}
   >
-    <h2>Information</h2>
-    <StylePanel
-      view={shownFile ? view : undefined}
-      {style}
-      {paragraphs}
-      follows={shownFile !== null && isInProject(shownFile.path)}
-      project={projectsState.project?.style ?? null}
-      onproject={async (changes) => (await projects?.setStyle(changes)) ?? null}
-    />
-    <p class="muted">Metadata and vocabulary appear here.</p>
+    <!-- svelte-ignore a11y_interactive_supports_focus -->
+    <div class="parts" role="tablist" aria-label="Information" onkeydown={onPartKey}>
+      {#each INFORMATION as [part, label] (part)}
+        <button
+          type="button"
+          role="tab"
+          id={`information-${part}`}
+          aria-selected={settings.information === part}
+          aria-controls="information-part"
+          tabindex={settings.information === part ? 0 : -1}
+          onclick={() => settings.showInformation(part)}>{label}</button
+        >
+      {/each}
+    </div>
+    <div id="information-part" role="tabpanel" aria-labelledby={`information-${settings.information}`}>
+      {#if settings.information === "style"}
+        <StylePanel
+          view={shownFile ? view : undefined}
+          {style}
+          {paragraphs}
+          follows={shownFile !== null && isInProject(shownFile.path)}
+          project={projectsState.project?.style ?? null}
+          onproject={async (changes) => (await projects?.setStyle(changes)) ?? null}
+        />
+      {:else if shownFile && view && projects}
+        {#key tabsState.active?.id}
+          <DetailsPanel
+            {view}
+            metadata={stats.metadata}
+            revision={stats.revision}
+            path={shownPlace}
+            {indexed}
+            lookUp={lookUpLinks}
+            findEntries={async (query) => (await projects?.findEntries(query)) ?? []}
+            onopen={(path, across) => void projects?.openAt(path, across)}
+            onremove={(from, to, kind) => void projects?.removeLinks(from, to, kind)}
+          />
+        {/key}
+      {:else}
+        <p class="muted">Open a file to see what it says about itself.</p>
+      {/if}
+    </div>
   </aside>
 
   <footer class="status-bar">
@@ -955,14 +1013,6 @@
     padding: 0.75rem;
   }
 
-  .pane h2 {
-    font-size: 0.8rem;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--muted);
-    margin: 0 0 0.5rem;
-  }
-
   .explorer {
     grid-area: explorer;
     background: var(--chrome);
@@ -1006,6 +1056,29 @@
   .information {
     grid-area: information;
     background: var(--chrome);
+  }
+
+  .parts {
+    display: flex;
+    gap: 0.25rem;
+    margin-bottom: 0.75rem;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .parts button {
+    font: inherit;
+    font-size: 0.9rem;
+    padding: 0.25rem 0.6rem;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  .parts button[aria-selected="true"] {
+    border-bottom-color: currentColor;
+    color: var(--text);
   }
 
   .muted {

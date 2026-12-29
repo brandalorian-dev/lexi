@@ -20,7 +20,16 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Default)]
 pub struct Indexes(Mutex<Vec<Arc<Shared>>>);
 
-type TellLeft = Box<dyn Fn(&[(String, String)]) + Send + Sync>;
+/// What an index has to tell.
+pub enum News<'a> {
+    /// Something in it is not as it was.
+    Changed,
+    /// Links to files that another program has renamed or moved ([`Index::left_behind`]), when
+    /// they are others than before.
+    Left(&'a [(String, String)]),
+}
+
+type Tell = Box<dyn Fn(News) + Send + Sync>;
 
 struct Shared {
     root: PathBuf,
@@ -28,8 +37,8 @@ struct Shared {
     /// Told when `operations` or `is_read` goes down.
     free: Condvar,
     index: Mutex<Index>,
-    /// Is told of links to files that another program has moved, when they are others than before.
-    tell_left: TellLeft,
+    tell: Tell,
+    /// The links left behind that it was told of.
     told: Mutex<Vec<(String, String)>>,
 }
 
@@ -57,13 +66,8 @@ pub struct Operating(Option<Arc<Shared>>);
 struct Turn<'a>(&'a Shared);
 
 impl Indexes {
-    /// `tell_left` is called with links to files that another program has renamed or moved
-    /// ([`Index::left_behind`]) whenever they are others than before.
-    pub fn open(
-        &self,
-        root: &Path,
-        tell_left: impl Fn(&[(String, String)]) + Send + Sync + 'static,
-    ) {
+    /// `tell` is called whenever there is something new.
+    pub fn open(&self, root: &Path, tell: impl Fn(News) + Send + Sync + 'static) {
         let mut projects = lock(&self.0);
         if !projects.iter().any(|p| p.root == root) {
             projects.push(Arc::new(Shared {
@@ -71,7 +75,7 @@ impl Indexes {
                 turns: Mutex::default(),
                 free: Condvar::new(),
                 index: Mutex::new(Index::new(root)),
-                tell_left: Box::new(tell_left),
+                tell: Box::new(tell),
                 told: Mutex::default(),
             }));
         }
@@ -83,6 +87,13 @@ impl Indexes {
 
     fn of(&self, root: &Path) -> Option<Arc<Shared>> {
         lock(&self.0).iter().find(|p| p.root == root).cloned()
+    }
+
+    /// Asks the index of an open project something. `None` if it is not open.
+    pub fn ask<T>(&self, root: &Path, question: impl FnOnce(&Index) -> T) -> Option<T> {
+        let project = self.of(root)?;
+        let index = lock(&project.index);
+        Some(question(&index))
     }
 
     /// To call before the tree of an open project is read; `None` if it is not open.
@@ -156,17 +167,21 @@ impl Shared {
                 None => index.files().cloned().collect(),
             };
             let goes_on = || lock(&self.turns).operations == 0;
-            let is_done = index.update_while(files, &goes_on).is_some();
+            let changed = index.update_while(files, &goes_on);
+            let is_done = changed.is_some();
             if is_done && let Some((turn, _)) = &tree {
                 lock(&self.turns).done = *turn;
             }
             let left = index.left_behind().to_vec();
             drop(index);
             drop(turn);
+            if changed == Some(true) {
+                (self.tell)(News::Changed);
+            }
             if is_done {
                 let mut told = lock(&self.told);
                 if *told != left {
-                    (self.tell_left)(&left);
+                    (self.tell)(News::Left(&left));
                     *told = left;
                 }
                 return;

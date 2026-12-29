@@ -3,9 +3,11 @@ use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use lexi_core::Metadata;
 use proptest::prelude::*;
 
 use super::*;
+use crate::index::{Index, listed};
 use crate::project::Content;
 
 thread_local! {
@@ -809,6 +811,50 @@ fn undoes_the_last_operation() {
     assert_eq!(project.rename(&a, "a").unwrap().undo, None);
     assert_eq!(project.move_items(&[&a], BOOK, None).unwrap().undo, None);
     assert_eq!(project.sort_by_name("Research").unwrap().undo, None);
+}
+
+#[test]
+fn changes_the_header_of_a_file() {
+    let temp = Temp::new();
+    let project = temp.project(&["Research/a.md", "Research/b.md", "Research/c.png"]);
+    let before = "---\nx: 1 # mine\nlinks:\n  - to: '[[b]]'\n  - to: '[[B.md]]'\n  - to: '[[b]]'\n    kind: near\n  - to: '[[c.png]]'\n---\n\n[[b]]\n";
+    put_file(&project, "Research/a.md", before);
+    let mut index = Index::new(project.root());
+    index.update(listed(&project.tree()));
+
+    // Stopped before the write, nothing has changed.
+    let remove = || project.remove_links(&index, "Research/a.md", "Research/b.md", None);
+    assert!(stopped(Some(0), remove).is_none());
+    assert_eq!(text(&project, "Research/a.md"), before);
+    let done = remove().unwrap();
+    let after = "---\nx: 1 # mine\nlinks:\n  - to: '[[b]]'\n    kind: near\n  - to: '[[c.png]]'\n---\n\n[[b]]\n";
+    assert_eq!(text(&project, "Research/a.md"), after);
+    let here = || ("Research/a.md".to_owned(), "Research/a.md".to_owned());
+    assert_eq!(done.moved, [here()]);
+    let again = remove().unwrap();
+    assert!(again.moved.is_empty() && again.undo.is_none());
+
+    let undo = done.undo.unwrap();
+    assert!(project.undo(&undo).unwrap().failed.is_none());
+    assert_eq!(text(&project, "Research/a.md"), before);
+    // Only while nobody else has changed the file.
+    let undo = remove().unwrap().undo.unwrap();
+    put_file(&project, "Research/a.md", "other");
+    assert!(matches!(
+        project.undo(&undo),
+        Err(OperationError::File(FileError::Changed))
+    ));
+    assert_eq!(text(&project, "Research/a.md"), "other");
+
+    let tag = |m: &mut Metadata| m.tags.push("new".to_owned());
+    project.change_metadata("Research/b.md", tag).unwrap();
+    assert!(text(&project, "Research/b.md").starts_with("---\ntags:\n  - new\n---\n"));
+    put_file(&project, "Research/b.md", "---\na: b: c\n---\n");
+    let refused = project.change_metadata("Research/b.md", tag);
+    assert!(matches!(refused, Err(OperationError::Header)));
+    assert!(project.change_metadata("Research/c.png", tag).is_err());
+    assert!(project.change_metadata("lexi.yaml", tag).is_err());
+    assert!(project.change_metadata("../a.md", tag).is_err());
 }
 
 #[test]

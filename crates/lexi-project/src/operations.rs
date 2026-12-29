@@ -27,6 +27,7 @@ use crate::recycle_bin;
 use crate::settings::Settings;
 
 mod links;
+mod metadata;
 mod undo;
 
 pub(crate) use links::Links;
@@ -60,6 +61,8 @@ pub enum OperationError {
     NoOrigin,
     /// The folder's `folder.yaml` cannot be understood, so Lexi does not write to it.
     Damaged,
+    /// The header of the file cannot be read, or not be changed safely.
+    Header,
     /// The system could not put it in the recycle bin.
     NoRecycleBin(String),
     File(FileError),
@@ -75,6 +78,7 @@ impl fmt::Display for OperationError {
             Self::Exists => f.write_str("there is a file or folder with this name already"),
             Self::NoOrigin => f.write_str("the folder it came from is not known or is gone"),
             Self::Damaged => f.write_str("the folder's folder.yaml cannot be understood"),
+            Self::Header => f.write_str("the header at the top of the file cannot be changed"),
             Self::NoRecycleBin(e) => write!(f, "it could not be put in the recycle bin: {e}"),
             Self::File(e) => e.fmt(f),
         }
