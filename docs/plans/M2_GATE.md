@@ -11,7 +11,7 @@ How to run the acceptance checks of M2 ([M2_PLAN.md](M2_PLAN.md) section 5, step
 
 Parts A and B can overlap: start the chapter as soon as rows F1 to F5 pass, so that its text is safe.
 
-Part C has begun: Lexi starts in the Sandbox (2026-12-28). Its checks (C4) are still to be done.
+Part C has begun: Lexi starts in the Sandbox (2026-12-28). Its checks (C4) were done the same day; the results are in M3_PLAN section 5.
 
 ## A. WSL
 
@@ -160,7 +160,7 @@ Close the project first if one is open: these rows are about single files.
 
 Save test files in the Sandbox's **Documents**. Copy anything you want to keep to your PC before closing the Sandbox.
 
-**Clipboard rows:** Word and Excel stay on your own Windows. The Sandbox shares the clipboard with it, so copy in Word and paste into Lexi in the Sandbox. If formatting is lost, tick **Show last paste** in the debug panel (Ctrl+Shift+D). "No HTML" means the shared clipboard may have dropped the formatting before it reached Lexi: repeat the row in Edge (part D) with Ctrl+V and note both results.
+**Clipboard rows:** Word and Excel stay on your own Windows. The Sandbox shares the clipboard with it, so copy in Word and paste into Lexi in the Sandbox. If formatting is lost, tick **Show last paste** in the debug panel (Ctrl+Shift+D). "No HTML" means the shared clipboard may have dropped the formatting before it reached Lexi: repeat the row in Edge (part D) with Ctrl+V and note both results. On 2026-12-28 text from Word arrived without its formatting in the Sandbox, and with it in Edge (C1).
 
 ## D. Edge on Windows
 
@@ -188,7 +188,7 @@ For M2, do every row in WSL except S5 and I1 to I3: checks in other languages wa
 | F2 | Type more and wait 5 seconds | The title has a dot (●) while there are unsaved changes, and it goes without your saving |
 | F3 | Save As `Café – 2.md`, then New, then open that file with Ctrl+O | The dialogs start and end normally, and the text comes back as it was |
 | F4 | New, type a word, then close the window with its close button. Answer Cancel; close again and answer **Save**, then cancel the dialog; close again and answer **Don't save** | Lexi closes only after the last answer |
-| F5 | Open `first.md` in Lexi. Change it in another program (Notepad, or `echo more >> first.md`) and save. Then type in Lexi and wait. Click **Choose what to do…**. Do it three times, once for each answer | A bar says that another program changed the file, and nothing is overwritten until you answer. Each answer does what it says |
+| F5 | Open `first.md` in Lexi. Change it in another program (Notepad, or `echo more >> first.md`) and save. Lexi reads it again by itself and says so. Then the same with text in Lexi that is not saved yet: type in Lexi, and save in the other program within 3 seconds. Click **Choose what to do…**. Do it three times, once for each answer | With unsaved text a bar says that another program changed the file, and nothing is overwritten until you answer. Each answer does what it says |
 | F6 | Type two paragraphs with three blank ones between them, and press Enter twice after the last. Save, close Lexi and open the file again. Then open `raw.md`, press Up at the very top, add a word to "More text after them." and save | All blank paragraphs are still there, and a word can be typed in each. `raw.md` has the new word and no blank paragraph at the top |
 
 ### Toolbar and shortcuts
@@ -229,7 +229,7 @@ In WSL use LibreOffice Writer, and Excel on Windows for the cells: copying in Li
 | # | Steps | Passes when |
 |---|---|---|
 | C1 | Copy the whole test document and paste it into Lexi with Ctrl+V | Heading, bold, italic, underline and centring arrive. The list and the table arrive as paragraphs. Colours and fonts do not |
-| C2 | Copy **Sample** from Lexi into the other program | Heading, bold, italic and the quote arrive |
+| C2 | Copy **Sample** from Lexi into the other program | Heading, bold, italic and the quote arrive. In Word, choose **Keep Source Formatting** under **Paste Options** beside the pasted text: by default Word merges the formatting, and the heading is only bold |
 | C3 | Copy a few spreadsheet cells. Paste with Ctrl+V, then with **Paste** in Lexi's right-click menu | Both give the same: one paragraph per row, tabs between the cells |
 | C4 | Copy some formatted text from a web page. Paste it with Ctrl+V, then with Ctrl+Shift+V | The first keeps bold and italics, the second is plain |
 | C5 | Select a word and right-click it: Cut, then Paste. Right-click elsewhere. Open the menu again and use the arrow keys, Enter and Escape | The menu is Lexi's own, the selection is kept when you click inside it, and each entry works |
