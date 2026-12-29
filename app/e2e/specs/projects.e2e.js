@@ -177,6 +177,30 @@ describe("Projects", () => {
     await become(row, "[Who is there?] Chapter 1");
   });
 
+  it("keeps the caret of a file that is only looked at", async () => {
+    const at = "[Who is there?] Chapter 1";
+    await become(row, at);
+    await item("Chapter 1").click();
+    await press(Key.Enter);
+    await expect(editor()).toBeFocused();
+    await press(Key.Home, { ctrl: true });
+    await press(Key.ArrowRight, { times: 6 });
+    await $("[data-tab]*=Who is there?").click();
+    await become(row, at);
+    // The webview's selection is in the page when the other text takes its place.
+    await editor().click();
+    await item("Chapter 1").click();
+    await become(row, "Who is there? [Chapter 1]");
+    await browser.pause(200);
+    await press(Key.Enter);
+    await type("x");
+    await expectMarkdown("Once uxpon\n");
+    await press("z", { ctrl: true });
+    await expectMarkdown("Once upon\n");
+    await $("[data-tab]*=Who is there?").click();
+    await become(row, at);
+  });
+
   it("brings back a project from the start screen, with tabs, caret and folders", async () => {
     await item("Research").click();
     await press(Key.Tab, { ctrl: true });
