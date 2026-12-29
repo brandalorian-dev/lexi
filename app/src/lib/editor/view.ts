@@ -239,7 +239,7 @@ export class EditorView implements DocumentPage {
   /**
    * Shows a document as it was left, with its caret and place, or none. An input method
    * must have ended (`finishComposition`), or its text could be lost. Without `focuses` the
-   * focus stays where it is, in the other half.
+   * focus stays where it is: in the other half, or in the Explorer.
    */
   show(next: OpenDocument | null, focuses = true): void {
     const old = this.document;
@@ -281,11 +281,24 @@ export class EditorView implements DocumentPage {
       this.goTo(next.place);
       this.finder.searchAll();
       if (focuses) this.focus();
-      else this.updateCaret();
+      else {
+        this.dropSelection();
+        this.updateCaret();
+      }
     } catch (error) {
       console.error("lexi: the document could not be shown", error);
     }
     this.afterFrame(started, (ms) => (this.openMs = ms));
+  }
+
+  /**
+   * Takes the webview's selection out of a page without the focus. In Chromium it stays there
+   * when the focus goes, and moves to the start as another text comes in: that would be read
+   * as the caret of the text. The focus brings the selection back.
+   */
+  private dropSelection(): void {
+    const sel = document.getSelection();
+    if (document.activeElement !== this.host && sel && this.host.contains(sel.anchorNode)) sel.removeAllRanges();
   }
 
   /** Puts the caret and the place where a document was left before Lexi was closed. */

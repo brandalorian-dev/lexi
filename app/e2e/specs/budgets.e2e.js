@@ -149,10 +149,11 @@ async function openFolders(wanted) {
   await browser.execute(() => (document.querySelector("[role=tree]").closest(".pane").scrollTop = 0));
 }
 
-/** From the page to the item of its file. */
+/** To the item of the open file, from the page or after a click on it. */
 async function toExplorer() {
-  await press(Key.F6, { shift: true });
-  await browser.waitUntil(() => browser.execute(() => document.activeElement?.matches("[role=treeitem]")));
+  const isThere = () => browser.execute(() => document.activeElement?.matches("[role=treeitem]"));
+  if (!(await isThere())) await press(Key.F6, { shift: true });
+  await browser.waitUntil(isThere);
 }
 
 async function reopen(count) {

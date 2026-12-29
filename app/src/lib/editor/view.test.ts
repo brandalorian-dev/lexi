@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { Editor, loadEngineFromBytes, styleFrom, type FindQuery } from "../engine";
+import { Editor, loadEngineFromBytes, selection, styleFrom, type FindQuery } from "../engine";
 import { OpenDocument } from "./document";
 import { EditorView, NO_STATS, type ViewStats } from "./view";
 
@@ -295,6 +295,29 @@ describe("several documents", () => {
     view.show(second);
     expect(stats.find?.count).toBe(1);
     first.destroy();
+  });
+
+  it("keep their caret when they are shown without the focus", () => {
+    const [first, second] = [new OpenDocument("one\n"), new OpenDocument("another\n")];
+    second.editor!.setSelection(1, 4, 1, 4);
+    view.show(first);
+    // As Chromium leaves it when the focus goes to the Explorer.
+    host.blur();
+    const sel = document.getSelection()!;
+    sel.collapse(host.querySelector("p")!.firstChild, 2);
+    // It moves to the start of the page, which the webview then reports.
+    const attached = vi.spyOn(host, "replaceChildren");
+    attached.mockImplementation((...nodes) => {
+      while (host.firstChild) host.firstChild.remove();
+      host.append(...nodes);
+      sel.collapse(host, 0);
+    });
+    view.show(second, false);
+    document.dispatchEvent(new Event("selectionchange"));
+    expect(selection(second.editor!).head).toEqual({ block: 1, offset: 4 });
+    expect(document.activeElement).not.toBe(host);
+    view.focus();
+    expect(sel.anchorOffset).toBe(4);
   });
 });
 
