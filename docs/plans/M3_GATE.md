@@ -9,6 +9,7 @@ How to run the acceptance checks of M3 ([M3_PLAN.md](M3_PLAN.md) section 5, step
 | C | WSL | The chapter, and one decision |
 | D (after 0.1) | Windows Sandbox | Step 14: the real Windows app |
 | E (after 0.1) | WSL | Steps 13 and 15: a letter and a poem |
+| F (0.1.1) | Windows Sandbox | The Windows app as it is published |
 
 Parts A to C can be done in any order. Part D waits until step 13 is merged, and checks in other languages until M5 (owner's decisions, 2026-12-24 and 2026-12-27).
 
@@ -57,7 +58,7 @@ The clipboard is not shared with Windows. That is intended: the usual way to sha
    cd ~/Downloads && rm -rf lexi-linux-*.zip lexi-*-linux-x86_64 lexi-*-linux-x86_64.tar.gz
    ```
 
-2. In the virtual machine, open this page in Firefox and sign in to GitHub (its downloads need that until the version is published): https://github.com/brandalorian-dev/lexi/actions/workflows/linux-app.yml
+2. In the virtual machine, open this page in Firefox and sign in to GitHub (its downloads need that until the version is published): https://github.com/brandalorian-dev/lexi/actions/workflows/downloads.yml
 3. Open the latest run and download `lexi-linux-…` under Artifacts. The end of its name is the commit it was built from.
 4. In a terminal (Ctrl+Alt+T):
 
@@ -164,6 +165,17 @@ For step 15, on its branch:
 | L6 | Give a letter a typewriter font and another size: **Selected paragraphs**, then Font and Size. Write on with Enter | Only the letter changes, and new lines carry on as the one before |
 | L7 | Select the letter and the text around it, then choose a font for all | Font and Size say "Mixed" first. One Ctrl+Z takes the choice back |
 | L8 | Copy the letter into LibreOffice | It arrives in its font and size, if LibreOffice has the font |
+
+## F. The Windows download
+
+For version 0.1.1. The rows of part D were done with a debug build; this is the app as others get it. Get `lexi-windows-…` from the [latest run](https://github.com/brandalorian-dev/lexi/actions/workflows/downloads.yml) of the branch and copy the zip file in it into the Sandbox's **Documents**.
+
+| # | Steps | Passes when |
+|---|---|---|
+| V1 | Unpack the zip file (**Extract All…**) and read `README.txt` | It is clear what to do, and what Windows may say |
+| V2 | Start `lexi-app.exe` | Lexi opens, without a black console window beside it. Note what Windows says before that, if anything |
+| V3 | Make a project, write a few lines and make a second file. Close Lexi, start it again and open the project | All is as you left it |
+| V4 | Click **Lexi 0.1.1** in the status bar and open the licenses | The version and the texts show, and scroll |
 
 ## Reporting
 

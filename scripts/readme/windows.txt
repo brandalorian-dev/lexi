@@ -1,0 +1,27 @@
+What it needs
+-------------
+
+A 64-bit Intel or AMD computer with Windows 10 or 11 and Microsoft's WebView2,
+which Windows 11 has. If Lexi says that it is missing, get it from
+https://developer.microsoft.com/microsoft-edge/webview2/
+Lexi has been tried by hand on Windows 11 only.
+
+
+Starting it
+-----------
+
+There is no installer. Unpack the whole folder where you like, and start
+lexi-app.exe in it.
+
+This version is not signed, so Windows does not know who made it:
+
+- Windows may say that it protected your PC. "More info" then shows a button
+  to run Lexi anyway. Only do that if you got it from
+  https://github.com/brandalorian-dev/lexi/releases
+- If Smart App Control is on, Windows blocks Lexi, and there is no exception
+  for a single app. Please wait for a signed version then.
+
+To remove Lexi, delete the folder. Your projects are ordinary folders of
+Markdown files and stay where you made them. Lexi's own settings, and copies
+of text that was not saved yet, are in
+%LOCALAPPDATA%\io.github.brandalorian-dev.lexi

@@ -72,7 +72,7 @@ cargo clippy -p lexi-app --all-targets -- -D warnings
 pnpm --dir app e2e                                # input tests and timing in the built app (below)
 ```
 
-Releases (from 0.1, Linux only until M10): the version is in `Cargo.toml` and `app/package.json` (then `cargo metadata` for both `Cargo.lock` files). `.github/workflows/linux-app.yml` builds and packs the download (`scripts/package-linux.sh`); for a tag `v<version>` it also makes a draft of the release, which the owner publishes. What works and what does not is in `scripts/linux-readme.txt`: update it with each version.
+Releases (0.1.0 for Linux only, from 0.1.1 on also the unsigned Windows app): the version is in `Cargo.toml` and `app/package.json` (then `cargo metadata` for both `Cargo.lock` files). `.github/workflows/downloads.yml` builds and packs the downloads (`scripts/package.sh`); for a tag `v<version>` it also makes a draft of the release, which the owner publishes. What works and what does not is in `scripts/readme/all.txt`, with the parts about each system next to it: update them with each version.
 
 Fuzzing (Linux or WSL) needs the nightly toolchain named in `.github/workflows/fuzz.yml` and `cargo install cargo-fuzz --locked`. Targets: `read`, `settle`, `paste` (with `markdown.dict`) and `style`, `pack`, `entries` and `project` (with `yaml.dict`; run `project` with `-len_control=0`, and under `taskset -c 0`, which makes it several times faster). From `fuzz/`: `cargo +nightly-2026-12-15 fuzz run settle -- -dict=markdown.dict -max_total_time=60`. In WSL its clock can jump and end the run early: use `timeout -s INT 60 …` instead of `-max_total_time`. CI runs them weekly. Write a unit test for whatever they find.
 

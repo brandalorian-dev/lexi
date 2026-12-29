@@ -1,34 +1,12 @@
-Lexi @VERSION@ for Linux
-====================
+Lexi @VERSION@
+==========
 
 Lexi is a free, open-source word processor for creative writing projects, such
 as a series of novels. This is an early version for trying out. Keep copies of
 your writing somewhere else.
 
 
-What it needs
--------------
-
-A 64-bit Intel or AMD computer with a Linux desktop and WebKitGTK 4.1. It is
-built and tested on Ubuntu 24.04; older systems will not run it. On Ubuntu:
-
-    sudo apt install libwebkit2gtk-4.1-0
-
-
-Starting it
------------
-
-There is no installer. Unpack the folder where you like, open a terminal in it
-and run:
-
-    ./lexi-app
-
-You can also name what to open: a Markdown file, or the folder of a project.
-
-To remove Lexi, delete the folder. Your projects are ordinary folders of
-Markdown files and stay where you made them. Lexi's own settings, and copies
-of text that was not saved yet, are in
-~/.local/share/io.github.brandalorian-dev.lexi
+@SYSTEM@
 
 
 What works
@@ -38,6 +16,8 @@ What works
   Explorer, where you create, rename, reorder, move, archive and delete files
 - Writing: the usual formatting, find and replace in a file, tabs, two files
   side by side, a focus mode and a word count
+- Style: font, size, indents and spacing for a project, a file or single
+  paragraphs, such as a letter or a poem
 - Saving by itself, and bringing back unsaved text after a crash
 
 
@@ -55,9 +35,7 @@ What is not finished
 If something is wrong
 ---------------------
 
-- If the window is slow on a computer with a graphics card, try
-  LEXI_GPU=1 ./lexi-app
-- Please report problems at https://github.com/brandalorian-dev/lexi/issues
+Please report problems at https://github.com/brandalorian-dev/lexi/issues
 
 
 Licenses
