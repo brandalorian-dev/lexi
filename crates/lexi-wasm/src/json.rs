@@ -4,10 +4,10 @@
 
 use std::fmt::Write;
 
-use lexi_core::markdown::{HeaderProblem, HeaderStyle, RawKind};
+use lexi_core::markdown::{HeaderMetadata, HeaderProblem, HeaderStyle, RawKind};
 use lexi_core::{
-    Block, BlockContent, BlockKind, Coverage, Format, Marks, ParagraphSetting, SelectionState,
-    Style,
+    Block, BlockContent, BlockKind, Coverage, Format, Marks, Metadata, ParagraphSetting,
+    SelectionState, Style,
 };
 
 use crate::convert::to_utf16;
@@ -116,6 +116,63 @@ pub fn selection_state(out: &mut String, state: &SelectionState, can_undo: bool,
     let _ = write!(out, "],\"canUndo\":{can_undo},\"canRedo\":{can_redo}}}");
 }
 
+fn strings(out: &mut String, all: &[String]) {
+    out.push('[');
+    for (i, text) in all.iter().enumerate() {
+        out.push_str(if i > 0 { "," } else { "" });
+        string(out, text);
+    }
+    out.push(']');
+}
+
+fn string_or_null(out: &mut String, text: Option<&str>) {
+    match text {
+        Some(text) => string(out, text),
+        None => out.push_str("null"),
+    }
+}
+
+fn problem_name(problem: Option<&HeaderProblem>) -> &'static str {
+    match problem {
+        None => "null",
+        Some(HeaderProblem::Invalid) => "\"invalid\"",
+        Some(HeaderProblem::NotEntries | HeaderProblem::NotWritable) => "\"notEntries\"",
+    }
+}
+
+/// Appends what a file says about itself as a JSON object:
+/// `{"summary","tags":[texts],"keywords":[texts],"links":[{"target","kind"}],
+/// "unusable":[entries],"problem":"invalid"|"notEntries"|null}`. The entries have their names
+/// in the header.
+pub fn metadata(out: &mut String, metadata: &Metadata, header: &HeaderMetadata) {
+    out.push_str("{\"summary\":");
+    string_or_null(out, metadata.summary.as_deref());
+    out.push_str(",\"tags\":");
+    strings(out, &metadata.tags);
+    out.push_str(",\"keywords\":");
+    strings(out, &metadata.keywords);
+    out.push_str(",\"links\":[");
+    for (i, link) in metadata.links.iter().enumerate() {
+        out.push_str(if i > 0 {
+            ",{\"target\":"
+        } else {
+            "{\"target\":"
+        });
+        string(out, link.target());
+        out.push_str(",\"kind\":");
+        string_or_null(out, link.kind.as_deref());
+        out.push('}');
+    }
+    out.push_str("],\"unusable\":");
+    let unusable = header.unusable.iter().map(|e| e.key().to_owned());
+    strings(out, &unusable.collect::<Vec<_>>());
+    let _ = write!(
+        out,
+        ",\"problem\":{}}}",
+        problem_name(header.problem.as_ref())
+    );
+}
+
 /// Appends the style of a file, with `defaults` for what it does not set, as a JSON object:
 /// `{"font","size","indent":{"value","unit","points"},"lineSpacing","paragraphSpacing",
 /// "isDefault","unusable":[names],"problem":"invalid"|"notEntries"|null}`. Size and paragraph spacing are in points.
@@ -133,11 +190,7 @@ pub fn style(out: &mut String, style: &Style, defaults: &Style, header: &HeaderS
     let is_default = unusable.is_empty() && style.is_empty();
     let style = style.over(defaults);
     let indent = style.indent();
-    let problem = match header.problem {
-        None => "null",
-        Some(HeaderProblem::Invalid) => "\"invalid\"",
-        Some(HeaderProblem::NotEntries | HeaderProblem::NotWritable) => "\"notEntries\"",
-    };
+    let problem = problem_name(header.problem.as_ref());
     out.push_str("{\"font\":");
     string(out, style.font());
     let _ = write!(

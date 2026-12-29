@@ -898,6 +898,11 @@ impl Editor {
         })
     }
 
+    /// The files that the links in the text name now, each once, in their order.
+    pub fn text_links(&self) -> Vec<String> {
+        relink::links_in(&self.doc.blocks)
+    }
+
     /// The files that links in the document name, now or in its undo history.
     pub fn link_names(&self) -> BTreeSet<String> {
         let mut names = BTreeSet::new();

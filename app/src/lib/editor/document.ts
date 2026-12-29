@@ -2,7 +2,17 @@
 // selection, and what the page needs to show it again as it was. It lives as long as its
 // tab; the page (view.ts) shows one document at a time.
 
-import { blocks, Editor, selection, setDefaults, takeChanges, type StyleData, type StyleValues } from "../engine";
+import {
+  blocks,
+  Editor,
+  fileMetadata,
+  selection,
+  setDefaults,
+  takeChanges,
+  type MetadataData,
+  type StyleData,
+  type StyleValues,
+} from "../engine";
 import type { DocumentView, LinkChanges } from "../files";
 import { followSpot, type Spot } from "../session";
 import type { Drawing } from "./page";
@@ -21,6 +31,8 @@ export interface DocumentPage extends Pick<
   restyled(): void;
   /** Links in it lead elsewhere: draws them. */
   relinked(): void;
+  /** Changes what the file says about itself. Returns why that was not possible, if so. */
+  changeMetadata(run: (editor: Editor, now: number) => void): string | null;
   /** The blocks as they show, in order, and where the reader is. */
   blockElements(): HTMLElement[];
   placeNow(): Place | null;
@@ -52,6 +64,8 @@ export class OpenDocument implements DocumentView {
   onChange: (() => void) | null = null;
   /** The style of the file, once it was drawn. */
   style: StyleData | null = null;
+  /** What the file says about itself, once somebody has asked. */
+  private about: MetadataData | null = null;
   /** The style for what the file does not set. */
   private defaults: StyleValues = {};
   /** The page elements and the place while the document is not shown. */
@@ -89,6 +103,7 @@ export class OpenDocument implements DocumentView {
     this.free();
     this.editor = next;
     this.style = null;
+    this.about = null;
     this.drawing = null;
     this.place = null;
     this.changed();
@@ -140,6 +155,7 @@ export class OpenDocument implements DocumentView {
     if (!editor) return false;
     const spot = this.page ? null : this.spot;
     if (!change(editor)) return false;
+    this.about = null;
     this.changed();
     if (this.page) this.page.relinked();
     else if (takeChanges(editor).updated.length > 0 && this.drawing) {
@@ -149,6 +165,44 @@ export class OpenDocument implements DocumentView {
       this.comingBack = spot;
     }
     return true;
+  }
+
+  /** What the file says about itself. */
+  get metadata(): MetadataData | null {
+    if (!this.about && this.editor) {
+      try {
+        this.about = fileMetadata(this.editor);
+      } catch (error) {
+        console.error("lexi: the header could not be shown", error);
+      }
+    }
+    return this.about;
+  }
+
+  /** To call after a change of it. */
+  metadataChanged(): void {
+    this.about = null;
+  }
+
+  /**
+   * Takes the links of one kind that say one of `targets` out of the header, as one undo step,
+   * whether a page shows the document or not. Returns why that was not possible, if so.
+   */
+  removeLinks(targets: readonly string[], kind: string | null): string | null {
+    const remove = (editor: Editor, now: number): void => editor.removeLinks([...targets], kind ?? undefined, now);
+    if (this.page) return this.page.changeMetadata(remove);
+    const { editor } = this;
+    if (!editor) return null;
+    try {
+      remove(editor, performance.now());
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+    takeChanges(editor);
+    this.metadataChanged();
+    this.changed();
+    this.onChange?.();
+    return null;
   }
 
   linkNames(): string[] {

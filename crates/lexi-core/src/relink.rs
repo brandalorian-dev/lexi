@@ -2,9 +2,9 @@
 //! undo history. For the text of a file see [`with_links`](crate::markdown::with_links).
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use crate::block::{BlockContent, BlockId, BlockKind};
+use crate::block::{Block, BlockContent, BlockId, BlockKind};
 use crate::markdown::{links, with_targets};
 use crate::marks::{Run, normalize_runs};
 use crate::metadata::Metadata;
@@ -211,6 +211,28 @@ pub(crate) fn names_in(content: &BlockContent, names: &mut BTreeSet<String>) {
     if content.kind == BlockKind::Raw {
         names.extend(links(&content.text).iter().map(|l| link_name(&l.target).0));
     }
+}
+
+/// The files that the links in the text of a document name, each once, in their order.
+pub(crate) fn links_in(blocks: &[Block]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut names = Vec::new();
+    let mut add = |target: &str| {
+        let (name, _) = link_name(target);
+        // One without a name is a place in the same file.
+        if !name.is_empty() && seen.insert(name.clone()) {
+            names.push(name);
+        }
+    };
+    for block in blocks {
+        if block.kind() == BlockKind::Raw {
+            links(block.text()).iter().for_each(|l| add(&l.target));
+        }
+        let runs = block.content().runs.iter();
+        runs.filter_map(|r| r.marks.link.as_deref())
+            .for_each(&mut add);
+    }
+    names
 }
 
 fn names_of_runs(runs: &[Run], names: &mut BTreeSet<String>) {

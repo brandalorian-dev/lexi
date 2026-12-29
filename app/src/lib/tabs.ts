@@ -533,6 +533,21 @@ export class Tabs<D extends TabDocument> {
     return fullPath(await this.backend.identity(path.slice(0, path.length - name.length)), name);
   }
 
+  /**
+   * Runs a change on the document of the file at `path`, wherever its tab is, and saves it. The
+   * change returns why it was not possible, if so. False if the file is not open, or has not
+   * been read yet.
+   */
+  async changeDocument(path: string, change: (document: D) => Promise<string | null>): Promise<string | null | false> {
+    const identity = await this.backend.identity(path).catch(() => path);
+    const tab = this.tabs.find((t) => !t.asleep && t.file.within(path, identity) === "");
+    if (!tab) return false;
+    const { revision } = tab.document;
+    const error = await change(tab.document);
+    if (tab.document.revision !== revision) tab.file.saveSoon();
+    return error;
+  }
+
   // These need no waiting.
 
   /** Makes a temporary tab one that stays. */

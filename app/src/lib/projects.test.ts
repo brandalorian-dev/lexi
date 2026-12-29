@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { LinkTarget } from "./details";
 import { AUTOSAVE_IDLE_MS, FileError, type Question } from "./files";
 import { FakeDisk, FakeView } from "./files.fakes";
-import { findItem, isIn, parentOf, type Done, type ProjectData, type ProjectItem } from "./project";
+import { filesIn, findItem, isIn, parentOf, type Done, type ProjectData, type ProjectItem } from "./project";
 import { folder, NO_STYLE, sampleItems, text } from "./project.fakes";
 import { KEEP_AFTER_MS, NEW_FOR_MS, NO_PROJECTS, Projects, type ProjectBackend, type ProjectsState } from "./projects";
 import type { StoredSession } from "./session";
@@ -170,6 +171,24 @@ function setup() {
       }
       return { ...did([]), links: [["Old name", "New"]] };
     },
+    async lookUp(root, _path, targets) {
+      const named = (target: string): string | undefined =>
+        filesIn(get(root).items).find((path) => path.endsWith(`/${target}.md`));
+      const leads = targets.map((target): LinkTarget => {
+        const path = named(target);
+        return path === undefined ? { leads: "nowhere" } : { leads: "to", file: { path, name: target, group: "other" } };
+      });
+      return { isText: true, isEntry: false, targets: leads, from: [] };
+    },
+    findEntries: async () => [],
+    removeLinks: (root, path, to) =>
+      undoable(root, async () => {
+        lastMoved = [path];
+        const text = disk.files.get(`${root}/${path}`);
+        if (text === undefined) throw new FileError("missing", "it is gone");
+        disk.files.set(`${root}/${path}`, text.replaceAll(`[[${to.replace(/^.*\/|\.md$/g, "")}]]`, ""));
+        return did([[path, path]]);
+      }),
     remove: (root, paths) => each(paths, (path) => move(root, path, "")),
     recent: async () => opened.map((root) => ({ root, name: root.slice(1) })),
     isThere: async (root) => projects.has(root),
@@ -228,6 +247,75 @@ afterEach(() => {
 
 const START = "Publications/One/Start.md";
 const END = "Publications/One/End.md";
+
+describe("links in the header of another file", () => {
+  it("go on disk if it is not open, which can be undone", async () => {
+    const t = setup();
+    t.disk.files.set(`/Saga/${END}`, "[[Start]] [[In]]");
+    await t.p.open("/Saga");
+    t.disk.files.set(`/Saga/${END}`, "[[Start]] [[In]]");
+    await t.p.removeLinks(END, START, null);
+    expect(t.disk.files.get(`/Saga/${END}`)).toBe(" [[In]]");
+    expect(t.state().last?.text).toBe("Removed the link to Start from End?");
+    await t.p.undo();
+    expect(t.disk.files.get(`/Saga/${END}`)).toBe("[[Start]] [[In]]");
+    expect(t.state()).toMatchObject({ last: null, message: null });
+  });
+
+  it("go through the document if it is open", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    t.disk.files.set(`/Saga/${END}`, "[[In]] [[Start]] [[Start]]");
+    await t.tabs.openNamed(`/Saga/${END}`);
+    const end = t.view();
+    await t.tabs.openNamed(`/Saga/${START}`);
+    await t.p.removeLinks(END, START, "near");
+    expect(end.text).toBe("[[In]] [[Start]] [[Start]]");
+    await t.p.removeLinks(END, START, null);
+    expect(end.text).toBe("[[In]]  ");
+    expect(t.state().last).toBeNull();
+    // At once, so that the other file no longer shows it.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.disk.files.get(`/Saga/${END}`)).toBe("[[In]]  ");
+  });
+
+  it("are found by what they say, also if the text changes meanwhile", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    t.disk.files.set(`/Saga/${END}`, "[[Old]] [[Start]] [[In]]");
+    await t.tabs.openNamed(`/Saga/${END}`);
+    const end = t.view();
+    const { lookUp } = t.backend;
+    t.backend.lookUp = async (...args) => {
+      const found = await lookUp(...args);
+      end.removeLinks(["Old"], null);
+      return found;
+    };
+    await t.p.removeLinks(END, START, null);
+    expect(end.text).toBe("  [[In]]");
+  });
+
+  it("stay if the file cannot be changed", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    t.disk.files.delete(`/Saga/${END}`);
+    await t.p.removeLinks(END, START, null);
+    expect(t.state().message).toBe("The link in End? could not be removed: it does not exist.");
+    t.disk.files.set(`/Saga/${END}`, "locked [[Start]]");
+    await t.tabs.openNamed(`/Saga/${END}`);
+    await t.p.removeLinks(END, START, null);
+    expect(t.state().message).toBe("The link in End? could not be removed: it is locked.");
+  });
+
+  it("opens a file from outside the tree in a tab that stays", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    await t.p.openAt(START);
+    await t.p.openAt("Research/none.md");
+    expect(t.row()).toBe("[Start.md]");
+    expect(t.selected()).toEqual([START]);
+  });
+});
 
 describe("the style of a project", () => {
   it("changes one setting after the other", async () => {

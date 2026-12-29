@@ -31,6 +31,18 @@ export class FakeView implements TabDocument {
     this.field = "";
     this.type(field);
   }
+  /** Its links stand in the text here, all without a kind. */
+  get metadata() {
+    return { links: Array.from(this.text.matchAll(/\[\[(.*?)\]\]/g), ([, target = ""]) => ({ target, kind: null })) };
+  }
+  removeLinks(targets: readonly string[], kind: string | null): string | null {
+    if (this.text.startsWith("locked")) return "it is locked";
+    if (kind !== null) return null;
+    this.text = this.text.replace(/\[\[(.*?)\]\]/g, (link, target) => (targets.includes(target) ? "" : link));
+    this.revision++;
+    this.onChange?.();
+    return null;
+  }
   onChange: (() => void) | null = null;
   spot: Spot | null = null;
   comeBackTo(spot: Spot): void {

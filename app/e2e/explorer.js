@@ -22,7 +22,7 @@ export const tree = () =>
   );
 export const row = () =>
   browser.execute(() =>
-    Array.from(document.querySelectorAll("[role=tab]"), (t) => {
+    Array.from(document.querySelectorAll("[data-tab-row] [role=tab]"), (t) => {
       const name = t.lastChild?.textContent?.trim() ?? "";
       return t.getAttribute("aria-selected") === "true" ? `[${name}]` : name;
     }).join(" "),

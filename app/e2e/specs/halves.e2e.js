@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { browser, expect, $ } from "@wdio/globals";
 import { become, book, choice, item } from "../explorer.js";
-import { Key, press, type } from "../helpers.js";
+import { Key, press, showPart, type } from "../helpers.js";
 
 /** The names in both rows, the shown ones in brackets, with a > at the half that is used. */
 const rows = () =>
@@ -39,6 +39,8 @@ async function undoAll(half, first) {
     return false;
   });
 }
+
+before(() => showPart("style"));
 
 describe("The two halves", () => {
   before(async () => {

@@ -16,7 +16,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::files::CommandError;
-use crate::index::Indexes;
+use crate::index::{Indexes, News};
 use crate::memory::{Lock, Memory, data_folder};
 use crate::watch::Watcher;
 
@@ -271,9 +271,12 @@ pub fn open_project(
         unlinked = DoneData::from(done).unlinked;
     }
     let to = project.root().to_owned();
-    indexes.open(project.root(), move |links| {
+    indexes.open(project.root(), move |news| {
         // It fails only while Lexi closes.
-        let _ = app.emit("links-left", LinksLeft { root: &to, links });
+        let _ = match news {
+            News::Changed => app.emit("index-changed", &to),
+            News::Left(links) => app.emit("links-left", LinksLeft { root: &to, links }),
+        };
     });
     Ok(OpenedProject {
         project: ProjectData::read(&project, &indexes),

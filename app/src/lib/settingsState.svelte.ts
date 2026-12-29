@@ -1,18 +1,21 @@
 // The app's settings as reactive state shared by the interface (settings.ts).
 
 import {
+  loadInformation,
   loadPane,
   loadSplit,
   loadTypingAids,
   loadUnit,
   loadZoom,
   nextZoom,
+  saveInformation,
   savePane,
   saveSplit,
   saveTypingAids,
   saveUnit,
   saveZoom,
   splitWithin,
+  type InformationPart,
   type LengthUnit,
   type PaneLayout,
   type PaneName,
@@ -26,6 +29,9 @@ class SettingsState {
   typingAids = $state(loadTypingAids());
 
   panes: Record<PaneName, PaneLayout> = $state({ explorer: loadPane("explorer"), information: loadPane("information") });
+
+  /** The part of the Information pane that shows. */
+  information = $state(loadInformation());
 
   /** How much of the room for both halves the left one has, in percent. */
   split = $state(loadSplit());
@@ -44,6 +50,11 @@ class SettingsState {
   changePane(name: PaneName, change: Partial<PaneLayout>, keep = true): void {
     this.panes[name] = { ...this.panes[name], ...change };
     if (keep) savePane(name, this.panes[name]);
+  }
+
+  showInformation(part: InformationPart): void {
+    this.information = part;
+    saveInformation(part);
   }
 
   changeSplit(percent: number, keep = true): void {

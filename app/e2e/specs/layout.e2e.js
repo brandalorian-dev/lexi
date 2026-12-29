@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { browser, expect, $ } from "@wdio/globals";
 import { become, field, item, root, row } from "../explorer.js";
-import { editor, expectMarkdown, Key, press, type } from "../helpers.js";
+import { editor, expectMarkdown, Key, press, showPart, type } from "../helpers.js";
 
 const settings = path.join(root, "lexi.yaml");
 const edge = (name) => $(`[role=separator][aria-label="Width of the ${name}"]`);
@@ -29,6 +29,8 @@ const chrome = () =>
       .join(" "),
   );
 const ALL = ".header .tools .explorer [data-tab-row] .information .status-bar [role=separator]";
+
+before(() => showPart("style"));
 
 describe("The layout", () => {
   before(async () => {

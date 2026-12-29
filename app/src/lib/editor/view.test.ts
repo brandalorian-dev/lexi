@@ -69,6 +69,56 @@ describe("the style of a project", () => {
   });
 });
 
+describe("what a file says about itself", () => {
+  it("changes in one step each, without a page too", () => {
+    let stats: ViewStats = NO_STATS;
+    view.destroy();
+    view = new EditorView(host, document.getElementById("caret") as HTMLElement, (s) => (stats = s));
+    const text = "---\ntags:\n  - a\n---\n\n[[Mara]] [[Tom|he]] [[Mara]]\n";
+    const doc = new OpenDocument(text);
+    view.show(doc);
+    expect(stats.metadata).toMatchObject({ summary: null, tags: ["a"], links: [], problem: null });
+    expect(view.textLinks()).toEqual(["Mara", "Tom"]);
+    const { metadata } = stats;
+    view.paste({ html: "", text: "x" });
+    // The same one, so that nothing is worked out again for a key press.
+    expect(stats.metadata).toBe(metadata);
+    view.undo();
+    expect(view.changeMetadata((ed, now) => ed.setSummary("One\ntwo", now))).toBeNull();
+    expect(view.changeMetadata((ed, now) => ed.setWords("tags", ["a", "b"], now))).toBeNull();
+    for (const name of ["Mara", "Tom", "Mara"]) view.changeMetadata((ed, now) => ed.addLink(name, now));
+    expect(stats.metadata).toMatchObject({ summary: "One\ntwo", tags: ["a", "b"] });
+    expect(doc.removeLinks(["Mara"], "near")).toBeNull();
+    expect(stats.metadata?.links).toHaveLength(3);
+    expect(doc.removeLinks(["Mara"], null)).toBeNull();
+    expect(stats.metadata?.links).toEqual([{ target: "Tom", kind: null }]);
+    view.undo();
+    expect(stats.metadata?.links).toHaveLength(3);
+
+    view.show(null);
+    let changes = 0;
+    doc.onChange = () => changes++;
+    const { revision } = doc;
+    expect(doc.removeLinks(["Tom"], null)).toBeNull();
+    expect([changes, doc.revision > revision]).toEqual([1, true]);
+    expect(doc.metadata?.links).toEqual([{ target: "Mara", kind: null }, { target: "Mara", kind: null }]);
+    doc.followLinks([["Mara", "Nora"]]);
+    expect(doc.metadata?.links[0]?.target).toBe("Nora");
+    view.show(doc);
+    for (let i = 0; i < 6; i++) view.undo();
+    expect(view.markdown()).toBe(text.replaceAll("[[Mara]]", "[[Nora|Mara]]"));
+  });
+
+  it("says why it cannot change", () => {
+    const text = "---\na: b: c\n---\n\none\n";
+    view.load(text);
+    expect(view.changeMetadata((ed, now) => ed.setSummary("x", now))).toMatch(/header cannot be read/);
+    const doc = new OpenDocument(text);
+    expect(doc.metadata?.problem).toBe("invalid");
+    expect(view.markdown()).toBe(text);
+  });
+});
+
 describe("links that follow a file", () => {
   it("change in the page, in the undo history and in a document behind", () => {
     const doc = new OpenDocument("[[Mara]] ran.\n\nShe _and_ [[Mara|her]].\n");

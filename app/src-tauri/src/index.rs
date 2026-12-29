@@ -20,7 +20,16 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Default)]
 pub struct Indexes(Mutex<Vec<Arc<Shared>>>);
 
-type TellLeft = Box<dyn Fn(&[(String, String)]) + Send + Sync>;
+/// What an index has to tell.
+pub enum News<'a> {
+    /// Something in it is not as it was.
+    Changed,
+    /// Links to files that another program has renamed or moved ([`Index::left_behind`]), when
+    /// they are others than before.
+    Left(&'a [(String, String)]),
+}
+
+type Tell = Box<dyn Fn(News) + Send + Sync>;
 
 struct Shared {
     root: PathBuf,
@@ -28,8 +37,8 @@ struct Shared {
     /// Told when `operations` or `is_read` goes down.
     free: Condvar,
     index: Mutex<Index>,
-    /// Is told of links to files that another program has moved, when they are others than before.
-    tell_left: TellLeft,
+    tell: Tell,
+    /// The links left behind that it was told of.
     told: Mutex<Vec<(String, String)>>,
 }
 
@@ -57,13 +66,8 @@ pub struct Operating(Option<Arc<Shared>>);
 struct Turn<'a>(&'a Shared);
 
 impl Indexes {
-    /// `tell_left` is called with links to files that another program has renamed or moved
-    /// ([`Index::left_behind`]) whenever they are others than before.
-    pub fn open(
-        &self,
-        root: &Path,
-        tell_left: impl Fn(&[(String, String)]) + Send + Sync + 'static,
-    ) {
+    /// `tell` is called whenever there is something new.
+    pub fn open(&self, root: &Path, tell: impl Fn(News) + Send + Sync + 'static) {
         let mut projects = lock(&self.0);
         if !projects.iter().any(|p| p.root == root) {
             projects.push(Arc::new(Shared {
@@ -71,7 +75,7 @@ impl Indexes {
                 turns: Mutex::default(),
                 free: Condvar::new(),
                 index: Mutex::new(Index::new(root)),
-                tell_left: Box::new(tell_left),
+                tell: Box::new(tell),
                 told: Mutex::default(),
             }));
         }
@@ -83,6 +87,13 @@ impl Indexes {
 
     fn of(&self, root: &Path) -> Option<Arc<Shared>> {
         lock(&self.0).iter().find(|p| p.root == root).cloned()
+    }
+
+    /// Asks the index of an open project something. `None` if it is not open.
+    pub fn ask<T>(&self, root: &Path, question: impl FnOnce(&Index) -> T) -> Option<T> {
+        let project = self.of(root)?;
+        let index = lock(&project.index);
+        Some(question(&index))
     }
 
     /// To call before the tree of an open project is read; `None` if it is not open.
@@ -157,16 +168,21 @@ impl Shared {
             };
             let goes_on = || lock(&self.turns).operations == 0;
             let is_done = index.update_while(files, &goes_on).is_some();
+            // Also what an operation has brought up to date before.
+            let changed = is_done && index.take_changed();
             if is_done && let Some((turn, _)) = &tree {
                 lock(&self.turns).done = *turn;
             }
             let left = index.left_behind().to_vec();
             drop(index);
             drop(turn);
+            if changed {
+                (self.tell)(News::Changed);
+            }
             if is_done {
                 let mut told = lock(&self.told);
                 if *told != left {
-                    (self.tell_left)(&left);
+                    (self.tell)(News::Left(&left));
                     *told = left;
                 }
                 return;
@@ -273,6 +289,57 @@ mod tests {
         indexes.close(root);
         drop(indexes.operating(root));
         assert!(lock(&indexes.0).is_empty());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn tells_that_a_folder_has_another_name() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        let base = std::env::temp_dir().join(format!("lexi-told-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let (project, _) = Project::create(&base, "Mine", None).unwrap();
+        let root = project.root();
+        fs::create_dir(root.join("Research/Old")).unwrap();
+        fs::write(root.join("Research/Old/a.md"), "").unwrap();
+        fs::write(root.join("Research/x.md"), "[[a]]").unwrap();
+        let indexes = Indexes::default();
+        let told = Arc::new(AtomicU32::new(0));
+        let count = Arc::clone(&told);
+        indexes.open(root, move |news| {
+            if matches!(news, News::Changed) {
+                count.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let read = || indexes.reading(root).unwrap().done(&project.tree());
+        let wait = |n: u32| {
+            for _ in 0..500 {
+                if told.load(Ordering::SeqCst) >= n {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            panic!("not told {n} times");
+        };
+        read();
+        wait(1);
+        // No file has other contents after that, and they stay in their order.
+        {
+            let operating = indexes.operating(root);
+            operating.with_index(root, |index| {
+                let rename = |p: &Project| p.rename("Research/Old", "New");
+                project.following(index, &[], rename).unwrap();
+            });
+        }
+        read();
+        wait(2);
+        let to = |index: &Index| index.links_to("Research/New/a.md").count();
+        wait_for(&indexes, "the link does not lead there", |i| to(i) == 1);
+        // Nothing new.
+        read();
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(told.load(Ordering::SeqCst), 2);
         fs::remove_dir_all(&base).unwrap();
     }
 

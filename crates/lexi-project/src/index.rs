@@ -202,6 +202,8 @@ pub struct Index {
     left: Vec<(String, String)>,
     /// Where Lexi has moved files since, or that they are gone.
     moved: HashMap<String, Option<String>>,
+    /// See [`take_changed`](Self::take_changed).
+    changed: bool,
 }
 
 /// A program that moves a file can make the new one a while before the old one goes. For so
@@ -219,7 +221,14 @@ impl Index {
             lately: Vec::new(),
             left: Vec::new(),
             moved: HashMap::new(),
+            changed: false,
         }
+    }
+
+    /// Whether anything in the index has changed since this was called last, by an update, an
+    /// operation or files that Lexi has moved.
+    pub fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
     }
 
     /// Makes it an index of these files, as they are on disk now. Returns whether anything
@@ -258,6 +267,7 @@ impl Index {
             }
             return Some(false);
         }
+        self.changed = true;
         let places = Places::new(files);
         self.look_for_moved(&places, &read);
         self.places = places;
@@ -373,6 +383,7 @@ impl Index {
         if self.moved.is_empty() {
             return;
         }
+        self.changed = true;
         let moved = std::mem::take(&mut self.moved);
         let place = |path: &str| match moved.get(path) {
             Some(now) => now.clone(),
@@ -436,6 +447,12 @@ impl Index {
     fn entry(&self, path: &str) -> Option<&Entry> {
         let i = *self.places.by_path.get(path)?;
         self.entries.get(i)
+    }
+
+    /// The file at a place in the project.
+    #[must_use]
+    pub fn file(&self, path: &str) -> Option<&Listed> {
+        self.places.files.get(*self.places.by_path.get(path)?)
     }
 
     /// What is in a Markdown file; `None` for other files and those that cannot be read.
@@ -535,7 +552,6 @@ fn stem_of<'a>(file: &Listed, name: &'a str) -> &'a str {
     }
 }
 
-/// Reads a file, unless `known` still says what is in it.
 /// Puts the path where the file is now. False if it is gone.
 fn follow(path: &mut String, place: impl Fn(&str) -> Option<String>) -> bool {
     let now = place(path);
@@ -544,6 +560,7 @@ fn follow(path: &mut String, place: impl Fn(&str) -> Option<String>) -> bool {
     is_there
 }
 
+/// Reads a file, unless `known` still says what is in it.
 fn read(path: &Path, known: Option<&Entry>) -> (Option<Stamp>, Option<Arc<Contents>>) {
     // Taken before reading: a change after that has another one.
     let stamp = Stamp::of(path);

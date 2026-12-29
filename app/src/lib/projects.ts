@@ -46,6 +46,8 @@ import {
   type Selection,
   type StyleChanges,
 } from "./project";
+import type { FoundEntry, Lookup } from "./details";
+import type { HeaderLink } from "./engine";
 import { readSession, storedSession, type Session, type StoredSession, type TabRecords } from "./session";
 import type { Relocated, TabsState } from "./tabs";
 
@@ -81,6 +83,15 @@ export interface ProjectBackend {
   restore(root: string, paths: readonly string[], names: readonly string[]): Promise<Done>;
   /** Lets links follow the files that other programs have renamed or moved (`linksLeft`). */
   catchUp(root: string, names: readonly string[]): Promise<Done>;
+  /**
+   * What the index knows about a file, and where links with these targets lead. Null if the
+   * project is not open.
+   */
+  lookUp(root: string, path: string, targets: readonly string[]): Promise<Lookup | null>;
+  /** The entries of the Compendium that fit what was typed, the best first. */
+  findEntries(root: string, query: string): Promise<FoundEntry[]>;
+  /** Takes the links of one kind to the file `to` out of the header of a file that is not open. */
+  removeLinks(root: string, path: string, to: string, kind: string | null): Promise<Done>;
   /** Puts them in the system's recycle bin. */
   remove(root: string, paths: readonly string[]): Promise<Done>;
   /** The projects opened before, the last one first. */
@@ -92,6 +103,13 @@ export interface ProjectBackend {
   likelyFolder(): Promise<string | null>;
   /** The folder the user picked, or null. */
   pickFolder(title: string, start?: string): Promise<string | null>;
+}
+
+/** What is needed from an open document to change its links. */
+export interface LinkedDocument {
+  readonly metadata: { readonly links: readonly HeaderLink[] } | null;
+  /** Those of one kind that say one of `targets`. Returns why that was not possible, if so. */
+  removeLinks(targets: readonly string[], kind: string | null): string | null;
 }
 
 /** What is needed from the tabs. */
@@ -108,6 +126,11 @@ export interface ProjectTabs {
     settled: () => void,
   ): Promise<boolean>;
   look(appeared: readonly string[]): Promise<void>;
+  /** Changes the document of a file and saves it. False if the file is not open. */
+  changeDocument(
+    path: string,
+    change: (document: LinkedDocument) => Promise<string | null>,
+  ): Promise<string | null | false>;
 }
 
 /** A name is being typed: of a new file or folder, or another one for an item. */
@@ -898,6 +921,55 @@ export class Projects {
   leaveLinks(away = false): void {
     this.set({ left: [] });
     if (!away) this.focusTree();
+  }
+
+  // Links in headers
+
+  /** What the index knows about a file of the project (`ProjectBackend.lookUp`). */
+  async lookUp(path: string, targets: readonly string[]): Promise<Lookup | null> {
+    const { project } = this.state;
+    return project && this.backend.lookUp(project.root, path, targets);
+  }
+
+  async findEntries(query: string): Promise<FoundEntry[]> {
+    const { project } = this.state;
+    return project ? this.backend.findEntries(project.root, query) : [];
+  }
+
+  /**
+   * Takes the links of one kind to the file `to` out of the header of another file: of its
+   * document if it is open, where that is one undo step, otherwise on disk, which the status
+   * bar can undo.
+   */
+  removeLinks(path: string, to: string, kind: string | null): Promise<void> {
+    return this.command(async () => {
+      const { project } = this.state;
+      if (!project) return;
+      const name = (place: string): string => findItem(project.items, place)?.name ?? fileName(place);
+      try {
+        const error = await this.tabs.changeDocument(fullPath(project.root, path), async (document) => {
+          const targets = (document.metadata?.links ?? []).filter((l) => l.kind === kind).map((l) => l.target);
+          const found = await this.lookUp(path, targets);
+          const leads = targets.filter((_, i) => found?.targets[i]?.file?.path === to);
+          return leads.length > 0 ? document.removeLinks(leads, kind) : null;
+        });
+        if (error === false) {
+          await this.change(
+            [path],
+            (root, [at = path]) => this.backend.removeLinks(root, at, to, kind),
+            () => `Removed the link to ${name(to)} from ${name(path)}`,
+          );
+        } else if (error !== null) throw new FileError("other", error);
+      } catch (error) {
+        this.set({ message: because(`The link in ${name(path)} could not be removed`, error) });
+      }
+    });
+  }
+
+  /** Opens a file of the project from outside the tree. `across`: in the half that is not used now. */
+  openAt(path: string, across = false): Promise<void> {
+    const item = findItem(this.state.project?.items ?? [], path);
+    return item ? this.openItem(item, true, across) : Promise.resolve();
   }
 
   /** Selects moved items where they are now, unless the user has selected something since. */

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { browser, expect, $ } from "@wdio/globals";
 import { become, book, choice, item } from "../explorer.js";
-import { editor, expectMarkdown, Key, press, type } from "../helpers.js";
+import { editor, expectMarkdown, Key, press, showPart, type } from "../helpers.js";
 
 const onDisk = (name) => fs.readFileSync(path.join(book, `${name}.md`), "utf8");
 /** The names in both rows, the shown ones in brackets, with a > at the half that is used. */
@@ -57,6 +57,8 @@ async function dragTab(name, x, y) {
     .up()
     .perform();
 }
+
+before(() => showPart("style"));
 
 describe("The split view", () => {
   before(async () => {

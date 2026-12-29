@@ -25,6 +25,7 @@ import {
   type Editor,
   type FindQuery,
   type MarkName,
+  type MetadataData,
   type Position,
   type SelectionData,
   type SelectionState,
@@ -57,6 +58,8 @@ export interface ViewStats {
   selection: SelectionState | null;
   /** The style of the file (ADR-0012). */
   style: StyleData | null;
+  /** What the file says about itself (ADR-0018). */
+  metadata: MetadataData | null;
   words: WordCount | null;
   /** The matches of what is being looked for, or null if nothing is. */
   find: FindState | null;
@@ -71,6 +74,7 @@ export const NO_STATS: ViewStats = {
   openMs: null,
   selection: null,
   style: null,
+  metadata: null,
   words: null,
   find: null,
   revision: 0,
@@ -85,7 +89,15 @@ function scrollPane(el: HTMLElement): HTMLElement | null {
 
 /** The find bar and the field for a new name, which keep the focus while the page changes. */
 const KEEPS_FOCUS = "[data-keeps-focus]";
-const STYLE_PANEL = "[data-style-panel]";
+/** The parts of the Information pane that change the file. */
+const FILE_PANEL = "[data-file-panel]";
+/** Fields whose value counts without leaving them, so that the user can go on typing there. */
+const TYPES_ON = "[data-types-on]";
+
+function typesOn(element: Element | null): boolean {
+  const isField = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
+  return isField && element.closest(TYPES_ON) !== null;
+}
 
 function focusIsKept(): boolean {
   return document.activeElement?.closest(KEEPS_FOCUS) != null;
@@ -433,7 +445,7 @@ export class EditorView implements DocumentPage {
 
   /** Gives the focus back to the page after a command, unless the find bar has it. */
   returnFocus(): void {
-    if (!focusIsKept()) this.focus();
+    if (!focusIsKept() && !typesOn(document.activeElement)) this.focus();
   }
 
   /** The editable element. */
@@ -459,13 +471,17 @@ export class EditorView implements DocumentPage {
   }
 
   /**
-   * Applies a value still being typed in a field outside the page (the style panel),
+   * Applies a value still being typed in a field outside the page (the Information pane),
    * before the document is saved or replaced. A field gives its value when it loses
    * the focus, which would otherwise be after the next document has opened.
    */
   commitField(): void {
     const field = document.activeElement;
-    if (field instanceof HTMLInputElement && !focusIsKept()) field.blur();
+    const isField = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
+    if (!isField || focusIsKept()) return;
+    // Text of an input method counts only once the field is left.
+    if (typesOn(field) && !field.closest("[data-composing]")) field.dispatchEvent(new Event("change", { bubbles: true }));
+    else field.blur();
   }
 
   // Find and replace
@@ -553,13 +569,13 @@ export class EditorView implements DocumentPage {
     this.step((ed) => ed.redo());
   }
 
-  /** From the style panel, the focus stays there: what is typed next is for its field. */
+  /** From the Information pane, the focus stays there: what is typed next is for its field. */
   private step(run: (ed: Editor) => unknown): void {
-    if (document.activeElement?.closest(STYLE_PANEL)) this.fromPanel(() => this.command(run));
+    if (document.activeElement?.closest(FILE_PANEL)) this.fromPanel(() => this.command(run));
     else this.command(run);
   }
 
-  /** Makes a change from the style panel, without moving the focus or the reader's place. */
+  /** Makes a change from the Information pane, without moving the focus or the reader's place. */
   private fromPanel(change: () => void): void {
     this.leavesFocus = true;
     try {
@@ -644,18 +660,32 @@ export class EditorView implements DocumentPage {
    * style panel.
    */
   setParagraphs(setting: ParagraphSetting, value: string): string | null {
-    return this.paragraphCommand((ed, t0) => ed.setParagraphs(setting, value, t0));
+    return this.panelCommand((ed, t0) => ed.setParagraphs(setting, value, t0));
   }
 
   /** Puts the selected paragraphs back to the file's style. */
   resetParagraphs(): string | null {
-    return this.paragraphCommand((ed, t0) => ed.resetParagraphs(t0));
+    return this.panelCommand((ed, t0) => ed.resetParagraphs(t0));
   }
 
-  private paragraphCommand(run: (ed: Editor, t0: number) => void): string | null {
+  private panelCommand(run: (ed: Editor, t0: number) => void): string | null {
     let message: string | null = null;
     this.fromPanel(() => (message = this.styleCommand(run)));
     return message;
+  }
+
+  changeMetadata(run: (ed: Editor, t0: number) => void): string | null {
+    return this.panelCommand(run);
+  }
+
+  /** The files that the links in the text name. */
+  textLinks(): string[] {
+    try {
+      return this.editor?.textLinks() ?? [];
+    } catch (error) {
+      console.error("lexi: the links could not be read", error);
+      return [];
+    }
   }
 
   private styleCommand(run: (ed: Editor, t0: number) => void): string | null {
@@ -802,6 +832,7 @@ export class EditorView implements DocumentPage {
     if (doc && ed) {
       const changes = this.page.applyChanges(ed);
       this.finder.update(changes);
+      if (changes.metadata) doc.metadataChanged();
       if (changes.style) {
         doc.style = null;
         this.keepPlace(() => this.showStyle(doc));
@@ -890,6 +921,7 @@ export class EditorView implements DocumentPage {
       openMs: this.openMs,
       selection: this.selected,
       style: this.document?.style ?? null,
+      metadata: this.document?.metadata ?? null,
       words: this.counted,
       find: this.found,
       revision: this.revision,

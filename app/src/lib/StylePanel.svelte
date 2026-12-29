@@ -239,7 +239,7 @@
   </span>
 {/snippet}
 
-<section class="style" aria-label="Style" data-style-panel>
+<section class="style" aria-label="Style" data-file-panel>
   <h3>Style</h3>
   <div class="scope" role="radiogroup" aria-label="Style of">
     {@render choice("paragraphs", "Selected paragraphs")}
