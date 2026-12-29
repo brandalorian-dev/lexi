@@ -4,7 +4,7 @@ Lexi is a free, open-source, single-user desktop word processor for large creati
 
 - Plan: `docs/plans/PROJECT_PLAN.md` (milestones M0–M10). Each milestone has its own `docs/plans/M<n>_PLAN.md`.
 - Decisions: `docs/adr/`. Follow the accepted ones; propose a new record instead of quietly departing from one.
-- Status: M0, M1, M2 (the editor) and M3 (projects and Explorer) are done; `docs/plans/M2_PLAN.md` section 5.6 lists what M2 carried over, such as the owner's chapter. M3 was published as version 0.1; its steps 13 and 15 (style per paragraph) and 14 (Windows by hand) came after that, and all are done (`docs/plans/M3_PLAN.md`). Work goes on one pull request per step. Steps 1 and 2 of M8 (`docs/plans/M8_PLAN.md`: the vocabulary pack format and `lexi pack`) are done already.
+- Status: M0, M1, M2 (the editor) and M3 (projects and Explorer) are done; `docs/plans/M2_PLAN.md` section 5.6 lists what M2 carried over, such as the owner's chapter. M3 was published as version 0.1; its steps 13 and 15 (style per paragraph) and 14 (Windows by hand) came after that, and all are done (`docs/plans/M3_PLAN.md`). Next is M4 (Compendium and linking, `docs/plans/M4_PLAN.md`). Work goes on one pull request per step. Steps 1 and 2 of M8 (`docs/plans/M8_PLAN.md`: the vocabulary pack format and `lexi pack`) are done already.
 - Source summary from the owner: `docs/plans/PROJECT_SUMMARY.md`.
 
 ## Rules

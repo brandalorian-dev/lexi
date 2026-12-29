@@ -297,7 +297,7 @@ This is the step with the most risk for what already works. Apart from the tabs 
 - **Order:** the owner runs `M3_GATE.md` on the download that the pull request makes; what fails is fixed there; then merge, tag, and publish.
 - **Added to the checklist:** how long the start takes, because an app on Linux waits for the desktop's settings service when that is broken (found in step 11 on GitHub's machines); the middle mouse button, which pasted nothing in an earlier test; light and dark from the system.
 
-**Version 0.1.1,** after M3 (what it holds is the owner's decision, 2026-12-28): all since 0.1.0, for Linux and for the first time for Windows. The choices are Claude's:
+**Version 0.1.1,** [published](https://github.com/brandalorian-dev/lexi/releases/tag/v0.1.1) on 2026-12-28 after M3 (what it holds is the owner's decision): all since 0.1.0, for Linux and for the first time for Windows. The choices are Claude's:
 
 - **One workflow and one script for both:** `downloads.yml` and `scripts/package.sh` took the place of the two for Linux. On Windows the download is a zip file with the same contents, and the workflow starts the app from it too.
 - **It is not signed,** and `README.txt` and the release say so: Windows warns about it, and Smart App Control blocks it. They do not suggest switching that off.
