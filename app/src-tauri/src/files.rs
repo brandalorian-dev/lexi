@@ -4,6 +4,9 @@ use std::path::{Path, PathBuf};
 
 use lexi_project::file::{self, Expect, FileError};
 use serde::{Deserialize, Serialize};
+use tauri::State;
+
+use crate::index::Indexes;
 
 /// An error as the interface sees it (`FileError` in `files.ts`).
 #[derive(Debug, Serialize)]
@@ -70,8 +73,14 @@ pub fn read_file(path: &Path) -> Result<OpenedFile, CommandError> {
 }
 
 #[tauri::command(async)]
-pub fn write_file(path: &Path, text: &str, expect: ExpectArg) -> Result<String, CommandError> {
+pub fn write_file(
+    indexes: State<'_, Indexes>,
+    path: &Path,
+    text: &str,
+    expect: ExpectArg,
+) -> Result<String, CommandError> {
     let version = file::write(path, text, &expect.into())?;
+    indexes.written();
     Ok(version.as_str().to_owned())
 }
 
