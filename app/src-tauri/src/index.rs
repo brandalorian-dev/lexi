@@ -167,15 +167,16 @@ impl Shared {
                 None => index.files().cloned().collect(),
             };
             let goes_on = || lock(&self.turns).operations == 0;
-            let changed = index.update_while(files, &goes_on);
-            let is_done = changed.is_some();
+            let is_done = index.update_while(files, &goes_on).is_some();
+            // Also what an operation has brought up to date before.
+            let changed = is_done && index.take_changed();
             if is_done && let Some((turn, _)) = &tree {
                 lock(&self.turns).done = *turn;
             }
             let left = index.left_behind().to_vec();
             drop(index);
             drop(turn);
-            if changed == Some(true) {
+            if changed {
                 (self.tell)(News::Changed);
             }
             if is_done {
@@ -288,6 +289,57 @@ mod tests {
         indexes.close(root);
         drop(indexes.operating(root));
         assert!(lock(&indexes.0).is_empty());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn tells_that_a_folder_has_another_name() {
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        let base = std::env::temp_dir().join(format!("lexi-told-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let (project, _) = Project::create(&base, "Mine", None).unwrap();
+        let root = project.root();
+        fs::create_dir(root.join("Research/Old")).unwrap();
+        fs::write(root.join("Research/Old/a.md"), "").unwrap();
+        fs::write(root.join("Research/x.md"), "[[a]]").unwrap();
+        let indexes = Indexes::default();
+        let told = Arc::new(AtomicU32::new(0));
+        let count = Arc::clone(&told);
+        indexes.open(root, move |news| {
+            if matches!(news, News::Changed) {
+                count.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let read = || indexes.reading(root).unwrap().done(&project.tree());
+        let wait = |n: u32| {
+            for _ in 0..500 {
+                if told.load(Ordering::SeqCst) >= n {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            panic!("not told {n} times");
+        };
+        read();
+        wait(1);
+        // No file has other contents after that, and they stay in their order.
+        {
+            let operating = indexes.operating(root);
+            operating.with_index(root, |index| {
+                let rename = |p: &Project| p.rename("Research/Old", "New");
+                project.following(index, &[], rename).unwrap();
+            });
+        }
+        read();
+        wait(2);
+        let to = |index: &Index| index.links_to("Research/New/a.md").count();
+        wait_for(&indexes, "the link does not lead there", |i| to(i) == 1);
+        // Nothing new.
+        read();
+        thread::sleep(Duration::from_millis(100));
+        assert_eq!(told.load(Ordering::SeqCst), 2);
         fs::remove_dir_all(&base).unwrap();
     }
 

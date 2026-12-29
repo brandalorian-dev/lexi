@@ -164,7 +164,7 @@ fields:
 **As built** (choices are Claude's):
 
 - **The pane** opens with Details, and remembers which part showed last. F6 goes to the choice at the top, and the arrow keys change it. Untitled texts and files outside a project have an abstract and tags, as planned.
-- **The abstract** counts after a pause of 0.8 seconds in typing and when the field is left, so each pause is an undo step, and little is lost in a crash. Undo in the field is the field's own; anywhere else it is the document's.
+- **The abstract** counts after a pause of 0.8 seconds in typing and when the field is left, so each pause is an undo step, and little is lost in a crash. Saving counts what is typed so far, and the cursor stays in the field. Undo in the field is the field's own; anywhere else it is the document's.
 - **Tags and keywords:** Enter or a comma adds one, and so does leaving the field. The same word in other capitals is not added twice. The keywords show only for entries of the Compendium. If a file has left it, they stay in the file, as ADR-0018 says.
 - **Links to:** each file once, from the header and the text together, in groups by where it is: the five types of the Compendium, then Publications, Research, Archive and other files. A link that is only in the text says so and cannot be removed here. Links that lead nowhere, or that fit several files, stand at the end.
 - **Adding a link** finds entries of the Compendium only, by their file's name, their other names and their keywords. Those that begin with what is typed come first, and eight are offered at most. Other files can be linked in the text from step 6 on. Lexi says so if no link can lead to an entry because of its name.
@@ -174,7 +174,7 @@ fields:
 - **Long lists:** a group shows 20 files at first, with a button for the rest.
 - **It follows the index,** which now tells the window when something in it has changed. So a link that another file gets shows once that file is saved.
 - **Not yet here:** the abstract and tags of a folder. A folder has no place in this pane until cards show it (steps 9 and 10).
-- **Speed:** in the large sample project, with a release build in WSL, the details of the entry that 212 files link to show 28 to 35 ms after the click on it, together with its text (limit 100 ms).
+- **Speed:** in the large sample project, with a release build in WSL, the details of the entry that 212 files link to show 28 to 40 ms after the click on it, together with its text (limit 100 ms).
 
 ### 3.6 Compendium (step 5)
 

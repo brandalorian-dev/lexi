@@ -223,15 +223,15 @@ impl Editor {
         js(self.session.add_link(target, now))
     }
 
-    /// Takes the links with these numbers out of the header, if they still say `targets`.
+    /// Takes the links of one kind that say one of `targets` out of the header.
     #[wasm_bindgen(js_name = removeLinks)]
     pub fn remove_links(
         &mut self,
-        links: Vec<u32>,
         targets: Vec<String>,
+        kind: Option<String>,
         now: f64,
     ) -> Result<(), JsError> {
-        js(self.session.remove_links(&links, &targets, now))
+        js(self.session.remove_links(&targets, kind.as_deref(), now))
     }
 
     /// `[anchorBlock, anchorOffset, headBlock, headOffset]`.

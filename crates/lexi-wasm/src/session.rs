@@ -280,16 +280,13 @@ impl Session {
         self.change_metadata(now, |m| m.links.push(Link::new(target, None)))
     }
 
-    /// Takes the links with these numbers out of the header, in one step. `targets` are what
-    /// they say: one that says something else by now stays.
-    pub fn remove_links(&mut self, links: &[u32], targets: &[String], now: f64) -> Result<()> {
+    /// Takes the links of one kind that say one of `targets` out of the header, in one step.
+    /// By what they say and not by number: the header may have changed since it was read.
+    pub fn remove_links(&mut self, targets: &[String], kind: Option<&str>, now: f64) -> Result<()> {
         self.change_metadata(now, |m| {
-            let mut n = 0..;
-            m.links.retain(|link| {
-                let i = n.next();
-                let mut gone = links.iter().zip(targets);
-                !gone.any(|(at, target)| i == Some(*at) && link.target() == target)
-            });
+            let is_one =
+                |l: &Link| l.kind.as_deref() == kind && targets.iter().any(|t| t == l.target());
+            m.links.retain(|l| !is_one(l));
         })
     }
 
@@ -930,14 +927,15 @@ mod tests {
         s.set_words("tags", words.clone(), 0.0).unwrap();
         s.set_words("keywords", words[1..2].to_vec(), 0.0).unwrap();
         s.add_link("B", 0.0).unwrap();
-        s.remove_links(&[0, 5], &["B".into(), "B".into()], 0.0)
+        s.remove_links(&["A".into(), "C".into()], None, 0.0)
             .unwrap();
         assert!(s.set_words("names", Vec::new(), 0.0).is_err());
         let json = s.metadata_json();
         assert!(json.starts_with(
             r#"{"summary":"One\ntwo","tags":["b","a"],"keywords":["a"],"links":[{"target":"A","kind":"member of"},{"target":"B","kind":null}]"#
         ), "{json}");
-        s.remove_links(&[0], &["A".into()], 0.0).unwrap();
+        s.remove_links(&["A".into()], Some("member of"), 0.0)
+            .unwrap();
         assert!(!s.markdown().contains("member of") && s.markdown().contains("to: \"[[B]]\""));
         // Each is one step. Taking out what is not there is none.
         for _ in 0..5 {

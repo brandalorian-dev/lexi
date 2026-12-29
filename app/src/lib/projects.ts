@@ -108,8 +108,8 @@ export interface ProjectBackend {
 /** What is needed from an open document to change its links. */
 export interface LinkedDocument {
   readonly metadata: { readonly links: readonly HeaderLink[] } | null;
-  /** By their numbers. Returns why that was not possible, if so. */
-  removeLinks(links: readonly number[]): string | null;
+  /** Those of one kind that say one of `targets`. Returns why that was not possible, if so. */
+  removeLinks(targets: readonly string[], kind: string | null): string | null;
 }
 
 /** What is needed from the tabs. */
@@ -948,10 +948,10 @@ export class Projects {
       const name = (place: string): string => findItem(project.items, place)?.name ?? fileName(place);
       try {
         const error = await this.tabs.changeDocument(fullPath(project.root, path), async (document) => {
-          const links = document.metadata?.links ?? [];
-          const found = await this.lookUp(path, links.map((l) => l.target));
-          const leads = links.flatMap((l, i) => (l.kind === kind && found?.targets[i]?.file?.path === to ? [i] : []));
-          return leads.length > 0 ? document.removeLinks(leads) : null;
+          const targets = (document.metadata?.links ?? []).filter((l) => l.kind === kind).map((l) => l.target);
+          const found = await this.lookUp(path, targets);
+          const leads = targets.filter((_, i) => found?.targets[i]?.file?.path === to);
+          return leads.length > 0 ? document.removeLinks(leads, kind) : null;
         });
         if (error === false) {
           await this.change(

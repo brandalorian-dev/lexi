@@ -705,6 +705,8 @@ export class DocumentFile {
 
   /** Saves as autosave does, without waiting for a pause: others are to see what has changed. */
   saveSoon(): void {
+    // Text restored after a crash stays off the disk until the user has changed it.
+    if (this.restored === this.view.revision) return;
     clearTimeout(this.timer);
     this.autosave();
   }

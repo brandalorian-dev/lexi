@@ -91,6 +91,13 @@ function scrollPane(el: HTMLElement): HTMLElement | null {
 const KEEPS_FOCUS = "[data-keeps-focus]";
 /** The parts of the Information pane that change the file. */
 const FILE_PANEL = "[data-file-panel]";
+/** Fields whose value counts without leaving them, so that the user can go on typing there. */
+const TYPES_ON = "[data-types-on]";
+
+function typesOn(element: Element | null): boolean {
+  const isField = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
+  return isField && element.closest(TYPES_ON) !== null;
+}
 
 function focusIsKept(): boolean {
   return document.activeElement?.closest(KEEPS_FOCUS) != null;
@@ -438,7 +445,7 @@ export class EditorView implements DocumentPage {
 
   /** Gives the focus back to the page after a command, unless the find bar has it. */
   returnFocus(): void {
-    if (!focusIsKept()) this.focus();
+    if (!focusIsKept() && !typesOn(document.activeElement)) this.focus();
   }
 
   /** The editable element. */
@@ -471,7 +478,10 @@ export class EditorView implements DocumentPage {
   commitField(): void {
     const field = document.activeElement;
     const isField = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
-    if (isField && !focusIsKept()) field.blur();
+    if (!isField || focusIsKept()) return;
+    // Text of an input method counts only once the field is left.
+    if (typesOn(field) && !field.closest("[data-composing]")) field.dispatchEvent(new Event("change", { bubbles: true }));
+    else field.blur();
   }
 
   // Find and replace

@@ -20,8 +20,8 @@ describe("linksOf", () => {
     const targets = [to("Harbour", "settings"), to("Mara"), to("Mara"), to("Mara"), to("Mara"), to("Tom"), to("Me", "research")];
     const found = linksOf("research/Me.md", links, ["Mara", "Tom", "Me"], lookup(targets));
     expect(show(found.to)).toEqual([
-      "characters: Mara own 1+2, Mara (friend of) own 3, Tom in the text",
-      "settings: Harbour own 0",
+      "characters: Mara own Mara+mara, Mara (friend of) own Mara, Tom in the text",
+      "settings: Harbour own Harbour",
     ]);
     expect(found.from).toEqual([]);
   });
@@ -34,7 +34,7 @@ describe("linksOf", () => {
       { file: file("Storm", "publications"), kinds: [], inText: true },
     ];
     const found = linksOf("research/Me.md", links, [], lookup([to("Mara"), to("Tom")], from));
-    expect(show(found.to)).toEqual(["characters: Mara own 0 and other, Tom (friend of) own 1"]);
+    expect(show(found.to)).toEqual(["characters: Mara own Mara and other, Tom (friend of) own Tom"]);
     expect(show(found.from)).toEqual(["characters: Mara in the text, Tom (enemy of) other", "publications: Storm in the text"]);
     // One that is only in the text here is another one.
     const other = linksOf("research/Me.md", [], ["Mara"], lookup([to("Mara")], from.slice(0, 1)));
@@ -46,8 +46,8 @@ describe("linksOf", () => {
     const targets: LinkTarget[] = [{ leads: "nowhere" }, { leads: "unclear" }, { leads: "here" }, { leads: "nowhere" }];
     const found = linksOf("a.md", [link("Gone"), link("Two"), link("#Here")], ["Gone"], lookup(targets));
     expect(found.lost).toEqual([
-      { target: "Gone", unclear: false, own: [0] },
-      { target: "Two", unclear: true, own: [1] },
+      { target: "Gone", kind: null, unclear: false, own: true },
+      { target: "Two", kind: null, unclear: true, own: true },
     ]);
     expect(found.to).toEqual([]);
   });

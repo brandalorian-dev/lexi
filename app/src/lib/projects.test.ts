@@ -279,6 +279,22 @@ describe("links in the header of another file", () => {
     expect(t.disk.files.get(`/Saga/${END}`)).toBe("[[In]]  ");
   });
 
+  it("are found by what they say, also if the text changes meanwhile", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    t.disk.files.set(`/Saga/${END}`, "[[Old]] [[Start]] [[In]]");
+    await t.tabs.openNamed(`/Saga/${END}`);
+    const end = t.view();
+    const { lookUp } = t.backend;
+    t.backend.lookUp = async (...args) => {
+      const found = await lookUp(...args);
+      end.removeLinks(["Old"], null);
+      return found;
+    };
+    await t.p.removeLinks(END, START, null);
+    expect(end.text).toBe("  [[In]]");
+  });
+
   it("stay if the file cannot be changed", async () => {
     const t = setup();
     await t.p.open("/Saga");

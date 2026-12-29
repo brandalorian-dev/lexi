@@ -35,10 +35,10 @@ export class FakeView implements TabDocument {
   get metadata() {
     return { links: Array.from(this.text.matchAll(/\[\[(.*?)\]\]/g), ([, target = ""]) => ({ target, kind: null })) };
   }
-  removeLinks(links: readonly number[]): string | null {
+  removeLinks(targets: readonly string[], kind: string | null): string | null {
     if (this.text.startsWith("locked")) return "it is locked";
-    let n = 0;
-    this.text = this.text.replace(/\[\[.*?\]\]/g, (link) => (links.includes(n++) ? "" : link));
+    if (kind !== null) return null;
+    this.text = this.text.replace(/\[\[(.*?)\]\]/g, (link, target) => (targets.includes(target) ? "" : link));
     this.revision++;
     this.onChange?.();
     return null;

@@ -87,6 +87,43 @@ describe("Details", () => {
     await expectMarkdown("[[Tamar]] and [[Nobody]].\n");
   });
 
+  it("keep the focus in a field when the file is saved, and take the last change", async () => {
+    await $("#details-abstract").click();
+    await type("Lamp");
+    await press("s", { ctrl: true });
+    await browser.waitUntil(() => read(file("storm")).includes("abstract: Lamp\n"));
+    await type("s");
+    await become(abstract, "Lamps");
+    await browser.waitUntil(() => read(file("storm")).includes("abstract: Lamps\n"), { timeout: 10_000 });
+    // Back to what it was before, and away from the field at once.
+    await press(Key.Backspace, { times: 5 });
+    await item("start").click();
+    await become(row, "storm [start]");
+    await item("storm").click();
+    await become(row, "[storm] start");
+    await become(abstract, "");
+    await expectMarkdown("[[Tamar]] and [[Nobody]].\n");
+    await written(file("storm"), "[[Tamar]] and [[Nobody]].\n");
+    await item("start").click();
+    await press("w", { ctrl: true });
+    await become(row, "[storm]");
+  });
+
+  it("do not move while a long abstract is written", async () => {
+    await $("#details-abstract").click();
+    for (let i = 0; i < 60; i++) await press(Key.Enter);
+    await type("end");
+    const top = () => browser.execute(() => document.querySelector(".information").scrollTop);
+    const before = await top();
+    expect(before).toBeGreaterThan(0);
+    await type("x");
+    expect(Math.abs((await top()) - before)).toBeLessThan(2);
+    await press("a", { ctrl: true });
+    await press(Key.Delete);
+    await editor().click();
+    await expectMarkdown("[[Tamar]] and [[Nobody]].\n");
+  });
+
   it("assign entries, found by name or keyword", async () => {
     await find().click();
     await type("mar");
@@ -138,6 +175,7 @@ describe("Details", () => {
     await remove("Remove the link from storm");
     await become(links, "# Links to # Linked from Settings: Harbour in the text");
     expect(read(file("storm"))).not.toContain("Mara");
+    await become(() => browser.execute(() => document.activeElement.getAttribute("role")), "combobox");
     // `getText` returns nothing there.
     await become(
       () => browser.execute(() => document.querySelector(".status-bar .last .what")?.textContent),
@@ -163,6 +201,33 @@ describe("Details", () => {
     await $("[data-half='1'] .editor").click();
     await become(links, "# Links to Characters: Mara Voss about× # Linked from No other file links here.");
     await browser.waitUntil(() => read(path.join(major, "Mara Voss.md")).includes("  - she\n"), { timeout: 10_000 });
+  });
+
+  it("follow a folder that gets another name", async () => {
+    await item("calm").click();
+    await $(".details").$("button=Mara Voss").waitForExist();
+    await item("Book").click();
+    await press(Key.F2);
+    await type("Tome");
+    await press(Key.Enter);
+    await item("Tome").waitForExist();
+    await item("Mara Voss").click();
+    await $(".details").$("button=storm").waitForExist();
+    await browser.waitUntil(() =>
+      browser.execute(() =>
+        Array.from(document.querySelectorAll(".details .links button.name"), (b) => b.title).some((t) => t.includes("Tome/storm.md")),
+      ),
+    );
+    await $(".details").$("button=storm").click();
+    await browser.waitUntil(async () => (await row()).includes("[storm]"));
+    await item("Tome").click();
+    await press(Key.F2);
+    await type("Book");
+    await press(Key.Enter);
+    await item("Book").waitForExist();
+    // The click that selected it closed it.
+    await press(Key.ArrowRight);
+    await item("storm").waitForExist();
   });
 
   it("say what cannot be changed", async () => {

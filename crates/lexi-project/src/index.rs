@@ -202,6 +202,8 @@ pub struct Index {
     left: Vec<(String, String)>,
     /// Where Lexi has moved files since, or that they are gone.
     moved: HashMap<String, Option<String>>,
+    /// See [`take_changed`](Self::take_changed).
+    changed: bool,
 }
 
 /// A program that moves a file can make the new one a while before the old one goes. For so
@@ -219,7 +221,14 @@ impl Index {
             lately: Vec::new(),
             left: Vec::new(),
             moved: HashMap::new(),
+            changed: false,
         }
+    }
+
+    /// Whether anything in the index has changed since this was called last, by an update, an
+    /// operation or files that Lexi has moved.
+    pub fn take_changed(&mut self) -> bool {
+        std::mem::take(&mut self.changed)
     }
 
     /// Makes it an index of these files, as they are on disk now. Returns whether anything
@@ -258,6 +267,7 @@ impl Index {
             }
             return Some(false);
         }
+        self.changed = true;
         let places = Places::new(files);
         self.look_for_moved(&places, &read);
         self.places = places;
@@ -373,6 +383,7 @@ impl Index {
         if self.moved.is_empty() {
             return;
         }
+        self.changed = true;
         let moved = std::mem::take(&mut self.moved);
         let place = |path: &str| match moved.get(path) {
             Some(now) => now.clone(),

@@ -931,6 +931,12 @@ describe("operations on open files", () => {
     expect(t.disk.files.get("/p/b.md")).toBe("[[z]] on disk");
     expect(file()).toMatchObject({ dirty: true, conflict: null, news: "restored" });
     // Once the user goes on writing, it is saved.
+    // A change of its links that was not possible, or not needed, does not write it either.
+    expect(await t.tabs.changeDocument("/p/b.md", async () => "it is locked")).toBe("it is locked");
+    expect(await t.tabs.changeDocument("/p/b.md", async () => null)).toBeNull();
+    expect(await t.tabs.changeDocument("/p/none.md", async () => null)).toBe(false);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.disk.files.get("/p/b.md")).not.toContain("restored");
     t.made.find((view) => view.text === "[[z]] restored")!.type("!");
     await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
     expect(t.disk.files.get("/p/b.md")).toBe("[[z]] restored!");

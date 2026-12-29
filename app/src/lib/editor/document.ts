@@ -185,12 +185,11 @@ export class OpenDocument implements DocumentView {
   }
 
   /**
-   * Takes links out of the header, by their numbers, as one undo step, whether a page shows
-   * the document or not. Returns why that was not possible, if so.
+   * Takes the links of one kind that say one of `targets` out of the header, as one undo step,
+   * whether a page shows the document or not. Returns why that was not possible, if so.
    */
-  removeLinks(links: readonly number[]): string | null {
-    const targets = links.map((i) => this.metadata?.links[i]?.target ?? "");
-    const remove = (editor: Editor, now: number): void => editor.removeLinks(Uint32Array.from(links), targets, now);
+  removeLinks(targets: readonly string[], kind: string | null): string | null {
+    const remove = (editor: Editor, now: number): void => editor.removeLinks([...targets], kind ?? undefined, now);
     if (this.page) return this.page.changeMetadata(remove);
     const { editor } = this;
     if (!editor) return null;

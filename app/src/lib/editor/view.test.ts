@@ -88,7 +88,9 @@ describe("what a file says about itself", () => {
     expect(view.changeMetadata((ed, now) => ed.setWords("tags", ["a", "b"], now))).toBeNull();
     for (const name of ["Mara", "Tom", "Mara"]) view.changeMetadata((ed, now) => ed.addLink(name, now));
     expect(stats.metadata).toMatchObject({ summary: "One\ntwo", tags: ["a", "b"] });
-    expect(doc.removeLinks([0, 2])).toBeNull();
+    expect(doc.removeLinks(["Mara"], "near")).toBeNull();
+    expect(stats.metadata?.links).toHaveLength(3);
+    expect(doc.removeLinks(["Mara"], null)).toBeNull();
     expect(stats.metadata?.links).toEqual([{ target: "Tom", kind: null }]);
     view.undo();
     expect(stats.metadata?.links).toHaveLength(3);
@@ -97,7 +99,7 @@ describe("what a file says about itself", () => {
     let changes = 0;
     doc.onChange = () => changes++;
     const { revision } = doc;
-    expect(doc.removeLinks([1])).toBeNull();
+    expect(doc.removeLinks(["Tom"], null)).toBeNull();
     expect([changes, doc.revision > revision]).toEqual([1, true]);
     expect(doc.metadata?.links).toEqual([{ target: "Mara", kind: null }, { target: "Mara", kind: null }]);
     doc.followLinks([["Mara", "Nora"]]);

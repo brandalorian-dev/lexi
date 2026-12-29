@@ -542,8 +542,9 @@ export class Tabs<D extends TabDocument> {
     const identity = await this.backend.identity(path).catch(() => path);
     const tab = this.tabs.find((t) => !t.asleep && t.file.within(path, identity) === "");
     if (!tab) return false;
+    const { revision } = tab.document;
     const error = await change(tab.document);
-    tab.file.saveSoon();
+    if (tab.document.revision !== revision) tab.file.saveSoon();
     return error;
   }
 

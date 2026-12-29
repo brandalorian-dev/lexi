@@ -65,8 +65,8 @@ export interface LinkRow {
   readonly file: ProjectFile;
   /** The kind of a relationship, as the file with the link names it. */
   readonly kind: string | null;
-  /** By their numbers, those in the header of this file. */
-  readonly own: readonly number[];
+  /** What those in the header of this file say. */
+  readonly own: readonly string[];
   /** The header of the other file has it. */
   readonly other: boolean;
 }
@@ -74,8 +74,10 @@ export interface LinkRow {
 /** Links that lead to no file, or to none in particular. */
 export interface LostRow {
   readonly target: string;
+  readonly kind: string | null;
   readonly unclear: boolean;
-  readonly own: readonly number[];
+  /** It is in the header, and not only in the text. */
+  readonly own: boolean;
 }
 
 export interface RowGroup {
@@ -107,11 +109,13 @@ export function linksOf(path: string, links: readonly HeaderLink[], texts: reado
   const linked = new Set<string>();
   for (const [i, { target, kind }] of all.entries()) {
     const found = lookup.targets[i];
-    const own = i < links.length ? [i] : [];
+    const own = i < links.length ? [target] : [];
     if (!found || found.leads === "here" || target === "") continue;
     if (found.leads !== "to") {
-      const row = lost.get(target);
-      lost.set(target, { target, unclear: found.leads === "unclear", own: [...(row?.own ?? []), ...own] });
+      const isOwn = own.length > 0;
+      const same = JSON.stringify([target, kind]);
+      if (isOwn || !linked.has(target)) lost.set(same, { target, kind, unclear: found.leads === "unclear", own: isOwn });
+      linked.add(target);
       continue;
     }
     const { file } = found;

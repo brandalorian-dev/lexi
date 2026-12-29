@@ -12,6 +12,7 @@
     type FileLinks,
     type FoundEntry,
     type LinkRow,
+    type LostRow,
     type Lookup,
     type ProjectFile,
     type RowGroup,
@@ -51,6 +52,10 @@
   const unusable = $derived((metadata?.unusable ?? []).filter((entry) => ENTRIES.includes(entry)));
 
   let message = $state("");
+  /** An input method is writing in one of the fields. */
+  let composing = $state(false);
+  /** Whether a key is for the input method: WebKit sends its last one after it has ended. */
+  const isInputMethodKey = (e: KeyboardEvent): boolean => e.isComposing || e.keyCode === 229;
 
   /** Runs a change once an input method in the page is done. */
   async function change(run: () => string | null): Promise<boolean> {
@@ -66,9 +71,13 @@
   let typing: ReturnType<typeof setTimeout> | undefined;
 
   function fit(field: HTMLTextAreaElement): void {
+    const pane = field.closest(".pane");
+    const top = pane?.scrollTop ?? 0;
     field.style.height = "auto";
     // With its border, which `scrollHeight` leaves out.
     field.style.height = `${field.scrollHeight + field.offsetHeight - field.clientHeight}px`;
+    // The pane was shorter for a moment, and may have moved.
+    if (pane && pane.scrollTop !== top) pane.scrollTop = top;
   }
 
   /** Also while the field has the focus, so that not much is lost if Lexi crashes. */
@@ -133,7 +142,7 @@
   }
 
   function onWordKey(e: KeyboardEvent & { currentTarget: HTMLInputElement }, entry: WordEntry): void {
-    if (e.isComposing || (e.key !== "Enter" && e.key !== ",")) return;
+    if (isInputMethodKey(e) || (e.key !== "Enter" && e.key !== ",")) return;
     e.preventDefault();
     takeWords(e.currentTarget, entry);
   }
@@ -187,20 +196,19 @@
     onopen(file.path, e.ctrlKey || e.metaKey);
   }
 
-  async function dropOwn(own: readonly number[]): Promise<boolean> {
-    const targets = own.map((i) => known?.links[i]?.target ?? "");
-    return change(() => view.changeMetadata((ed, now) => ed.removeLinks(Uint32Array.from(own), targets, now)));
+  function dropOwn(targets: readonly string[], kind: string | null): Promise<boolean> {
+    return change(() => view.changeMetadata((ed, now) => ed.removeLinks([...targets], kind ?? undefined, now)));
   }
 
   async function dropLink({ file, kind, own, other }: LinkRow): Promise<void> {
     // If both files have it, it goes from both.
-    if (own.length > 0 && !(await dropOwn(own))) return;
+    if (own.length > 0 && !(await dropOwn(own, kind))) return;
     if (other && path !== null) onremove(file.path, path, kind);
     findField?.focus();
   }
 
-  async function dropLost(own: readonly number[]): Promise<void> {
-    if (await dropOwn(own)) findField?.focus();
+  async function dropLost({ target, kind }: LostRow): Promise<void> {
+    if (await dropOwn([target], kind)) findField?.focus();
   }
 
   // Linking to an entry
@@ -208,6 +216,8 @@
   let findField: HTMLInputElement | undefined = $state();
   let query = $state("");
   let found: FoundEntry[] = $state.raw([]);
+  /** What was typed when these were found. */
+  let foundFor = "";
   let current = $state(0);
   let searches = 0;
 
@@ -222,11 +232,13 @@
       found = [];
       return;
     }
-    const entries = await findEntries(query).catch((error: unknown) => {
+    const wanted = query;
+    const entries = await findEntries(wanted).catch((error: unknown) => {
       console.error("lexi: the entries could not be searched", error);
       return [];
     });
     if (turn !== searches) return;
+    foundFor = wanted;
     found = entries.filter((e) => e.file.path !== path);
     current = 0;
   }
@@ -250,10 +262,13 @@
   }
 
   function onFindKey(e: KeyboardEvent): void {
-    if (e.isComposing) return;
-    const entry = found[current];
+    if (isInputMethodKey(e)) return;
+    // What was found for other words is not what the user means.
+    const entry = foundFor === query ? found[current] : undefined;
     if (e.key === "Escape" && found.length > 0) endSearch();
-    else if (e.key === "Enter" && entry) void pick(entry);
+    else if (e.key === "Enter" && found.length > 0) {
+      if (entry) void pick(entry);
+    }
     else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && found.length > 0) {
       current = (current + (e.key === "ArrowDown" ? 1 : found.length - 1)) % found.length;
     } else return;
@@ -333,7 +348,17 @@
   {/each}
 {/snippet}
 
-<section class="details" aria-label="Details" data-file-panel>
+<section
+  class="details"
+  aria-label="Details"
+  data-file-panel
+  data-types-on
+  data-composing={composing ? "" : undefined}
+  oncompositionstart={() => (composing = true)}
+  oncompositionupdate={() => (composing = true)}
+  oncompositionend={() => (composing = false)}
+  onfocusout={() => (composing = false)}
+>
   <!-- Always there, so that screen readers notice when something comes in. -->
   <div class="messages" role="status">
     {#if metadata?.problem}
@@ -359,6 +384,7 @@
       oninput={onAbstractInput}
       oncompositionend={takeSoon}
       onchange={takeAbstract}
+      onblur={takeAbstract}
     ></textarea>
   </div>
 
@@ -409,18 +435,19 @@
       {#if links.lost.length > 0}
         <h4>Not found</h4>
         <ul class="links" aria-label="Not found">
-          {#each links.lost as row (row.target)}
+          {#each links.lost as row (`${row.target}\n${row.kind ?? ""}`)}
             <li>
               <span class="name">{row.target}</span>
-              <span class="note">{row.unclear ? "several files fit" : row.own.length > 0 ? "no such file" : "in the text"}</span>
-              {#if row.own.length > 0}
+              {#if row.kind !== null}<span class="note">{row.kind}</span>{/if}
+              <span class="note">{row.unclear ? "several files fit" : row.own ? "no such file" : "in the text"}</span>
+              {#if row.own}
                 <button
                   type="button"
                   class="drop"
                   aria-label={`Remove the link to ${row.target}`}
                   title="Remove the link"
                   disabled={!isUsable("links")}
-                  onclick={() => dropLost(row.own)}>×</button
+                  onclick={() => dropLost(row)}>×</button
                 >
               {/if}
             </li>
