@@ -1,0 +1,257 @@
+# M4 plan: Compendium and linking (0.2)
+
+Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Nothing is built yet. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+
+## 1. Goal
+
+Make the parts of a project know about each other. Characters, places and other entries of the Compendium get forms, relationships and words that point to them. Scenes get an abstract and the characters and places in them, and a manuscript can be seen and reordered as cards.
+
+**Done when:** reordering cards updates the Explorer, renaming a file breaks no link, the budgets in 5.2 are met, the owner has used it in a real project, and version 0.2 is published for Windows and Linux.
+
+**Not in M4:**
+
+- Searching the whole project (M5). After a character is renamed, names in the text that are not links are changed in M5 too (owner's decision, 3.4).
+- Viewers for images, PDFs and web pages, and importing an Obsidian vault (M7). A file can link to a picture or a web address, but Lexi does not open it yet.
+- The vocabulary and the dictionary in the Information pane (M8). The graph of the relationships (M9).
+- Own templates and own types of entries (after 1.0). Own fields in an entry are in M4.
+- Word counts on the cards, and targets (after 1.0).
+
+## 2. Steps
+
+| Step | Delivers | Checked by |
+|---|---|---|
+| 0 | This plan, and the owner's answers in section 7 | Owner review |
+| 1 | **What a file says about itself:** decision record ADR-0018 on the abstract, keywords, links and fields in the YAML header, the kinds of relationships in `lexi.yaml`, and how a link names its file; reading and changing them in `lexi-core` | Owner accepts the record; property tests and fuzzing |
+| 2 | **Index:** Lexi knows all entries, keywords and links of the project, and where each link leads | Tests against a slow, simple version; measured with the large sample project |
+| 3 | **Links follow:** renaming, moving, archiving and restoring change the links to a file, with undo | Property tests that stop halfway; tests with open files |
+| 4 | **Information pane:** abstract, keywords, the links of a file and the links to it | Input tests on both systems |
+| 5 | **Compendium:** the forms for each type of entry, own fields, names of several kinds, relationships, and the question when an entry is renamed or archived. The owner provides the lists of fields and kinds of names | Input tests; property tests for renaming |
+| 6 | **Links in the text:** `[[` with a list to choose from, following a link, the hover card, links that lead nowhere, web addresses | Input tests in both halves, also with an input method |
+| 7 | **Keywords in the text:** underlines for the words of the Compendium, and where an entry is mentioned | Input tests; the budget for a keystroke |
+| 8 | **Tabs that show something other than a text,** and with them the Information viewer in the main pane | All existing tab tests; input tests |
+| 9 | **Outline viewer:** a folder as cards, reordered by dragging | Input tests with a real mouse drag |
+| 10 | **The whole manuscript as cards,** with its folders as sections, and the switch between the two | Input tests with a real mouse drag |
+| 11 | **Hardening:** budgets, fuzzing, fixes | Budgets logged; fuzz job clean |
+| 12 | **Acceptance and 0.2:** the checklist by hand in WSL and in Windows Sandbox, the published apps | Owner decision |
+
+Each step is one pull request. Claude asks before committing, pushing or opening one.
+
+Lexi is worth using for the Compendium from step 5 on. The cards need only steps 1 to 4, but the Compendium comes first (owner's decision).
+
+## 3. Details
+
+Choices in this section are Claude's unless marked otherwise; the owner may overrule them. (Q1) and so on are the owner's decisions of 2026-12-29, listed in section 7.
+
+### 3.1 What a file says about itself (step 1)
+
+ADR-0018 fixes the exact form. A sketch of an entry in `Compendium/Characters/Major`:
+
+```yaml
+---
+names:
+  - name: Mara
+    kind: given name
+  - name: Sparrow
+    kind: nickname
+    underline: no
+abstract: |-
+  Keeps the lighthouse, and a secret about the night of the storm.
+keywords:
+  - the keeper
+links:
+  - to: The Harbour Guild
+    kind: member of
+  - to: The lighthouse
+fields:
+  Role: Protagonist
+  Age: 43
+---
+```
+
+- **Every file can have** an abstract, keywords and links. Only entries of the Compendium have names and fields. The names in the sketch are examples; their kinds come from the owner (3.6).
+- **The folder decides the type** of an entry (Q8): what is in `Characters/Minor` is a minor character. Moving it to `Major` makes it a major one, and nothing in the file changes. PROJECT_PLAN 4.4 lists a `type` in the header; it is not needed then.
+- **Folders** get an abstract and tags too, in their `folder.yaml` (Q14), because a chapter or a part is a card in the Outline.
+- **Only what is filled in is written.** An entry without anything has no header.
+- **The rules of ADR-0012 hold:** a change touches only its own entry, and everything else in the header keeps its bytes. If Lexi cannot read a header safely, the fields are off, with a message, and the header stays as it is.
+- **Undo:** in an open file a change is one undo step, like a change of the style. The header belongs to the document in the engine.
+- **`format` stays 1.** Lexi 0.1 keeps the new entries as they are. It does not update links when it renames a file, but it damages nothing.
+- **Obsidian** shows the abstract and keywords as properties. It keeps names, links and fields, but cannot edit them in its property view.
+
+### 3.2 How a link names its file (steps 1 and 2)
+
+- **In the text** a link is `[[Mara Voss]]`, or `[[Mara Voss|the keeper]]` with other words (ADR-0010). `links` in the header names a file in the same way, without the brackets.
+- **By name, or with the path if needed** (Q2): the name alone while only one file in the project has it, else the path: `[[Compendium/Settings/Harbour|Harbour]]`. Obsidian reads both. When a name comes to be shared by something done in Lexi, the links that meant the first file get its path.
+- **A name shared because of another program** leaves a link unclear. Lexi shows that, and asks which file is meant when the link is followed.
+- **Upper and lower case** do not count, as in file names (ADR-0014). `[[File#Heading]]` leads to the file, and the part after `#` is kept.
+- **Nothing outside the project** is ever followed.
+
+### 3.3 Index (step 2)
+
+- **What it holds:** for each Markdown file its name, title, abstract, keywords and links, those in the header and those in the text; and from that where each link leads and what links to a file.
+- **Where:** in `lexi-project`. It is made in the background when a project opens. The Explorer does not wait for it.
+- **In memory only,** if step 2 shows that it is fast enough. ADR-0014 leaves room for a copy in `.lexi/`, but a copy can be out of date. Reading all titles of 2,000 files takes 7 ms today; this reads the whole files.
+- **Kept up to date** by the operations, by saving, and by the watcher. As with the tree, an event only says that something changed (M3_PLAN 3.6).
+- **Links in blocks Lexi cannot edit,** such as lists and tables, count too. What stands in a code block is not a link.
+- **The sample project** gets entries with keywords, links and relationships. Today its entries are only text.
+
+### 3.4 Links follow (step 3)
+
+- **Rename, move, archive and restore** change every link to the file, or to the files in a folder, in all other files. Only the target within the brackets changes; the rest of each file keeps its bytes, also in blocks Lexi cannot edit.
+- **The words in the text stay as they are** when a scene, a note or a folder is renamed: `[[The storm]]` becomes `[[The gale|The storm]]`.
+- **Renaming an entry of the Compendium** asks what is meant (owner's decision, Q1, for characters; that it holds for all entries is Claude's choice). This is built in step 5, when entries have names:
+  1. **Make a new entry** with the new name. The old one stays, with all its links.
+  2. **Rename it, and all references.** Each reference gets the new name of the same kind: when the given name goes from Mara to Nora, "Mara" becomes "Nora" and "Mara Voss" becomes "Nora Voss", while "Sparrow" stays. The window lists the names of the entry, old and new, to be corrected before anything changes. Linked words that are none of its names, such as "the keeper", stay.
+  3. **Rename it, and remove the links** to it. The words stay as plain text. Relationships and assignments to scenes are links too; the question says how many of each there are.
+- **What M4 changes in the text** are only words that are links (Q1). Names in plain text follow in M5, after a preview of each, on top of its find and replace. Until then Lexi says how many it left.
+- **Changing a name in the form** asks the same, without the first choice.
+- **Open files** take the change over with their undo history, as they do with a new title now. To solve: the undo history holds links too, so an undo could bring back the old name. They have to follow there as well.
+- **Stopped halfway,** for example by a crash: what is to be done is written down in `.lexi/` first, and finished when the project opens again.
+- **A file that cannot be changed,** because another program holds it or its header cannot be read, is named in a notice. The operation itself is still done.
+- **Undo** in the status bar takes the links back too.
+- **Archiving an entry** asks whether to keep the links to it or remove them (Q15). The words stay in both cases. Without links there is no question.
+- **Deleting an entry** asks the same within its own question. Links that are kept lead nowhere until the file is restored from the recycle bin.
+- **Renamed by another program:** Lexi cannot be sure what became of the file, and Obsidian updates links itself. If exactly one new file has the same content, Lexi offers in the status bar to update the links, and does nothing by itself.
+
+### 3.5 Information pane (step 4)
+
+- **Two parts,** chosen at the top: **Details** and **Style** (today's panel). M8 adds the vocabulary there.
+- **Details follows the file** shown in the half that is used. When cards are shown, it follows the selected card (step 9).
+- **What it shows:** the abstract, the keywords, what the file links to, and what links to it. Links to entries are grouped by their type: Characters, Settings and so on.
+- **Assigning characters and places to a scene** (Q10) means linking to them, with a field that finds entries by name or keyword. From step 7 on it suggests the entries that the text mentions; nothing is assigned by itself.
+- **Keywords on other files** than entries, and on folders, are plain tags (Q11, Q14), and Lexi calls them that. They show on the cards, where they can filter, and do not underline anything. M5 can search by them.
+- **A file that is not open,** such as that of a card, is changed on disk through a new operation; an open one through its document. Both save as always.
+- **Files outside a project** have an abstract and keywords, but no links.
+
+### 3.6 Compendium (step 5)
+
+The form stands in Details, above the links. The page keeps the free text. A field shows as one line or grows with its text.
+
+**The fields** come from the owner when this step is built (Q7). The starting point:
+
+| Type | Fields, as suggested by Claude |
+|---|---|
+| Major character | Names, Role, Age, Pronouns, Appearance, Personality, Voice, Background, Goal, Fear, Conflict, Change |
+| Minor character | Names, Role, Age, Pronouns, Appearance, Voice |
+| Setting | Kind (place or period), Time, Look, Sounds and smells, Mood, History |
+| Organization | Kind, Purpose, Structure, Customs, History |
+| System | Kind, Rules, Limits and costs, Who uses it, Examples |
+| Theme | Question, How it shows, Symbols |
+
+- **Names** (owner's decision, Q1): an entry starts with one basic name, which is the name of its file. More can be added, each with a kind: chosen from a ready-made list, which the owner provides when this step is built (for example given name, surname, full legal name, nickname, callsign, codename), or typed in. There can be several of one kind.
+- **Own fields** can be added to each entry, renamed and removed (owner's decision of 2026-12-19). Names used in other entries of the same type are offered.
+- **Fields from a form that is no longer there,** for example after moving a major character to the minor ones, still show as long as they have text.
+- **Relationships** are links between entries that have a kind (Q9). They are kept once, in the entry where they were made, and show in both: "member of" in one is "has member" in the other. Changing or removing one works from both sides.
+- **The kinds** Lexi starts with, unless the owner changes the list when this step is built: member of / has member; leads / led by; part of / has part; located in / location of; parent of / child of; and with one name for both sides: sibling of, partner of, friend of, enemy of, related to. Own kinds are typed in once, with the name for the other side, and are kept in `lexi.yaml`. A project gets that list only when something in it was changed.
+
+### 3.7 Links in the text (step 6)
+
+- **Typing `[[`** opens a list of the files, entries of the Compendium first. Typing goes on filtering it by name, title and keyword. Enter puts in the link, Escape closes the list and leaves the two brackets as text.
+- **With text selected,** the command "Link to…" opens the same list and keeps the words.
+- **Something new:** the last line of the list makes a new entry with the typed name, in a folder of the Compendium that is asked for.
+- **Following a link** (Q6): Ctrl+click, as in Word, or a key with the caret in it. It opens in the temporary tab of the other half, so that the text stays in view; with one page the window is split for it. A file that is open already is shown where it is. A plain click only puts the caret there. The same holds for underlined keywords.
+- **The hover card** shows after a moment, for links and keywords: name, type, abstract and, for an entry, the first fields. A key shows it at the caret too.
+- **A link that leads nowhere** looks different, and following it offers to make the file.
+- **Editing:** text typed at either end of a link does not belong to it, as now. "Remove link" keeps the words.
+- **Web addresses** `[text](https://…)`: until now a paragraph with one is a block that cannot be edited. It becomes a link in the text that keeps its address, which ADR-0010 planned for M4. Lexi does not open it; that comes with Research (M7).
+- **The risk is in typing:** the list opens while the user writes, so input methods and both webviews get tests of their own (ADR-0011).
+
+### 3.8 Keywords in the text (step 7)
+
+- **What is underlined:** all names of an entry, and its keywords (Q3). The names of themes are not, because "Hope" or "Loss" would light up everywhere; keywords given to them are. Each name has a switch, to leave out a nickname like "Red" or to take in the name of a theme.
+- **How words match:** whole words only, and the longest wins, so "Harbour Guild" goes before "Harbour". "Mara's" counts as "Mara". Other forms, such as a plural, are added as keywords.
+- **Capitals** (Q5): a keyword in lower case is found in any form. One with a capital is found only so, or all in capitals: the character Hope, but not the word "hope".
+- **Where:** in all texts of the project except the entry's own.
+- **How many** is a setting (Q4): every occurrence, the first of each entry in a paragraph, or the first of each entry in a file. It starts with every occurrence and holds for all projects.
+- **Its look:** a thin dotted underline that does not disturb reading, on the marking layer that find uses. The file is not changed.
+- **Switching it off:** a command shows and hides the underlines. In focus mode they do not show.
+- **Two entries with the same keyword:** the hover card lists both.
+- **The Archive** (Q15): archived entries underline nothing. Links that were kept (3.4) still work, and the card says that the entry is archived.
+- **Mentions:** Details of a file lists the entries its text mentions, and Details of an entry the files that mention it, apart from those that link to it.
+- **How:** matching is in `lexi-core`, with the `aho-corasick` crate (its license is checked before it is added). A keystroke looks again only at the block it changed.
+
+### 3.9 Tabs that show something else (step 8)
+
+Today a tab always holds a text with its file. From this step on it can also hold a view: the cards of a folder, or the information about a file in full size.
+
+- **Views** open, close, move to the other half and come back with the project like other tabs. They have nothing to save, so none of the questions about unsaved text concern them.
+- **The Information viewer** is Details in a tab, with more room (owner's decision of 2026-12-19). A button in the pane opens it. For an entry with a long form, the text can stand in one half and the form in the other.
+- **The risk:** as in step 3 of M3, this changes how tabs are built. The existing suites must pass unchanged.
+
+### 3.10 Outline viewer (steps 9 and 10)
+
+- **Cards** show the title, the abstract and the tags of what is in a folder, in its order. The abstract and the title can be changed on the card.
+- **One folder,** or everything below it, with a switch (Q12). Step 9 builds the first: folders in it are cards too, and opening one shows its cards. The path above them leads back. Dropping a card on a folder's card moves it there.
+- **Everything below it** (step 10): each folder is a section with its cards, and a card can be dragged from one straight to a place in another. Sections can be closed. Lexi remembers the choice for each project.
+- **Opening it** (Q13): a command on a folder, in the right-click menu, with a key and as a button on its row while the mouse is over it. A click on a folder goes on opening and closing it in the tree.
+- **It is the same list** as in the Explorer: both show the order from `folder.yaml` and change it with the same operations, with undo in the status bar. Dragging uses `drag.ts`, which was built for both.
+- **Commands** are those of the Explorer: new, rename, move, archive, delete, Alt+Up and Alt+Down.
+- **For all folders,** not only Publications. In the Compendium the cards are an overview of the characters. Where names decide the order, dragging makes it the user's own, as in the Explorer.
+- **Opening a card's text:** Enter or a double click, in the same half. With "Open in the other half" the cards stay beside the text.
+
+## 4. Testing
+
+| Layer | Tests |
+|---|---|
+| Engine (`lexi-core`) | Property tests: changing one entry of a header leaves all others alone; changing the target or the words of a link changes nothing else; keywords found block by block are those found in the whole. Fuzzing of the header's new entries and of changing links |
+| Project (`lexi-project`) | The index after a series of random operations equals one made afresh. After any operation, also when stopped halfway and opened again, every link that led to a file still leads to it, unless it was to be removed. The `project` fuzz target gets links |
+| Interface | Vitest for the rules of the list, the cards and the pane, without Tauri |
+| Whole app | New suites for Details, links, keywords, views and cards, on both systems in CI. The suites for writing run with links and keywords in the text too |
+| By hand | `docs/plans/M4_GATE.md`, in WSL, with a short part in Windows Sandbox |
+
+## 5. Acceptance (step 12)
+
+### 5.1 By hand
+
+The owner fills the Compendium of a real project from step 5 on, and links and reorders in it as the steps arrive. Problems are reported as they come up. Then the checklist. Rows in other languages wait until M5 (owner's decision, 2026-12-24).
+
+### 5.2 Budgets
+
+Accepted by the owner on 2026-12-29 (Q16), for the large sample project: 2,000 files, a million words, 600 entries. Those of M2 and M3 still hold, above all 16 ms for a keystroke in 50,000 words, now with keywords underlined, and 100 ms for a rename when nothing links to the file.
+
+| Budget | Limit |
+|---|---|
+| The index is ready, after the Explorer shows | 1 s |
+| Renaming an entry that 200 files link to, until all are written | 2 s |
+| The list after `[[`, and each letter typed in it | 50 ms |
+| Details of a file, with what links to it | 100 ms |
+| Where an entry is mentioned in the whole project | 500 ms |
+| A folder with 40 cards; with 200 | 100 ms; 300 ms |
+| A manuscript with 200 scenes, in sections | 300 ms |
+
+## 6. Risks in this milestone
+
+| Risk | Response |
+|---|---|
+| Changing links in many files at once damages one, or stops halfway | Only the target's bytes change, and the result is read again before it is written; safe replacement as for every file; the list in `.lexi/` that finishes the work; property tests that stop anywhere |
+| Links in open files and their undo history are forgotten | Tests that rename while the file is open, then undo and redo past it |
+| The list after `[[` breaks typing in one of the webviews or with an input method | The engine stays the only source of truth; input tests before the list gets its looks |
+| WebKitGTK draws dotted underlines on the marking layer badly or not at all | Tried first in step 7; a plain thin line or a faint background instead |
+| Underlines everywhere disturb writing | A quiet look, a switch, the rule for capitals, none in focus mode |
+| Tabs for views upset opening, closing and restoring | A step of its own, with the existing suites unchanged |
+| The header grows, and other programs change it too | One entry at a time, as with the style; the check for changes on disk |
+| A rename changes words it should not | Only linked words that are exactly one of the entry's names; the list to correct before it starts; undo |
+| The scope is large, and larger with the names and the sections | Steps 9 and 10 do not depend on steps 5 to 7. The sections, web addresses, mentions and the Information viewer can move behind 0.2, if the owner agrees |
+
+## 7. Owner answers (2026-12-29)
+
+| # | Question | Answer |
+|---|---|---|
+| Q1 | When an entry is renamed, do linked words in the text change too? | Lexi asks: make a new entry instead, rename all references in the matching form of the name, or remove the links (3.4). For this an entry has a list of names of different kinds, ready-made and own; it starts with one (3.6). In M4 this covers linked words, in M5 also names in plain text |
+| Q2 | Links by name only, or always with the whole path? | By name while it is the only file with it, else with the path (3.2) |
+| Q3 | Which names are underlined without doing anything? | All but those of themes, with a switch for each name (3.8) |
+| Q4 | Every occurrence, the first in a paragraph, or the first in a file? | All three, as a setting (3.8). The start with every occurrence is Claude's choice |
+| Q5 | Do capitals matter? | Yes, if the name or keyword has one (3.8) |
+| Q6 | How does an entry open from the text? | Ctrl+click, in the other half (3.7) |
+| Q7 | Which fields do the forms have? | The owner gives the lists when step 5 is built, and the kinds of names too (3.6) |
+| Q8 | What decides the type of an entry? | Its folder (3.1) |
+| Q9 | Which kinds of relationships? | A ready-made list, and own ones for each project (3.6) |
+| Q10 | How do characters and places get to a scene? | The owner assigns them; Lexi suggests those the text mentions (3.5) |
+| Q11 | What are keywords on scenes and notes for? | Tags (3.5) |
+| Q12 | Do the cards show one folder, or a whole manuscript? | Both, with a switch (3.10) |
+| Q13 | How do the cards of a folder open? | With a button, the menu and a key. A click stays as it is (3.10) |
+| Q14 | Do folders get an abstract? | Yes, and tags (3.1) |
+| Q15 | What happens when an entry is archived? | Its names are no longer underlined, and Lexi asks whether to keep the links or remove them (3.4) |
+| Q16 | The new budgets? | Accepted (5.2) |
+| | Compendium or cards first? | The Compendium (section 2) |
+
+Still to come from the owner during M4: accepting ADR-0018 (step 1); the fields, the kinds of names and, if wanted, other kinds of relationships (step 5).
