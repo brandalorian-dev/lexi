@@ -8,7 +8,7 @@ How to run the acceptance checks of M3 ([M3_PLAN.md](M3_PLAN.md) section 5, step
 | B | WSL | The rest of the checklist, and rows 1 to 4 of [M1_GATE.md](M1_GATE.md) |
 | C | WSL | The chapter, and one decision |
 | D (after 0.1) | Windows Sandbox | Step 14: the real Windows app |
-| E (after 0.1) | WSL | Step 13: a letter and a poem |
+| E (after 0.1) | WSL | Steps 13 and 15: a letter and a poem |
 
 Parts A to C can be done in any order. Part D waits until step 13 is merged, and checks in other languages until M5 (owner's decisions, 2026-12-24 and 2026-12-27).
 
@@ -156,6 +156,14 @@ For step 13, in WSL and before part D. Build the branch of that step as in part 
 | L3 | Select the letter and the text around it | Fields in which they differ say "Mixed". A new value goes to all of them, and one Ctrl+Z takes it back |
 | L4 | Copy the letter into another scene, and into LibreOffice | In Lexi it looks the same. In LibreOffice, note what arrives |
 | L5 | Close the scene and open it again. Then press **Use the file's style** with the letter selected | It is as you left it, and then like the rest of the scene |
+
+For step 15, on its branch:
+
+| # | Steps | Passes when |
+|---|---|---|
+| L6 | Give a letter a typewriter font and another size: **Selected paragraphs**, then Font and Size. Write on with Enter | Only the letter changes, and new lines carry on as the one before |
+| L7 | Select the letter and the text around it, then choose a font for all | Font and Size say "Mixed" first. One Ctrl+Z takes the choice back |
+| L8 | Copy the letter into LibreOffice | It arrives in its font and size, if LibreOffice has the font |
 
 ## Reporting
 

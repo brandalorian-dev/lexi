@@ -1,6 +1,6 @@
 # M3 plan: Projects and Explorer (0.1)
 
-Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 12 done: all checks by hand for version 0.1 ([M3_GATE](M3_GATE.md) parts A to C) passed on 2026-12-27. [Version 0.1](https://github.com/brandalorian-dev/lexi/releases/tag/v0.1.0) was published the same day (#49). Steps 13 and 14 were added on 2026-12-27 and come after it. Step 13 is done (#50, 3.12), and step 14 has begun (3.11). Step 15 was added on 2026-12-28. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 12 done: all checks by hand for version 0.1 ([M3_GATE](M3_GATE.md) parts A to C) passed on 2026-12-27. [Version 0.1](https://github.com/brandalorian-dev/lexi/releases/tag/v0.1.0) was published the same day (#49). Steps 13 and 14 were added on 2026-12-27 and come after it. Step 13 is done (#50, 3.12), and step 14 has begun (3.11). Step 15 was added on 2026-12-28 and is done (#53, 3.13). Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -316,10 +316,22 @@ The Windows app has only been run by the tests in CI, because Smart App Control 
 - **Where:** a block's alignment and settings are one value, `Format`, in `format.rs` of `lexi-core`. All changes of it are one kind of step, so undo, Enter, joining and pasting treat both alike.
 - **A value that changes nothing is not kept,** as with the style of a file: an indent from the left or right of zero, and a line spacing or space after that is the file's. The first-line indent always stays as it was set, because without it the place of the paragraph would count again.
 - **The panel shows how the paragraph looks,** so the first-line indent is 0 after a heading or a scene break. Where the selected paragraphs differ, the field is empty with "Mixed" in grey. On a heading the fields are off, and a line says why.
-- **"Selected paragraphs" can be chosen without a project too,** so the choice now always shows. Font and size are not in it.
+- **"Selected paragraphs" can be chosen without a project too,** so the choice now always shows.
 - **A comment with settings before a heading** stays a raw block of its own, and the heading can be edited as before.
 - **A first line that starts further out than the paper** stops at its edge on the screen, as it could not be read beyond that. The file keeps the value.
 - **Pasting into text** takes on the settings that are there. Pasting a whole paragraph into an empty one brings its own along, as with the alignment.
+
+### 3.13 Font and size per paragraph (step 15)
+
+[ADR-0017](../adr/0017-font-per-paragraph.md) adds the two to the settings of 3.12, and most of it is built by what is there.
+
+**As built** (choices are Claude's):
+
+- **The font list** says "Mixed" where the selected paragraphs differ, as the fields for numbers do. A font of a selected paragraph that is not installed is in the list too, and the panel names it.
+- **Upper and lower case in a name** do not count when it is compared with the font of the file.
+- **A quote keeps its own indents** of two ems of the file's size, whatever size it has itself.
+
+The budgets of 5.3 were measured again on 2026-12-28, in WSL with a release build, and are met: a chapter opens in 65 ms at most, moving a folder takes 87 ms at most, and a keystroke in 50,000 words 3 ms (95th percentile, without the wait for the next frame).
 
 ## 4. Testing
 
@@ -354,6 +366,7 @@ On the Ubuntu desktop: the short part of `M3_GATE.md` (3.10). In WSL: its other 
 | M3_GATE part C, the chapter | WSL | | 2026-12-27 | Pass. Paragraphs need their own indent and line spacing (5.4) |
 | M3_GATE U1 to U13 | Ubuntu desktop | `d7f4535` | 2026-12-27 | Pass. Lexi starts in 0.79 and 0.85 s (U1). The middle mouse button pastes the selected words (U5). After a crash Lexi asks whether to restore or discard the text that was not saved (U11) |
 | M3_GATE L1 to L5 | WSL | `afc69bf` | 2026-12-27 | Pass. LibreOffice showed the letter without its indents and spacing (L4), which is fixed since: WebKitGTK put styles of its own before them, at which LibreOffice stops reading |
+| M3_GATE L6 to L8 | WSL | `0f73792` | 2026-12-28 | Pass |
 | M3_GATE W1 to W10, with P1 to P6 and P8 | Windows Sandbox | `6b9438d` | 2026-12-28 | Pass, except for one point in P2: after a click on a file, Alt+Up and Alt+Down did nothing, because the click put the keys in the text. Mended since (3.5). W6 was done with Restore. W9 passed at 300% too |
 
 What became of the suggestions from P1 to P8 (choices are Claude's):

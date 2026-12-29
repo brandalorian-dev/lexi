@@ -212,17 +212,8 @@ impl Style {
     fn set_value(&mut self, setting: Setting, text: &str) -> bool {
         let length = |min: f64, max: f64| length_within(text, min, max);
         match setting {
-            Setting::Font => {
-                let name = text.trim();
-                let usable = !name.is_empty()
-                    && name.chars().count() <= MAX_FONT_NAME
-                    && !name.chars().any(char::is_control);
-                if usable {
-                    self.font = Some(name.to_owned());
-                }
-                usable
-            }
-            Setting::Size => replace(&mut self.size, length(6.0, 72.0)),
+            Setting::Font => replace(&mut self.font, font_from(text).map(str::to_owned)),
+            Setting::Size => replace(&mut self.size, size_from(text)),
             Setting::Indent => replace(&mut self.indent, length(0.0, 144.0)),
             Setting::LineSpacing => replace(&mut self.line_spacing, line_spacing_from(text)),
             Setting::ParagraphSpacing => replace(&mut self.paragraph_spacing, length(0.0, 72.0)),
@@ -304,6 +295,19 @@ impl Style {
 pub(crate) fn length_within(text: &str, min: f64, max: f64) -> Option<Length> {
     // The tolerance lets a metric length equal a limit given in inches.
     Length::parse(text).filter(|l| (min - 0.01..=max + 0.01).contains(&l.points()))
+}
+
+/// The name of a font family, if it can be one.
+pub(crate) fn font_from(text: &str) -> Option<&str> {
+    let name = text.trim();
+    let usable = !name.is_empty()
+        && name.chars().count() <= MAX_FONT_NAME
+        && !name.chars().any(char::is_control);
+    usable.then_some(name)
+}
+
+pub(crate) fn size_from(text: &str) -> Option<Length> {
+    length_within(text, 6.0, 72.0)
 }
 
 pub(crate) fn line_spacing_from(text: &str) -> Option<Decimal> {

@@ -26,7 +26,7 @@ Markdown is read with the `pulldown-cmark` crate, which follows CommonMark as Ob
 | Line break: backslash or two spaces at the end of a line | `\n` in the block |
 | Several source lines of one paragraph (a soft break) | One line: the break becomes a space |
 | Backslash escapes and entities (`\*`, `&amp;`) | The characters they stand for |
-| A comment line `<!-- center -->`, `<!-- right -->`, `<!-- justify -->` or `<!-- left -->` directly before a paragraph or heading, or as the first line inside a quote paragraph | That block's alignment. Since [ADR-0016](0016-style-per-paragraph.md) the comment can hold indents and spacing too |
+| A comment line `<!-- center -->`, `<!-- right -->`, `<!-- justify -->` or `<!-- left -->` directly before a paragraph or heading, or as the first line inside a quote paragraph | That block's alignment. Since [ADR-0016](0016-style-per-paragraph.md) and [ADR-0017](0017-font-per-paragraph.md) the comment can hold indents, spacing, font and size too |
 | Anything else: lists, code, tables, images and embeds, ordinary `[text](url)` links, footnotes, other HTML, callouts (`> [!note]`), nested quotes, link reference definitions | Raw block |
 
 - A paragraph, heading or quote that contains anything the model cannot hold, such as a code span, an image, an ordinary link, other inline HTML or a footnote reference, becomes a raw block as a whole. Ordinary links get an editable form with links in M4 (Claude's choice).

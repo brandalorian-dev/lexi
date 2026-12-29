@@ -148,8 +148,10 @@
   }
 
   .editor :global(blockquote.block) {
-    margin-left: 2em;
-    margin-right: 2em;
+    /* Of the file's size, also for a quote that has its own. */
+    --quote: calc(2 * var(--size, 12pt) * var(--zoom));
+    margin-left: var(--quote);
+    margin-right: var(--quote);
   }
 
   /* Around a quote, a scene break and a raw block there is space in every style. */

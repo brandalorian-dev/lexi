@@ -76,7 +76,12 @@ fn text_kind(n: u16) -> BlockKind {
 }
 
 fn format(n: u16) -> Format {
-    let all = ["left", "center", "indent: -1in", "right; line-spacing: 2"];
+    let all = [
+        "left",
+        "center",
+        "indent: -1in",
+        "right; font: Arial; line-spacing: 2",
+    ];
     Format::parse(all[n as usize % 4]).unwrap()
 }
 

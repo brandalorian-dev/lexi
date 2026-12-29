@@ -43,7 +43,7 @@ import { Finder, type Direction, type FindState } from "./find";
 import { beforeInput, keyDown } from "./input";
 import { MarkingLayer, type Span } from "./marking";
 import { Page } from "./page";
-import { blockId, isAtomic, isLowSurrogate } from "./render";
+import { blockId, fontName, isAtomic, isLowSurrogate } from "./render";
 import { readDomSelection, syncDomSelection } from "./selection";
 import type { CaretPlace } from "./timing";
 
@@ -825,7 +825,7 @@ export class EditorView implements DocumentPage {
     if (!doc.editor) return;
     const style = (doc.style ??= fileStyle(doc.editor));
     const set = (name: string, value: string): void => this.host.style.setProperty(name, value);
-    set("--font", `"${style.font.replace(/["\\]/g, "\\$&")}"`);
+    set("--font", fontName(style.font));
     set("--size", `${style.size}pt`);
     set("--indent", `${style.indent.points}pt`);
     set("--line-spacing", String(style.lineSpacing));

@@ -48,7 +48,8 @@ fn settings(out: &mut String, format: &Format) {
     let mut comma = "";
     for setting in ParagraphSetting::ALL {
         if let Some(value) = format.text(setting) {
-            let _ = write!(out, "{comma}\"{}\":\"{value}\"", setting.key());
+            let _ = write!(out, "{comma}\"{}\":", setting.key());
+            string(out, &value);
             comma = ",";
         }
     }
@@ -183,7 +184,7 @@ fn block_fields(out: &mut String, block: &BlockContent) {
     );
     if block.format().has_settings() {
         out.push_str("\"settings\":");
-        settings(out, &block.format());
+        settings(out, block.format());
         out.push(',');
     }
     out.push_str("\"text\":");
@@ -244,7 +245,8 @@ mod tests {
 
     #[test]
     fn writes_the_settings_of_a_paragraph() {
-        let format = Format::parse("right; paragraph-spacing: 6; indent: -.5in").unwrap();
+        let format =
+            Format::parse("right; paragraph-spacing: 6; font: A \"b\"; indent: -.5in").unwrap();
         let quote = BlockContent::quote("a").unwrap();
         let mut out = String::new();
         content(&mut out, &quote.with_format(format).unwrap());
@@ -252,7 +254,7 @@ mod tests {
             out,
             concat!(
                 r#"{"kind":"quote","level":0,"align":"right","#,
-                r#""settings":{"indent":"-0.5in","paragraph-spacing":"6pt"},"#,
+                r#""settings":{"font":"A \"b\"","indent":"-0.5in","paragraph-spacing":"6pt"},"#,
                 r#""text":"a","runs":[]}"#
             )
         );

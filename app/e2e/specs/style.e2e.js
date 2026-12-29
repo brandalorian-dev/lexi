@@ -182,6 +182,60 @@ describe("Style", () => {
     await expect(field("paragraph-spacing")).toHaveValue("0");
   });
 
+  it("gives the selected paragraphs a font and size of their own", async () => {
+    await type("a");
+    await press(Key.Enter);
+    await type("b");
+    await press("q", { ctrl: true, shift: true });
+    const quote = () => browser.execute(() => getComputedStyle(document.querySelector(".current .editor blockquote")).marginLeft);
+    expect(await quote()).toBe("32px");
+    await scope("Selected paragraphs");
+    await fill("#style-font", "Gelasio");
+    await fill("#style-size", "24");
+    await expectMarkdown("a\n\n> <!-- font: Gelasio; size: 24pt -->\n> b\n");
+    // The lines go with the size, the indents of the quote do not.
+    expect((await layout())[1].slice(1, 3)).toEqual([32, 48]);
+    expect(await quote()).toBe("32px");
+    const family = (index) =>
+      browser.execute((i) => getComputedStyle(document.querySelectorAll(".current .editor > *")[i]).fontFamily, index);
+    expect(await family(1)).toMatch(/^"?Gelasio/);
+    expect(await family(0)).toMatch(/^"?Georgia/);
+    await press("=", { ctrl: true, times: 5 });
+    expect((await layout())[1][1]).toBe(64);
+    await press("0", { ctrl: true });
+
+    // Where the paragraphs differ, neither is shown. A choice is for both, and one step.
+    await editor().click();
+    await press("a", { ctrl: true });
+    const shownFont = () =>
+      browser.execute(() => document.querySelector("#style-font").selectedOptions[0]?.textContent.trim());
+    await browser.waitUntil(async () => (await shownFont()) === "Mixed");
+    await expect(field("size")).toHaveValue("");
+    await fill("#style-size", "10");
+    await expectMarkdown("<!-- size: 10pt -->\na\n\n> <!-- font: Gelasio; size: 10pt -->\n> b\n");
+    await fill("#style-font", "Gelasio");
+    await browser.waitUntil(async () => (await shownFont()) === "Gelasio");
+    await press("z", { ctrl: true });
+    await expectMarkdown("<!-- size: 10pt -->\na\n\n> <!-- font: Gelasio; size: 10pt -->\n> b\n");
+    await $("button=Use the file's style").click();
+    await expectMarkdown("a\n\n> b\n");
+  });
+
+  it("says which font of a paragraph is not installed", async () => {
+    await browser.execute(() => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/html", '<p data-lexi data-lexi-settings="font: No Such: Font">a</p>');
+      const e = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
+      document.querySelector(".current .editor").dispatchEvent(e);
+    });
+    await expectMarkdown("<!-- font: No Such: Font -->\na\n");
+    const messages = $('[aria-label="Style"] .messages');
+    await expect(messages).not.toHaveText(expect.stringContaining("No Such: Font"));
+    await scope("Selected paragraphs");
+    await expect(messages).toHaveText(expect.stringContaining("No Such: Font is not installed here"));
+    await expect(field("font")).toHaveValue("No Such: Font");
+  });
+
   it("keeps a first line that starts further out on the paper", async () => {
     await type("Out");
     await scope("Selected paragraphs");

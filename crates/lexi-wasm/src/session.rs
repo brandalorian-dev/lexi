@@ -399,7 +399,7 @@ impl Session {
     /// step.
     pub fn reset_paragraphs(&mut self, now: f64) -> Result<()> {
         self.editor
-            .change_settings(|format| *format = format.align.into(), now)
+            .change_settings(|format| *format = Format::from(format.align), now)
             .map_err(|e| e.to_string())
     }
 
@@ -668,7 +668,16 @@ mod tests {
             )
         );
         assert!(s.set_paragraphs("line-spacing", Some("9"), 0.0).is_err());
-        assert!(s.set_paragraphs("size", Some("9"), 0.0).is_err());
+        assert!(s.set_paragraphs("size", Some("5"), 0.0).is_err());
+        assert!(s.set_paragraphs("font", Some("A; B"), 0.0).is_err());
+        assert!(s.set_paragraphs("weight", Some("700"), 0.0).is_err());
+        s.set_paragraphs("font", Some("Arial"), 0.0).unwrap();
+        s.set_paragraphs("size", Some("11pt"), 0.0).unwrap();
+        assert!(s.markdown().contains(
+            "<!-- center; font: Arial; size: 11pt; left-indent: 0.5in; line-spacing: 1 -->\nTwo"
+        ));
+        s.set_paragraphs("font", Some("Georgia"), 0.0).unwrap();
+        s.set_paragraphs("size", Some("12"), 0.0).unwrap();
         // What the file has anyway is not kept, and neither is a zero that changes nothing.
         assert!(s.set_default("line-spacing", Some("2")));
         s.set_paragraphs("line-spacing", Some("2"), 0.0).unwrap();

@@ -176,10 +176,10 @@ impl Document {
                 new_id,
                 kind,
                 format,
-            } => self.split_block(*at, *new_id, *kind, *format),
+            } => self.split_block(*at, *new_id, *kind, format.clone()),
             Step::JoinBlocks { block } => self.join_blocks(*block),
             Step::SetKind { block, kind } => self.set_kind(*block, *kind),
-            Step::SetFormat { block, format } => self.set_block_format(*block, *format),
+            Step::SetFormat { block, format } => self.set_block_format(*block, format.clone()),
             Step::InsertBlock { index, id, content } => {
                 self.insert_block(*index, *id, content.clone())
             }
@@ -310,7 +310,7 @@ impl Document {
         let len = old.text.len();
         let head = BlockContent {
             kind: old.kind,
-            format: old.format,
+            format: old.format.clone(),
             text: old.text[..o].to_owned(),
             runs: runs_in(&old.runs, 0, o),
         };
@@ -358,7 +358,7 @@ impl Document {
             at: Position::new(block, first_len),
             new_id: next.id,
             kind: second.kind,
-            format: second.format,
+            format: second.format.clone(),
         };
         let map = StepMap::Join {
             first: block,
@@ -400,7 +400,7 @@ impl Document {
     ) -> Result<(Step, StepMap), ModelError> {
         let i = self.text_block_index(block)?;
         let content = &mut self.blocks[i].content;
-        let previous = content.format;
+        let previous = content.format.clone();
         content.set_format(format)?;
         Ok((
             Step::SetFormat {
@@ -533,7 +533,7 @@ fn rebuild(old: &BlockContent, text: String, runs: Vec<Run>) -> Result<BlockCont
     let runs = normalize_runs(runs, text.len())?;
     let content = BlockContent {
         kind: old.kind,
-        format: old.format,
+        format: old.format.clone(),
         text,
         runs,
     };

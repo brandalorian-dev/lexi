@@ -197,7 +197,7 @@ The owner answered the plan's six open questions on 2026-12-19.
 
 Still to decide, each at its own step:
 
-1. **Per-paragraph indent and line spacing:** decided by the owner on 2026-12-27: paragraphs get them too ([ADR-0016](../adr/0016-style-per-paragraph.md)), in step 13 of M3.
+1. **Per-paragraph indent and line spacing:** decided by the owner on 2026-12-27: paragraphs get them too ([ADR-0016](../adr/0016-style-per-paragraph.md)), in step 13 of M3. Font and size followed on 2026-12-28 ([ADR-0017](../adr/0017-font-per-paragraph.md)), in step 15.
 2. **Dictionary source:** Open English WordNet (smaller, plain definitions) or a Wiktionary extract (richer, much larger, share-alike license on the data), in M8.
 3. **Installers and Windows code signing:** deferred until the features are more mature, close to M10 (owner's decision, 2026-12-22). Installers were planned for M3. How to sign is chosen then.
 4. **Checks by hand on Windows:** decided by the owner on 2026-12-27: in Windows Sandbox, as step 14 of M3, after version 0.1. [M2_PLAN](M2_PLAN.md) section 4 lists what is waiting from M1 and M2.

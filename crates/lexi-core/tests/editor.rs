@@ -1327,9 +1327,12 @@ fn settings_go_to_paragraphs_and_quotes_and_with_enter() {
         .map(|p| p.starts_flush)
         .collect();
     assert_eq!(flush, [true, false]);
-    let indent = |f: &mut Format| assert!(f.set(ParagraphSetting::LeftIndent, "1in"));
+    let indent = |f: &mut Format| {
+        assert!(f.set(ParagraphSetting::LeftIndent, "1in"));
+        assert!(f.set(ParagraphSetting::Font, "Courier New"));
+    };
     ed.change_settings(indent, 0.0).unwrap();
-    let set = "left-indent: 1in";
+    let set = "font: Courier New; left-indent: 1in";
     assert_eq!(formats(&ed), ["", set, "", set, set]);
 
     // Enter in the middle and at the end carries them on.
@@ -1476,7 +1479,7 @@ fn any_content() -> impl Strategy<Value = BlockContent> {
         3 => BlockContent::quote(format!("{text}\nq")).unwrap(),
         4 => BlockContent::paragraph(text)
             .unwrap()
-            .with_format(Format::parse("center; left-indent: 1in").unwrap())
+            .with_format(Format::parse("center; font: Arial; left-indent: 1in").unwrap())
             .unwrap(),
         _ => {
             let run = Run::new(0, text.len(), Marks::italic());
@@ -1553,10 +1556,18 @@ fn run(ed: &mut Editor, cmd: &Cmd, now: f64) {
             ed.set_align(aligns[*a as usize % 4], now)
         }
         Cmd::Setting(setting, value) => {
-            let setting = ParagraphSetting::ALL[*setting as usize % 5];
+            let setting = ParagraphSetting::ALL[*setting as usize % 7];
             ed.change_settings(
                 |format| match value {
-                    Some(n) => assert!(format.set(setting, &format!("{}", 1 + n % 3))),
+                    // A name, a size in points, and for the others a number that each can be.
+                    Some(n) => {
+                        let least = if setting == ParagraphSetting::Size {
+                            6
+                        } else {
+                            1
+                        };
+                        assert!(format.set(setting, &format!("{}", least + n % 3)));
+                    }
                     None => format.drop_setting(setting),
                 },
                 now,

@@ -57,9 +57,16 @@ function span(doc: Document, text: string, run: Run): HTMLElement {
   return el;
 }
 
+/** The name of a font as CSS has it. */
+export function fontName(name: string): string {
+  return `"${name.replace(/["\\]/g, "\\$&")}"`;
+}
+
 /** The settings of a paragraph in place of those of the file (Editor.svelte), with the zoom. */
 function layOut(el: HTMLElement, settings: ParagraphSettings): void {
   const zoomed = (length: string): string => `calc(${length} * var(--zoom, 1))`;
+  if (settings.font) el.style.fontFamily = `${fontName(settings.font)}, Gelasio, serif`;
+  if (settings.size) el.style.fontSize = zoomed(settings.size);
   if (settings.indent) {
     // To the edge of the paper at most: text beyond it could not be read.
     const edge = `calc(-1 * ${zoomed(settings["left-indent"] ?? "0in")} - var(--margin, 0in))`;

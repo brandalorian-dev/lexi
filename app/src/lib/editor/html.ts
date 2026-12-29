@@ -5,6 +5,7 @@
 // loads. Only text and the formatting Lexi knows are taken from it.
 
 import { Fragment, type BlockContent, type Marks, type ParagraphSetting, type Run } from "../engine";
+import { fontName } from "./render";
 
 /**
  * Marks HTML that Lexi wrote, which reads back exactly. Its value is "raw" on a raw
@@ -12,7 +13,7 @@ import { Fragment, type BlockContent, type Marks, type ParagraphSetting, type Ru
  */
 const LEXI = "data-lexi";
 const LINK = "data-lexi-link";
-/** The settings of a paragraph, as in the file: `indent: 0.5in; line-spacing: 1`. */
+/** The settings of a paragraph, as in the file: `font: Arial; indent: 0.5in`. */
 const SETTINGS = "data-lexi-settings";
 
 // Writing
@@ -61,6 +62,8 @@ function settingsOf({ settings = {} }: BlockContent): { css: string; attribute: 
   const entries = Object.entries(settings);
   if (entries.length === 0) return { css: "", attribute: "" };
   const css: Record<ParagraphSetting, (value: string) => string> = {
+    font: (v) => `font-family: ${fontName(v)}`,
+    size: (v) => `font-size: ${v}`,
     indent: (v) => `text-indent: ${v}`,
     "left-indent": (v) => `margin-left: ${v}`,
     "right-indent": (v) => `margin-right: ${v}`,
@@ -68,13 +71,19 @@ function settingsOf({ settings = {} }: BlockContent): { css: string; attribute: 
     "paragraph-spacing": (v) => `margin-bottom: ${v}`,
   };
   return {
-    css: entries.map(([name, value]) => `; ${css[name as ParagraphSetting](value)}`).join(""),
-    attribute: ` ${SETTINGS}="${entries.map(([name, value]) => `${name}: ${value}`).join("; ")}"`,
+    css: escape(entries.map(([name, value]) => `; ${css[name as ParagraphSetting](value)}`).join("")),
+    attribute: ` ${SETTINGS}="${escape(entries.map(([name, value]) => `${name}: ${value}`).join("; "))}"`,
   };
 }
 
 function readSettings(text: string): BlockContent["settings"] {
-  return Object.fromEntries(text.split(";").map((part) => part.split(":").map((s) => s.trim())));
+  // The name of a font can have a colon in it.
+  return Object.fromEntries(
+    text.split(";").map((part) => {
+      const [name = "", ...value] = part.split(":");
+      return [name.trim(), value.join(":").trim()];
+    }),
+  );
 }
 
 /**

@@ -409,10 +409,10 @@ fn merge_formats(body: &str, items: Vec<Item>) -> Vec<Item> {
     let mut out: Vec<Item> = Vec::with_capacity(items.len());
     let mut iter = items.into_iter().peekable();
     while let Some(item) = iter.next() {
-        let format = item.format_comment.filter(|format| {
+        let format = item.format_comment.clone().filter(|format| {
             body[item.range.clone()].ends_with('\n')
                 && iter.peek().is_some_and(|next| {
-                    next.kind.is_some_and(|k| format.for_kind(k) == *format)
+                    next.kind.is_some_and(|k| format.fits(k))
                         && !body[item.range.end..next.range.start].contains('\n')
                 })
         });
@@ -426,7 +426,7 @@ fn merge_formats(body: &str, items: Vec<Item>) -> Vec<Item> {
             next.blocks.and_then(|blocks| {
                 blocks
                     .into_iter()
-                    .map(|b| b.with_format(format).ok())
+                    .map(|b| b.with_format(format.clone()).ok())
                     .collect()
             }),
         ));

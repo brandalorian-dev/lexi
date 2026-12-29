@@ -45,6 +45,8 @@
 "<!-- indent: -0.5in -->"
 "<!-- center; left-indent: 1cm -->"
 "; right-indent: 5mm"
+"<!-- font: Courier New; size: 11pt -->"
+"; font: "
 "; line-spacing: 1.5"
 "; paragraph-spacing: 6pt"
 "<?"

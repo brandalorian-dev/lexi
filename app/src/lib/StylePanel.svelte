@@ -1,8 +1,8 @@
 <script lang="ts">
   // The style (ADR-0012): font, size, first-line indent and spacing. That of the open file,
   // where every change is one undo step and is saved with the file, or that of the project,
-  // which its files follow in what they do not set. The selected paragraphs can have indents
-  // and spacing of their own (ADR-0016).
+  // which its files follow in what they do not set. The selected paragraphs can have a style of
+  // their own too, with indents that a file does not have (ADR-0016, ADR-0017).
   import { invoke, isTauri } from "@tauri-apps/api/core";
   import { flushSync, onMount } from "svelte";
   import type { EditorView } from "./editor/view";
@@ -63,15 +63,26 @@
   });
 
   const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
+  /** The fonts in use: of the file or project, or of each of the selected paragraphs. */
+  const used = $derived.by(() => {
+    if (!style) return [];
+    if (scope !== "paragraphs") return [style.font];
+    return paragraphs.map(({ settings: own }) => own.font ?? style.font);
+  });
   const fonts = $derived.by(() => {
     const names = [...(installed ?? []), FALLBACK];
-    if (style && !names.some((n) => same(n, style.font))) names.push(style.font);
+    for (const name of style ? [style.font, ...used] : []) if (!names.some((n) => same(n, name))) names.push(name);
     return [...new Set(names)].sort((a, b) => a.localeCompare(b));
   });
-  /** The file's font as the list spells it. */
-  const font = $derived(fonts.find((n) => same(n, style?.font ?? "")) ?? "");
+  /** The font as the list spells it, or null where the selected paragraphs differ. */
+  const font = $derived.by(() => {
+    const [first = style?.font ?? "", ...others] = used;
+    return others.every((n) => same(n, first)) ? (fonts.find((n) => same(n, first)) ?? "") : null;
+  });
   const missing = $derived(
-    installed !== undefined && style !== null && ![...installed, FALLBACK].some((n) => same(n, style.font)),
+    installed === undefined
+      ? []
+      : used.filter((name, i) => used.indexOf(name) === i && ![...(installed ?? []), FALLBACK].some((n) => same(n, name))),
   );
   const locked = $derived(
     (!isProject && !view) || !style || (scope === "paragraphs" ? paragraphs.length === 0 : style.problem !== null),
@@ -127,10 +138,12 @@
   }
 
   /** What the selected paragraphs have, or null where they differ. */
-  function shownInParagraphs(setting: ParagraphSetting): number | null {
+  function shownInParagraphs(setting: Exclude<ParagraphSetting, "font">): number | null {
     const values = paragraphs.map(({ settings: own, startsFlush }): number => {
       const text = own[setting];
       switch (setting) {
+        case "size":
+          return text ? lengthIn(text, "pt") : (rounded(style?.size) ?? 0);
         case "line-spacing":
           return text ? Number(text) : (style?.lineSpacing ?? 0);
         case "paragraph-spacing":
@@ -146,10 +159,9 @@
   }
 
   function shown(setting: Setting): string | number | null | undefined {
-    if (scope === "paragraphs") return shownInParagraphs(setting as ParagraphSetting);
+    if (setting === "font") return font;
+    if (scope === "paragraphs") return shownInParagraphs(setting);
     switch (setting) {
-      case "font":
-        return font;
       case "size":
         return rounded(style?.size);
       case "indent":
@@ -236,22 +248,21 @@
   </div>
   <!-- The project's style is not undone with the text, so there the fields keep Ctrl+Z. -->
   <div class="settings" data-typing={isProject ? "" : undefined}>
-    {#if scope !== "paragraphs"}
-      <label for="style-font">Font</label>
-      <select
-        id="style-font"
-        value={font}
-        disabled={locked}
-        onkeydown={onListKey}
-        onkeypress={onListKey}
-        onchange={(e) => chooseFont(e.currentTarget)}
-      >
-        {#each fonts as name (name)}
-          <option value={name}>{name}</option>
-        {/each}
-      </select>
-      {@render number("size", "Size", "pt", 6, 72, 1)}
-    {/if}
+    <label for="style-font">Font</label>
+    <select
+      id="style-font"
+      value={font ?? ""}
+      disabled={locked}
+      onkeydown={onListKey}
+      onkeypress={onListKey}
+      onchange={(e) => chooseFont(e.currentTarget)}
+    >
+      {#if font === null}<option value="" disabled hidden>Mixed</option>{/if}
+      {#each fonts as name (name)}
+        <option value={name}>{name}</option>
+      {/each}
+    </select>
+    {@render number("size", "Size", "pt", 6, 72, 1)}
     <!-- The arrow keys count from the lowest value, so that is a whole number: 0 is reached. A lower one can be typed. -->
     {@render number("indent", "First-line indent", settings.unit, scope === "paragraphs" ? -Math.floor(inches(2)) : 0, inches(2), 0.1)}
     {#if scope === "paragraphs"}
@@ -277,9 +288,9 @@
         {isProject ? "The files can still be edited." : "The text can still be edited, and the header stays as it is."}
       </p>
     {/if}
-    {#if missing && style && scope !== "paragraphs"}
-      <p>{style.font} is not installed here, so {FALLBACK} is shown in its place. The {isProject ? "project" : "file"} keeps {style.font}.</p>
-    {/if}
+    {#each missing as name (name)}
+      <p>{name} is not installed here, so {FALLBACK} is shown in its place. The {isProject ? "project" : "file"} keeps {name}.</p>
+    {/each}
     {#each unusable as setting (setting)}
       <p>
         Lexi cannot use the {NAMES[setting]} in {isProject ? "the project's lexi.yaml" : "this file"}, so the default is
