@@ -15,6 +15,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::files::CommandError;
+use crate::index::Indexes;
 use crate::memory::{Lock, Memory, data_folder};
 use crate::watch::Watcher;
 
@@ -123,9 +124,14 @@ impl From<&HeaderStyle> for StyleData {
     }
 }
 
-impl From<&Project> for ProjectData {
-    fn from(project: &Project) -> Self {
+impl ProjectData {
+    /// Reads the tree. The index of the project, if it is open, follows.
+    fn read(project: &Project, indexes: &Indexes) -> Self {
+        let reading = indexes.reading(project.root());
         let tree = project.tree();
+        if let Some(reading) = reading {
+            reading.done(&tree);
+        }
         Self {
             root: project.root().to_owned(),
             name: project.name().to_owned(),
@@ -218,6 +224,7 @@ pub struct Locks(Mutex<Vec<Lock>>);
 pub fn open_project(
     app: AppHandle,
     locks: State<'_, Locks>,
+    indexes: State<'_, Indexes>,
     root: &Path,
 ) -> Result<OpenedProject, CommandError> {
     if !root.is_dir() {
@@ -247,23 +254,25 @@ pub fn open_project(
             Value::Null
         }
     };
+    indexes.open(project.root());
     Ok(OpenedProject {
-        project: ProjectData::from(&project),
+        project: ProjectData::read(&project, &indexes),
         session,
     })
 }
 
 /// Lets other Lexis open the project again.
 #[tauri::command(async)]
-pub fn release_project(locks: State<'_, Locks>, root: &Path) {
+pub fn release_project(locks: State<'_, Locks>, indexes: State<'_, Indexes>, root: &Path) {
+    indexes.close(root);
     let mut locks = locks.0.lock().unwrap_or_else(PoisonError::into_inner);
     locks.retain(|lock| lock.root != root);
 }
 
 /// Reads an open project again.
 #[tauri::command(async)]
-pub fn read_project(root: &Path) -> Result<ProjectData, CommandError> {
-    Ok(ProjectData::from(&Project::open(root)?))
+pub fn read_project(indexes: State<'_, Indexes>, root: &Path) -> Result<ProjectData, CommandError> {
+    Ok(ProjectData::read(&Project::open(root)?, &indexes))
 }
 
 /// Changes settings of the default style of the project's files; one without a value goes

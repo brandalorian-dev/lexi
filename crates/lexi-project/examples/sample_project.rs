@@ -1,16 +1,21 @@
-//! Makes the large sample project for the budgets of M3 (M3_PLAN 5.3): five novels,
-//! about 2,000 files and a million words of made-up text. The same call always makes
-//! the same project.
+//! Makes the large sample project for the budgets of M3 and M4 (M3_PLAN 5.3, M4_PLAN 5.2):
+//! five novels, about 2,000 files and a million words of made-up text, with 600 entries in the
+//! Compendium that have keywords and relationships, and links to them. The same call always
+//! makes the same project.
 //!
 //! `cargo run --release -p lexi-project --example sample_project -- FOLDER` makes the
 //! project "Large sample" in FOLDER, or uses the one that is there, and prints how long
-//! reading its tree takes.
+//! reading its tree and making the index take.
 
+use std::collections::HashSet;
 use std::error::Error;
 use std::fs;
 use std::path::Path;
 use std::time::Instant;
 
+use lexi_core::markdown::{metadata_of, with_metadata};
+use lexi_core::metadata::{Link, Metadata};
+use lexi_project::index::{Index, Listed, Target, listed};
 use lexi_project::names::disk_name;
 use lexi_project::project::{Content, Folder, Project, ProjectError};
 
@@ -140,6 +145,74 @@ fn fill(project: &Project) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn with_header(text: &str, metadata: &Metadata) -> Result<String, Box<dyn Error>> {
+    with_metadata(text, metadata).map_err(|e| format!("the header cannot be written: {e:?}").into())
+}
+
+/// Gives the entries keywords and relationships, and links them in the scenes: in the header
+/// and in every 200th word or so. The first main character is in one scene of each five.
+fn link(project: &Project) -> Result<(), Box<dyn Error>> {
+    const KINDS: [&str; 4] = ["member of", "friend of", "located in", "part of"];
+    let mut prose = Prose {
+        seed: 54_321,
+        words: WORDS.split_whitespace().collect(),
+        written: 0,
+    };
+    let files: Vec<Listed> = listed(&project.tree());
+    let of = |folder| files.iter().filter(move |f| f.path.starts_with(folder));
+    let mut index = Index::new(project.root());
+    index.update(files.clone());
+    let targets: Vec<String> = of("Compendium/")
+        .filter_map(|f| index.target_for(&f.path))
+        .collect();
+    let main = of("Compendium/Characters/Major/")
+        .next()
+        .ok_or("no entries")?;
+    let main = index.target_for(&main.path).ok_or("no name")?;
+
+    for entry in of("Compendium/") {
+        let path = project.root().join(&entry.path);
+        let text = fs::read_to_string(&path)?;
+        let mut metadata = metadata_of(&text).metadata;
+        // Two words are in the text by chance about 200 times, three about 3 times.
+        let words = if prose.next(10) == 0 { 2 } else { 3 };
+        let words: Vec<_> = (0..words).map(|_| prose.word()).collect();
+        metadata.keywords.push(words.join(" "));
+        for _ in 0..2 {
+            let (to, kind) = (prose.next(targets.len()), prose.next(KINDS.len()));
+            metadata
+                .links
+                .push(Link::new(&targets[to], Some(KINDS[kind])));
+        }
+        fs::write(&path, with_header(&text, &metadata)?)?;
+    }
+    for (i, scene) in of("Publications/").enumerate() {
+        let path = project.root().join(&scene.path);
+        let text = fs::read_to_string(&path)?;
+        let mut metadata = metadata_of(&text).metadata;
+        for _ in 0..3 {
+            let to = prose.next(targets.len());
+            metadata.links.push(Link::new(&targets[to], None));
+        }
+        let mut words: Vec<String> = text.split(' ').map(str::to_owned).collect();
+        let mut at = 50;
+        while at < words.len() {
+            if words[at].chars().all(char::is_alphabetic) {
+                let is_main = i % 5 == 0 && at == 50;
+                let to = if is_main {
+                    &main
+                } else {
+                    &targets[prose.next(targets.len())]
+                };
+                words[at] = format!("[[{to}|{}]]", words[at]);
+            }
+            at += 150 + prose.next(100);
+        }
+        fs::write(&path, with_header(&words.join(" "), &metadata)?)?;
+    }
+    Ok(())
+}
+
 fn count(folder: &Folder) -> usize {
     let inside = |content: &Content| match content {
         Content::Folder(folder) => count(folder),
@@ -154,7 +227,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         .ok_or("usage: sample_project FOLDER")?;
     let parent = Path::new(&parent);
     match Project::create(parent, NAME, None) {
-        Ok((project, _)) => fill(&project)?,
+        Ok((project, _)) => {
+            fill(&project)?;
+            link(&project)?;
+        }
         Err(ProjectError::Exists) => {}
         Err(e) => return Err(e.into()),
     }
@@ -164,5 +240,34 @@ fn main() -> Result<(), Box<dyn Error>> {
         let tree = project.tree();
         println!("{} files read in {:?}", count(&tree), start.elapsed());
     }
+
+    let files = listed(&project.tree());
+    let mut index = Index::new(project.root());
+    let start = Instant::now();
+    index.update(files.clone());
+    println!("index made in {:?}", start.elapsed());
+    let links = || files.iter().flat_map(|f| index.links_from(&f.path));
+    let clear = links().filter(|l| matches!(l.to, Target::File(_))).count();
+    let most = files.iter().map(|f| {
+        let from: HashSet<_> = index.links_to(&f.path).map(|(from, _)| from).collect();
+        from.len()
+    });
+    println!(
+        "{} links, {clear} lead to a file, at most {} files to one",
+        links().count(),
+        most.max().unwrap_or(0)
+    );
+    for _ in 0..3 {
+        let start = Instant::now();
+        index.look_again();
+        println!("nothing has changed, seen in {:?}", start.elapsed());
+    }
+    let changed = project.root().join(&files[0].path);
+    let text = fs::read_to_string(&changed)?;
+    fs::write(&changed, format!("{text}\n[[Nobody]]\n"))?;
+    let start = Instant::now();
+    index.look_again();
+    println!("one file has changed, followed in {:?}", start.elapsed());
+    fs::write(&changed, text)?;
     Ok(())
 }

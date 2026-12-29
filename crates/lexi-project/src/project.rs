@@ -495,7 +495,7 @@ pub(crate) fn read_folder(
 }
 
 /// The results of `work` for 0 to `count`, in that order, worked out in several threads.
-fn side_by_side<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+pub(crate) fn side_by_side<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
     const MOST: usize = 4;
     let threads = thread::available_parallelism().map_or(1, usize::from);
     let threads = threads.min(MOST).min(count);

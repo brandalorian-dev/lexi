@@ -6,6 +6,7 @@
 mod clipboard;
 mod files;
 mod fonts;
+mod index;
 mod memory;
 mod projects;
 mod recovery;
@@ -63,6 +64,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(projects::Locks::default())
         .manage(projects::Watching::default())
+        .manage(index::Indexes::default())
         .manage(recovery::Recovery::default())
         .setup(|_| {
             if smoke_mode() {

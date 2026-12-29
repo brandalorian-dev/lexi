@@ -1,6 +1,6 @@
 # M4 plan: Compendium and linking (0.2)
 
-Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Step 1 done: ADR-0018 accepted on 2026-12-29. Nothing of it shows in the app yet; that starts with step 4. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Steps 1 and 2 done (ADR-0018 accepted on 2026-12-29). Nothing of them shows in the app yet; that starts with step 4. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -103,7 +103,18 @@ fields:
 - **In memory only,** if step 2 shows that it is fast enough. ADR-0014 leaves room for a copy in `.lexi/`, but a copy can be out of date. Reading all titles of 2,000 files takes 7 ms today; this reads the whole files.
 - **Kept up to date** by the operations, by saving, and by the watcher. As with the tree, an event only says that something changed (M3_PLAN 3.6).
 - **Links in blocks Lexi cannot edit,** such as lists and tables, count too. What stands in a code block is not a link.
-- **The sample project** gets entries with keywords, links and relationships. Today its entries are only text.
+- **The sample project** gets entries with keywords, links and relationships. Before this step its entries were only text.
+
+**As built** (choices are Claude's):
+
+- **Where:** `index.rs` in `lexi-project`. For each file of the tree it has the metadata of the header, the links in the text, where each link leads, and what links to the file. Nothing in the window uses it yet; step 3 is the first to do so.
+- **It stays in memory only.** In the large sample project (2,000 files, 8,900 links) it is made in 10 ms in WSL once the files are in the system's cache, and brought up to date in 2 to 7 ms. The limit is 1 s (5.2). There is no copy in `.lexi/`.
+- **It follows the tree.** Each time Lexi reads the tree, which it does on opening, after operations and after changes by other programs, the index reads the files again whose time or size has changed, in the background. It does so too when Lexi writes a file. A file changed less than three seconds before is always read again, because its time cannot tell that from a later change.
+- **All links are worked out afresh** after each change, as one new or renamed file can change where any of them leads.
+- **If several files fit** (ADR-0018), these go first, in this order: those whose path from the project's folder the link has; those whose full name with the ending it has, so that `[[map.png]]` is the picture and not a note called `map.png.md`; and those with the same capitals.
+- **A link without a file,** such as `[[#Youth]]`, is a place in the file it is in, and does not count as a link to it.
+- **Tests:** a second, slow and simple version of the rules must find the same for random names, and what Lexi writes for a file must lead there. After random changes the index equals one made afresh.
+- **The sample project** now has 600 entries with a keyword and two relationships each, and links to them in all scenes. One character is linked in 212 files, for the budget of renaming.
 
 ### 3.4 Links follow (step 3)
 

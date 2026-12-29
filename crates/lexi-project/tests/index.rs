@@ -1,0 +1,423 @@
+//! Tests for the index (ADR-0018), on real folders.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, SystemTime};
+
+use lexi_project::index::{Index, LinkPlace, Listed, Target, listed};
+use lexi_project::project::Project;
+use proptest::prelude::*;
+
+/// A folder for one test, removed when it ends.
+struct Temp(PathBuf);
+
+impl Temp {
+    fn project() -> (Self, Project) {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("lexi-index-{}-{n}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        let (project, _) = Project::create(&path, "P", None).unwrap();
+        (Self(path), project)
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn put(project: &Project, path: &str, text: &str) {
+    let path = project.root().join(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+fn index(project: &Project) -> Index {
+    let mut index = Index::new(project.root());
+    index.update(listed(&project.tree()));
+    index
+}
+
+/// An index of files that are not on disk.
+fn index_of(paths: &[&str]) -> Index {
+    let mut index = Index::new(&std::env::temp_dir().join("lexi-no-such-folder"));
+    let files = paths.iter().map(|path| Listed {
+        path: (*path).to_owned(),
+        title: None,
+        is_text: is_text(path),
+    });
+    index.update(files.collect());
+    index
+}
+
+fn is_text(path: &str) -> bool {
+    let path = path.to_lowercase();
+    path.ends_with(".md") || path.ends_with(".markdown")
+}
+
+fn file(path: &str) -> Target {
+    Target::File(path.to_owned())
+}
+
+fn unclear(paths: &[&str]) -> Target {
+    Target::Unclear(paths.iter().map(|&p| p.to_owned()).collect())
+}
+
+#[test]
+fn a_link_finds_its_file() {
+    let index = index_of(&[
+        "Compendium/Settings/Harbour.md",
+        "Compendium/Themes/Harbour.md",
+        "Compendium/Characters/Mara Voss.md",
+        "Research/map.png",
+        "Research/map.png.md",
+        "Research/Mr. Fox.md",
+        "Research/a/Same.md",
+        "Research/a/Same.markdown",
+        "Top.md",
+        "Research/Top.md",
+        "Research/Case.md",
+        "Research/x/case.md",
+    ]);
+    for (target, to) in [
+        ("Mara Voss", file("Compendium/Characters/Mara Voss.md")),
+        ("mara VOSS", file("Compendium/Characters/Mara Voss.md")),
+        ("Mara Voss.md", file("Compendium/Characters/Mara Voss.md")),
+        (
+            " Mara Voss # Youth",
+            file("Compendium/Characters/Mara Voss.md"),
+        ),
+        ("Mr. Fox", file("Research/Mr. Fox.md")),
+        ("Settings/Harbour", file("Compendium/Settings/Harbour.md")),
+        (
+            "compendium/themes/harbour",
+            file("Compendium/Themes/Harbour.md"),
+        ),
+        (
+            "Harbour",
+            unclear(&[
+                "Compendium/Settings/Harbour.md",
+                "Compendium/Themes/Harbour.md",
+            ]),
+        ),
+        // Only at the start of a name.
+        ("ttings/Harbour", Target::Nothing),
+        ("arbour", Target::Nothing),
+        // With the ending goes before without.
+        ("map.png", file("Research/map.png")),
+        ("map", Target::Nothing),
+        ("map.png.md", file("Research/map.png.md")),
+        (
+            "Same",
+            unclear(&["Research/a/Same.md", "Research/a/Same.markdown"]),
+        ),
+        ("Same.markdown", file("Research/a/Same.markdown")),
+        // What is directly in the project's folder goes first.
+        ("Top", file("Top.md")),
+        // Capitals count only where nothing else tells two files apart.
+        ("case", file("Research/x/case.md")),
+        ("Case", file("Research/Case.md")),
+        ("CASE", unclear(&["Research/Case.md", "Research/x/case.md"])),
+        ("Research", Target::Nothing),
+        ("../P/Top", Target::Nothing),
+        ("/Top", Target::Nothing),
+        ("Research/", Target::Nothing),
+        ("", Target::Nothing),
+        ("#Youth", Target::Here),
+    ] {
+        assert_eq!(index.resolve(target), to, "{target:?}");
+    }
+    for (path, target) in [
+        ("Compendium/Characters/Mara Voss.md", Some("Mara Voss")),
+        (
+            "Compendium/Settings/Harbour.md",
+            Some("Compendium/Settings/Harbour"),
+        ),
+        ("Research/map.png", Some("map.png")),
+        ("Research/map.png.md", Some("Research/map.png.md")),
+        ("Research/a/Same.md", Some("Research/a/Same.md")),
+        ("Top.md", Some("Top")),
+        ("Research/Top.md", Some("Research/Top")),
+        ("Research/x/case.md", Some("case")),
+        ("No.md", None),
+    ] {
+        assert_eq!(index.target_for(path).as_deref(), target, "{path}");
+    }
+    let odd = index_of(&["a#b.md", "a[b].md", "c^d.md", "x]/ok.md"]);
+    for path in ["a#b.md", "a[b].md", "c^d.md"] {
+        assert_eq!(odd.target_for(path), None);
+    }
+    assert_eq!(odd.target_for("x]/ok.md").as_deref(), Some("ok"));
+}
+
+#[test]
+fn knows_what_files_say_and_what_links_to_them() {
+    let (_temp, project) = Temp::project();
+    let mara = "Compendium/Characters/Major/Mara Voss.md";
+    let guild = "Compendium/Organizations/Guild.md";
+    let scene = "Publications/Book/The storm.md";
+    put(
+        &project,
+        mara,
+        "---\nkeywords: [the keeper]\nlinks:\n  - to: \"[[Guild]]\"\n    kind: member of\n---\n\nSee [[#Youth]].\n",
+    );
+    put(&project, guild, "A guild.\n");
+    put(
+        &project,
+        scene,
+        "---\ntitle: \"The storm?\"\nabstract: It rains.\n---\n\n[[Mara Voss|She]] ran.\n\n- ![[guild]] `[[Guild]]` [[Nobody]]\n",
+    );
+    put(&project, "Research/map.png", "[[Guild]]");
+    fs::write(project.root().join("Research/old.md"), b"\xff [[Guild]]").unwrap();
+    let mut index = index(&project);
+
+    let of = |index: &Index, path: &str| index.contents(path).map(|c| c.header.metadata.clone());
+    assert_eq!(of(&index, mara).unwrap().keywords, ["the keeper"]);
+    assert_eq!(
+        of(&index, scene).unwrap().summary.as_deref(),
+        Some("It rains.")
+    );
+    assert!(index.contents("Research/map.png").is_none());
+    assert!(index.contents("Research/old.md").is_none());
+    let title = index.files().find(|f| f.path == scene).unwrap();
+    assert_eq!(title.title.as_deref(), Some("The storm?"));
+
+    let to = |index: &Index, path: &str| -> Vec<(String, LinkPlace)> {
+        let found = index.links_to(path);
+        found.map(|(p, place)| (p.to_owned(), place)).collect()
+    };
+    assert_eq!(to(&index, mara), [(scene.to_owned(), LinkPlace::Text(0))]);
+    let guild_links = [
+        (scene.to_owned(), LinkPlace::Text(1)),
+        (mara.to_owned(), LinkPlace::Header(0)),
+    ];
+    assert_eq!(to(&index, guild), guild_links);
+    let from: Vec<Target> = index
+        .links_from(scene)
+        .iter()
+        .map(|l| l.to.clone())
+        .collect();
+    assert_eq!(from, [file(mara), file(guild), Target::Nothing]);
+    assert_eq!(index.links_from(mara)[1].to, Target::Here);
+
+    // Nothing has changed.
+    assert!(!index.update(listed(&project.tree())));
+    assert!(!index.look_again());
+    // One of the same size.
+    put(&project, guild, "A guile.\n");
+    assert!(index.look_again());
+    // A file that a link was waiting for.
+    put(&project, "Research/Nobody.md", "");
+    assert!(index.update(listed(&project.tree())));
+    assert_eq!(to(&index, "Research/Nobody.md").len(), 1);
+    fs::remove_file(project.root().join(scene)).unwrap();
+    index.update(listed(&project.tree()));
+    assert_eq!(to(&index, mara), []);
+    assert_eq!(to(&index, guild).len(), 1);
+    assert!(index.contents(scene).is_none());
+}
+
+/// The rules of ADR-0018 once more, slow and simple: all files, one rule after the other.
+fn slowly(paths: &[&str], target: &str) -> Target {
+    let name = target.split('#').next().unwrap().trim();
+    if name.is_empty() {
+        return if target.contains('#') {
+            Target::Here
+        } else {
+            Target::Nothing
+        };
+    }
+    let split = |text: &str| -> Vec<String> { text.split('/').map(str::to_owned).collect() };
+    let lower = |text: &str| split(&text.to_lowercase());
+    // The path with the ending, and for Markdown also without.
+    let forms = |path: &str| -> Vec<String> {
+        let mut forms = vec![path.to_owned()];
+        if is_text(path) {
+            forms.push(path[..path.rfind('.').unwrap()].to_owned());
+        }
+        forms
+    };
+    let rules: [&dyn Fn(&str) -> bool; 4] = [
+        &|p| forms(p).iter().any(|f| lower(f).ends_with(&lower(name))),
+        &|p| forms(p).iter().any(|f| lower(f) == lower(name)),
+        &|p| lower(p).ends_with(&lower(name)),
+        &|p| forms(p).iter().any(|f| split(f).ends_with(&split(name))),
+    ];
+    let mut left: Vec<&str> = paths.to_vec();
+    for (i, rule) in rules.iter().enumerate() {
+        let fitting: Vec<&str> = left.iter().copied().filter(|p| rule(p)).collect();
+        if i == 0 || (left.len() > 1 && !fitting.is_empty()) {
+            left = fitting;
+        }
+    }
+    match &*left {
+        [] => Target::Nothing,
+        [only] => file(only),
+        several => unclear(several),
+    }
+}
+
+/// A path of few names, so that many are the same.
+fn path() -> impl Strategy<Value = String> {
+    let folder = prop::sample::select(vec!["", "a/", "A/", "b/", "a/b/", "b/a/"]);
+    let name = prop::sample::select(vec!["a", "A", "b", "a.md", "é", "É", "x.png", "a b", "a#b"]);
+    let ending = prop::sample::select(vec![".md", ".md", ".MD", ".markdown", ".png"]);
+    (folder, name, ending).prop_map(|(f, n, e)| format!("{f}{n}{e}"))
+}
+
+#[derive(Clone, Debug)]
+enum Change {
+    Write(usize, String),
+    Delete(usize),
+    Rename(usize, String),
+    Move(usize, usize),
+    Archive(usize),
+    Restore(usize),
+}
+
+const PLACES: [&str; 6] = [
+    "Publications/Book/a.md",
+    "Publications/Book/b.md",
+    "Compendium/Themes/a.md",
+    "Compendium/Themes/c.md",
+    "Research/x.png",
+    "Research/Part/a.md",
+];
+
+fn change() -> impl Strategy<Value = Change> {
+    let link = prop::sample::select(vec![
+        "[[a]]",
+        "[[A|x]]",
+        "![[x.png]]",
+        "[[Themes/a]]",
+        "[[Research/Part/a#b]]",
+        "[[#b]]",
+        "[[gone]]",
+        "`[[a]]`",
+        "\n\n",
+    ]);
+    let text = (any::<bool>(), prop::collection::vec(link, 0..5)).prop_map(|(header, links)| {
+        let header = if header {
+            "---\nlinks:\n  - to: '[[c]]'\nkeywords: [k]\n---\n\n"
+        } else {
+            ""
+        };
+        format!("{header}{}\n", links.join(" "))
+    });
+    let i = || 0..12_usize;
+    prop_oneof![
+        3 => (0..PLACES.len(), text).prop_map(|(i, t)| Change::Write(i, t)),
+        1 => i().prop_map(Change::Delete),
+        2 => (i(), prop::sample::select(vec!["a", "b", "c", "Who?"]))
+            .prop_map(|(i, n)| Change::Rename(i, n.to_owned())),
+        2 => (i(), i()).prop_map(|(i, to)| Change::Move(i, to)),
+        1 => i().prop_map(Change::Archive),
+        1 => i().prop_map(Change::Restore),
+    ]
+}
+
+fn make(project: &Project, change: &Change) {
+    let files: Vec<String> = listed(&project.tree())
+        .into_iter()
+        .map(|f| f.path)
+        .collect();
+    let at = |i: &usize| files.get(i % files.len().max(1)).map(String::as_str);
+    // Operations may be refused, as when a name is taken.
+    match change {
+        Change::Write(i, text) => {
+            put(project, PLACES[*i], text);
+            // Long ago, each at another time, so that what has not changed is not read again.
+            static WRITTEN: AtomicU32 = AtomicU32::new(0);
+            let n = WRITTEN.fetch_add(1, Ordering::Relaxed);
+            let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000 + u64::from(n));
+            let file = fs::File::options()
+                .write(true)
+                .open(project.root().join(PLACES[*i]));
+            file.unwrap().set_modified(time).unwrap();
+        }
+        Change::Delete(i) => {
+            let _ = at(i).map(|p| fs::remove_file(project.root().join(p)));
+        }
+        Change::Rename(i, name) => {
+            let _ = at(i).map(|p| project.rename(p, name));
+        }
+        Change::Move(i, to) => {
+            let folder = at(to).and_then(|p| p.rsplit_once('/')).map(|(f, _)| f);
+            let _ = at(i)
+                .zip(folder)
+                .map(|(p, f)| project.move_items(&[p], f, None));
+        }
+        Change::Archive(i) => {
+            let _ = at(i).map(|p| project.archive(&[p]));
+        }
+        Change::Restore(i) => {
+            let _ = at(i).map(|p| project.restore(&[p]));
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(2000))]
+
+    #[test]
+    fn finds_what_the_slow_way_finds(
+        paths in prop::collection::btree_set(path(), 0..12),
+        target in prop_oneof![path(), "(a/|b/|A/|/|\\.\\./)?(a|A|b|É|a\\.md|x\\.png|a b)(#x)?", ".{0,5}"],
+    ) {
+        let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        let index = index_of(&paths);
+        prop_assert_eq!(index.resolve(&target), slowly(&paths, &target));
+        for path in &paths {
+            // What Lexi writes leads there, and without need it is no path.
+            match index.target_for(path) {
+                Some(to) => {
+                    prop_assert_eq!(slowly(&paths, &to), file(path));
+                    let name = path.rsplit('/').next().unwrap();
+                    let short = if is_text(path) { &name[..name.rfind('.').unwrap()] } else { name };
+                    prop_assert_eq!(to == short, slowly(&paths, short) == file(path));
+                }
+                None => prop_assert!(path.contains('#'), "{}", path),
+            }
+        }
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(100))]
+
+    /// Kept up to date it is the same as one made afresh.
+    #[test]
+    fn follows_all_changes(changes in prop::collection::vec(change(), 1..12)) {
+        let (_temp, project) = Temp::project();
+        let mut kept = index(&project);
+        for change in &changes {
+            make(&project, change);
+            kept.update(listed(&project.tree()));
+            let fresh = index(&project);
+            prop_assert!(kept.files().eq(fresh.files()));
+            let paths: Vec<&str> = fresh.files().map(|f| &*f.path).collect();
+            let mut backwards = BTreeSet::new();
+            for path in &paths {
+                prop_assert_eq!(kept.contents(path), fresh.contents(path));
+                prop_assert_eq!(kept.links_from(path), fresh.links_from(path));
+                prop_assert!(kept.links_to(path).eq(fresh.links_to(path)));
+                backwards.extend(kept.links_to(path).map(|(from, at)| (from, at, *path)));
+            }
+            // Each link that leads to a file is known there, and no other.
+            let mut forwards = BTreeSet::new();
+            for from in &paths {
+                for link in kept.links_from(from) {
+                    if let Target::File(to) = &link.to {
+                        let to = paths.iter().find(|p| *p == to).unwrap();
+                        forwards.insert((*from, link.place, *to));
+                    }
+                }
+            }
+            prop_assert_eq!(backwards, forwards);
+        }
+    }
+}
