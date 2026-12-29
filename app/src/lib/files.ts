@@ -65,15 +65,27 @@ export interface DocumentView {
   load(markdown: string): void;
   /** Loads another version of the same text: the place in it stays, and the focus where it is. */
   reload(markdown: string): void;
+  // What Lexi has changed in the file on disk. The document takes it over with its undo history.
+  /** A title, changed from the text `before` to `after`. */
+  followTitle(before: string, after: string): void;
+  /** Links to files with another name or place, also those that only an undo would bring back. */
+  followLinks(links: LinkChanges): void;
+  /** The files that links name, also those that only an undo would bring back. */
+  linkNames(): string[];
+  /** Whether that is all there is between the texts `before` and `after`, however it is written. */
+  explains(before: string, after: string, links: LinkChanges): boolean;
   /**
-   * Takes over a title that was changed in the file on disk, from the text `before` to
-   * `after`, with the undo history kept. False if something else changed too.
+   * If only the title and what links name differ between these texts, takes the links over one
+   * by one, and returns true. For links that were alike and no longer are.
    */
-  followTitle(before: string, after: string): boolean;
+  takeLinks(before: string, after: string): boolean;
   focus(): void;
   /** The same, unless a part of the window that keeps the focus has it (the find bar). */
   returnFocus(): void;
 }
+
+/** What links to some files said, and what they say now. */
+export type LinkChanges = ReadonlyArray<readonly [string, string]>;
 
 export interface Question<Id extends string = string> {
   title: string;
@@ -207,6 +219,8 @@ export class DocumentFile {
   private givenUp = false;
   /** The revision of text that was restored after a crash: autosave leaves the disk alone until it changes. */
   private restored: number | null = null;
+  /** What has changed in the document comes from the disk (`takeOver`). */
+  private taking = false;
   /** What the copy for a crash is of; null without one. */
   private copied: { revision: number; path: string | null; version: Version | null } | null = null;
   private copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -443,42 +457,111 @@ export class DocumentFile {
   async hold(): Promise<boolean> {
     if (this.busy || !(await this.mayClose())) return false;
     this.busy = true;
-    this.heldText = null;
-    const { path, conflict } = this.state;
-    if (path !== null && !conflict && this.version !== null) {
-      const now = await this.backend.read(path).catch(() => null);
-      if (now?.version === this.version) this.heldText = now.text;
-    }
+    await this.readHeld();
     return true;
   }
 
   /**
-   * The file is at another path now. Returns what makes it so here, to be called once all
-   * of them are known. The operation may have changed the title in the file; if anything
-   * else is different, the next save finds the conflict.
+   * The same for a file that stays where it is, but whose links can change. Never asks: text
+   * that cannot be saved stays unsaved. False while a command runs.
    */
-  async moved(path: string): Promise<() => void> {
-    const identity = await this.backend.identity(path);
+  async holdForLinks(): Promise<boolean> {
+    if (this.busy) return false;
+    this.busy = true;
+    try {
+      if (this.autosaving) await this.autosaving;
+      await this.view.finishComposition();
+      const { path, conflict } = this.state;
+      const isRestored = this.restored === this.view.revision;
+      if (path !== null && !conflict && !isRestored && this.hasUnsaved()) await this.write(path, this.expectSame());
+    } catch (error) {
+      this.saveFailed(error);
+    }
+    await this.readHeld();
+    return true;
+  }
+
+  private async readHeld(): Promise<void> {
+    this.heldText = null;
+    const { path, conflict } = this.state;
+    if (path === null || conflict || this.version === null) return;
+    const now = await this.backend.read(path).catch(() => null);
+    if (now?.version === this.version) this.heldText = now.text;
+  }
+
+  /** The files that links in the document or its undo history name. */
+  get linkNames(): string[] {
+    try {
+      return this.view.linkNames();
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * The file is at the path `to` now, unless that is null, and `links` have changed in it.
+   * Returns what makes it so here, to be called once all files are known. The operation may
+   * have changed the title too. Anything else that is different was another program, and the
+   * file is read again.
+   */
+  async followed(to: string | null, links: LinkChanges): Promise<() => void> {
+    const identity = to === null ? this.identity : await this.backend.identity(to);
+    const path = to ?? this.state.path;
     const before = this.heldText;
-    const now = before === null ? null : await this.backend.read(path).catch(() => null);
+    const now = before === null || path === null ? null : await this.backend.read(path).catch(() => null);
     return () => {
       this.identity = identity;
-      this.set({ path, name: fileName(path) });
-      if (before === null || !now || now.version === this.version) return;
+      if (path !== null) this.set({ path, name: fileName(path) });
+      const isRestored = this.restored === this.view.revision;
+      this.taking = true;
       try {
-        if (!this.view.followTitle(before, now.text)) return;
-        this.version = now.version;
-        if (this.view.revision === this.savedRevision) this.savedText = this.view.markdown();
+        this.takeOver(before, now, links);
       } catch (error) {
-        console.error("lexi: the new title could not be taken over", error);
+        // The next save finds that the file is another one.
+        console.error("lexi: what has changed in the file could not be taken over", error);
+      } finally {
+        this.taking = false;
+        // It is still for the user to say what becomes of it.
+        if (isRestored) this.restored = this.view.revision;
       }
     };
+  }
+
+  private takeOver(before: string | null, now: { text: string; version: Version } | null, links: LinkChanges): void {
+    const isSaved = !this.hasUnsaved();
+    const isChanged = before !== null && now !== null && now.version !== this.version;
+    if (isChanged) this.view.followTitle(before, now.text);
+    if (links.length > 0) this.view.followLinks(links);
+    if (isChanged) {
+      const { version, text } = now;
+      const isSame = (): boolean => isSaved && this.view.markdown() === text;
+      if (isSame() || this.view.explains(before, text, links) || this.view.takeLinks(before, text)) {
+        this.version = version;
+        if (isSame()) return this.markSaved(text, this.view.revision);
+        // The user has typed meanwhile, or the document writes the same in another way.
+        this.savedText = text;
+      } else if (isSaved) {
+        this.view.reload(text);
+        this.version = version;
+        this.set({ news: "readAgain" });
+        return this.markSaved(this.view.markdown(), this.view.revision);
+      }
+    }
+    this.savedRevision = -1;
+    this.seenRevision = this.view.revision;
+    this.set({ dirty: this.hasUnsaved() });
+    this.copySoon();
   }
 
   release(): void {
     this.busy = false;
     this.heldText = null;
     this.resume();
+  }
+
+  /** Whether the file is in a folder with this identity, and not only a link of the system to it. */
+  isReallyIn(folder: string): boolean {
+    return this.identity === null || placeIn(folder, this.identity) !== null;
   }
 
   /** The rest of the file's path if it is `folder` or in it, else null. */
@@ -491,7 +574,7 @@ export class DocumentFile {
 
   /** To call after every change of the view's revision. */
   documentChanged(): void {
-    if (this.view.revision === this.seenRevision) return;
+    if (this.taking || this.view.revision === this.seenRevision) return;
     this.seenRevision = this.view.revision;
     this.givenUp = false;
     if (this.seenRevision === this.savedRevision) return;

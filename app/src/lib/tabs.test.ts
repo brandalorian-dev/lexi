@@ -310,7 +310,7 @@ describe("the two halves", () => {
     await t.tabs.moveAcross();
     await t.tabs.moveAcross(t.id("b.md"));
     const gone = new Map<string, null>([["/a.md", null], ["/b.md", null]]);
-    await t.tabs.relocate(["/a.md", "/b.md"], async () => gone, () => {});
+    await t.tabs.relocate(["/a.md", "/b.md"], "/", async () => ({ moves: gone, links: [] }), () => {});
     expect(t.row()).toBe("[c.md]");
     expect(texts(t)).toEqual(["text of c", undefined]);
   });
@@ -779,7 +779,7 @@ describe("operations on open files", () => {
       active: 1,
       beside: -1,
     });
-    await t.tabs.relocate(["/a.md", "/b.md"], async () => new Map([["/a.md", "/x/a.md"], ["/b.md", "/x/b.md"]]), nothing);
+    await t.tabs.relocate(["/a.md", "/b.md"], "/", async () => ({ moves: new Map([["/a.md", "/x/a.md"], ["/b.md", "/x/b.md"]]), links: [] }), nothing);
     expect(t.state().tabs.map((tab) => tab.file.path)).toEqual(["/x/b.md", "/x/a.md"]);
     t.disk.files.set("/x/b.md", "moved");
     await t.tabs.show(t.id("b.md"));
@@ -792,7 +792,7 @@ describe("operations on open files", () => {
     t.view().type("1");
     vi.advanceTimersByTime(AUTOSAVE_IDLE_MS);
     let written = 0;
-    await t.tabs.relocate(["/a.md"], async () => {
+    await t.tabs.relocate(["/a.md"], "/", async () => {
       expect(t.disk.files.get("/a.md")).toBe("text of a1");
       written = t.disk.writes;
       t.view().type("2");
@@ -800,30 +800,160 @@ describe("operations on open files", () => {
       expect(t.disk.writes).toBe(written);
       t.disk.files.set("/z.md", "text of a1");
       t.disk.files.delete("/a.md");
-      return new Map([["/a.md", "/z.md"]]);
+      return { moves: new Map([["/a.md", "/z.md"]]), links: [] };
     }, nothing);
     await vi.advanceTimersByTimeAsync(AUTOSAVE_LATEST_MS);
     expect(t.disk.files.get("/z.md")).toBe("text of a12");
     expect(t.disk.files.has("/a.md")).toBe(false);
   });
 
-  it("do not hide what another program changed meanwhile", async () => {
+  it("change the links in other open files, and in what can be undone there", async () => {
+    const t = setup();
+    t.disk.files.set("/p/a.md", "text");
+    t.disk.files.set("/p/b.md", "see [[a]]");
+    t.disk.files.set("/p/c.md", "no links");
+    t.disk.files.set("/other/d.md", "see [[a]]");
+    for (const path of ["/p/a.md", "/p/b.md", "/p/c.md", "/other/d.md"]) await t.tabs.openNamed(path);
+    const [, b, c, d] = t.made;
+    b!.type("!");
+    b!.undoneLinks.push("A");
+    let named: string[] = [];
+    await t.tabs.relocate(["/p/a.md"], "/p", async (names) => {
+      named = names;
+      // It was saved before.
+      expect(t.disk.files.get("/p/b.md")).toBe("see [[a]]!");
+      b!.type("?");
+      await vi.advanceTimersByTimeAsync(AUTOSAVE_LATEST_MS);
+      expect(t.disk.files.get("/p/b.md")).toBe("see [[a]]!");
+      t.disk.files.set("/p/b.md", "see [[z]]!");
+      t.disk.files.set("/p/z.md", "text");
+      t.disk.files.delete("/p/a.md");
+      return { moves: new Map([["/p/a.md", "/p/z.md"]]), links: [["a", "z"], ["A", "z"]] };
+    }, nothing);
+    expect(named).toEqual(["a", "A"]);
+    expect(b!.text).toBe("see [[z]]!?");
+    expect(b!.undoneLinks).toEqual(["z"]);
+    expect([b!.reloads, c!.reloads, d!.text]).toEqual([0, 0, "see [[a]]"]);
+    // What was typed meanwhile is saved as usual.
+    expect(t.state().tabs.map((tab) => tab.file.dirty)).toEqual([false, true, false, false]);
+    expect(t.state().tabs.every((tab) => !tab.file.conflict)).toBe(true);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(t.disk.files.get("/p/b.md")).toBe("see [[z]]!?");
+  });
+
+  it("keep text with links that cannot be saved, and save again what is written in another way", async () => {
+    const t = setup();
+    t.disk.files.set("/p/b.md", "[[a]]");
+    t.disk.files.set("/p/c.md", "[[a]]");
+    await t.tabs.openNamed("/p/b.md");
+    await t.tabs.openNamed("/p/c.md");
+    const [b, c] = t.made;
+    b!.type("mine");
+    t.disk.files.set("/p/b.md", "by another program");
+    await t.tabs.relocate([], "/p", async () => {
+      t.disk.files.set("/p/c.md", "[[z]]  ");
+      return { moves: new Map(), links: [["a", "z"]] };
+    }, nothing);
+    expect(b!.text).toBe("[[z]]mine");
+    expect(t.state().tabs[0]?.file).toMatchObject({ dirty: true, conflict: "changed" });
+    expect(t.disk.files.get("/p/b.md")).toBe("by another program");
+    expect(c!.reloads).toBe(0);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(t.disk.files.get("/p/c.md")).toBe("[[z]]");
+  });
+
+  it("take links over one by one when the disk says so", async () => {
+    const t = setup();
+    t.disk.files.set("/p/b.md", "[[z]] and [[z]]");
+    await t.tabs.openNamed("/p/b.md");
+    const [b] = t.made;
+    const undo = (during?: () => void): Promise<boolean> =>
+      t.tabs.relocate([], "/p", async () => {
+        t.disk.files.set("/p/b.md", "[[a]] and [[z]]");
+        during?.();
+        return { moves: new Map(), links: [["z", "a"]] };
+      }, nothing);
+    await undo();
+    expect([b!.text, b!.reloads]).toEqual(["[[a]] and [[z]]", 0]);
+    expect(t.state().active?.file).toMatchObject({ dirty: false, conflict: null, news: null });
+    // With something typed meanwhile, too.
+    t.disk.files.set("/p/b.md", "[[z]] and [[z]]");
+    await t.tabs.look([]);
+    await undo(() => b!.type("!"));
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(t.disk.files.get("/p/b.md")).toBe("[[a]] and [[z]]!");
+    expect(t.state().active?.file).toMatchObject({ dirty: false, conflict: null });
+  });
+
+  it("wait for an input method", async () => {
+    const t = setup();
+    t.disk.files.set("/p/b.md", "[[a]]");
+    await t.tabs.openNamed("/p/b.md");
+    const [b] = t.made;
+    await t.tabs.relocate([], "/p", async () => {
+      b!.preedit = "日本";
+      t.disk.files.set("/p/b.md", "[[z]]");
+      return { moves: new Map(), links: [["a", "z"]] };
+    }, nothing);
+    expect([b!.text, b!.composing]).toEqual(["[[z]]日本", false]);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(t.disk.files.get("/p/b.md")).toBe("[[z]]日本");
+  });
+
+  it("leave a file outside the project alone that a link in it leads to", async () => {
+    const t = setup();
+    t.disk.files.set("/p/b.md", "[[a]]");
+    t.disk.links.set("/p/b.md", "/out/b.md");
+    await t.tabs.openNamed("/p/b.md");
+    let named: string[] = [];
+    const run = async (names: string[]) => {
+      named = names;
+      return { moves: new Map(), links: [["a", "z"]] as Array<[string, string]> };
+    };
+    await t.tabs.relocate([], "/p", run, nothing);
+    await t.tabs.relocate(["/p/b.md"], "/p", run, nothing);
+    expect([t.made[0]!.text, ...named]).toEqual(["[[a]]"]);
+    expect(t.state().active?.file.dirty).toBe(false);
+  });
+
+  it("do not save text from before a crash that the user has not decided about", async () => {
+    const t = setup();
+    t.disk.files.set("/p/b.md", "[[a]] on disk");
+    const copy = { path: "/p/b.md", name: "b.md", version: "[[a]] on disk", text: "[[a]] restored" };
+    await t.tabs.restoreCopy(copy);
+    const file = () => t.state().tabs.find((tab) => tab.file.path === "/p/b.md")?.file;
+    expect(file()).toMatchObject({ dirty: true, news: "restored" });
+    await t.tabs.relocate([], "/p", async () => {
+      t.disk.files.set("/p/b.md", "[[z]] on disk");
+      return { moves: new Map(), links: [["a", "z"]] };
+    }, nothing);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_LATEST_MS * 2);
+    expect(t.disk.files.get("/p/b.md")).toBe("[[z]] on disk");
+    expect(file()).toMatchObject({ dirty: true, conflict: null, news: "restored" });
+    // Once the user goes on writing, it is saved.
+    t.made.find((view) => view.text === "[[z]] restored")!.type("!");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(t.disk.files.get("/p/b.md")).toBe("[[z]] restored!");
+  });
+
+  it("show what another program changed meanwhile", async () => {
     const t = setup();
     await t.open("a");
-    await t.tabs.relocate(["/a.md"], async () => {
+    await t.tabs.relocate(["/a.md"], "/", async () => {
       t.disk.files.set("/z.md", "another text");
-      return new Map([["/a.md", "/z.md"]]);
+      return { moves: new Map([["/a.md", "/z.md"]]), links: [] };
     }, nothing);
+    expect(t.view().text).toBe("another text");
+    expect(t.state().active?.file).toMatchObject({ conflict: null, news: "readAgain", dirty: false });
     t.view().type("!");
     await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
-    expect(t.state().active?.file.conflict).toBe("changed");
-    expect(t.disk.files.get("/z.md")).toBe("another text");
+    expect(t.disk.files.get("/z.md")).toBe("another text!");
   });
 
   it("leave everything as it was if they fail", async () => {
     const t = setup();
     await t.open("a", "b");
-    const failing = t.tabs.relocate(["/a.md"], () => Promise.reject(new FileError("exists", "taken")), nothing);
+    const failing = t.tabs.relocate(["/a.md"], "/", () => Promise.reject(new FileError("exists", "taken")), nothing);
     await expect(failing).rejects.toMatchObject({ kind: "exists" });
     expect(t.row()).toBe("a.md [b.md]");
     await t.tabs.show(t.id("a.md"));
@@ -840,7 +970,7 @@ describe("operations on open files", () => {
       t.disk.files.set("/a.md", "by another program");
       t.disk.picked = "/mine.md";
       t.answers.push("save", "other");
-      await t.tabs.relocate(["/a.md"], async () => new Map([["/a.md", to]]), nothing);
+      await t.tabs.relocate(["/a.md"], "/", async () => ({ moves: new Map([["/a.md", to]]), links: [] }), nothing);
       expect(t.state().active?.file).toMatchObject({ path: "/mine.md", conflict: null });
       // It is saved again as usual.
       t.view().type("?");
@@ -858,7 +988,7 @@ describe("operations on open files", () => {
     t.disk.files.set("/x/a.md", "by another program");
     t.disk.picked = "/x/mine.md";
     t.answers.push("save", "other");
-    await t.tabs.relocate(["/x"], async () => new Map([["/x", "/y"]]), nothing);
+    await t.tabs.relocate(["/x"], "/", async () => ({ moves: new Map([["/x", "/y"]]), links: [] }), nothing);
     expect(t.state().active?.file.path).toBe("/y/mine.md");
   });
 
@@ -867,7 +997,7 @@ describe("operations on open files", () => {
     await t.open("a");
     t.view().type("!");
     const { focused } = t.view();
-    await t.tabs.relocate(["/a.md"], async () => new Map([["/a.md", "/z.md"]]), nothing);
+    await t.tabs.relocate(["/a.md"], "/", async () => ({ moves: new Map([["/a.md", "/z.md"]]), links: [] }), nothing);
     expect(t.view().focused).toBe(focused);
     await t.tabs.save();
     expect(t.view().focused).toBeGreaterThan(focused);
@@ -877,9 +1007,9 @@ describe("operations on open files", () => {
     const t = setup();
     t.disk.links.set("/link.md", "/a.md");
     await t.open("a");
-    await t.tabs.relocate(["/link.md"], async () => new Map([["/link.md", null]]), nothing);
+    await t.tabs.relocate(["/link.md"], "/", async () => ({ moves: new Map([["/link.md", null]]), links: [] }), nothing);
     expect(t.row()).toBe("[a.md]");
-    await t.tabs.relocate(["/link.md"], async () => new Map([["/link.md", "/other.md"]]), nothing);
+    await t.tabs.relocate(["/link.md"], "/", async () => ({ moves: new Map([["/link.md", "/other.md"]]), links: [] }), nothing);
     expect(t.row()).toBe("[a.md]");
   });
 
@@ -887,10 +1017,10 @@ describe("operations on open files", () => {
     const t = setup();
     await t.open("a", "b", "c");
     await t.tabs.show(t.id("b.md"));
-    await t.tabs.relocate(["/b.md", "/c.md"], async () => new Map([["/b.md", null], ["/c.md", null]]), nothing);
+    await t.tabs.relocate(["/b.md", "/c.md"], "/", async () => ({ moves: new Map([["/b.md", null], ["/c.md", null]]), links: [] }), nothing);
     expect(t.row()).toBe("[a.md]");
     expect(t.made.filter((v) => v.destroyed)).toHaveLength(2);
-    await t.tabs.relocate(["/a.md"], async () => new Map([["/a.md", null]]), nothing);
+    await t.tabs.relocate(["/a.md"], "/", async () => ({ moves: new Map([["/a.md", null]]), links: [] }), nothing);
     expect(t.row()).toBe("");
     expect(t.page()).toBeNull();
   });

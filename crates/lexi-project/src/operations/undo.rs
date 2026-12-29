@@ -8,6 +8,7 @@
 use lexi_core::yaml::Record;
 use serde::{Deserialize, Serialize};
 
+use super::links::Kept;
 use super::{
     Done, Notice, OperationError, Result, before_change, field, is_called, is_folder, is_own,
     is_plain, order, same_or_in, split,
@@ -27,6 +28,12 @@ pub struct Undo {
     folders: Vec<OrderBefore>,
     /// The records of the Archive, if they have changed.
     archived: Option<Vec<Record>>,
+    /// What links say since, and what they said before.
+    pub(super) links: Vec<(String, String)>,
+    /// Files whose links that is not enough for.
+    pub(super) texts: Vec<Kept>,
+    /// What links say that has led to one file only since.
+    pub(super) vague: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,6 +130,9 @@ impl Project {
             items,
             folders,
             archived,
+            links: Vec::new(),
+            texts: Vec::new(),
+            vague: Vec::new(),
         })
     }
 
@@ -133,6 +143,7 @@ impl Project {
     /// # Errors
     /// Nothing was moved. The item that cannot be put back is in [`Done::failed`].
     pub fn undo(&self, undo: &Undo) -> Result<Done> {
+        self.announce_undo(undo);
         let steps: Vec<_> = undo
             .items
             .iter()
@@ -167,6 +178,12 @@ impl Project {
 
     fn put_back(&self, undo: &Undo) -> Result<Done> {
         let mut done = Done::default();
+        self.announce(
+            undo.items
+                .iter()
+                .rev()
+                .map(|i| (i.to.clone(), i.from.clone())),
+        );
         // As in the operations: records and names are there before the items are. Without a
         // record the Archive could not give an item back, so then it does not get any.
         let back = |keep| match &undo.archived {

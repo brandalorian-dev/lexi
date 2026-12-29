@@ -16,6 +16,7 @@ use lexi_core::yaml::{self, Value};
 
 use crate::file::{self, Expect, FileError};
 use crate::names::{compare, disk_name, folded, same_name};
+use crate::operations::Links;
 use crate::settings::Settings;
 
 /// Marks a folder as a project.
@@ -100,6 +101,7 @@ pub struct Project {
     name: String,
     readable: bool,
     style: HeaderStyle,
+    pub(crate) links: Links,
 }
 
 /// What a folder or file in the project is.
@@ -234,6 +236,7 @@ impl Project {
                 folder.to_string_lossy().into_owned()
             }),
             root: root.to_owned(),
+            links: Links::default(),
             readable,
             style: if is_text {
                 settings.style()

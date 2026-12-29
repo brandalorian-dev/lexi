@@ -6,7 +6,7 @@
 // Nothing here knows Tauri, Svelte or the engine, so the rules are tested without them
 // (projects.test.ts).
 
-import { fileName, FileError, reason, type Ask, type FileErrorKind } from "./files";
+import { fileName, FileError, reason, type Ask, type FileErrorKind, type LinkChanges } from "./files";
 import {
   canOpen,
   chosenItems,
@@ -29,10 +29,12 @@ import {
   possible,
   rowsOf,
   selecting,
+  unfinishedNotice,
   selectionIn,
   stepTo,
   type Destination,
   type Done,
+  type LinksLeft,
   type MoveTo,
   type NewPlace,
   type Possible,
@@ -45,7 +47,7 @@ import {
   type StyleChanges,
 } from "./project";
 import { readSession, storedSession, type Session, type StoredSession, type TabRecords } from "./session";
-import type { Moves, TabsState } from "./tabs";
+import type { Relocated, TabsState } from "./tabs";
 
 export interface RecentProject {
   readonly root: string;
@@ -55,26 +57,30 @@ export interface RecentProject {
 /** The disk, the records and the folder dialog. Operations throw `FileError`. */
 export interface ProjectBackend {
   /** Opens the project in a folder, or the one the folder is in. No other Lexi can until `release`. */
-  open(root: string): Promise<{ project: ProjectData; session: unknown }>;
+  /** `unlinked`: files in which links could not follow after Lexi was stopped. */
+  open(root: string): Promise<{ project: ProjectData; session: unknown; unlinked: readonly string[] }>;
   release(root: string): Promise<void>;
   read(root: string): Promise<ProjectData>;
   /** Tells of changes in that folder from now on (`Projects.diskChanged`), or of none any more. */
   watch(root: string | null): Promise<void>;
   /** Returns the project's folder and the place of its first file. */
   create(parent: string, name: string, manuscript: string | null): Promise<{ root: string; first: string | null }>;
-  // Operations on what is in the project. Paths are places in it.
-  createFile(root: string, place: NewPlace, name: string): Promise<Done>;
+  // Operations on what is in the project. Paths are places in it. Where links follow, `names`
+  // are what links in open documents name.
+  createFile(root: string, place: NewPlace, name: string, names: readonly string[]): Promise<Done>;
   createFolder(root: string, place: NewPlace, name: string): Promise<Done>;
-  rename(root: string, path: string, name: string): Promise<Done>;
-  move(root: string, paths: readonly string[], to: MoveTo): Promise<Done>;
+  rename(root: string, path: string, name: string, names: readonly string[]): Promise<Done>;
+  move(root: string, paths: readonly string[], to: MoveTo, names: readonly string[]): Promise<Done>;
   /** Puts what is in a folder in the order of the names. */
   sort(root: string, folder: string): Promise<Done>;
   /** Changes the style that the files follow. Returns all of it. */
   setStyle(root: string, changes: StyleChanges): Promise<ProjectStyle>;
   /** Undoes the last operation. `undo` came with it. */
-  undo(root: string, undo: unknown): Promise<Done>;
-  archive(root: string, paths: readonly string[]): Promise<Done>;
-  restore(root: string, paths: readonly string[]): Promise<Done>;
+  undo(root: string, undo: unknown, names: readonly string[]): Promise<Done>;
+  archive(root: string, paths: readonly string[], names: readonly string[]): Promise<Done>;
+  restore(root: string, paths: readonly string[], names: readonly string[]): Promise<Done>;
+  /** Lets links follow the files that other programs have renamed or moved (`linksLeft`). */
+  catchUp(root: string, names: readonly string[]): Promise<Done>;
   /** Puts them in the system's recycle bin. */
   remove(root: string, paths: readonly string[]): Promise<Done>;
   /** The projects opened before, the last one first. */
@@ -95,7 +101,12 @@ export interface ProjectTabs {
   restore(records: TabRecords): Promise<void>;
   records(): TabRecords;
   closeAll(before: () => void): Promise<boolean>;
-  relocate(paths: readonly string[], run: () => Promise<Moves>, settled: () => void): Promise<boolean>;
+  relocate(
+    paths: readonly string[],
+    root: string,
+    run: (names: string[]) => Promise<Relocated>,
+    settled: () => void,
+  ): Promise<boolean>;
   look(appeared: readonly string[]): Promise<void>;
 }
 
@@ -129,6 +140,8 @@ export interface ProjectsState {
   readonly naming: Naming | null;
   /** The last operation, until the next one. */
   readonly last: LastOperation | null;
+  /** Links to files that another program has renamed or moved, until the user has decided about them. */
+  readonly left: LinkChanges;
   readonly recent: readonly RecentProject[];
   /** The recent projects that are no longer where they were. */
   readonly gone: ReadonlySet<string>;
@@ -145,6 +158,7 @@ export const NO_PROJECTS: ProjectsState = {
   focus: 0,
   naming: null,
   last: null,
+  left: [],
   recent: [],
   gone: new Set(),
   picking: false,
@@ -165,7 +179,10 @@ const UNREADABLE = "The project could not be read again";
 /** What the operations are called when they fail. */
 type Verb = "moved" | "archived" | "restored" | "deleted";
 
-const NOTHING_DONE: Done = { moved: [], failed: null, unordered: [], untitled: [], unrecorded: false, undo: null };
+const NOTHING_DONE: Done = { moved: [], failed: null, unordered: [], untitled: [], unrecorded: false, unlinked: [], links: [], undo: null };
+
+/** An operation on the items at `paths`. `names` are what links in open documents name. */
+type Run = (root: string, paths: string[], names: readonly string[]) => Promise<Done>;
 
 /** What an operation is called afterwards. */
 type Said = (done: Done, project: ProjectData) => string;
@@ -279,7 +296,7 @@ export class Projects {
   close(): Promise<void> {
     return this.command(async () => {
       if (!this.state.project || !(await this.leave())) return;
-      this.set({ project: null, open: new Set(), selection: NOTHING, naming: null, last: null });
+      this.set({ project: null, open: new Set(), selection: NOTHING, naming: null, last: null, left: [] });
       this.watch(null);
       await this.loadRecent();
     });
@@ -347,9 +364,12 @@ export class Projects {
         selection: NOTHING,
         naming: null,
         last: null,
+        left: [],
       });
       this.appeared.clear();
       if (session) await this.tabs.restore(session);
+      const { unlinked } = opened;
+      if (unlinked.length > 0) this.set({ message: unfinishedNotice(unlinked, project.items) });
     }
     this.watch(project.root);
     if (first !== null) await this.tabs.openNamed(fullPath(project.root, first));
@@ -712,8 +732,13 @@ export class Projects {
       try {
         if (item) await this.renameTo(item, name, away);
         else if (what === "file") {
-          const path = this.made(await this.backend.createFile(project.root, place, name));
-          await this.refresh();
+          const done = await this.change(
+            [],
+            (root, _, names) => this.backend.createFile(root, place, name, names),
+            undefined,
+            { naming: null },
+          );
+          const path = done?.moved[0]?.[1] ?? null;
           if (path !== null && this.selects === selects) await this.tabs.openNamed(fullPath(project.root, path));
         } else {
           const path = this.made(await this.backend.createFolder(project.root, place, name));
@@ -751,7 +776,7 @@ export class Projects {
   private async renameTo(item: ProjectItem, name: string, away: boolean): Promise<void> {
     const done = await this.change(
       [item.path],
-      (root, [path = ""]) => this.backend.rename(root, path, name),
+      (root, [path = ""], names) => this.backend.rename(root, path, name, names),
       (done, { items }) => `Renamed ${item.name} to ${findItem(items, done.moved[0]?.[1] ?? "")?.name ?? name}`,
       { naming: null },
     );
@@ -799,7 +824,7 @@ export class Projects {
       const as = items.length === 1 && now !== undefined && now !== items[0]?.name ? ` as ${now}` : "";
       return `Moved ${nameItems(movedOf(items, done))} ${same ? "in" : "to"} ${folder ?? to.folder}${as}`;
     };
-    const done = await this.perform("moved", items, (root, paths) => this.backend.move(root, paths, to), said);
+    const done = await this.perform("moved", items, (root, paths, names) => this.backend.move(root, paths, to, names), said);
     if (done && !done.failed && !same) this.showMoved(done, selects);
     this.focusTree();
   }
@@ -825,7 +850,7 @@ export class Projects {
       if (!last || !project) return;
       const { selects } = this;
       try {
-        const done = await this.change(last.paths, (root) => this.backend.undo(root, last.undo));
+        const done = await this.change(last.paths, (root, _, names) => this.backend.undo(root, last.undo, names));
         if (done?.failed) {
           const { path, error } = done.failed;
           const name = findItem(this.state.project?.items ?? [], path)?.name ?? path;
@@ -844,6 +869,34 @@ export class Projects {
   /** Takes the notice about the last operation away. `away`: the focus stays where it is. */
   dismiss(away = false): void {
     this.set({ last: null });
+    if (!away) this.focusTree();
+  }
+
+  /** Another program has renamed or moved files that links lead to, or none any more. */
+  linksLeft({ root, links }: LinksLeft): void {
+    if (this.state.project?.root === root) this.set({ left: links });
+  }
+
+  /** Lets those links follow. `away`: the focus stays where it is. */
+  catchUp(away = false): Promise<void> {
+    return this.command(async () => {
+      if (this.state.left.length === 0) return;
+      try {
+        await this.change([], (root, _, names) => this.backend.catchUp(root, names), undefined, {
+          left: [],
+          // It moves nothing, so what was before can still be undone.
+          last: this.state.last,
+        });
+      } catch (error) {
+        this.set({ message: because("The links could not be changed", error) });
+      }
+      if (!away) this.focusTree();
+    });
+  }
+
+  /** Leaves them as they are. */
+  leaveLinks(away = false): void {
+    this.set({ left: [] });
     if (!away) this.focusTree();
   }
 
@@ -874,7 +927,7 @@ export class Projects {
       const done = await this.perform(
         "restored",
         chosen,
-        (root, paths) => this.backend.restore(root, paths),
+        (root, paths, names) => this.backend.restore(root, paths, names),
         (done) => `Restored ${nameItems(movedOf(chosen, done))} from the Archive`,
       );
       // The user wants to see where they went.
@@ -898,7 +951,7 @@ export class Projects {
     await this.perform(
       "archived",
       items,
-      (root, paths) => this.backend.archive(root, paths),
+      (root, paths, names) => this.backend.archive(root, paths, names),
       (done) => `Moved ${nameItems(movedOf(items, done))} to the Archive`,
     );
     this.focusTree();
@@ -924,7 +977,7 @@ export class Projects {
   private async perform(
     verb: Verb,
     items: readonly ProjectItem[],
-    run: (root: string, paths: string[]) => Promise<Done>,
+    run: Run,
     said?: Said,
   ): Promise<Done | null> {
     const what = items.length === 1 ? (items[0]?.name ?? "") : "The items";
@@ -953,7 +1006,7 @@ export class Projects {
    */
   private async change(
     items: readonly string[],
-    run: (root: string, paths: string[]) => Promise<Done>,
+    run: Run,
     said?: Said,
     then: Partial<ProjectsState> = {},
   ): Promise<Done | null> {
@@ -970,11 +1023,13 @@ export class Projects {
         await this.tabs.relocate(
           // An open file belongs to the nearest of them.
           paths.map(full).sort((a, b) => b.length - a.length),
-          async () => {
-            const result = await run(project.root, paths);
+          project.root,
+          async (names) => {
+            const result = await run(project.root, paths, names);
             done = result;
             read = await this.read(project).catch(() => null);
-            return new Map(result.moved.map(([from, to]) => [full(from), to === "" ? null : full(to)]));
+            const moves = new Map(result.moved.map(([from, to]) => [full(from), to === "" ? null : full(to)]));
+            return { moves, links: result.links };
           },
           () => {
             if (!done) return;

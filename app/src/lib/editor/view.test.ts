@@ -69,6 +69,37 @@ describe("the style of a project", () => {
   });
 });
 
+describe("links that follow a file", () => {
+  it("change in the page, in the undo history and in a document behind", () => {
+    const doc = new OpenDocument("[[Mara]] ran.\n\nShe _and_ [[Mara|her]].\n");
+    view.show(doc);
+    view.paste({ html: "", text: "x" });
+    view.show(new OpenDocument("other\n"));
+    const links: Array<[string, string]> = [["Mara", "Nora"]];
+    expect(doc.linkNames()).toEqual(["Mara"]);
+    const { revision } = doc;
+    doc.followLinks(links);
+    expect(doc.revision).not.toBe(revision);
+    view.show(doc);
+    expect(view.markdown()).toBe("x[[Nora|Mara]] ran.\n\nShe _and_ [[Nora|her]].\n");
+    doc.followLinks([["Nora", "Mara"]]);
+    expect(view.markdown()).toBe("x[[Mara]] ran.\n\nShe _and_ [[Mara|her]].\n");
+    view.undo();
+    expect(host.textContent).toBe("Mara ran.She and her.");
+    expect(view.markdown()).toBe("[[Mara]] ran.\n\nShe _and_ [[Mara|her]].\n");
+    expect(doc.explains("[[Mara]] a\n", "[[Nora|Mara]] a\n", links)).toBe(true);
+    expect(doc.explains("[[Mara]] a\n", "[[Nora|Mara]] b\n", links)).toBe(false);
+    // Two that were alike get their own back, and what can be undone stays.
+    const before = view.markdown();
+    view.paste({ html: "", text: "y" });
+    expect(doc.takeLinks(before, "x\n")).toBe(false);
+    expect(doc.takeLinks(before, "[[Mara]] ran.\n\nShe _and_ [[Other|her]].\n")).toBe(true);
+    expect(view.markdown()).toContain("She _and_ [[Other|her]].\n");
+    view.undo();
+    expect(view.markdown()).toBe("[[Mara]] ran.\n\nShe _and_ [[Other|her]].\n");
+  });
+});
+
 describe("the view", () => {
   it("draws the file's style and changes it", () => {
     const shown = (name: string): string => host.style.getPropertyValue(name);

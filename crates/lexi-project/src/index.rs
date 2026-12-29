@@ -5,14 +5,17 @@
 //! files that are there now, reads those that are new or have changed on disk, and works out
 //! afresh where all links lead. What an event says does not matter to it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
-use lexi_core::markdown::{HeaderMetadata, TextLink, link_target_is_writable, links, metadata_of};
+use lexi_core::link_name;
+use lexi_core::markdown::{
+    HeaderMetadata, TextLink, link_target_is_writable, links, metadata_of, unread_links,
+};
 
 use crate::file::{self, FileError, Version};
 use crate::names::folded;
@@ -62,6 +65,8 @@ pub struct Contents {
     pub header: HeaderMetadata,
     /// The links in its text.
     pub links: Vec<TextLink>,
+    /// What links in the header name that cannot be read, as far as that shows.
+    pub unread: Vec<String>,
 }
 
 /// What a link leads to.
@@ -178,7 +183,6 @@ fn look_at(path: &Path) -> io::Result<(Metadata, Own)> {
 }
 
 struct Entry {
-    file: Listed,
     /// `None` if it has to be read again in any case.
     stamp: Option<Stamp>,
     /// `None` for a file that is no Markdown, or cannot be read.
@@ -190,10 +194,19 @@ struct Entry {
 
 pub struct Index {
     root: PathBuf,
+    places: Places,
+    /// One for each file, in the same order.
     entries: Vec<Entry>,
-    by_path: HashMap<String, usize>,
-    names: Names,
+    /// The files that are new, and since when.
+    lately: Vec<(String, Instant)>,
+    left: Vec<(String, String)>,
+    /// Where Lexi has moved files since, or that they are gone.
+    moved: HashMap<String, Option<String>>,
 }
+
+/// A program that moves a file can make the new one a while before the old one goes. For so
+/// long a file counts as new.
+const NEW_FOR: Duration = Duration::from_secs(10);
 
 impl Index {
     /// An empty index for the project in the folder `root`.
@@ -201,9 +214,11 @@ impl Index {
     pub fn new(root: &Path) -> Self {
         Self {
             root: root.to_owned(),
+            places: Places::default(),
             entries: Vec::new(),
-            by_path: HashMap::new(),
-            names: Names::default(),
+            lately: Vec::new(),
+            left: Vec::new(),
+            moved: HashMap::new(),
         }
     }
 
@@ -220,10 +235,11 @@ impl Index {
         files: Vec<Listed>,
         goes_on: &(dyn Fn() -> bool + Sync),
     ) -> Option<bool> {
+        self.take_moved();
         let read: Vec<_> = {
             let known = |file: &Listed| {
-                let i = self.by_path.get(&file.path)?;
-                Some(&self.entries[*i]).filter(|e| e.file.is_text)
+                let i = *self.places.by_path.get(&file.path)?;
+                self.places.files[i].is_text.then(|| &self.entries[i])
             };
             side_by_side(files.len(), |i| {
                 let file = &files[i];
@@ -234,19 +250,20 @@ impl Index {
             })
         };
         let read: Vec<_> = read.into_iter().collect::<Option<_>>()?;
-        let is_same = files.len() == self.entries.len()
-            && (files.iter().zip(&read).zip(&self.entries))
-                .all(|((file, (_, contents)), e)| *file == e.file && *contents == e.contents);
+        let is_same = files == self.places.files
+            && (read.iter().zip(&self.entries)).all(|((_, new), e)| *new == e.contents);
         if is_same {
             for (entry, (stamp, _)) in self.entries.iter_mut().zip(read) {
                 entry.stamp = stamp;
             }
             return Some(false);
         }
-        let entries = files.into_iter().zip(read);
-        self.entries = entries
-            .map(|(file, (stamp, contents))| Entry {
-                file,
+        let places = Places::new(files);
+        self.look_for_moved(&places, &read);
+        self.places = places;
+        self.entries = read
+            .into_iter()
+            .map(|(stamp, contents)| Entry {
                 stamp,
                 contents,
                 links: Vec::new(),
@@ -254,23 +271,136 @@ impl Index {
             })
             .collect();
         self.connect();
+        self.left = self.still_left();
         Some(true)
+    }
+
+    /// Notes the links to files that are gone, if each is at another place now: exactly one
+    /// new file has the same contents.
+    fn look_for_moved(&mut self, now: &Places, read: &[(Option<Stamp>, Option<Arc<Contents>>)]) {
+        let is_first = self.places.files.is_empty();
+        let new = now
+            .files
+            .iter()
+            .filter(|f| !is_first && !self.places.has(&f.path));
+        let new: Vec<_> = new.map(|f| (f.path.clone(), Instant::now())).collect();
+        self.lately
+            .retain(|(path, since)| since.elapsed() < NEW_FOR && now.has(path));
+        self.lately.extend(new);
+
+        let empty = Version::of(b"");
+        let version = |contents: &Option<Arc<Contents>>| {
+            let version = contents.as_ref().map(|c| c.version.clone());
+            version.filter(|v| *v != empty)
+        };
+        let gone: Vec<(usize, Version)> = (self.places.files.iter().zip(&self.entries))
+            .enumerate()
+            .filter(|(_, (file, _))| !now.has(&file.path))
+            .filter_map(|(i, (_, entry))| Some((i, version(&entry.contents)?)))
+            .collect();
+        for (i, was) in &gone {
+            let is_same = |(path, _): &&(String, Instant)| {
+                let there = now.by_path.get(path);
+                there.and_then(|n| version(&read[*n].1)).as_ref() == Some(was)
+            };
+            let mut same = self.lately.iter().filter(is_same);
+            let (Some((to, _)), None) = (same.next(), same.next()) else {
+                continue;
+            };
+            if gone.iter().filter(|(_, v)| v == was).count() > 1 {
+                continue;
+            }
+            let from = &self.places.files[*i].path;
+            for (_, path) in self.left.iter_mut().filter(|(_, path)| path == from) {
+                path.clone_from(to);
+            }
+            for (from, place) in &self.entries[*i].linked_from {
+                if let Some(target) = self.target_at(*from, *place) {
+                    self.left.push((link_name(target).0, to.clone()));
+                }
+            }
+        }
+    }
+
+    fn target_at(&self, file: usize, place: LinkPlace) -> Option<&str> {
+        let contents = self.entries[file].contents.as_ref()?;
+        match place {
+            LinkPlace::Header(k) => Some(contents.header.metadata.links.get(k)?.target()),
+            LinkPlace::Text(k) => Some(&contents.links.get(k)?.target),
+        }
+    }
+
+    /// Those of the links that are left behind which are still there and lead nowhere.
+    fn still_left(&mut self) -> Vec<(String, String)> {
+        let mut left = std::mem::take(&mut self.left);
+        if left.is_empty() {
+            return left;
+        }
+        let mut said = HashSet::new();
+        for (i, entry) in self.entries.iter().enumerate() {
+            let nowhere = entry.links.iter().filter(|l| l.to == Target::Nothing);
+            said.extend(nowhere.filter_map(|l| Some(link_name(self.target_at(i, l.place)?).0)));
+        }
+        left.retain(|(name, path)| self.places.has(path) && said.contains(name));
+        left.sort();
+        left.dedup_by(|(a, _), (b, _)| a == b);
+        left
+    }
+
+    /// What links say that led to a file which another program has renamed or moved, as far
+    /// as that can be told, and where the file is now. They lead nowhere;
+    /// [`Project::catch_up`](crate::project::Project::catch_up) lets them follow.
+    #[must_use]
+    pub fn left_behind(&self) -> &[(String, String)] {
+        &self.left
+    }
+
+    /// To call after Lexi has moved files: `place` says where each is now, or `None` if it is
+    /// gone. So they do not count as moved by another program. The index has that after the
+    /// next [`update`](Self::update), which an operation does not wait for.
+    pub(crate) fn moved(&mut self, place: impl Fn(&str) -> Option<String>) {
+        self.take_moved();
+        let files = self.places.files.iter().map(|f| &f.path);
+        let known = files.chain(self.left.iter().map(|(_, path)| path));
+        let known = known.chain(self.lately.iter().map(|(path, _)| path));
+        let moved = known.map(|path| (path.clone(), place(path)));
+        self.moved = moved
+            .filter(|(old, now)| now.as_ref() != Some(old))
+            .collect();
+    }
+
+    fn take_moved(&mut self) {
+        if self.moved.is_empty() {
+            return;
+        }
+        let moved = std::mem::take(&mut self.moved);
+        let place = |path: &str| match moved.get(path) {
+            Some(now) => now.clone(),
+            None => Some(path.to_owned()),
+        };
+        let files = std::mem::take(&mut self.places).files.into_iter();
+        let there = files.zip(std::mem::take(&mut self.entries));
+        let there = there.filter_map(|(mut file, entry)| {
+            file.path = place(&file.path)?;
+            Some((file, entry))
+        });
+        let (files, entries) = there.unzip();
+        self.places = Places::new(files);
+        self.entries = entries;
+        self.lately.retain_mut(|(path, _)| follow(path, place));
+        self.left.retain_mut(|(_, path)| follow(path, place));
+        self.connect();
+        self.left = self.still_left();
     }
 
     /// Reads the files again that have changed on disk. What was made, moved or deleted since
     /// the last [`update`](Self::update) needs another one.
     pub fn look_again(&mut self) -> bool {
-        self.update(self.entries.iter().map(|e| e.file.clone()).collect())
+        self.update(self.places.files.clone())
     }
 
     /// Works out where all links lead.
     fn connect(&mut self) {
-        let paths = self.entries.iter().map(|e| &e.file);
-        self.by_path = paths
-            .enumerate()
-            .map(|(i, file)| (file.path.clone(), i))
-            .collect();
-        self.names = Names::new(self.entries.iter().map(|e| &e.file));
         let mut linked_from: Vec<Vec<(usize, LinkPlace)>> = Vec::new();
         linked_from.resize_with(self.entries.len(), Vec::new);
         for i in 0..self.entries.len() {
@@ -285,7 +415,7 @@ impl Index {
             for (place, target) in in_header.chain(in_text) {
                 let to = self.resolve(target);
                 if let Target::File(path) = &to
-                    && let Some(to) = self.by_path.get(path)
+                    && let Some(to) = self.places.by_path.get(path)
                 {
                     linked_from[*to].push((i, place));
                 }
@@ -300,11 +430,12 @@ impl Index {
 
     /// The files, in the order of the tree.
     pub fn files(&self) -> impl Iterator<Item = &Listed> {
-        self.entries.iter().map(|e| &e.file)
+        self.places.files.iter()
     }
 
     fn entry(&self, path: &str) -> Option<&Entry> {
-        self.by_path.get(path).map(|i| &self.entries[*i])
+        let i = *self.places.by_path.get(path)?;
+        self.entries.get(i)
     }
 
     /// What is in a Markdown file; `None` for other files and those that cannot be read.
@@ -322,33 +453,14 @@ impl Index {
     /// The links that lead to a file: the path of the file each is in, and which one it is.
     pub fn links_to(&self, path: &str) -> impl Iterator<Item = (&str, LinkPlace)> {
         let found = self.entry(path).map_or(&[][..], |e| &e.linked_from);
-        let path_of = |i: usize| &*self.entries[i].file.path;
+        let path_of = |i: usize| &*self.places.files[i].path;
         found.iter().map(move |(i, place)| (path_of(*i), *place))
     }
 
     /// What a target, as it stands in `[[…]]` before a `|`, leads to.
     #[must_use]
     pub fn resolve(&self, target: &str) -> Target {
-        // A line break is a space, as everywhere in a paragraph (ADR-0010).
-        let target = if target.contains('\n') {
-            let lines: Vec<&str> = target.lines().map(str::trim).collect();
-            &*lines.join(" ")
-        } else {
-            target
-        };
-        let (name, place) = match target.split_once('#') {
-            Some((name, _)) => (name.trim(), true),
-            None => (target.trim(), false),
-        };
-        if name.is_empty() {
-            return if place { Target::Here } else { Target::Nothing };
-        }
-        let path = |i: &usize| self.entries[*i].file.path.clone();
-        match &*self.names.find(name, |i| &self.entries[i].file) {
-            [] => Target::Nothing,
-            [only] => Target::File(path(only)),
-            several => Target::Unclear(several.iter().map(path).collect()),
-        }
+        self.places.resolve(target)
     }
 
     /// What to write in a link so that it leads to the file at `path`: its name if that is
@@ -356,12 +468,58 @@ impl Index {
     /// `None` if no link can lead there.
     #[must_use]
     pub fn target_for(&self, path: &str) -> Option<String> {
-        let file = &self.entry(path)?.file;
+        self.places.target_for(path, |_| true)
+    }
+}
+
+/// Where the files are, and with that what a link means.
+#[derive(Default)]
+pub(crate) struct Places {
+    files: Vec<Listed>,
+    by_path: HashMap<String, usize>,
+    names: Names,
+}
+
+impl Places {
+    pub(crate) fn new(files: Vec<Listed>) -> Self {
+        let paths = files.iter().enumerate();
+        Self {
+            by_path: paths.map(|(i, file)| (file.path.clone(), i)).collect(),
+            names: Names::new(files.iter()),
+            files,
+        }
+    }
+
+    pub(crate) fn has(&self, path: &str) -> bool {
+        self.by_path.contains_key(path)
+    }
+
+    pub(crate) fn resolve(&self, target: &str) -> Target {
+        let (name, place) = link_name(target);
+        if name.is_empty() {
+            return if place.is_empty() {
+                Target::Nothing
+            } else {
+                Target::Here
+            };
+        }
+        let path = |i: &usize| self.files[*i].path.clone();
+        match &*self.names.find(&name, |i| &self.files[i]) {
+            [] => Target::Nothing,
+            [only] => Target::File(path(only)),
+            several => Target::Unclear(several.iter().map(path).collect()),
+        }
+    }
+
+    /// See [`Index::target_for`]. Only one that `may` be used.
+    pub(crate) fn target_for(&self, path: &str, may: impl Fn(&str) -> bool) -> Option<String> {
+        let file = &self.files[*self.by_path.get(path)?];
         let without = |text: &str| stem_of(file, text).to_owned();
         let name = path.rsplit('/').next().unwrap_or(path);
         let forms = [without(name), without(path), path.to_owned()];
         forms.into_iter().find(|target| {
-            link_target_is_writable(target)
+            may(target)
+                && link_target_is_writable(target)
                 && !target.contains(['#', '^'])
                 && matches!(self.resolve(target), Target::File(to) if to == path)
         })
@@ -378,6 +536,14 @@ fn stem_of<'a>(file: &Listed, name: &'a str) -> &'a str {
 }
 
 /// Reads a file, unless `known` still says what is in it.
+/// Puts the path where the file is now. False if it is gone.
+fn follow(path: &mut String, place: impl Fn(&str) -> Option<String>) -> bool {
+    let now = place(path);
+    let is_there = now.is_some();
+    *path = now.unwrap_or_default();
+    is_there
+}
+
 fn read(path: &Path, known: Option<&Entry>) -> (Option<Stamp>, Option<Arc<Contents>>) {
     // Taken before reading: a change after that has another one.
     let stamp = Stamp::of(path);
@@ -392,9 +558,11 @@ fn read(path: &Path, known: Option<&Entry>) -> (Option<Stamp>, Option<Arc<Conten
         // Mostly the same, as after a program that only touches files.
         Ok((_, version)) if old.is_some_and(|o| o.version == version) => (stamp, old.cloned()),
         Ok((text, version)) => {
+            let header = metadata_of(&text);
             let contents = Contents {
                 version,
-                header: metadata_of(&text),
+                unread: unread_links(&text, &header),
+                header,
                 links: links(&text),
             };
             (stamp, Some(Arc::new(contents)))

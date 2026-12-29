@@ -107,10 +107,36 @@ impl Editor {
     }
 
     /// Takes over a title that was changed in the file on disk, from the text `before` to
-    /// `after`. Returns false, and changes nothing, if something else changed too.
+    /// `after`.
     #[wasm_bindgen(js_name = followTitle)]
-    pub fn follow_title(&mut self, before: &str, after: &str) -> bool {
-        self.session.follow_title(before, after)
+    pub fn follow_title(&mut self, before: &str, after: &str) {
+        self.session.follow_title(before, after);
+    }
+
+    /// Takes over other targets that links have got on disk, in the undo history too: links
+    /// to the files `old` name those in `new` now.
+    #[wasm_bindgen(js_name = followLinks)]
+    pub fn follow_links(&mut self, old: Vec<String>, new: Vec<String>) {
+        self.session.follow_links(old, new);
+    }
+
+    /// Whether a file that had the text `before` has `after` only because its title and these
+    /// links have changed.
+    pub fn explains(before: &str, after: &str, old: Vec<String>, new: Vec<String>) -> bool {
+        Session::explains(before, after, old, new)
+    }
+
+    /// If only the title and the targets of links differ between the texts `before` and
+    /// `after` of the file, takes the links over one by one, and returns true.
+    #[wasm_bindgen(js_name = takeLinks)]
+    pub fn take_links(&mut self, before: &str, after: &str) -> bool {
+        self.session.take_links(before, after)
+    }
+
+    /// The files that links name, now or in the undo history.
+    #[wasm_bindgen(js_name = linkNames)]
+    pub fn link_names(&self) -> Vec<String> {
+        self.session.link_names()
     }
 
     /// A document from plain text, one paragraph per non-blank line.

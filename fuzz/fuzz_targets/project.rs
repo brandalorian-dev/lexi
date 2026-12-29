@@ -1,17 +1,19 @@
 //! Whatever `lexi.yaml` and the `folder.yaml` files of a project hold, no operation loses or
 //! hides a file, puts one outside the project, or writes to a file it does not understand
-//! (ADR-0014). Deleting is left out: it would fill the system's recycle bin.
+//! (ADR-0014), and every link that led to a file still does (ADR-0018). Deleting is left out: it would fill the system's recycle bin.
 //!
 //! Run it with `-len_control=0`. libFuzzer starts with inputs of a few bytes otherwise, and
 //! those hold no operations. `taskset -c 0` makes it several times faster, as Lexi then reads
 //! the tree in one thread.
 #![no_main]
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use lexi_project::operations::{Done, Place};
+use lexi_project::index::{Index, Target, listed};
+use lexi_project::operations::{Done, Notice, OperationError, Place};
 use lexi_project::project::{Content, Folder, FolderProblem, Project};
 use libfuzzer_sys::arbitrary::{self, Arbitrary};
 use libfuzzer_sys::fuzz_target;
@@ -50,6 +52,18 @@ const NAMES: [&str; 14] = [
     "Research",
     "../out",
     "/tmp",
+];
+
+/// Links in the files.
+const LINKS: [&str; 8] = [
+    "[[a]]",
+    "[[Book/b|b]]",
+    "[[c#x]]",
+    "[[t]]",
+    "[[Research/d.md]]",
+    "[[e]]",
+    "[[o]]",
+    "[[Who]]",
 ];
 
 #[derive(Arbitrary, Debug)]
@@ -134,6 +148,8 @@ struct Input<'a> {
     /// Each with whether it is undone.
     ops: [(Op<'a>, bool); 3],
     folders: [FolderFile<'a>; 5],
+    /// The links in each file, one for each bit.
+    links: [u8; 8],
     /// `lexi.yaml`; without one it is as Lexi writes it.
     project: Option<&'a str>,
 }
@@ -225,7 +241,30 @@ fn body(path: &Path) -> Option<String> {
     line.map(str::to_owned)
 }
 
-fn run(project: &Project, seen: &Seen, op: &Op) -> Option<Done> {
+/// The files that links lead to, by what they are in.
+fn ends(project: &Project) -> BTreeMap<String, Vec<Option<String>>> {
+    let mut index = Index::new(project.root());
+    index.update(listed(&project.tree()));
+    let text = |path: &str| body(&project.root().join(path));
+    let files = index.files().filter_map(|f| {
+        let links = index.links_from(&f.path).iter().map(|link| match &link.to {
+            Target::File(path) => text(path),
+            _ => None,
+        });
+        Some((text(&f.path)?, links.collect()))
+    });
+    files.collect()
+}
+
+fn following(
+    project: &Project,
+    op: impl FnOnce(&Project) -> Result<Done, OperationError>,
+) -> Option<Done> {
+    let mut index = Index::new(project.root());
+    project.following(&mut index, &[], op).ok()
+}
+
+fn run(project: &Project, seen: &Seen, op: &Op) -> Result<Done, OperationError> {
     let two = |of: &[u8; 2]| of.map(|i| seen.item(i));
     match op {
         Op::File(f, name, p) => {
@@ -246,7 +285,6 @@ fn run(project: &Project, seen: &Seen, op: &Op) -> Option<Done> {
         Op::Restore(items) => Ok(project.restore(&two(items))),
         Op::Sort(f) => project.sort_by_name(seen.folder(*f)),
     }
-    .ok()
 }
 
 fuzz_target!(|input: Input| {
@@ -254,11 +292,14 @@ fuzz_target!(|input: Input| {
     let (project, _) = Project::create(parent, "P", None).unwrap();
     let root = project.root().to_owned();
     let mut all = Vec::new();
-    for file in FILES {
+    for (file, links) in FILES.iter().zip(input.links) {
+        let mine = LINKS.iter().enumerate();
+        let mine = mine.filter(|(i, _)| links >> i & 1 == 1);
+        let mine: Vec<&str> = mine.map(|(_, link)| *link).collect();
         let path = root.join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         all.push(format!("text of {file}"));
-        fs::write(path, format!("text of {file}\n")).unwrap();
+        fs::write(path, format!("text of {file}\n\n{}\n", mine.join(" "))).unwrap();
     }
     all.sort();
     for (folder, file) in FOLDERS.iter().zip(&input.folders) {
@@ -295,19 +336,38 @@ fuzz_target!(|input: Input| {
         now
     };
     let mut before = check(&Seen::default(), "opening");
+    let still = |before: &BTreeMap<String, Vec<Option<String>>>, what: &str| {
+        let now = ends(&project);
+        for (file, links) in before {
+            assert_eq!(links.len(), now[file].len(), "{what}: links in {file}");
+            for (end, now) in links.iter().zip(&now[file]) {
+                assert!(end.is_none() || end == now, "{what}: {end:?} now {now:?}");
+            }
+        }
+    };
+    let no_link = |done: &Done| done.notices.iter().any(|n| matches!(n, Notice::Links(_)));
     for (op, undone) in &input.ops {
-        let done = run(&project, &before, op);
+        let linked = ends(&project);
+        let done = following(&project, |p| run(p, &before, op));
+        // A folder's name from outside can be one that no link can say.
+        let is_said = !done.as_ref().is_some_and(no_link);
+        if is_said {
+            still(&linked, &format!("{op:?}"));
+        }
         let after = check(&before, &format!("{op:?}"));
         let undo = done.filter(|_| *undone).and_then(|d| d.undo);
         let Some(undo) = undo else {
             before = after;
             continue;
         };
-        let undone = project.undo(&undo);
+        let undone = following(&project, |p| p.undo(&undo));
         let now = check(&after, &format!("undo of {op:?}"));
-        if undone.is_ok_and(|d| d.failed.is_none() && d.notices.is_empty()) {
+        if undone.is_some_and(|d| d.failed.is_none() && d.notices.is_empty()) {
             assert_eq!(now.folders, before.folders, "undo of {op:?}");
             assert_eq!(now.files, before.files, "undo of {op:?}");
+        }
+        if is_said {
+            still(&linked, &format!("undo of {op:?}"));
         }
         before = now;
     }

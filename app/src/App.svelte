@@ -14,6 +14,8 @@
     LAYOUT_COMMANDS,
     TYPING_AIDS,
     DISMISS_OPERATION,
+    LEAVE_LINKS,
+    UPDATE_LINKS,
     UNDO_OPERATION,
     ZOOM_IN,
     ZOOM_OUT,
@@ -36,7 +38,7 @@
   import PickingNotice from "./lib/PickingNotice.svelte";
   import PaneEdge from "./lib/PaneEdge.svelte";
   import { focusFirst, goToPane, isDisplayed, type Pane } from "./lib/panes";
-  import { findItem, placeIn } from "./lib/project";
+  import { findItem, leftNotice, placeIn, type LinksLeft } from "./lib/project";
   import { tauriProjects } from "./lib/projectBackend";
   import { NO_PROJECTS, Projects, type ProjectsState } from "./lib/projects";
   import { forgetCopy, foundCopies, tauriCopies, type FoundCopy } from "./lib/recovery";
@@ -104,6 +106,8 @@
   let aboutDialog: AboutDialog;
   let undoButton: HTMLButtonElement | undefined = $state();
   let dismissButton: HTMLButtonElement | undefined = $state();
+  let linksButton: HTMLButtonElement | undefined = $state();
+  let leaveButton: HTMLButtonElement | undefined = $state();
   let toolbar: Toolbar;
   let contextMenu: ContextMenu;
   let findBar: FindBar;
@@ -122,6 +126,9 @@
     const width = (name: PaneName): string => (settings.panes[name].shown ? `${widthOf(name)}px` : "0");
     return `${width("explorer")} auto minmax(0, 1fr) auto ${width("information")}`;
   });
+
+  /** What the status bar says about links that another program has left behind. */
+  const linksLeft = $derived(leftNotice(projectsState.left, projectsState.project?.items ?? []));
 
   const commandContext: CommandContext = {
     get view() {
@@ -180,6 +187,9 @@
         // The button goes, so its focus must go somewhere. A click leaves the focus alone.
         undo: () => p.undo(document.activeElement !== undoButton),
         dismiss: () => p.dismiss(document.activeElement !== dismissButton),
+        hasLinksLeft: projectsState.left.length > 0,
+        updateLinks: () => p.catchUp(document.activeElement !== linksButton),
+        leaveLinks: () => p.leaveLinks(document.activeElement !== leaveButton),
       };
     },
     get selection() {
@@ -502,12 +512,14 @@
     let stop: (() => void) | undefined;
     let stopClose: (() => void) | undefined;
     let stopWatch: (() => void) | undefined;
+    let stopLinks: (() => void) | undefined;
     themeState.start().then((s) => (stop = s));
     if (isTauri()) {
       invoke<boolean>("debug_panel_wanted")
         .then((wanted) => (debugShown ||= wanted))
         .catch(console.error);
       listen("project-changed", () => void projects?.diskChanged()).then((s) => (stopWatch = s), console.error);
+      listen<LinksLeft>("links-left", (e) => projects?.linksLeft(e.payload)).then((s) => (stopLinks = s), console.error);
       const win = getCurrentWindow();
       win
         .onCloseRequested(async (e) => {
@@ -528,6 +540,7 @@
       stop?.();
       stopClose?.();
       stopWatch?.();
+      stopLinks?.();
       projects?.destroy();
       tabs?.destroy();
     };
@@ -705,7 +718,7 @@
     <span class="path" title={shownFile?.path}>
       {shownFile ? (shownPath ?? "Not saved to a file yet") : "No file is open"}{shownFile?.dirty ? " · Unsaved changes" : ""}
     </span>
-    <!-- Both always there, so that screen readers notice when something comes in. -->
+    <!-- All always there, so that screen readers notice when something comes in. -->
     <span class="news" role="status">{shownFile?.news ? NEWS[shownFile.news] : ""}</span>
     <span class="last" role="status">
       {#if projectsState.last}
@@ -722,6 +735,24 @@
           bind:this={dismissButton}
           onmousedown={(e) => e.preventDefault()}
           onclick={() => DISMISS_OPERATION.run(commandContext)}>{DISMISS_OPERATION.label}</button
+        >
+      {/if}
+    </span>
+    <span class="links" role="status">
+      {#if projectsState.left.length > 0}
+        <span class="what" title={linksLeft}>{linksLeft}</span>
+        ·
+        <button
+          type="button"
+          bind:this={linksButton}
+          onmousedown={(e) => e.preventDefault()}
+          onclick={() => UPDATE_LINKS.run(commandContext)}>{UPDATE_LINKS.label}</button
+        >
+        <button
+          type="button"
+          bind:this={leaveButton}
+          onmousedown={(e) => e.preventDefault()}
+          onclick={() => LEAVE_LINKS.run(commandContext)}>{LEAVE_LINKS.label}</button
         >
       {/if}
     </span>
@@ -985,7 +1016,8 @@
     display: flex;
   }
 
-  .last {
+  .last,
+  .links {
     display: flex;
     gap: 0.3rem;
     /* The path gives way first. */
@@ -994,17 +1026,26 @@
     white-space: nowrap;
   }
 
-  .last .what {
+  /* The last operation can be there too. */
+  .links {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+
+  .last .what,
+  .links .what {
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  .last button {
+  .last button,
+  .links button {
     padding: 0;
     text-decoration: underline;
   }
 
   .last button,
+  .links button,
   .about,
   .typing-aids,
   .zoom button {
@@ -1018,6 +1059,7 @@
   }
 
   .last button:hover,
+  .links button:hover,
   .about:hover,
   .typing-aids:hover,
   .zoom button:hover {

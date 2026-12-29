@@ -1,7 +1,7 @@
 // Stand-ins for a document and the disk, for the tests of files.ts and tabs.ts.
 
 import type { StyleValues } from "./engine";
-import { FileError, type Expect, type FileBackend } from "./files";
+import { FileError, type Expect, type FileBackend, type LinkChanges } from "./files";
 import type { Copy, CopyStore } from "./recovery";
 import type { Spot } from "./session";
 import type { TabDocument } from "./tabs";
@@ -63,12 +63,39 @@ export class FakeView implements TabDocument {
     return this.text;
   }
   /** The title of a fake text is its first line, if that starts with "#". */
-  followTitle(before: string, after: string): boolean {
-    const [, title = "", rest = ""] = /^(#.*\n)?([^]*)$/.exec(after) ?? [];
-    const bare = (text: string): string => text.replace(/^#.*\n/, "");
-    if (bare(before) !== rest) return false;
-    this.text = title + bare(this.text);
+  followTitle(_before: string, after: string): void {
+    const [title = ""] = /^#.*\n/.exec(after) ?? [];
+    this.text = title + this.text.replace(/^#.*\n/, "");
+  }
+  /** Links that an undo would bring back. */
+  undoneLinks: string[] = [];
+  followLinks(links: LinkChanges): void {
+    const now = new Map(links);
+    this.text = this.text.replace(/\[\[(.*?)\]\]/g, (whole, name: string) => (now.has(name) ? `[[${now.get(name)}]]` : whole));
+    this.undoneLinks = this.undoneLinks.map((name) => now.get(name) ?? name);
+    this.revision++;
+    this.onChange?.();
+  }
+  takeLinks(before: string, after: string): boolean {
+    const link = /\[\[(.*?)\]\]/g;
+    const names = [...after.matchAll(link)].map(([whole]) => whole);
+    const bare = (text: string): string => text.replace(link, "[[]]");
+    if (bare(before) !== bare(after) || (this.text.match(link) ?? []).length !== names.length) return false;
+    this.text = this.text.replace(link, () => names.shift() ?? "");
+    this.revision++;
+    this.onChange?.();
     return true;
+  }
+  linkNames(): string[] {
+    return [...this.text.matchAll(/\[\[(.*?)\]\]/g)].map(([, name = ""]) => name).concat(this.undoneLinks);
+  }
+  /** Spaces at the end say nothing. */
+  explains(before: string, after: string, links: LinkChanges): boolean {
+    const view = new FakeView();
+    view.text = before;
+    view.followTitle(before, after);
+    view.followLinks(links);
+    return view.text.trimEnd() === after.trimEnd();
   }
   /** How often it was loaded again. */
   reloads = 0;

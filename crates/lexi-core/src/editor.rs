@@ -23,6 +23,7 @@ use crate::format::Format;
 use crate::marks::{Marks, Run};
 use crate::metadata::Metadata;
 use crate::position::{Position, Selection};
+use crate::relink::{self, Relink, Resized};
 use crate::step::{Step, StepMap, check_range, runs_in};
 use crate::style::Style;
 use crate::transaction::Transaction;
@@ -152,6 +153,26 @@ struct Group {
     placeholder: Option<BlockId>,
     /// The placeholders that the group started to use.
     used: Vec<BlockId>,
+}
+
+impl Group {
+    fn each_step(&self, see: &mut dyn FnMut(&Step)) {
+        for tx in self.forward.iter().chain(&self.inverse) {
+            tx.steps.iter().for_each(&mut *see);
+        }
+        for group in &self.kept_redo {
+            group.each_step(see);
+        }
+    }
+
+    fn each_mut(&mut self, change: &mut dyn FnMut(&mut Transaction)) {
+        for tx in self.forward.iter_mut().chain(&mut self.inverse) {
+            change(tx);
+        }
+        for group in &mut self.kept_redo {
+            group.each_mut(change);
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -875,6 +896,100 @@ impl Editor {
             }
             Ok(sel)
         })
+    }
+
+    /// The files that links in the document name, now or in its undo history.
+    pub fn link_names(&self) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        for block in &self.doc.blocks {
+            relink::names_in(&block.content, &mut names);
+        }
+        relink::names_of_metadata(&self.doc.metadata, &mut names);
+        let link = self.stored_marks.as_ref().and_then(|m| m.link.as_deref());
+        names.extend(link.map(|target| relink::link_name(target).0));
+        for group in self.undo.iter().chain(&self.redo) {
+            group.each_step(&mut |step| relink::names_in_step(step, &mut names));
+        }
+        names
+    }
+
+    /// Lets links follow the files that they lead to, as was done in the file on disk. That is
+    /// no edit: it changes the undo history too, so that no undo brings an old name back.
+    pub fn follow_links(&mut self, to: &Relink) {
+        if to.is_empty() {
+            return;
+        }
+        let mut resized = Resized::default();
+        for block in &mut self.doc.blocks {
+            if resized.block(to, block.id, &mut block.content) {
+                self.changes.update(block.id);
+            }
+        }
+        if to.metadata(&mut self.doc.metadata) > 0 {
+            self.changes.metadata = true;
+        }
+        if let Some(link) = self.stored_marks.as_mut().and_then(|m| m.link.as_mut())
+            && let Some(new) = to.target(link)
+        {
+            *link = new;
+        }
+        for group in self.undo.iter_mut().chain(&mut self.redo) {
+            group.each_mut(&mut |tx| {
+                for step in &mut tx.steps {
+                    resized.step(to, step);
+                }
+            });
+        }
+        self.follow_lengths(&resized);
+    }
+
+    /// Lets the links lead where those of `other` lead, which is this document as it is on
+    /// disk now, or before something was written in it. That is no edit, as with
+    /// [`follow_links`](Self::follow_links), and the undo history stays as it is. Returns
+    /// false, and changes nothing, if it cannot be told which link is which.
+    pub fn take_links(&mut self, other: &Document) -> bool {
+        let (links, theirs) = (&self.doc.metadata.links, &other.metadata.links);
+        if self.doc.blocks.len() != other.blocks.len() || links.len() != theirs.len() {
+            return false;
+        }
+        let blocks = self.doc.blocks.iter().zip(&other.blocks);
+        let new = blocks.map(|(a, b)| relink::with_links_of(&a.content, &b.content));
+        let Some(new) = new.collect::<Option<Vec<_>>>() else {
+            return false;
+        };
+        let mut resized = Resized::default();
+        for (block, new) in self.doc.blocks.iter_mut().zip(new) {
+            if block.content != new {
+                resized.note(block.id, block.content.text.len(), new.text.len());
+                block.content = new;
+                self.changes.update(block.id);
+            }
+        }
+        for (link, other) in self
+            .doc
+            .metadata
+            .links
+            .iter_mut()
+            .zip(&other.metadata.links)
+        {
+            if link.target() != other.target() {
+                link.set_target(other.target());
+                self.changes.metadata = true;
+            }
+        }
+        self.follow_lengths(&resized);
+        true
+    }
+
+    /// Selections can end in a block that has another length now.
+    fn follow_lengths(&mut self, resized: &Resized) {
+        resized.selection(&mut self.selection);
+        for group in self.undo.iter_mut().chain(&mut self.redo) {
+            group.each_mut(&mut |tx| {
+                resized.selection(&mut tx.selection_before);
+                resized.selection(&mut tx.selection_after);
+            });
+        }
     }
 
     /// Undoes the last undo group. Returns false when there is nothing to undo.

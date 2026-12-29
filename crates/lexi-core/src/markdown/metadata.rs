@@ -5,7 +5,7 @@
 
 use super::header::{HeaderProblem, split_end};
 use crate::metadata::{Field, Link, Metadata, MetadataEntry, Name, Origin, Relationship};
-use crate::yaml::{self, Entry, Nested, Part, Value, Yaml};
+use crate::yaml::{self, Entry, Nested, Part, Value, Yaml, scalar};
 
 /// What a header says about its file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -106,6 +106,9 @@ pub(super) fn changed(original: &str, to: &Metadata) -> Result<String, HeaderPro
                     known,
                 )?
             }
+            MetadataEntry::Links if leads_elsewhere(&read.metadata.links, &to.links) => {
+                with_other_targets(&text, &read.metadata.links, &to.links)?
+            }
             MetadataEntry::Links => {
                 let known = |l: &Link| {
                     [
@@ -142,6 +145,55 @@ pub(super) fn changed(original: &str, to: &Metadata) -> Result<String, HeaderPro
     let again = yaml_metadata(&text);
     if again.metadata == to && again.unusable == read.unusable {
         Ok(text)
+    } else {
+        Err(HeaderProblem::NotWritable)
+    }
+}
+
+/// Whether the links are the same ones, only with other targets.
+fn leads_elsewhere(read: &[Link], to: &[Link]) -> bool {
+    let is_one = |(i, (a, b)): (usize, (&Link, &Link))| b.origin.0 == Some(i) && a.kind == b.kind;
+    read.len() == to.len() && read.iter().zip(to).enumerate().all(is_one)
+}
+
+/// The text with other targets for its links. Everything around them stays.
+fn with_other_targets(text: &str, read: &[Link], to: &[Link]) -> Result<String, HeaderProblem> {
+    let yaml = Yaml::parse(text)?;
+    let found = yaml.find(&yaml.root(), MetadataEntry::Links.key())?;
+    let items = found.and_then(|e| yaml.items(e.value));
+    let mut out = text.to_owned();
+    let mut changed = Vec::new();
+    // From the end, so that the places of the others stay.
+    let links = items
+        .unwrap_or_default()
+        .into_iter()
+        .zip(read.iter().zip(to));
+    for (item, (old, new)) in links.rev().filter(|(_, (old, new))| old != new) {
+        let entry = yaml.find(&yaml.mapping(item).unwrap_or_default(), "to")?;
+        let entry = entry.ok_or(HeaderProblem::NotEntries)?;
+        let range = yaml.value_range(entry);
+        // Within its quotes if it can be, as another program may have written it.
+        let written = &text[range.clone()];
+        let within = written.replacen(old.target(), new.target(), 1);
+        let says = |value: &str| {
+            let read = yaml::get(&format!("to: {value}\n"), "to");
+            read == Ok(Some(Value::Text(new.to().to_owned())))
+        };
+        let value = if says(&within) {
+            within
+        } else {
+            scalar(new.to())
+        };
+        out.replace_range(range, &value);
+        changed.push(entry.value);
+    }
+    let is_same = Yaml::parse(&out).is_ok_and(|now| {
+        now.events.len() == yaml.events.len()
+            && (yaml.events.iter().zip(&now.events).enumerate())
+                .all(|(i, (a, b))| a.0 == b.0 || changed.contains(&i))
+    });
+    if is_same {
+        Ok(out)
     } else {
         Err(HeaderProblem::NotWritable)
     }

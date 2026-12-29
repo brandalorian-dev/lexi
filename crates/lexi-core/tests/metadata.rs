@@ -428,10 +428,8 @@ fn style_title_and_metadata_go_together() {
     };
     file.source.check_metadata(&to).unwrap();
     editor.set_metadata(to, 1.0).unwrap();
-    assert!(
-        file.source
-            .follow_title("One\n", "---\ntitle: T\n---\n\nOne\n")
-    );
+    file.source
+        .follow_title("One\n", "---\ntitle: T\n---\n\nOne\n");
     assert_eq!(
         write(editor.document(), &file.source),
         "---\nstyle:\n  size: 9pt\ntags:\n  - x\ntitle: T\n---\n\nOne\n"

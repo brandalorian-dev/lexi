@@ -48,7 +48,7 @@ fn the_rest_of_the_header_stays() {
 fn an_open_document_keeps_a_new_title_and_a_new_style() {
     let mut open = read("One\n");
     let titled = with_title("One\n", Some("Who?")).unwrap();
-    assert!(open.source.follow_title("One\n", &titled));
+    open.source.follow_title("One\n", &titled);
     let styled = "---\nstyle:\n  size: 9pt\n---\n\nOne\n";
     let style = read(styled).document.style().clone();
     let mut editor = lexi_core::Editor::new(open.document);
@@ -71,12 +71,10 @@ proptest! {
             prop_assert!(new.document.same_content(&old.document), "{:?}", changed);
             // An open document writes what is on disk now.
             let mut open = read(&text);
-            prop_assert!(open.source.follow_title(&text, &changed), "{:?}", changed);
+            open.source.follow_title(&text, &changed);
             let plain = read(&text);
             let written = with_title(&write(&plain.document, &plain.source), title.as_deref());
             prop_assert_eq!(Ok(write(&open.document, &open.source)), written);
-            let more = format!("{changed}x");
-            prop_assert!(!open.source.follow_title(&text, &more));
             if let Some(title) = title {
                 prop_assert_eq!(with_title(&changed, Some(&title)), Ok(changed));
             }

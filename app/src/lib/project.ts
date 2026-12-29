@@ -2,6 +2,7 @@
 // shows (M3_PLAN sections 3.4 and 3.5). Pure functions.
 
 import type { StyleSetting, StyleValues } from "./engine";
+import type { LinkChanges } from "./files";
 
 export type ItemKind = "folder" | "text" | "other" | "folderLink";
 
@@ -555,6 +556,10 @@ export interface Done {
   readonly untitled: readonly string[];
   /** Where archived items came from could not be kept right. */
   readonly unrecorded: boolean;
+  /** The files in which not all links could follow. */
+  readonly unlinked: readonly string[];
+  /** What links named, and what they name now. */
+  readonly links: LinkChanges;
   /** What the backend needs to undo it, or null if nothing has changed that can be undone. */
   readonly undo: unknown;
 }
@@ -569,6 +574,32 @@ export function placeAfter({ moved }: Done, path: string): string | null {
   return to === "" ? null : to + path.slice(from.length);
 }
 
+function unlinkedNotice(files: readonly string[]): string[] {
+  if (files.length === 0) return [];
+  const more = files.length > LISTED ? ` and ${files.length - LISTED} more` : "";
+  return [`Some links could not be changed. They are in: ${files.slice(0, LISTED).join(", ")}${more}.`];
+}
+
+/** What to say when Lexi was stopped before all links had followed, and some still cannot. */
+export function unfinishedNotice(files: readonly string[], items: readonly ProjectItem[]): string {
+  const names = files.map((path) => findItem(items, path)?.name ?? path.replace(/^.*\//, ""));
+  return `Lexi was closed before links had followed a renamed or moved file. ${unlinkedNotice(names).join("")}`;
+}
+
+/** Links to files that another program has renamed or moved: what they name, and where that file is now. */
+export interface LinksLeft {
+  readonly root: string;
+  readonly links: LinkChanges;
+}
+
+/** What to say about them. */
+export function leftNotice(links: LinkChanges, items: readonly ProjectItem[]): string {
+  const paths = [...new Set(links.map(([, path]) => path))];
+  const [path = ""] = paths;
+  if (paths.length > 1) return `${paths.length} files were renamed or moved outside Lexi, and links still name the old ones`;
+  return `${findItem(items, path)?.name ?? path} was renamed or moved outside Lexi, and links still name the old file`;
+}
+
 /** What of an operation did not work while the rest did, or null. */
 export function noticeOf(done: Done, items: readonly ProjectItem[]): string | null {
   const name = (path: string): string => findItem(items, path)?.name ?? path.replace(/^.*\//, "");
@@ -580,6 +611,7 @@ export function noticeOf(done: Done, items: readonly ProjectItem[]): string | nu
     ...(done.unrecorded
       ? ["Lexi could not keep track of where archived items came from: the Archive's folder.yaml cannot be changed."]
       : []),
+    ...unlinkedNotice(done.unlinked.map(name)),
   ];
   return notices.join(" ") || null;
 }

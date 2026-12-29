@@ -22,7 +22,7 @@ use std::time::Duration;
 pub struct Version(String);
 
 impl Version {
-    fn of(bytes: &[u8]) -> Self {
+    pub(crate) fn of(bytes: &[u8]) -> Self {
         let mut hasher = std::hash::DefaultHasher::new();
         hasher.write(bytes);
         Self(format!("{:x}-{:016x}", bytes.len(), hasher.finish()))

@@ -1,7 +1,7 @@
 //! Changing a file's YAML header, such as its title (ADR-0014), and nothing else in it.
 
 use super::metadata::{self, HeaderMetadata, yaml_metadata};
-use crate::metadata::Metadata;
+use crate::metadata::{Metadata, MetadataEntry};
 use crate::yaml::{self, Value, YamlProblem};
 
 /// A line without the line break and spaces at its end.
@@ -25,6 +25,23 @@ pub fn metadata_of(text: &str) -> HeaderMetadata {
     split(body).map_or_else(HeaderMetadata::default, |(_, inner, _)| {
         yaml_metadata(&inner.replace("\r\n", "\n"))
     })
+}
+
+/// What the links in a header name that Lexi cannot read, or whose `links` have another form,
+/// as far as that shows: `header` is what was read there. They cannot follow a file.
+pub fn unread_links(text: &str, header: &HeaderMetadata) -> Vec<String> {
+    if header.problem.is_none() && !header.unusable.contains(&MetadataEntry::Links) {
+        return Vec::new();
+    }
+    let body = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let Some((_, inner, _)) = split(body) else {
+        return Vec::new();
+    };
+    let links = inner.split("[[").skip(1);
+    links
+        .filter_map(|l| l.split_once("]]"))
+        .map(|(link, _)| link.split('|').next().unwrap_or(link).to_owned())
+        .collect()
 }
 
 /// A file's text with `to` in its header, which comes from what was read there. Everything
@@ -103,7 +120,7 @@ fn with_header(
 }
 
 /// The title in a file's header, if it is a text.
-pub(super) fn title_of(text: &str) -> Option<String> {
+pub fn title_of(text: &str) -> Option<String> {
     let body = text.strip_prefix('\u{feff}').unwrap_or(text);
     let (_, inner, _) = split(body)?;
     match yaml::get(&inner.replace("\r\n", "\n"), "title") {

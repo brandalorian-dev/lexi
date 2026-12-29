@@ -276,7 +276,7 @@ describe("selecting", () => {
 });
 
 describe("an operation", () => {
-  const done = (more: Partial<Done>): Done => ({ moved: [], failed: null, unordered: [], untitled: [], unrecorded: false, undo: null, ...more });
+  const done = (more: Partial<Done>): Done => ({ moved: [], failed: null, unordered: [], untitled: [], unrecorded: false, unlinked: [], links: [], undo: null, ...more });
 
   it("tells where things are after it", () => {
     const moved = done({ moved: [["", "a/new.md"], ["a/b", "a/c"], ["a/x.md", ""]] });
@@ -286,6 +286,8 @@ describe("an operation", () => {
 
   it("says what did not work", () => {
     expect(noticeOf(done({}), items)).toBeNull();
+    const files = Array.from({ length: 7 }, (_, i) => `x/${i}.md`);
+    expect(noticeOf(done({ unlinked: files }), items)).toContain("0.md, 1.md, 2.md, 3.md, 4.md and 2 more.");
     const text = noticeOf(done({ unordered: ["", "Publications/One"], untitled: ["Publications/One/End.md"] }), items);
     expect(text).toContain("called End? now");
     expect(text).toContain("order in the project could");
@@ -420,7 +422,7 @@ describe("moving", () => {
 
   it("finds an item that went out of a folder that moved too", () => {
     const moved = [["a", "b/a"], ["a/x.md", "c/x.md"]] as const;
-    const done: Done = { moved, failed: null, unordered: [], untitled: [], unrecorded: false, undo: null };
+    const done: Done = { moved, failed: null, unordered: [], untitled: [], unrecorded: false, unlinked: [], links: [], undo: null };
     expect(placeAfter(done, "a/x.md")).toBe("c/x.md");
     expect(placeAfter(done, "a/y.md")).toBe("b/a/y.md");
   });
