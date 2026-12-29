@@ -1,6 +1,6 @@
 # M3 plan: Projects and Explorer (0.1)
 
-Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 12 done: all checks by hand for version 0.1 ([M3_GATE](M3_GATE.md) parts A to C) passed on 2026-12-27. [Version 0.1](https://github.com/brandalorian-dev/lexi/releases/tag/v0.1.0) was published the same day (#49). Steps 13 and 14 were added on 2026-12-27 and come after it. Step 13 is done (#50, 3.12), and step 14 has begun (3.11). Step 15 was added on 2026-12-28 and is done (#53, 3.13). Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: **closed** by the owner on 2026-12-28. Questions answered by the owner on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 12 done: all checks by hand for version 0.1 ([M3_GATE](M3_GATE.md) parts A to C) passed on 2026-12-27. [Version 0.1](https://github.com/brandalorian-dev/lexi/releases/tag/v0.1.0) was published the same day (#49). Steps 13 and 14 were added on 2026-12-27 and come after it. Step 13 is done (#50, 3.12), and so is step 14 (#52, 3.11), whose checks by hand on Windows passed on 2026-12-28. Step 15 was added and done that day (#53, 3.13). With that all steps are done. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -305,7 +305,7 @@ The Windows app has only been run by the tests in CI, because Smart App Control 
 - **The app is the one CI builds** for `main`, `lexi-app-windows-debug`. The setup is in [M2_GATE](M2_GATE.md) part C. Lexi starts there as it is: the Sandbox has WebView2, and Lexi finds it (2026-12-28).
 - **The rows:** those of M1 and M2 that were put off, and in part D of `M3_GATE.md` what M3 added and what differs on Windows. Other languages still wait until M5.
 - **What the Sandbox cannot show:** it forgets everything when it is closed, so Lexi's list of projects is only kept while it is open; and Smart App Control and the warning for unsigned programs on a normal computer are not tried there.
-- **Later milestones** end with a short round in the Sandbox too. Whether the plain Windows app is published with a version before M10 is the owner's decision, once this step has passed.
+- **Later milestones** end with a short round in the Sandbox too. The plain, unsigned Windows app is published from version 0.1.1 on (owner's decision, 2026-12-28, after this step had passed).
 
 ### 3.12 Style per paragraph (step 13)
 
@@ -368,6 +368,11 @@ On the Ubuntu desktop: the short part of `M3_GATE.md` (3.10). In WSL: its other 
 | M3_GATE L1 to L5 | WSL | `afc69bf` | 2026-12-27 | Pass. LibreOffice showed the letter without its indents and spacing (L4), which is fixed since: WebKitGTK put styles of its own before them, at which LibreOffice stops reading |
 | M3_GATE L6 to L8 | WSL | `0f73792` | 2026-12-28 | Pass |
 | M3_GATE W1 to W10, with P1 to P6 and P8 | Windows Sandbox | `6b9438d` | 2026-12-28 | Pass, except for one point in P2: after a click on a file, Alt+Up and Alt+Down did nothing, because the click put the keys in the text. Mended since (3.5). W6 was done with Restore. W9 passed at 300% too |
+| M1_GATE 1 to 4 and 7 to 9 | Windows Sandbox | `2522c57` | 2026-12-28 | Pass |
+| M2_GATE F1 to F6, T1 to T5, S1 to S4, R1 to R4, C3 to C5, A1 to A5 | Windows Sandbox | `2522c57` | 2026-12-28 | Pass. F5: without unsaved text the file is read again and nothing is asked, which is right since step 7 (3.6) |
+| M2_GATE C1 and C2 | Windows Sandbox (`2522c57`) and Edge (`0f73792`), with Word on the owner's own Windows | | 2026-12-28 | Pass. C1: in Edge. Into the Sandbox the text came without its formatting, probably because of the clipboard it shares with Windows. C2: the heading arrives as one with **Keep Source Formatting**. By default Word merges the formatting of other programs, and then it is only bold |
+| M3_GATE P2 again, and the caret of a file that is clicked in the Explorer | Windows Sandbox | `2522c57` | 2026-12-28 | Pass |
+| The budgets of M2 | Windows Sandbox | `2522c57` | 2026-12-28 | Pass. A keystroke in 50,000 words: median 1.4 ms, 95th percentile 2.3 ms, longest 3.8 ms (limit 16 ms). In 100,000 words: find 7.5 ms (100 ms), replace all 74.8 ms (1 s), save 57.4 ms (200 ms), open a file 131.4 ms (1 s) |
 
 What became of the suggestions from P1 to P8 (choices are Claude's):
 
