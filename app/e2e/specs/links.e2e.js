@@ -9,8 +9,9 @@ import { editor, expectMarkdown, Key, press, type } from "../helpers.js";
 
 const file = (name) => path.join(book, `${name}.md`);
 const read = (name) => fs.readFileSync(file(name), "utf8");
-const last = () => browser.execute(() => document.querySelector(".status-bar .what")?.textContent ?? null);
-const button = (label) => $(".status-bar .last").$(`button=${label}`);
+const what = (place) => browser.execute((p) => document.querySelector(`.status-bar ${p} .what`)?.textContent ?? null, place);
+const left = () => what(".links");
+const button = (label, place = ".links") => $(`.status-bar ${place}`).$(`button=${label}`);
 const written = (name, text) =>
   browser.waitUntil(() => read(name) === text, { timeout: 10_000, timeoutMsg: `${name} is not ${text}` });
 
@@ -59,7 +60,7 @@ describe("Links", () => {
   });
 
   it("go back with the operation", async () => {
-    await button("Undo").click();
+    await button("Undo", ".last").click();
     await become(tree, `Publications Book start storm [calm] end ${rest}`);
     await expectMarkdown("[[calm]] came. Yes.\n");
     await written("start", "[[calm]] came. Yes.\n");
@@ -69,18 +70,26 @@ describe("Links", () => {
   it("wait for the user when another program renames the file", async () => {
     await rename("calm", "silent");
     await item("silent").waitForExist();
-    await become(last, "silent was renamed or moved outside Lexi, and links still name the old file");
+    await become(left, "silent was renamed or moved outside Lexi, and links still name the old file");
     expect(read("start")).toBe("[[calm]] came. Yes.\n");
     await button("Update Links").click();
     await expectMarkdown("[[silent|calm]] came. Yes.\n");
     await written("start", "[[silent|calm]] came. Yes.\n");
     await written("storm", "---\nlinks:\n  - to: '[[silent]]' # mine\n---\n\nSee [[silent|her]].\n");
-    await become(last, null);
+    await become(left, null);
 
+    // What Lexi did last can be undone all the same.
+    await item("end").click();
+    await press(Key.F2);
+    await type("last");
+    await press(Key.Enter);
+    await item("last").waitForExist();
     await rename("silent", "calm");
-    await browser.waitUntil(async () => (await last())?.startsWith("calm was renamed"));
+    await browser.waitUntil(async () => (await left())?.startsWith("calm was renamed"));
+    await button("Undo", ".last").click();
+    await item("end").waitForExist();
     await button("Dismiss").click();
-    await become(last, null);
+    await become(left, null);
     expect(read("start")).toBe("[[silent|calm]] came. Yes.\n");
   });
 });

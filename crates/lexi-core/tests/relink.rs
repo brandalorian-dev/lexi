@@ -1,6 +1,9 @@
 //! Links that follow a file with another name, in a document with its undo history (ADR-0018).
 
-use lexi_core::markdown::{MarkdownFile, read, with_links, write};
+use lexi_core::markdown::{
+    MarkdownFile, differs_in_links, metadata_of, read, same_but_title, unread_links, with_links,
+    write,
+};
 use lexi_core::metadata::Link;
 use lexi_core::{BlockContent, Editor, MarkKind, Position, Relink, Selection, link_name};
 use proptest::prelude::*;
@@ -226,5 +229,94 @@ proptest! {
             run(&mut a, op, 1e5 + i as f64 * 400.0, true);
             run(&mut b, op, 1e5 + i as f64 * 400.0, true);
         }
+    }
+}
+
+/// All of them lead to one file.
+fn merged() -> Relink {
+    let pairs = ["Mara", "a", "b", "map.png", "a#b"].map(|old| (old.to_owned(), "Nora".to_owned()));
+    pairs.into_iter().collect()
+}
+
+#[test]
+fn only_links_and_the_title_differ() {
+    let old = "---\nx: 1\nlinks:\n  - to: '[[a]]' # mine\n---\n\n[[Mara]] *and*  [[Nora]].\n";
+    let now = "---\nx: 1\nlinks:\n  - to: '[[b]]' # mine\n---\n\n[[Nora|Mara]] *and*  [[Nora]].\n";
+    assert!(differs_in_links(old, now) && differs_in_links(now, old));
+    assert!(!same_but_title(old, now));
+    let titled = old.replace("---\n\n", "title: A\n---\n\n");
+    assert!(same_but_title(old, &titled) && differs_in_links(now, &titled));
+    for (from, to) in [
+        ("x: 1", "x: 2"),
+        ("# mine", "# yours"),
+        ("and", "or"),
+        ("[[Nora]]", "[[Nora]] [[b]]"),
+        ("[[Nora]]", "Nora"),
+        ("  - to: '[[b]]' # mine\n", ""),
+    ] {
+        assert!(!differs_in_links(old, &now.replace(from, to)), "{to}");
+    }
+}
+
+#[test]
+fn links_in_a_header_that_cannot_be_read_are_known() {
+    let unread = |text: &str| unread_links(text, &metadata_of(text));
+    let link = "links:\n  - to: '[[Mara#x|her]]'\n";
+    assert_eq!(unread(&format!("---\n{link}---\n[[a]]")), [""; 0]);
+    assert_eq!(
+        unread(&format!("---\n{link}x: a: b\n---\n[[a]]")),
+        ["Mara#x"]
+    );
+    assert_eq!(unread("---\nlinks: '[[Mara]] [[a'\n---\n"), ["Mara"]);
+    assert_eq!(unread("[[Mara]]"), [""; 0]);
+}
+
+proptest! {
+    /// Links that have all got the same target get their own ones back, one by one.
+    #[test]
+    fn a_document_takes_links_one_by_one(
+        texts in prop::collection::vec(text(), 1..5),
+        ops in prop::collection::vec(op(), 0..10),
+        typed in prop::option::of((0..6usize, 0..12usize)),
+        more in prop::collection::vec(op(), 0..10),
+    ) {
+        let first = read(&format!("{}\n", texts.join("\n\n")));
+        let mut editor = Editor::new(first.document);
+        for (i, op) in ops.iter().enumerate() {
+            run(&mut editor, op, i as f64 * 400.0, false);
+        }
+        let before = write(editor.document(), &first.source);
+        let saved = read(&before).document;
+        // Empty paragraphs at the end, for example, are not saved.
+        prop_assume!(saved.same_content(editor.document()));
+        editor.follow_links(&merged());
+        let after = with_links(&before, &merged()).0;
+        prop_assume!(with_links(&before, &merged()).1 == 0);
+        prop_assert!(differs_in_links(&after, &before), "{after:?} {before:?}");
+        if let Some((block, offset)) = typed {
+            let caret = Selection::caret(position(&editor, block, offset));
+            // There is no caret in what cannot be edited.
+            if editor.set_selection(caret).is_err() {
+                return Ok(());
+            }
+            let _ = editor.type_text("x", 1e5);
+            // In a block with two links that are one now it cannot be told.
+            if !editor.take_links(&saved) {
+                return Ok(());
+            }
+            let links = |d: &lexi_core::Document| lexi_core::markdown::links(&write(d, &Default::default()));
+            let targets = |d| links(d).into_iter().map(|l| l.target).collect::<Vec<_>>();
+            prop_assert_eq!(targets(editor.document()), targets(&saved));
+        } else {
+            prop_assert!(editor.take_links(&saved));
+            prop_assert!(editor.document().same_content(&saved));
+        }
+        editor.document().check_invariants().unwrap();
+        for (i, op) in more.iter().enumerate() {
+            run(&mut editor, op, 2e5 + i as f64 * 400.0, false);
+            editor.document().check_invariants().unwrap();
+        }
+        while editor.undo().unwrap() {}
+        editor.document().check_invariants().unwrap();
     }
 }

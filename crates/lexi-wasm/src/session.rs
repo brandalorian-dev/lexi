@@ -84,15 +84,24 @@ impl Session {
     /// written does not matter.
     pub fn explains(before: &str, after: &str, old: Vec<String>, new: Vec<String>) -> bool {
         let to: Relink = old.into_iter().zip(new).collect();
-        let (followed, _) = markdown::with_links(before, &to);
-        let title = markdown::title_of(after);
-        let Ok(followed) = markdown::with_title(&followed, title.as_deref()) else {
+        markdown::same_but_title(&markdown::with_links(before, &to).0, after)
+    }
+
+    /// The same for a file whose links have changed each in its own way, as when undoing takes
+    /// back what made two of them alike. If its text `after` differs from `before` only in the
+    /// title and where the links lead, the document takes them over, and this returns true.
+    pub fn take_links(&mut self, before: &str, after: &str) -> bool {
+        if !markdown::differs_in_links(before, after) {
             return false;
-        };
-        let (a, b) = (markdown::read(&followed), markdown::read(after));
-        a.document.same_content(&b.document)
-            && a.document.style() == b.document.style()
-            && a.document.metadata() == b.document.metadata()
+        }
+        let file = markdown::read(after);
+        if !self.editor.take_links(&file.document) {
+            return false;
+        }
+        let blocks = self.editor.document().blocks().iter();
+        let ids: Vec<_> = blocks.map(|b| b.id()).collect();
+        self.source = file.source.with_ids(&file.document, &ids);
+        true
     }
 
     /// The files that links name, now or in the undo history.
@@ -611,6 +620,29 @@ mod tests {
         assert!(explains("---\ntitle: x\n---\n\n[[Nora|Mara]] ran."));
         assert!(!explains("[[Nora|Mara]] walked.\n"));
         assert!(!explains("[[Mara]] ran.\n"));
+
+        // An entry that Lexi does not know, and a comment, are something else.
+        let header = |more: &str| format!("---\naliases: [x]{more}\n---\n\n[[Mara]]\n");
+        let explains = |after: &str| Session::explains(&header(""), after, Vec::new(), Vec::new());
+        assert!(explains(&header("")));
+        assert!(!explains(&header("\nb: 1")));
+        assert!(!explains(&header(" # mine")));
+    }
+
+    #[test]
+    fn links_that_became_alike_get_their_own_targets_back() {
+        let before = "---\nx: 1\n---\n\n[[Nora|Mara]]  and *[[Nora]]*\n\n- [[Nora|a]]\n";
+        let after = "---\nx: 1\n---\n\n[[Mara]]  and *[[Nora]]*\n\n- [[Other|a]]\n";
+        let mut s = Session::from_markdown(before);
+        s.insert_text("x", 0.0).unwrap();
+        assert!(!s.take_links(before, &after.replace("x: 1", "x: 2")));
+        assert!(s.take_links(before, after));
+        // What nobody has written in keeps its form.
+        let list = "\n\n- [[Other|a]]\n";
+        assert!(s.markdown().contains("x[[Mara]]  and [[Nora|*Nora*]]"));
+        assert!(s.markdown().ends_with(list));
+        assert!(s.undo().unwrap());
+        assert_eq!(s.markdown(), after);
     }
 
     #[test]

@@ -580,6 +580,12 @@ function unlinkedNotice(files: readonly string[]): string[] {
   return [`Some links could not be changed. They are in: ${files.slice(0, LISTED).join(", ")}${more}.`];
 }
 
+/** What to say when Lexi was stopped before all links had followed, and some still cannot. */
+export function unfinishedNotice(files: readonly string[], items: readonly ProjectItem[]): string {
+  const names = files.map((path) => findItem(items, path)?.name ?? path.replace(/^.*\//, ""));
+  return `Lexi was closed before links had followed a renamed or moved file. ${unlinkedNotice(names).join("")}`;
+}
+
 /** Links to files that another program has renamed or moved: what they name, and where that file is now. */
 export interface LinksLeft {
   readonly root: string;

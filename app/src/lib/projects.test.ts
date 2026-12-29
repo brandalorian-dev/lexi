@@ -60,6 +60,8 @@ function setup() {
   };
   /** What open documents name, each time that links caught up. */
   const caughtUp: string[][] = [];
+  /** The files whose links could not follow after a crash. */
+  const unlinked: string[] = [];
   /** Where the items of the last operation were. */
   let lastMoved: string[] = [];
   /** The item that an operation on several fails at. */
@@ -82,7 +84,7 @@ function setup() {
     async open(root) {
       const project = get(root);
       opened.unshift(...(opened.includes(root) ? [] : [root]));
-      return { project, session: JSON.parse(JSON.stringify(sessions.get(root) ?? null)) };
+      return { project, session: JSON.parse(JSON.stringify(sessions.get(root) ?? null)), unlinked };
     },
     release: async (root) => void released.push(root),
     read: async (root) => get(root),
@@ -213,7 +215,7 @@ function setup() {
       .join(" ");
   const view = (): FakeView => (tabs as unknown as { active: { document: FakeView } }).active.document;
   const selected = (): string[] => [...state.selection.items];
-  return { p, tabs, disk, projects, sessions, answers, asked, caughtUp, fail, backend, move, put, watched, released, item, row, view, selected, state: () => state };
+  return { p, tabs, disk, projects, sessions, answers, asked, caughtUp, unlinked, fail, backend, move, put, watched, released, item, row, view, selected, state: () => state };
 }
 
 beforeEach(() => {
@@ -1164,6 +1166,34 @@ describe("links to files that another program has renamed", () => {
     t.p.linksLeft({ root: "/Saga", links: [["Old name", "Research/New.md"]] });
     await t.p.close();
     expect(t.state().left).toEqual([]);
+  });
+});
+
+describe("links that Lexi could not finish", () => {
+  it("are told about when the project opens", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    expect(t.state().message).toBeNull();
+    await t.p.close();
+    t.unlinked.push("Research/x.md");
+    await t.p.open("/Saga");
+    expect(t.state().message).toContain("links had followed");
+    expect(t.state().message).toContain("They are in: x.md.");
+  });
+
+  it("do not take the way to undo the last operation", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    t.p.select(START);
+    await t.p.archive();
+    const { last } = t.state();
+    expect(last).not.toBeNull();
+    t.p.linksLeft({ root: "/Saga", links: [["Old name", "Research/New.md"]] });
+    expect(t.state().last).toBe(last);
+    await t.p.catchUp();
+    expect(t.state()).toMatchObject({ left: [], last });
+    await t.p.undo();
+    expect(t.disk.files.has(`/Saga/${START}`)).toBe(true);
   });
 });
 

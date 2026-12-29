@@ -454,13 +454,16 @@ export class Tabs<D extends TabDocument> {
           else tab.file.release();
         }
         const rootIdentity = await this.backend.identity(root).catch(() => root);
+        // Lexi changes no links in a file outside the project that one in it only leads to.
+        const isOurs = (tab: Tab<D>): boolean => tab.file.isReallyIn(rootIdentity);
         const isMoving = (tab: Tab<D>): boolean => held.some((h) => h.tab === tab);
         for (const tab of this.tabs) {
-          if (tab.asleep || isMoving(tab) || tab.file.within(root, rootIdentity) === null) continue;
+          if (tab.asleep || isMoving(tab) || tab.file.within(root, rootIdentity) === null || !isOurs(tab)) continue;
           if (tab.file.linkNames.length > 0 && (await tab.file.holdForLinks())) linked.push(tab);
         }
         const open = [...held.map((h) => h.tab), ...linked].filter((tab) => !tab.asleep);
-        const names = new Set(open.flatMap((tab) => tab.file.linkNames));
+        const names = new Set(open.filter(isOurs).flatMap((tab) => tab.file.linkNames));
+        const ours = new Set(held.filter((h) => isOurs(h.tab)).map((h) => h.tab));
         ran = true;
         const { moves, links } = await run([...names]);
         const gone = new Set<Tab<D>>();
@@ -469,7 +472,15 @@ export class Tabs<D extends TabDocument> {
         for (const { tab, at, rest } of held) {
           const to = moves.get(at);
           if (to === null) gone.add(tab);
-          else follow.push(await tab.file.followed(to === undefined ? null : rest === "" ? to : fullPath(to, rest), links));
+          else {
+            const now = to === undefined ? null : rest === "" ? to : fullPath(to, rest);
+            follow.push(await tab.file.followed(now, ours.has(tab) ? links : []));
+          }
+        }
+        // The user goes on writing meanwhile: what an input method has not given yet would be
+        // lost when the page is drawn. From here on nothing comes in between.
+        while (open.some((tab) => tab.document.composing)) {
+          for (const tab of open) await tab.document.finishComposition();
         }
         settled();
         for (const move of follow) move();

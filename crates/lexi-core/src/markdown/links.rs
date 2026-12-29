@@ -3,14 +3,15 @@
 //! its [`Metadata`](crate::Metadata).
 
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::ops::Range;
 
 use pulldown_cmark::{CowStr, Event, LinkType, Parser, Tag, TagEnd};
 
 use super::link_target_is_writable;
-use super::read::options;
-use super::title::{body_start, metadata_of, with_metadata};
+use super::read::{options, read};
+use super::title::{body_start, metadata_of, title_of, with_metadata, with_title};
 use super::write::link_to;
 use crate::relink::Relink;
 
@@ -105,7 +106,8 @@ pub fn links(text: &str) -> Vec<TextLink> {
 
 /// The text with other targets for its links, and how many of them had to stay as they
 /// were. `change` gives the new target for one, or `None` if it stays. The words a link
-/// shows stay, and so does everything else in the text.
+/// shows stay, and so does everything else in the text. It is asked once for each link, in
+/// their order.
 pub fn with_targets(text: &str, change: impl Fn(&str) -> Option<String>) -> (String, usize) {
     let mut changes: Vec<Change> = Vec::new();
     let mut failed = 0;
@@ -167,6 +169,44 @@ pub fn with_links(text: &str, to: &Relink) -> (String, usize) {
     };
     let (text, more) = with_targets(&text, |target| to.target(target));
     (text, failed + more)
+}
+
+/// Whether all that is different between two texts of a file is its title and where its links
+/// lead. How it is written does not matter outside the header.
+pub fn differs_in_links(before: &str, after: &str) -> bool {
+    with_links_of(before, after).is_some_and(|text| same_but_title(&text, after))
+}
+
+/// Whether two texts of a file say the same but for the title. In the header everything
+/// counts, also what Lexi does not know.
+pub fn same_but_title(before: &str, after: &str) -> bool {
+    let Ok(before) = with_title(before, title_of(after).as_deref()) else {
+        return false;
+    };
+    let (a, b) = (read(&before), read(after));
+    a.source.header() == b.source.header() && a.document.same_content(&b.document)
+}
+
+/// The text with its links leading where those of `other` lead, one by one. `None` if they
+/// are not as many, or cannot.
+fn with_links_of(text: &str, other: &str) -> Option<String> {
+    let mut metadata = metadata_of(text).metadata;
+    let theirs = metadata_of(other).metadata;
+    if metadata.links.len() != theirs.links.len() {
+        return None;
+    }
+    for (link, other) in metadata.links.iter_mut().zip(&theirs.links) {
+        link.set_target(other.target());
+    }
+    let text = with_metadata(text, &metadata).ok()?;
+    let theirs = links(other);
+    if links(&text).len() != theirs.len() {
+        return None;
+    }
+    // It is asked once for each link, in their order.
+    let theirs = RefCell::new(theirs.into_iter());
+    let (text, failed) = with_targets(&text, |_| Some(theirs.borrow_mut().next()?.target));
+    (failed == 0).then_some(text)
 }
 
 /// Where the blocks of a text stand that are in no other block.

@@ -74,6 +74,17 @@ export class FakeView implements TabDocument {
     this.text = this.text.replace(/\[\[(.*?)\]\]/g, (whole, name: string) => (now.has(name) ? `[[${now.get(name)}]]` : whole));
     this.undoneLinks = this.undoneLinks.map((name) => now.get(name) ?? name);
     this.revision++;
+    this.onChange?.();
+  }
+  takeLinks(before: string, after: string): boolean {
+    const link = /\[\[(.*?)\]\]/g;
+    const names = [...after.matchAll(link)].map(([whole]) => whole);
+    const bare = (text: string): string => text.replace(link, "[[]]");
+    if (bare(before) !== bare(after) || (this.text.match(link) ?? []).length !== names.length) return false;
+    this.text = this.text.replace(link, () => names.shift() ?? "");
+    this.revision++;
+    this.onChange?.();
+    return true;
   }
   linkNames(): string[] {
     return [...this.text.matchAll(/\[\[(.*?)\]\]/g)].map(([, name = ""]) => name).concat(this.undoneLinks);

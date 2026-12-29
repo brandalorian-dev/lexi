@@ -862,6 +862,80 @@ describe("operations on open files", () => {
     expect(t.disk.files.get("/p/c.md")).toBe("[[z]]");
   });
 
+  it("take links over one by one when the disk says so", async () => {
+    const t = setup();
+    t.disk.files.set("/p/b.md", "[[z]] and [[z]]");
+    await t.tabs.openNamed("/p/b.md");
+    const [b] = t.made;
+    const undo = (during?: () => void): Promise<boolean> =>
+      t.tabs.relocate([], "/p", async () => {
+        t.disk.files.set("/p/b.md", "[[a]] and [[z]]");
+        during?.();
+        return { moves: new Map(), links: [["z", "a"]] };
+      }, nothing);
+    await undo();
+    expect([b!.text, b!.reloads]).toEqual(["[[a]] and [[z]]", 0]);
+    expect(t.state().active?.file).toMatchObject({ dirty: false, conflict: null, news: null });
+    // With something typed meanwhile, too.
+    t.disk.files.set("/p/b.md", "[[z]] and [[z]]");
+    await t.tabs.look([]);
+    await undo(() => b!.type("!"));
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(t.disk.files.get("/p/b.md")).toBe("[[a]] and [[z]]!");
+    expect(t.state().active?.file).toMatchObject({ dirty: false, conflict: null });
+  });
+
+  it("wait for an input method", async () => {
+    const t = setup();
+    t.disk.files.set("/p/b.md", "[[a]]");
+    await t.tabs.openNamed("/p/b.md");
+    const [b] = t.made;
+    await t.tabs.relocate([], "/p", async () => {
+      b!.preedit = "日本";
+      t.disk.files.set("/p/b.md", "[[z]]");
+      return { moves: new Map(), links: [["a", "z"]] };
+    }, nothing);
+    expect([b!.text, b!.composing]).toEqual(["[[z]]日本", false]);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(t.disk.files.get("/p/b.md")).toBe("[[z]]日本");
+  });
+
+  it("leave a file outside the project alone that a link in it leads to", async () => {
+    const t = setup();
+    t.disk.files.set("/p/b.md", "[[a]]");
+    t.disk.links.set("/p/b.md", "/out/b.md");
+    await t.tabs.openNamed("/p/b.md");
+    let named: string[] = [];
+    const run = async (names: string[]) => {
+      named = names;
+      return { moves: new Map(), links: [["a", "z"]] as Array<[string, string]> };
+    };
+    await t.tabs.relocate([], "/p", run, nothing);
+    await t.tabs.relocate(["/p/b.md"], "/p", run, nothing);
+    expect([t.made[0]!.text, ...named]).toEqual(["[[a]]"]);
+    expect(t.state().active?.file.dirty).toBe(false);
+  });
+
+  it("do not save text from before a crash that the user has not decided about", async () => {
+    const t = setup();
+    t.disk.files.set("/p/b.md", "[[a]] on disk");
+    const copy = { path: "/p/b.md", name: "b.md", version: "[[a]] on disk", text: "[[a]] restored" };
+    await t.tabs.restoreCopy(copy);
+    const file = () => t.state().tabs.find((tab) => tab.file.path === "/p/b.md")?.file;
+    expect(file()).toMatchObject({ dirty: true, news: "restored" });
+    await t.tabs.relocate([], "/p", async () => {
+      t.disk.files.set("/p/b.md", "[[z]] on disk");
+      return { moves: new Map(), links: [["a", "z"]] };
+    }, nothing);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_LATEST_MS * 2);
+    expect(t.disk.files.get("/p/b.md")).toBe("[[z]] on disk");
+    expect(file()).toMatchObject({ dirty: true, conflict: null, news: "restored" });
+    // Once the user goes on writing, it is saved.
+    t.made.find((view) => view.text === "[[z]] restored")!.type("!");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(t.disk.files.get("/p/b.md")).toBe("[[z]] restored!");
+  });
+
   it("show what another program changed meanwhile", async () => {
     const t = setup();
     await t.open("a");

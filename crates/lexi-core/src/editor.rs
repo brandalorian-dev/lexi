@@ -940,7 +940,49 @@ impl Editor {
                 }
             });
         }
-        // Once the length of every block is known.
+        self.follow_lengths(&resized);
+    }
+
+    /// Lets the links lead where those of `other` lead, which is this document as it is on
+    /// disk now, or before something was written in it. That is no edit, as with
+    /// [`follow_links`](Self::follow_links), and the undo history stays as it is. Returns
+    /// false, and changes nothing, if it cannot be told which link is which.
+    pub fn take_links(&mut self, other: &Document) -> bool {
+        let (links, theirs) = (&self.doc.metadata.links, &other.metadata.links);
+        if self.doc.blocks.len() != other.blocks.len() || links.len() != theirs.len() {
+            return false;
+        }
+        let blocks = self.doc.blocks.iter().zip(&other.blocks);
+        let new = blocks.map(|(a, b)| relink::with_links_of(&a.content, &b.content));
+        let Some(new) = new.collect::<Option<Vec<_>>>() else {
+            return false;
+        };
+        let mut resized = Resized::default();
+        for (block, new) in self.doc.blocks.iter_mut().zip(new) {
+            if block.content != new {
+                resized.note(block.id, block.content.text.len(), new.text.len());
+                block.content = new;
+                self.changes.update(block.id);
+            }
+        }
+        for (link, other) in self
+            .doc
+            .metadata
+            .links
+            .iter_mut()
+            .zip(&other.metadata.links)
+        {
+            if link.target() != other.target() {
+                link.set_target(other.target());
+                self.changes.metadata = true;
+            }
+        }
+        self.follow_lengths(&resized);
+        true
+    }
+
+    /// Selections can end in a block that has another length now.
+    fn follow_lengths(&mut self, resized: &Resized) {
         resized.selection(&mut self.selection);
         for group in self.undo.iter_mut().chain(&mut self.redo) {
             group.each_mut(&mut |tx| {

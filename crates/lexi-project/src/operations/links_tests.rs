@@ -114,8 +114,8 @@ fn says_which_files_could_not_follow() {
     let damaged = "---\nx: a: b\nlinks:\n  - to: '[[Mara]]'\n---\n[[Mara]]\n";
     put_file(&project, "Research/1.md", damaged);
     let done = following(&project, |p| p.rename(MARA, "Nora"));
-    // What is in the text follows also where the header cannot be read.
-    assert_eq!(done.notices, []);
+    // What is in the text follows also where the header cannot be read, and that is said.
+    assert_eq!(done.notices, [Notice::Links("Research/1.md".into())]);
     assert!(text(&project, "Research/1.md").ends_with("'[[Mara]]'\n---\n[[Nora|Mara]]\n"));
 
     // From another program: no link can have such a path.
@@ -175,6 +175,164 @@ fn what_another_program_moved_can_follow() {
     fs::remove_file(&to).unwrap();
     index.update(listed(&project.tree()));
     assert_eq!(index.left_behind(), []);
+}
+
+/// A file that cannot be written now, but perhaps later.
+#[cfg(unix)]
+struct Held(std::path::PathBuf);
+
+#[cfg(unix)]
+impl Held {
+    /// No file can take the place of one in this folder, as when a program holds it.
+    fn new(folder: std::path::PathBuf) -> Option<Self> {
+        let held = Self(folder);
+        held.set(0o555);
+        // The system's administrator may write all the same.
+        fs::write(held.0.join("try"), "").is_err().then_some(held)
+    }
+
+    fn set(&self, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&self.0, fs::Permissions::from_mode(mode)).unwrap();
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.set(0o755);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn what_cannot_be_finished_is_done_the_next_time() {
+    let temp = Temp::new();
+    let project = story(&temp);
+    let a = "Publications/Book/a.md";
+    put_file(&project, a, "[[Mara]]\n");
+    let rename = |p: &Project| p.rename(MARA, "Nora");
+    // The first file is changed, and then Lexi is stopped.
+    let is_done = || text(&project, a) == "[[Nora|Mara]]\n";
+    for after in 0..20 {
+        let mut index = Index::new(project.root());
+        let _ = stopped(Some(after), || project.following(&mut index, &[], rename));
+        if project.root().join(NORA).is_file() {
+            break;
+        }
+    }
+    assert!(project.has_unfinished_links() && !is_done());
+    let finish = || project.finish_links(&mut Index::new(project.root()));
+    let Some(held) = Held::new(project.root().join("Publications/Book")) else {
+        return;
+    };
+    assert_eq!(finish().notices, [Notice::Links(a.into())]);
+    assert!(project.has_unfinished_links());
+    // Another operation does not forget it, and what it moves is followed.
+    let moved = "Compendium/Characters/Minor";
+    following(&project, |p| p.move_items(&[NORA], moved, None));
+    following(&project, |p| p.create_file("Research", "x", None));
+    assert_eq!(finish().notices, [Notice::Links(a.into())]);
+    drop(held);
+    assert_eq!(finish().notices, []);
+    assert!(is_done() && !project.has_unfinished_links());
+
+    // One that is marked as read-only stays so: it is said once.
+    put_file(&project, a, "[[Nora]]\n");
+    let file = project.root().join(a);
+    let mut rights = fs::metadata(&file).unwrap().permissions();
+    rights.set_readonly(true);
+    fs::set_permissions(&file, rights).unwrap();
+    let done = following(&project, |p| {
+        p.rename("Compendium/Characters/Minor/Nora.md", "Mara")
+    });
+    assert_eq!(done.notices, [Notice::Links(a.into())]);
+    assert!(!project.has_unfinished_links());
+}
+
+const NORA: &str = "Compendium/Characters/Major/Nora.md";
+
+#[test]
+fn catching_up_is_finished_after_a_crash() {
+    for after in 0..12 {
+        let temp = Temp::new();
+        let project = story(&temp);
+        put_file(&project, "Research/1.md", "[[Mara]]\n");
+        let mut index = index(&project);
+        fs::rename(project.root().join(MARA), project.root().join(NORA)).unwrap();
+        index.update(listed(&project.tree()));
+        let left = index.left_behind().len();
+        assert_eq!(left, 3);
+        let done = stopped(Some(after), || project.catch_up(&mut index, &[]));
+        let changed = |file: &str| text(&project, file).contains("[[Nora|Mara]]");
+        let files = ["Publications/Book/a.md", "Research/1.md", NORA];
+        let count = files.iter().filter(|f| changed(f)).count();
+        assert!(done.is_none() || (count == 3 && !project.has_unfinished_links()));
+        // None, or what is known of the rest is on disk.
+        assert!(count == 0 || count == 3 || project.has_unfinished_links());
+        let is_known = project.has_unfinished_links();
+        project.finish_links(&mut Index::new(project.root()));
+        assert!(!is_known || files.iter().all(|f| changed(f)), "{after}");
+        assert!(!project.has_unfinished_links());
+    }
+}
+
+#[test]
+fn what_lexi_moved_is_not_taken_for_moved_by_others() {
+    let temp = Temp::new();
+    let project = story(&temp);
+    let mut index = index(&project);
+    let a = "Publications/Book/a.md";
+    let set_readonly = |is: bool| {
+        let file = project.root().join(a);
+        let mut rights = fs::metadata(&file).unwrap().permissions();
+        rights.set_readonly(is);
+        fs::set_permissions(&file, rights).unwrap();
+    };
+    set_readonly(true);
+    let done = project.following(&mut index, &[], |p| p.rename(MARA, "Nora"));
+    set_readonly(false);
+    assert_eq!(done.unwrap().notices, [Notice::Links(a.into())]);
+    index.update(listed(&project.tree()));
+    assert_eq!(index.resolve("Mara"), Target::Nothing);
+    assert_eq!(index.left_behind(), []);
+    assert!(index.contents(NORA).is_some());
+
+    // What another program has moved is still known after Lexi has moved it on.
+    let b = "Publications/Book/b.md";
+    put_file(&project, b, "me");
+    put_file(&project, "Research/2.md", "[[b]]");
+    index.update(listed(&project.tree()));
+    fs::rename(project.root().join(b), project.root().join("Research/c.md")).unwrap();
+    index.update(listed(&project.tree()));
+    let left = |path: &str| [("b".to_owned(), path.to_owned())];
+    assert_eq!(index.left_behind(), left("Research/c.md"));
+    let done = project.following(&mut index, &[], |p| p.rename("Research/c.md", "d"));
+    assert_eq!(done.unwrap().links, []);
+    index.update(listed(&project.tree()));
+    assert_eq!(index.left_behind(), left("Research/d.md"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_of_the_system_is_followed_where_it_leads() {
+    use std::os::unix::fs::symlink;
+    let temp = Temp::new();
+    let project = story(&temp);
+    let real = project.root().join("Publications/Book/a.md");
+    symlink(&real, project.root().join("Research/link.md")).unwrap();
+    let done = following(&project, |p| p.rename(MARA, "Nora"));
+    assert_eq!(done.notices, []);
+    assert!(text(&project, "Research/link.md").starts_with("[[Nora|Mara]]"));
+    new_paths(following(&project, |p| p.undo(&done.undo.clone().unwrap())));
+
+    // Lexi does not write outside the project.
+    let outside = project.root().parent().unwrap().join("outside.md");
+    fs::write(&outside, "[[Mara]]").unwrap();
+    symlink(&outside, project.root().join("Research/far.md")).unwrap();
+    let done = following(&project, |p| p.rename(MARA, "Nora"));
+    assert_eq!(done.notices, [Notice::Links("Research/far.md".into())]);
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "[[Mara]]");
 }
 
 const FILES: [&str; 7] = [

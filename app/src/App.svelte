@@ -106,6 +106,8 @@
   let aboutDialog: AboutDialog;
   let undoButton: HTMLButtonElement | undefined = $state();
   let dismissButton: HTMLButtonElement | undefined = $state();
+  let linksButton: HTMLButtonElement | undefined = $state();
+  let leaveButton: HTMLButtonElement | undefined = $state();
   let toolbar: Toolbar;
   let contextMenu: ContextMenu;
   let findBar: FindBar;
@@ -125,14 +127,8 @@
     return `${width("explorer")} auto minmax(0, 1fr) auto ${width("information")}`;
   });
 
-  /** What the status bar says about the project, and what can be done about it. */
-  const noticed = $derived.by(() => {
-    const { left, last, project } = projectsState;
-    if (left.length > 0) {
-      return { text: leftNotice(left, project?.items ?? []), act: UPDATE_LINKS, dismiss: LEAVE_LINKS };
-    }
-    return last && { text: last.text, act: UNDO_OPERATION, dismiss: DISMISS_OPERATION };
-  });
+  /** What the status bar says about links that another program has left behind. */
+  const linksLeft = $derived(leftNotice(projectsState.left, projectsState.project?.items ?? []));
 
   const commandContext: CommandContext = {
     get view() {
@@ -192,8 +188,8 @@
         undo: () => p.undo(document.activeElement !== undoButton),
         dismiss: () => p.dismiss(document.activeElement !== dismissButton),
         hasLinksLeft: projectsState.left.length > 0,
-        updateLinks: () => p.catchUp(document.activeElement !== undoButton),
-        leaveLinks: () => p.leaveLinks(document.activeElement !== dismissButton),
+        updateLinks: () => p.catchUp(document.activeElement !== linksButton),
+        leaveLinks: () => p.leaveLinks(document.activeElement !== leaveButton),
       };
     },
     get selection() {
@@ -722,23 +718,41 @@
     <span class="path" title={shownFile?.path}>
       {shownFile ? (shownPath ?? "Not saved to a file yet") : "No file is open"}{shownFile?.dirty ? " · Unsaved changes" : ""}
     </span>
-    <!-- Both always there, so that screen readers notice when something comes in. -->
+    <!-- All always there, so that screen readers notice when something comes in. -->
     <span class="news" role="status">{shownFile?.news ? NEWS[shownFile.news] : ""}</span>
     <span class="last" role="status">
-      {#if noticed}
-        <span class="what" title={noticed.text}>{noticed.text}</span>
+      {#if projectsState.last}
+        <span class="what" title={projectsState.last.text}>{projectsState.last.text}</span>
         ·
         <button
           type="button"
           bind:this={undoButton}
           onmousedown={(e) => e.preventDefault()}
-          onclick={() => noticed?.act.run(commandContext)}>{noticed.act.label}</button
+          onclick={() => UNDO_OPERATION.run(commandContext)}>{UNDO_OPERATION.label}</button
         >
         <button
           type="button"
           bind:this={dismissButton}
           onmousedown={(e) => e.preventDefault()}
-          onclick={() => noticed?.dismiss.run(commandContext)}>{noticed.dismiss.label}</button
+          onclick={() => DISMISS_OPERATION.run(commandContext)}>{DISMISS_OPERATION.label}</button
+        >
+      {/if}
+    </span>
+    <span class="links" role="status">
+      {#if projectsState.left.length > 0}
+        <span class="what" title={linksLeft}>{linksLeft}</span>
+        ·
+        <button
+          type="button"
+          bind:this={linksButton}
+          onmousedown={(e) => e.preventDefault()}
+          onclick={() => UPDATE_LINKS.run(commandContext)}>{UPDATE_LINKS.label}</button
+        >
+        <button
+          type="button"
+          bind:this={leaveButton}
+          onmousedown={(e) => e.preventDefault()}
+          onclick={() => LEAVE_LINKS.run(commandContext)}>{LEAVE_LINKS.label}</button
         >
       {/if}
     </span>
@@ -1002,7 +1016,8 @@
     display: flex;
   }
 
-  .last {
+  .last,
+  .links {
     display: flex;
     gap: 0.3rem;
     /* The path gives way first. */
@@ -1011,17 +1026,26 @@
     white-space: nowrap;
   }
 
-  .last .what {
+  /* The last operation can be there too. */
+  .links {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+
+  .last .what,
+  .links .what {
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  .last button {
+  .last button,
+  .links button {
     padding: 0;
     text-decoration: underline;
   }
 
   .last button,
+  .links button,
   .about,
   .typing-aids,
   .zoom button {
@@ -1035,6 +1059,7 @@
   }
 
   .last button:hover,
+  .links button:hover,
   .about:hover,
   .typing-aids:hover,
   .zoom button:hover {

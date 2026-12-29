@@ -89,6 +89,14 @@ describe("links that follow a file", () => {
     expect(view.markdown()).toBe("[[Mara]] ran.\n\nShe _and_ [[Mara|her]].\n");
     expect(doc.explains("[[Mara]] a\n", "[[Nora|Mara]] a\n", links)).toBe(true);
     expect(doc.explains("[[Mara]] a\n", "[[Nora|Mara]] b\n", links)).toBe(false);
+    // Two that were alike get their own back, and what can be undone stays.
+    const before = view.markdown();
+    view.paste({ html: "", text: "y" });
+    expect(doc.takeLinks(before, "x\n")).toBe(false);
+    expect(doc.takeLinks(before, "[[Mara]] ran.\n\nShe _and_ [[Other|her]].\n")).toBe(true);
+    expect(view.markdown()).toContain("She _and_ [[Other|her]].\n");
+    view.undo();
+    expect(view.markdown()).toBe("[[Mara]] ran.\n\nShe _and_ [[Other|her]].\n");
   });
 });
 

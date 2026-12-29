@@ -126,6 +126,13 @@ impl Editor {
         Session::explains(before, after, old, new)
     }
 
+    /// If only the title and the targets of links differ between the texts `before` and
+    /// `after` of the file, takes the links over one by one, and returns true.
+    #[wasm_bindgen(js_name = takeLinks)]
+    pub fn take_links(&mut self, before: &str, after: &str) -> bool {
+        self.session.take_links(before, after)
+    }
+
     /// The files that links name, now or in the undo history.
     #[wasm_bindgen(js_name = linkNames)]
     pub fn link_names(&self) -> Vec<String> {

@@ -13,7 +13,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use lexi_core::link_name;
-use lexi_core::markdown::{HeaderMetadata, TextLink, link_target_is_writable, links, metadata_of};
+use lexi_core::markdown::{
+    HeaderMetadata, TextLink, link_target_is_writable, links, metadata_of, unread_links,
+};
 
 use crate::file::{self, FileError, Version};
 use crate::names::folded;
@@ -63,6 +65,8 @@ pub struct Contents {
     pub header: HeaderMetadata,
     /// The links in its text.
     pub links: Vec<TextLink>,
+    /// What links in the header name that cannot be read, as far as that shows.
+    pub unread: Vec<String>,
 }
 
 /// What a link leads to.
@@ -196,6 +200,8 @@ pub struct Index {
     /// The files that are new, and since when.
     lately: Vec<(String, Instant)>,
     left: Vec<(String, String)>,
+    /// Where Lexi has moved files since, or that they are gone.
+    moved: HashMap<String, Option<String>>,
 }
 
 /// A program that moves a file can make the new one a while before the old one goes. For so
@@ -212,6 +218,7 @@ impl Index {
             entries: Vec::new(),
             lately: Vec::new(),
             left: Vec::new(),
+            moved: HashMap::new(),
         }
     }
 
@@ -228,6 +235,7 @@ impl Index {
         files: Vec<Listed>,
         goes_on: &(dyn Fn() -> bool + Sync),
     ) -> Option<bool> {
+        self.take_moved();
         let read: Vec<_> = {
             let known = |file: &Listed| {
                 let i = *self.places.by_path.get(&file.path)?;
@@ -345,6 +353,44 @@ impl Index {
     #[must_use]
     pub fn left_behind(&self) -> &[(String, String)] {
         &self.left
+    }
+
+    /// To call after Lexi has moved files: `place` says where each is now, or `None` if it is
+    /// gone. So they do not count as moved by another program. The index has that after the
+    /// next [`update`](Self::update), which an operation does not wait for.
+    pub(crate) fn moved(&mut self, place: impl Fn(&str) -> Option<String>) {
+        self.take_moved();
+        let files = self.places.files.iter().map(|f| &f.path);
+        let known = files.chain(self.left.iter().map(|(_, path)| path));
+        let known = known.chain(self.lately.iter().map(|(path, _)| path));
+        let moved = known.map(|path| (path.clone(), place(path)));
+        self.moved = moved
+            .filter(|(old, now)| now.as_ref() != Some(old))
+            .collect();
+    }
+
+    fn take_moved(&mut self) {
+        if self.moved.is_empty() {
+            return;
+        }
+        let moved = std::mem::take(&mut self.moved);
+        let place = |path: &str| match moved.get(path) {
+            Some(now) => now.clone(),
+            None => Some(path.to_owned()),
+        };
+        let files = std::mem::take(&mut self.places).files.into_iter();
+        let there = files.zip(std::mem::take(&mut self.entries));
+        let there = there.filter_map(|(mut file, entry)| {
+            file.path = place(&file.path)?;
+            Some((file, entry))
+        });
+        let (files, entries) = there.unzip();
+        self.places = Places::new(files);
+        self.entries = entries;
+        self.lately.retain_mut(|(path, _)| follow(path, place));
+        self.left.retain_mut(|(_, path)| follow(path, place));
+        self.connect();
+        self.left = self.still_left();
     }
 
     /// Reads the files again that have changed on disk. What was made, moved or deleted since
@@ -490,6 +536,14 @@ fn stem_of<'a>(file: &Listed, name: &'a str) -> &'a str {
 }
 
 /// Reads a file, unless `known` still says what is in it.
+/// Puts the path where the file is now. False if it is gone.
+fn follow(path: &mut String, place: impl Fn(&str) -> Option<String>) -> bool {
+    let now = place(path);
+    let is_there = now.is_some();
+    *path = now.unwrap_or_default();
+    is_there
+}
+
 fn read(path: &Path, known: Option<&Entry>) -> (Option<Stamp>, Option<Arc<Contents>>) {
     // Taken before reading: a change after that has another one.
     let stamp = Stamp::of(path);
@@ -504,9 +558,11 @@ fn read(path: &Path, known: Option<&Entry>) -> (Option<Stamp>, Option<Arc<Conten
         // Mostly the same, as after a program that only touches files.
         Ok((_, version)) if old.is_some_and(|o| o.version == version) => (stamp, old.cloned()),
         Ok((text, version)) => {
+            let header = metadata_of(&text);
             let contents = Contents {
                 version,
-                header: metadata_of(&text),
+                unread: unread_links(&text, &header),
+                header,
                 links: links(&text),
             };
             (stamp, Some(Arc::new(contents)))

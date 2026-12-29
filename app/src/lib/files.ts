@@ -74,6 +74,11 @@ export interface DocumentView {
   linkNames(): string[];
   /** Whether that is all there is between the texts `before` and `after`, however it is written. */
   explains(before: string, after: string, links: LinkChanges): boolean;
+  /**
+   * If only the title and what links name differ between these texts, takes the links over one
+   * by one, and returns true. For links that were alike and no longer are.
+   */
+  takeLinks(before: string, after: string): boolean;
   focus(): void;
   /** The same, unless a part of the window that keeps the focus has it (the find bar). */
   returnFocus(): void;
@@ -214,6 +219,8 @@ export class DocumentFile {
   private givenUp = false;
   /** The revision of text that was restored after a crash: autosave leaves the disk alone until it changes. */
   private restored: number | null = null;
+  /** What has changed in the document comes from the disk (`takeOver`). */
+  private taking = false;
   /** What the copy for a crash is of; null without one. */
   private copied: { revision: number; path: string | null; version: Version | null } | null = null;
   private copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -505,11 +512,17 @@ export class DocumentFile {
     return () => {
       this.identity = identity;
       if (path !== null) this.set({ path, name: fileName(path) });
+      const isRestored = this.restored === this.view.revision;
+      this.taking = true;
       try {
         this.takeOver(before, now, links);
       } catch (error) {
         // The next save finds that the file is another one.
         console.error("lexi: what has changed in the file could not be taken over", error);
+      } finally {
+        this.taking = false;
+        // It is still for the user to say what becomes of it.
+        if (isRestored) this.restored = this.view.revision;
       }
     };
   }
@@ -521,13 +534,11 @@ export class DocumentFile {
     if (links.length > 0) this.view.followLinks(links);
     if (isChanged) {
       const { version, text } = now;
-      if (isSaved && this.view.markdown() === text) {
+      const isSame = (): boolean => isSaved && this.view.markdown() === text;
+      if (isSame() || this.view.explains(before, text, links) || this.view.takeLinks(before, text)) {
         this.version = version;
-        return this.markSaved(text, this.view.revision);
-      }
-      if (this.view.explains(before, text, links)) {
+        if (isSame()) return this.markSaved(text, this.view.revision);
         // The user has typed meanwhile, or the document writes the same in another way.
-        this.version = version;
         this.savedText = text;
       } else if (isSaved) {
         this.view.reload(text);
@@ -548,6 +559,11 @@ export class DocumentFile {
     this.resume();
   }
 
+  /** Whether the file is in a folder with this identity, and not only a link of the system to it. */
+  isReallyIn(folder: string): boolean {
+    return this.identity === null || placeIn(folder, this.identity) !== null;
+  }
+
   /** The rest of the file's path if it is `folder` or in it, else null. */
   within(folder: string, identity: string): string | null {
     const rest = (whole: string | null, start: string): string | null =>
@@ -558,7 +574,7 @@ export class DocumentFile {
 
   /** To call after every change of the view's revision. */
   documentChanged(): void {
-    if (this.view.revision === this.seenRevision) return;
+    if (this.taking || this.view.revision === this.seenRevision) return;
     this.seenRevision = this.view.revision;
     this.givenUp = false;
     if (this.seenRevision === this.savedRevision) return;

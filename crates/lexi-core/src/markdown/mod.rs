@@ -27,13 +27,13 @@ use crate::relink::Relink;
 use crate::style::Style;
 
 pub use header::{HeaderProblem, HeaderStyle, with_yaml_style, yaml_style};
-pub use links::{TextLink, links, with_links, with_targets};
+pub use links::{TextLink, differs_in_links, links, same_but_title, with_links, with_targets};
 pub use metadata::{
     HeaderMetadata, with_yaml_metadata, with_yaml_relationships, yaml_metadata, yaml_relationships,
 };
 pub use raw::RawKind;
 pub use saved::{link_target_is_writable, saved_form};
-pub use title::{metadata_of, title_of, with_metadata, with_title};
+pub use title::{metadata_of, title_of, unread_links, with_metadata, with_title};
 
 /// A Markdown file read into a document.
 #[derive(Clone, Debug)]
@@ -165,6 +165,27 @@ impl Source {
             }
             group.text.push_str(&rest);
         }
+    }
+
+    /// The same for a document whose blocks have these ids, in their order. `from` are those
+    /// of the document that was read with it.
+    #[must_use]
+    pub fn with_ids(mut self, from: &Document, ids: &[BlockId]) -> Self {
+        let from = from.blocks().iter().map(|b| b.id());
+        let ids: HashMap<BlockId, BlockId> = from.zip(ids.iter().copied()).collect();
+        let new = |id: BlockId| ids.get(&id).copied().unwrap_or(id);
+        for group in &mut self.groups {
+            for (id, _) in &mut group.blocks {
+                *id = new(*id);
+            }
+        }
+        self.starts = self
+            .starts
+            .into_iter()
+            .map(|(id, i)| (new(id), i))
+            .collect();
+        self.parts = self.parts.into_iter().map(|(id, i)| (new(id), i)).collect();
+        self
     }
 
     /// The same file details (header, byte order mark, line ending) without the

@@ -121,13 +121,25 @@ export class OpenDocument implements DocumentView {
   }
 
   followLinks(links: LinkChanges): void {
+    this.relink((editor) => {
+      editor.followLinks(
+        links.map(([old]) => old),
+        links.map(([, now]) => now),
+      );
+      return true;
+    });
+  }
+
+  takeLinks(before: string, after: string): boolean {
+    return this.relink((editor) => editor.takeLinks(before, after));
+  }
+
+  /** Lets links lead elsewhere, and draws them if `change` says that they do. */
+  private relink(change: (editor: Editor) => boolean): boolean {
     const { editor } = this;
-    if (!editor) return;
+    if (!editor) return false;
     const spot = this.page ? null : this.spot;
-    editor.followLinks(
-      links.map(([old]) => old),
-      links.map(([, now]) => now),
-    );
+    if (!change(editor)) return false;
     this.changed();
     if (this.page) this.page.relinked();
     else if (takeChanges(editor).updated.length > 0 && this.drawing) {
@@ -136,6 +148,7 @@ export class OpenDocument implements DocumentView {
       this.place = null;
       this.comingBack = spot;
     }
+    return true;
   }
 
   linkNames(): string[] {

@@ -8,14 +8,14 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lexi_core::markdown::{title_of, with_links, with_title};
 use lexi_core::{Relink, link_name};
 use serde::{Deserialize, Serialize};
 
-use super::{Done, Notice, Result, Undo, before_change, same_or_in, split};
+use super::{Done, Notice, OperationError, Result, Undo, before_change, same_or_in, split};
 use crate::file::{self, Expect, FileError, retry};
 use crate::index::{Contents, Index, Listed, Places, Target, listed};
 use crate::project::{Project, text_stem};
@@ -69,6 +69,8 @@ struct Pending {
     /// For undoing: what the links said before, by what they say now.
     before: HashMap<String, String>,
     kept: Vec<Kept>,
+    /// The journal's [`left`](Journal::left).
+    left: Vec<(String, String)>,
 }
 
 /// The text of a file from before its links followed.
@@ -81,10 +83,14 @@ pub(super) struct Kept {
 }
 
 /// What is to be done, for after a crash.
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct Journal {
     steps: Vec<(String, String)>,
     targets: Vec<(String, String)>,
+    /// Names that led nowhere before that already, with the files that links with them are to
+    /// lead to: another program has moved those, or held a file whose links should follow.
+    #[serde(default)]
+    left: Vec<(String, String)>,
 }
 
 /// What links say from now on.
@@ -212,9 +218,12 @@ impl Project {
         index.update(listed(&self.tree()));
         let files: Vec<Listed> = index.files().cloned().collect();
         let (targets, vague) = targets(index, names);
+        let left = self.left_over();
+        let had_left = !left.is_empty();
         let pending = Arc::new(Mutex::new(Pending {
             targets,
             vague,
+            left,
             files: files.clone(),
             ..Pending::default()
         }));
@@ -224,10 +233,19 @@ impl Project {
         let pending = std::mem::take(&mut *pending.lock().unwrap_or_else(PoisonError::into_inner));
         let done = done.map(|mut done| {
             self.follow_links(index, files, &pending, &mut done);
+            if done.moved.iter().any(|(from, to)| from != to) {
+                index.moved(|path| place_after(&done, path));
+            }
             done
         });
-        if pending.written {
-            self.remove_journal();
+        if pending.written || had_left {
+            let place = |path: &str| match &done {
+                Ok(done) => place_after(done, path),
+                Err(_) => Some(path.to_owned()),
+            };
+            let left = pending.left.into_iter();
+            let left = left.filter_map(|(name, path)| Some((name, place(&path)?)));
+            self.keep_left(left.collect());
         }
         done
     }
@@ -248,7 +266,7 @@ impl Project {
             .filter_map(|(name, path)| Some((name.clone(), place_after(done, path)?)))
             .collect();
         let plan = Plan::new(&places, &targets, &pending.before);
-        let changed = self.change_links(index, &plan, &pending.kept, done);
+        let (changed, _) = self.change_links(index, &plan, &pending.kept, done);
         if let Some(mut undo) = done.undo.take() {
             (undo.links, undo.texts) = back(&plan, changed);
             let leads = |name: &&String| matches!(places.resolve(name), Target::File(_));
@@ -278,19 +296,19 @@ impl Project {
     }
 
     /// Changes the links in all files that the index knows, which are where `done` has put
-    /// them.
+    /// them. Says too whether a file could not be changed that perhaps can be later.
     fn change_links(
         &self,
         index: &Index,
         plan: &Plan,
         kept: &[Kept],
         done: &mut Done,
-    ) -> Vec<Changed> {
+    ) -> (Vec<Changed>, bool) {
         if plan.is_empty() {
-            return Vec::new();
+            return (Vec::new(), false);
         }
         let relink: Relink = plan.links.iter().cloned().collect();
-        let mut all = Vec::new();
+        let (mut all, mut is_later) = (Vec::new(), false);
         for file in index.files() {
             let Some(contents) = index.contents(&file.path) else {
                 continue;
@@ -300,6 +318,9 @@ impl Project {
                 fails |= plan.impossible.contains(&name);
                 changes |= relink.target(&name).is_some();
             }
+            // Those in a header that cannot be read stay as they are.
+            let mut unread = contents.unread.iter();
+            fails |= unread.any(|target| relink.target(target).is_some());
             let Some(path) = place_after(done, &file.path).filter(|_| changes || fails) else {
                 continue;
             };
@@ -311,13 +332,31 @@ impl Project {
                     all.extend(changed);
                     fails |= failed > 0;
                 }
-                Err(_) => fails = true,
+                Err(_) if self.is_changed_elsewhere(index, done, &path) => {}
+                Err(e) => {
+                    fails = true;
+                    is_later |= changes && may_pass(&e, &self.root().join(&path));
+                }
             }
             if fails {
                 done.notices.push(Notice::Links(path));
             }
         }
-        all
+        (all, is_later)
+    }
+
+    /// Whether this only leads to another file of the project, where the links follow.
+    fn is_changed_elsewhere(&self, index: &Index, done: &Done, path: &str) -> bool {
+        let disk = self.root().join(path);
+        if !disk.is_symlink() {
+            return false;
+        }
+        let (Ok(root), Ok(real)) = (self.root().canonicalize(), disk.canonicalize()) else {
+            return false;
+        };
+        let is_real = |path: &str| root.join(path) == real;
+        let mut files = index.files().filter_map(|f| place_after(done, &f.path));
+        files.any(|path| is_real(&path))
     }
 
     /// Changes the links in one file. Returns how many could not be, too.
@@ -330,7 +369,7 @@ impl Project {
         let disk = self.root().join(path);
         if disk.is_symlink() {
             // What it leads to is not in this project, or is changed there.
-            return Err(super::OperationError::NotInProject);
+            return Err(OperationError::NotInProject);
         }
         let mut tries = TRIES;
         loop {
@@ -375,11 +414,18 @@ impl Project {
         }
         let places = Places::new(after_steps(pending.files.clone(), &pending.steps));
         let targets = at_the_end(&pending.targets, &pending.steps);
-        if !pending.written && Plan::new(&places, &targets, &pending.before).is_empty() {
+        let is_same =
+            pending.left.is_empty() && Plan::new(&places, &targets, &pending.before).is_empty();
+        if !pending.written && is_same {
             return;
         }
         // Without it the operation is still done, and only a crash would do harm.
-        pending.written |= self.write_journal(&pending).is_ok();
+        let journal = Journal {
+            steps: pending.steps.clone(),
+            targets: pending.targets.clone(),
+            left: pending.left.clone(),
+        };
+        pending.written |= self.write_journal(&journal).is_ok();
     }
 
     /// Says what the links were before the operation that is being undone.
@@ -398,12 +444,37 @@ impl Project {
         self.root().join(OWN).join(JOURNAL)
     }
 
-    fn write_journal(&self, pending: &Pending) -> Result<()> {
+    /// The links that are left from before, for the next time that the project is opened.
+    fn left_over(&self) -> Vec<(String, String)> {
+        let journal = self
+            .has_unfinished_links()
+            .then(|| self.read_journal().ok());
+        journal.flatten().unwrap_or_default().left
+    }
+
+    fn keep_left(&self, left: Vec<(String, String)>) {
+        if left.is_empty() {
+            return self.remove_journal();
+        }
         let journal = Journal {
-            steps: pending.steps.clone(),
-            targets: pending.targets.clone(),
+            left,
+            ..Journal::default()
         };
-        let text = serde_json::to_string(&journal).map_err(std::io::Error::from)?;
+        // The one from before says the same or more.
+        let _ = self.write_journal(&journal);
+    }
+
+    /// One that says nothing is empty.
+    fn read_journal(&self) -> std::result::Result<Journal, FileError> {
+        match file::read(&self.journal()) {
+            Ok((text, _)) => Ok(serde_json::from_str(&text).unwrap_or_default()),
+            Err(FileError::Missing | FileError::NotText) => Ok(Journal::default()),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn write_journal(&self, journal: &Journal) -> Result<()> {
+        let text = serde_json::to_string(journal).map_err(std::io::Error::from)?;
         let folder = self.root().join(OWN);
         if !folder.is_dir() {
             before_change();
@@ -420,41 +491,52 @@ impl Project {
         let _ = retry(|| fs::remove_file(self.journal()));
     }
 
-    /// Whether Lexi was stopped while links followed an operation.
+    /// Whether Lexi was stopped while links followed an operation, or some could not follow
+    /// after that because a file was held just then.
     #[must_use]
     pub fn has_unfinished_links(&self) -> bool {
         self.journal().is_file()
     }
 
     /// Does the rest if Lexi was stopped while links followed an operation: they follow what
-    /// it had moved by then.
+    /// it had moved by then. What cannot be done now, but perhaps later, is kept for the next
+    /// time.
     pub fn finish_links(&self, index: &mut Index) -> Done {
         let mut done = Done::default();
         if !self.has_unfinished_links() {
             return done;
         }
-        let journal = file::read(&self.journal()).ok();
-        let journal = journal.and_then(|(text, _)| serde_json::from_str::<Journal>(&text).ok());
-        if let Some(Journal { steps, targets }) = journal {
-            let files = listed(&self.tree());
-            // The last one that was done. Those before it were done too.
-            let is_done = |(from, to): &&(String, String)| {
-                let there = |path: &str| files.iter().any(|f| same_or_in(&f.path, path));
-                there(to) && (from.is_empty() || !there(from))
-            };
-            let count = steps.iter().rposition(|s| is_done(&s)).map_or(0, |i| i + 1);
-            let targets = at_the_end(&targets, &steps[..count]);
-            let plan = Plan::new(&Places::new(files.clone()), &targets, &HashMap::new());
-            index.update(files);
-            self.change_links(index, &plan, &[], &mut done);
-            done.links = plan.links;
-        }
-        self.remove_journal();
+        let Ok(journal) = self.read_journal() else {
+            return done;
+        };
+        let Journal {
+            steps,
+            targets,
+            left,
+        } = journal;
+        let files = listed(&self.tree());
+        // The last one that was done. Those before it were done too.
+        let is_done = |(from, to): &&(String, String)| {
+            let there = |path: &str| files.iter().any(|f| same_or_in(&f.path, path));
+            there(to) && (from.is_empty() || !there(from))
+        };
+        let count = steps.iter().rposition(|s| is_done(&s));
+        let steps = &steps[..count.map_or(0, |i| i + 1)];
+        let places = Places::new(files.clone());
+        let mut targets = at_the_end(&targets, steps);
+        targets.extend(still_nowhere(&places, at_the_end(&left, steps)));
+        let plan = Plan::new(&places, &targets, &HashMap::new());
+        index.update(files);
+        let (_, is_later) = self.change_links(index, &plan, &[], &mut done);
+        targets.retain(|(name, _)| is_later && plan.links.iter().any(|(old, _)| old == name));
+        self.keep_left(targets);
+        done.links = plan.links;
         done
     }
 
     /// Lets links follow files that another program has renamed or moved
-    /// ([`Index::left_behind`]). `names` are what links in open documents say besides.
+    /// ([`Index::left_behind`]). `names` are what links in open documents say besides. If
+    /// Lexi is stopped meanwhile, [`finish_links`](Self::finish_links) does the rest.
     pub fn catch_up(&self, index: &mut Index, names: &[String]) -> Done {
         index.update(listed(&self.tree()));
         let mut left: Vec<(String, String)> = index.left_behind().to_vec();
@@ -472,10 +554,40 @@ impl Project {
         let places = Places::new(index.files().cloned().collect());
         let plan = Plan::new(&places, &left, &HashMap::new());
         let mut done = Done::default();
-        self.change_links(index, &plan, &[], &mut done);
+        if plan.is_empty() {
+            return done;
+        }
+        let before = self.left_over();
+        left.extend(before.iter().cloned());
+        self.keep_left(left.clone());
+        let (_, is_later) = self.change_links(index, &plan, &[], &mut done);
+        self.keep_left(if is_later { left } else { before });
         done.links = plan.links;
         done
     }
+}
+
+/// Whether what was in the way of a change may be gone the next time: another program that
+/// held the file, for example.
+fn may_pass(e: &OperationError, file: &Path) -> bool {
+    match e {
+        // Windows can say this of a file that is held too.
+        OperationError::File(FileError::ReadOnly) => {
+            fs::metadata(file).is_ok_and(|data| !data.permissions().readonly())
+        }
+        OperationError::File(e) => !matches!(e, FileError::Missing | FileError::NotText),
+        _ => false,
+    }
+}
+
+/// Those of the names that still lead nowhere: the user may have made another file since that
+/// has one of them.
+fn still_nowhere(
+    places: &Places,
+    mut left: Vec<(String, String)>,
+) -> impl Iterator<Item = (String, String)> {
+    left.retain(|(name, _)| places.resolve(name) == Target::Nothing);
+    left.into_iter()
 }
 
 /// What the links of a project say, and `more`: what leads to one file, with that file, and
@@ -483,8 +595,13 @@ impl Project {
 fn targets(index: &Index, more: &[String]) -> (Vec<(String, String)>, Vec<String>) {
     let mut counts: HashMap<String, usize> = more.iter().map(|name| (name.clone(), 0)).collect();
     let files = index.files().filter_map(|f| index.contents(&f.path));
-    for name in files.flat_map(names) {
-        *counts.entry(name).or_default() += 1;
+    for contents in files {
+        for name in names(contents) {
+            *counts.entry(name).or_default() += 1;
+        }
+        for target in &contents.unread {
+            counts.entry(link_name(target).0).or_default();
+        }
     }
     let mut all: Vec<_> = counts.into_iter().collect();
     all.sort_by(|(a, m), (b, n)| n.cmp(m).then_with(|| a.cmp(b)));

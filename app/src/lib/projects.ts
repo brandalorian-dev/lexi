@@ -29,6 +29,7 @@ import {
   possible,
   rowsOf,
   selecting,
+  unfinishedNotice,
   selectionIn,
   stepTo,
   type Destination,
@@ -56,7 +57,8 @@ export interface RecentProject {
 /** The disk, the records and the folder dialog. Operations throw `FileError`. */
 export interface ProjectBackend {
   /** Opens the project in a folder, or the one the folder is in. No other Lexi can until `release`. */
-  open(root: string): Promise<{ project: ProjectData; session: unknown }>;
+  /** `unlinked`: files in which links could not follow after Lexi was stopped. */
+  open(root: string): Promise<{ project: ProjectData; session: unknown; unlinked: readonly string[] }>;
   release(root: string): Promise<void>;
   read(root: string): Promise<ProjectData>;
   /** Tells of changes in that folder from now on (`Projects.diskChanged`), or of none any more. */
@@ -366,6 +368,8 @@ export class Projects {
       });
       this.appeared.clear();
       if (session) await this.tabs.restore(session);
+      const { unlinked } = opened;
+      if (unlinked.length > 0) this.set({ message: unfinishedNotice(unlinked, project.items) });
     }
     this.watch(project.root);
     if (first !== null) await this.tabs.openNamed(fullPath(project.root, first));
@@ -878,7 +882,11 @@ export class Projects {
     return this.command(async () => {
       if (this.state.left.length === 0) return;
       try {
-        await this.change([], (root, _, names) => this.backend.catchUp(root, names), undefined, { left: [] });
+        await this.change([], (root, _, names) => this.backend.catchUp(root, names), undefined, {
+          left: [],
+          // It moves nothing, so what was before can still be undone.
+          last: this.state.last,
+        });
       } catch (error) {
         this.set({ message: because("The links could not be changed", error) });
       }

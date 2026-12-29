@@ -1,6 +1,7 @@
 //! Links that follow a file which got another name or place (ADR-0018): in a document and its
 //! undo history. For the text of a file see [`with_links`](crate::markdown::with_links).
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
 use crate::block::{BlockContent, BlockId, BlockKind};
@@ -102,10 +103,14 @@ impl Resized {
     ) -> bool {
         let old = content.text.len();
         let changed = relink.content(content);
-        if content.text.len() != old {
-            self.0.insert(id, (old, content.text.len()));
-        }
+        self.note(id, old, content.text.len());
         changed
+    }
+
+    pub(crate) fn note(&mut self, id: BlockId, old: usize, new: usize) {
+        if old != new {
+            self.0.insert(id, (old, new));
+        }
     }
 
     /// The same in a step of the undo history.
@@ -131,6 +136,73 @@ impl Resized {
             }
         }
     }
+}
+
+fn without_links(runs: &[Run], len: usize) -> Option<Vec<Run>> {
+    let bare = runs.iter().cloned().map(|mut run| {
+        run.marks.link = None;
+        run
+    });
+    normalize_runs(bare.collect(), len).ok()
+}
+
+/// Which runs each link has: one can go on with other formatting.
+fn linked(runs: &[Run]) -> Vec<Vec<usize>> {
+    let mut all: Vec<Vec<usize>> = Vec::new();
+    for (i, run) in runs
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.marks.link.is_some())
+    {
+        let before = i.checked_sub(1).map(|b| &runs[b]);
+        let goes_on = before.is_some_and(|b| b.end == run.start && b.marks.link == run.marks.link);
+        match all.last_mut().filter(|_| goes_on) {
+            Some(link) => link.push(i),
+            None => all.push(vec![i]),
+        }
+    }
+    all
+}
+
+/// A block with its links leading where those of `other` lead, which is the same block, or was
+/// before something was written in one of them. `None` if they are not as many.
+pub(crate) fn with_links_of(content: &BlockContent, other: &BlockContent) -> Option<BlockContent> {
+    let mut new = content.clone();
+    if content.kind == BlockKind::Raw || other.kind == BlockKind::Raw {
+        if content.kind == other.kind && content.text == other.text {
+            return Some(new);
+        }
+        let (mine, theirs) = (links(&content.text), links(&other.text));
+        if content.kind != other.kind || mine.len() != theirs.len() {
+            return None;
+        }
+        let theirs = RefCell::new(theirs.into_iter());
+        let change = |_: &str| Some(theirs.borrow_mut().next()?.target);
+        let (text, failed) = with_targets(&content.text, change);
+        new.text = text;
+        return (failed == 0).then_some(new);
+    }
+    let len = content.text.len();
+    if content.text == other.text
+        && without_links(&content.runs, len) == without_links(&other.runs, len)
+    {
+        new.runs.clone_from(&other.runs);
+        return Some(new);
+    }
+    let (mine, theirs) = (linked(&content.runs), linked(&other.runs));
+    if mine.len() != theirs.len() {
+        return None;
+    }
+    for (mine, theirs) in mine.iter().zip(&theirs) {
+        for i in mine {
+            new.runs[*i]
+                .marks
+                .link
+                .clone_from(&other.runs[theirs[0]].marks.link);
+        }
+    }
+    new.runs = normalize_runs(new.runs, len).ok()?;
+    Some(new)
 }
 
 /// Adds the names in the links of a block.

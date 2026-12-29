@@ -149,6 +149,8 @@ pub struct OpenedProject {
     project: ProjectData,
     /// How the user left it (`session.ts`), or null.
     session: Value,
+    /// The files in which links could not follow, if Lexi was stopped before they had.
+    unlinked: Vec<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -263,13 +265,10 @@ pub fn open_project(
             Value::Null
         }
     };
+    let mut unlinked = Vec::new();
     if project.has_unfinished_links() {
-        let failed = project
-            .finish_links(&mut Index::new(project.root()))
-            .notices;
-        if !failed.is_empty() {
-            eprintln!("lexi: links could not follow after a crash: {failed:?}");
-        }
+        let done = project.finish_links(&mut Index::new(project.root()));
+        unlinked = DoneData::from(done).unlinked;
     }
     let to = project.root().to_owned();
     indexes.open(project.root(), move |links| {
@@ -279,6 +278,7 @@ pub fn open_project(
     Ok(OpenedProject {
         project: ProjectData::read(&project, &indexes),
         session,
+        unlinked,
     })
 }
 
