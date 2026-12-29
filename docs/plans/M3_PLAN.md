@@ -1,6 +1,6 @@
 # M3 plan: Projects and Explorer (0.1)
 
-Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 12 done: all checks by hand for version 0.1 ([M3_GATE](M3_GATE.md) parts A to C) passed on 2026-12-27. [Version 0.1](https://github.com/brandalorian-dev/lexi/releases/tag/v0.1.0) was published the same day (#49). Steps 13 and 14 were added on 2026-12-27 and come after it; step 13 is built (3.12). Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 12 done: all checks by hand for version 0.1 ([M3_GATE](M3_GATE.md) parts A to C) passed on 2026-12-27. [Version 0.1](https://github.com/brandalorian-dev/lexi/releases/tag/v0.1.0) was published the same day (#49). Steps 13 and 14 were added on 2026-12-27 and come after it. Step 13 is done (#50, 3.12), and step 14 has begun (3.11). Step 15 was added on 2026-12-28. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -37,6 +37,7 @@ The owner can write in a project from step 6 on.
 | 12 | **Acceptance and 0.1:** the checklist by hand in WSL, the owner's chapter, a short check on a real Linux desktop, license notices, the published Linux app | Owner decision |
 | 13 | **Style per paragraph,** after 0.1: indents, line spacing and space after for single paragraphs, for letters and poems ([ADR-0016](../adr/0016-style-per-paragraph.md)) | Property tests and fuzzing of the format; input tests |
 | 14 | **Windows by hand:** the real Windows app in Windows Sandbox, on the owner's computer, and what has to be fixed there | The owner's checklist, [M3_GATE](M3_GATE.md) part D |
+| 15 | **Font and size per paragraph** ([ADR-0017](../adr/0017-font-per-paragraph.md)), asked for by the owner in step 14 | As for step 13, and the budgets again |
 
 Each step is one pull request. Claude asks before committing, pushing or opening one.
 
@@ -169,7 +170,7 @@ This is the step with the most risk for what already works. Apart from the tabs 
 
 - **Written by hand,** as ADR-0005 expects, and marked up as a tree for screen readers.
 - **Keys:** arrows to walk and to open and close folders, Enter to open, Shift+arrows and Ctrl+Space to select several, F2 to rename, Delete to delete, Alt+Up and Alt+Down to reorder, a "Move to…" window to move without the mouse. All come from the command table, which gets a new place, "explorer", where they work.
-- **Clicking** opens a file in the temporary tab and puts the focus in the text. Walking with the arrows only selects.
+- **Clicking** opens a file in the temporary tab. The keys stay with the tree, so that Alt+Up, F2 and the like are about the file; a double click or Enter goes on in the text. Until step 14 a click went into the text too, and the owner expected the keys to work after it (M3_GATE P2, 2026-12-28). Walking with the arrows only selects.
 - **Several items** (owner's decision): Ctrl+click adds one, Shift+click selects up to there. Neither opens a file. Moving, archiving and deleting work on all of them; renaming works on one.
 - **Right-click menu:** New file, New folder, Rename, Move to…, Archive or Restore, Delete, Sort by name.
 - **Dragging** uses pointer events rather than the webview's own drag and drop, which on Windows collides with Tauri's and behaves differently in each webview. A line shows where the item will land; a closed folder opens after a moment; Escape cancels. M4's Outline cards reuse it.
@@ -181,7 +182,6 @@ This is the step with the most risk for what already works. Apart from the tabs 
 - **Where:** the rules for selecting are pure functions in `project.ts`, and the operations are in `projects.ts`, which calls those of `lexi-project`. `Tabs.relocate` makes the open files follow. The commands are in the command table with the new place "explorer".
 - **Left for step 6,** which brings the order and the undo: Alt+Up and Alt+Down, "Move to…" and "Sort by name".
 - **The keys for walking and selecting** stay in the Explorer, as those of step 4 do: they are the usual keys of a tree. Ctrl+Up and Ctrl+Down go to an item without selecting it, so that Ctrl+Space can add it. Shift also works with Home and End.
-- **After a click on a file the keys are for the text,** as decided for step 4, so F2 and Delete need the focus in the tree: a right click, Ctrl+click or the arrow keys give it.
 - **The right-click menu** is about all selected items. A right click on an item that is not selected selects that one. New file and New folder are also in the menu next to the project's name.
 - **Only what shows is selected.** Closing a folder takes what is in it out of the selection, so that nothing is deleted unseen.
 - **Afterwards** the renamed, new or restored items are selected; after archiving and deleting it is the next item in the folder. The focus stays in the tree, unless a click elsewhere finished the name. If the user has selected something else meanwhile, that stays selected, and a new file is made but does not open. The same holds while the right-click menu is open, so that it is always about the items it was opened for.
@@ -302,7 +302,7 @@ This is the step with the most risk for what already works. Apart from the tabs 
 The Windows app has only been run by the tests in CI, because Smart App Control blocks it on the owner's computer. **Windows Sandbox** is a clean, throwaway Windows in a window, where it can run without changing the security of the computer (owner's decision, 2026-12-27). What follows is Claude's:
 
 - **After step 13,** so that the rows for writing are done once, with the paragraph settings in it.
-- **The app is the one CI builds** for `main`, `lexi-app-windows-debug`. The setup is in [M2_GATE](M2_GATE.md) part C. It has not been tried: that Lexi starts there at all is the first check.
+- **The app is the one CI builds** for `main`, `lexi-app-windows-debug`. The setup is in [M2_GATE](M2_GATE.md) part C. Lexi starts there as it is: the Sandbox has WebView2, and Lexi finds it (2026-12-28).
 - **The rows:** those of M1 and M2 that were put off, and in part D of `M3_GATE.md` what M3 added and what differs on Windows. Other languages still wait until M5.
 - **What the Sandbox cannot show:** it forgets everything when it is closed, so Lexi's list of projects is only kept while it is open; and Smart App Control and the warning for unsigned programs on a normal computer are not tried there.
 - **Later milestones** end with a short round in the Sandbox too. Whether the plain Windows app is published with a version before M10 is the owner's decision, once this step has passed.
@@ -354,6 +354,7 @@ On the Ubuntu desktop: the short part of `M3_GATE.md` (3.10). In WSL: its other 
 | M3_GATE part C, the chapter | WSL | | 2026-12-27 | Pass. Paragraphs need their own indent and line spacing (5.4) |
 | M3_GATE U1 to U13 | Ubuntu desktop | `d7f4535` | 2026-12-27 | Pass. Lexi starts in 0.79 and 0.85 s (U1). The middle mouse button pastes the selected words (U5). After a crash Lexi asks whether to restore or discard the text that was not saved (U11) |
 | M3_GATE L1 to L5 | WSL | `afc69bf` | 2026-12-27 | Pass. LibreOffice showed the letter without its indents and spacing (L4), which is fixed since: WebKitGTK put styles of its own before them, at which LibreOffice stops reading |
+| M3_GATE W1 to W10, with P1 to P6 and P8 | Windows Sandbox | `6b9438d` | 2026-12-28 | Pass, except for one point in P2: after a click on a file, Alt+Up and Alt+Down did nothing, because the click put the keys in the text. Mended since (3.5). W6 was done with Restore. W9 passed at 300% too |
 
 What became of the suggestions from P1 to P8 (choices are Claude's):
 
@@ -408,6 +409,7 @@ Lexi's own work for a keystroke stays at 4 ms; the rest is the webview drawing.
 
 1. ~~Indent and line spacing per paragraph, or per file as now.~~ Decided by the owner on 2026-12-27: per paragraph too, for letters, poems and the like. [ADR-0016](../adr/0016-style-per-paragraph.md) says how; step 13 builds it.
 2. ~~Whether M8's first step, the format of the word libraries and `lexi pack`, comes next.~~ Decided by the owner on 2026-12-24: it is done during M3, after step 4 ([M8_PLAN](M8_PLAN.md)).
+3. ~~A font and size per paragraph.~~ Asked for and decided by the owner on 2026-12-28, after the rows of step 14: [ADR-0017](../adr/0017-font-per-paragraph.md) says how; step 15 builds it.
 
 ## 6. Risks in this milestone
 

@@ -25,7 +25,7 @@ Each is optional. What a paragraph does not set comes from the file, then the pr
 - `left-indent` and `right-indent` are new, and only for paragraphs. `paragraph-spacing` is there so that a letter can be set off from the text around it.
 - **They apply to** paragraphs and block quotes. Headings keep the look the file gives them. For a block quote the indents are added to its own.
 - **An `indent` set on a paragraph always counts,** also after a heading or a scene break and in a centred paragraph, where the file's indent does not.
-- **Font and size** stay per file.
+- **Font and size** stay per file. (Changed on 2026-12-28: a paragraph can have its own, [ADR-0017](0017-font-per-paragraph.md).)
 
 ### In the file
 

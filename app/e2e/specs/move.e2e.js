@@ -142,7 +142,9 @@ describe("Moving in the Explorer", () => {
   });
 
   it("moves with the keys, and sorts by name", async () => {
-    await selectOnly("calm");
+    // A click opens the file, and the keys are still about it.
+    await item("calm").click();
+    await become(async () => (await row()).includes("[calm]"), true);
     await become(focused, "calm");
     await press(Key.ArrowUp, { alt: true });
     await become(tree, `Publications Book [calm] storm part inside start end ${rest}`);

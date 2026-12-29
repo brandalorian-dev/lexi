@@ -11,9 +11,19 @@ function setup(defaultsFor?: (path: string | null) => StyleValues) {
   const answers: Array<string | null> = [];
   const made: FakeView[] = [];
   const pages: [FakeView | null, FakeView | null] = [null, null];
+  /** Whether each document that the left page has shown was to get the focus. */
+  const focuses: boolean[] = [];
   let state: TabsState = NO_TABS;
   const tabs = new Tabs<FakeView>(
-    [{ show: (document) => (pages[0] = document) }, { show: (document) => (pages[1] = document) }],
+    [
+      {
+        show(document, isFocused) {
+          pages[0] = document;
+          if (document) focuses.push(isFocused);
+        },
+      },
+      {  show: (document) => (pages[1] = document) },
+    ],
     () => {
       const view = new FakeView();
       made.push(view);
@@ -47,7 +57,7 @@ function setup(defaultsFor?: (path: string | null) => StyleValues) {
   const open = async (...names: string[]): Promise<void> => {
     for (const name of names) await tabs.openNamed(`/${name}.md`);
   };
-  return { disk, copies, tabs, asked, answers, made, view, row, id, open, state: () => state, page: () => pages[state.half], pages };
+  return { disk, copies, tabs, asked, answers, made, view, row, id, open, state: () => state, page: () => pages[state.half], pages, focuses };
 }
 
 beforeEach(() => {
@@ -264,6 +274,22 @@ describe("the two halves", () => {
     await again.tabs.restore(t.tabs.records());
     expect(again.row()).toBe("b.md [c.md]");
     expect(again.state().half).toBe(0);
+  });
+
+  it("leave the focus where it is when a file is only looked at", async () => {
+    const t = setup();
+    await t.open("a");
+    const { focused } = t.view();
+    await t.tabs.openNamed("/b.md", true);
+    expect(t.row()).toBe("a.md [~b.md]");
+    expect(t.focuses).toEqual([true, false]);
+    await t.tabs.openNamed("/a.md", true);
+    expect(t.view().focused).toBe(focused);
+    // The second click of a double click.
+    await t.tabs.openNamed("/a.md");
+    expect(t.view().focused).toBe(focused + 1);
+    await t.tabs.show(t.id("b.md"));
+    expect(t.focuses).toEqual([true, false, false, true]);
   });
 
   it("keep the focus where it is while the files are saved", async () => {

@@ -11,7 +11,7 @@ How to run the acceptance checks of M2 ([M2_PLAN.md](M2_PLAN.md) section 5, step
 
 Parts A and B can overlap: start the chapter as soon as rows F1 to F5 pass, so that its text is safe.
 
-Not run yet: part C has never been tried on this PC. Its first start is a check of its own (C3). If it fails, stop there and send the log.
+Part C has begun: Lexi starts in the Sandbox (2026-12-28). Its checks (C4) are still to be done.
 
 ## A. WSL
 
@@ -105,21 +105,21 @@ One decision is due once the chapter is written. The other, whether blank paragr
 
 Not part of M2. Done in step 14 of M3, together with part D of [M3_GATE.md](M3_GATE.md).
 
-Windows Sandbox is a clean, throwaway Windows in a window. The unsigned app runs there without changing any security setting on your PC. **Everything inside is deleted when you close it**, except what is in `C:\LexiGate`, which it shares with your PC.
+Windows Sandbox is a clean, throwaway Windows in a window. The unsigned app runs there without changing any security setting on your PC. **Everything inside is deleted when you close it.** Files go in and out by copying and pasting between the two File Explorers.
 
 ### C1. Switch it on (once)
 
 1. Press Start, type **Turn Windows features on or off** and open it.
 2. Tick **Windows Sandbox**, click OK and restart when asked.
 
-### C2. Prepare the folder (once)
+### C2. Get the files
 
-Paste this into PowerShell on Windows. It makes `C:\LexiGate` with the test file, the start script and the Sandbox settings:
+1. Open the CI runs for `main`: https://github.com/brandalorian-dev/lexi/actions/workflows/ci.yml?query=branch%3Amain
+2. Open the latest run with a green tick and download `lexi-app-windows-debug` under Artifacts. You need to be signed in to GitHub. Downloads are kept for 14 days.
+3. Unzip it into a folder on your PC, for example `C:\LexiGate`. Do not start `lexi-app.exe` there: Smart App Control would block it.
+4. Once, for the rows about raw blocks: make `raw.md` in the same folder, with this in PowerShell.
 
 ```powershell
-$gate = 'C:\LexiGate'
-New-Item -ItemType Directory -Force "$gate\app" | Out-Null
-
 @'
 - a list at the very start
 - its second item
@@ -137,75 +137,28 @@ More text after them.
 ~~~
 code that stays as it is
 ~~~
-'@ | Set-Content "$gate\raw.md" -Encoding ascii
-
-@'
-# Runs inside Windows Sandbox: copies Lexi in, points it at WebView2 and starts it.
-$gate = 'C:\LexiGate'
-$log = "$gate\start-log.txt"
-$app = 'C:\Lexi\lexi-app.exe'
-$docs = [Environment]::GetFolderPath('MyDocuments')
-"$(Get-Date -Format s) Windows $([Environment]::OSVersion.Version)" | Add-Content $log
-try {
-  if (-not (Test-Path $app)) {
-    New-Item -ItemType Directory -Force 'C:\Lexi' | Out-Null
-    Copy-Item "$gate\app\lexi-app.exe" $app -ErrorAction Stop
-    Copy-Item "$gate\raw.md" "$docs\raw.md"
-    Copy-Item "$gate\raw.md" "$docs\raw-before.md"
-    $link = (New-Object -ComObject WScript.Shell).CreateShortcut("$([Environment]::GetFolderPath('Desktop'))\Lexi.lnk")
-    $link.TargetPath = 'powershell.exe'
-    $link.Arguments = "-ExecutionPolicy Bypass -File $gate\start.ps1"
-    $link.Save()
-  }
-  # The Sandbox has WebView2 but does not register it, so apps do not find it by themselves.
-  $webview = Get-ChildItem 'C:\Program Files (x86)\Microsoft\EdgeWebView\Application' -Directory -ErrorAction SilentlyContinue |
-    Where-Object { $_.Name -match '^\d+(\.\d+){3}$' -and (Test-Path "$($_.FullName)\msedgewebview2.exe") } |
-    Sort-Object { [version]$_.Name } | Select-Object -Last 1
-  if ($webview) { $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $webview.FullName }
-  "WebView2: $(if ($webview) { $webview.Name } else { 'not found' })" | Add-Content $log
-  $lexi = Start-Process $app -PassThru -ErrorAction Stop
-  Start-Sleep -Seconds 5
-  "Lexi: $(if ($lexi.HasExited) { "ended at once, code $($lexi.ExitCode)" } else { 'running' })" | Add-Content $log
-} catch {
-  "Failed: $_" | Add-Content $log
-}
-'@ | Set-Content "$gate\start.ps1" -Encoding ascii
-
-@'
-<Configuration>
-  <MemoryInMB>8192</MemoryInMB>
-  <MappedFolders>
-    <MappedFolder>
-      <HostFolder>C:\LexiGate</HostFolder>
-      <SandboxFolder>C:\LexiGate</SandboxFolder>
-      <ReadOnly>false</ReadOnly>
-    </MappedFolder>
-  </MappedFolders>
-  <LogonCommand>
-    <Command>powershell.exe -ExecutionPolicy Bypass -File C:\LexiGate\start.ps1</Command>
-  </LogonCommand>
-</Configuration>
-'@ | Set-Content "$gate\Lexi.wsb" -Encoding ascii
+'@ | Set-Content 'C:\LexiGate\raw.md' -Encoding ascii
 ```
 
 ### C3. Start Lexi
 
-1. Open the CI runs for `main`: https://github.com/brandalorian-dev/lexi/actions/workflows/ci.yml?query=branch%3Amain
-2. Open the latest run with a green tick and download `lexi-app-windows-debug` under Artifacts. You need to be signed in to GitHub. Downloads are kept for 14 days.
-3. Unzip it and put `lexi-app.exe` into `C:\LexiGate\app`. Do not start it there: Smart App Control would block it.
-4. Double-click `C:\LexiGate\Lexi.wsb`. Lexi opens by itself after the Sandbox has started. To start it again later, use the **Lexi** shortcut on the Sandbox's desktop.
+1. Start **Windows Sandbox** from the Start menu.
+2. Copy `lexi-app.exe` and `raw.md` on your PC and paste them into the Sandbox's **Documents**. Make a copy of `raw.md` there named `raw-before.md`.
+3. Double-click `lexi-app.exe` in the Sandbox.
 
-**This start is the first check.** If Lexi does not open, send `C:\LexiGate\start-log.txt` and any message shown, and do part D meanwhile. Please do not switch Smart App Control off for this.
+This worked on the owner's PC on 2026-12-28 (Windows 11 Pro, build 26300): the Sandbox has WebView2, which Lexi needs, and Lexi finds it. If Lexi does not open, report the message, and please do not switch Smart App Control off for this.
 
 The app is the one CI tests, with the release engine inside, so it is right for the budgets too.
 
 ### C4. The checks
 
+Close the project first if one is open: these rows are about single files.
+
 1. The M1 checklist, rows 1 to 4 and 7 to 9, with the changes listed in A2. For row 7 copy the emoji from M1_GATE: Win+. may open the picker of your own Windows instead.
 2. The M2 checklist (section 1), except the rows marked D.
 3. The budgets (section 2).
 
-Save test files in the Sandbox's **Documents**, as `C:\LexiGate` is a shared folder and may save differently. Copy anything you want to keep to `C:\LexiGate` before closing the Sandbox.
+Save test files in the Sandbox's **Documents**. Copy anything you want to keep to your PC before closing the Sandbox.
 
 **Clipboard rows:** Word and Excel stay on your own Windows. The Sandbox shares the clipboard with it, so copy in Word and paste into Lexi in the Sandbox. If formatting is lost, tick **Show last paste** in the debug panel (Ctrl+Shift+D). "No HTML" means the shared clipboard may have dropped the formatting before it reached Lexi: repeat the row in Edge (part D) with Ctrl+V and note both results.
 
@@ -281,7 +234,7 @@ In WSL use LibreOffice Writer, and Excel on Windows for the cells: copying in Li
 | C4 | Copy some formatted text from a web page. Paste it with Ctrl+V, then with Ctrl+Shift+V | The first keeps bold and italics, the second is plain |
 | C5 | Select a word and right-click it: Cut, then Paste. Right-click elsewhere. Open the menu again and use the arrow keys, Enter and Escape | The menu is Lexi's own, the selection is kept when you click inside it, and each entry works |
 
-After C1 and C3, tick **Show last paste**, copy what it shows into a text file and send it (`C:\LexiGate` is a good place). These become real samples for the tests, once Claude has checked them for names and paths.
+After C1 and C3, tick **Show last paste**, copy what it shows into a text file and send it (from the Sandbox, copy it to your PC first). These become real samples for the tests, once Claude has checked them for names and paths.
 
 ### Typing aids and find
 
