@@ -1,6 +1,6 @@
 # M3 plan: Projects and Explorer (0.1)
 
-Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 12 done: all checks by hand for version 0.1 ([M3_GATE](M3_GATE.md) parts A to C) passed on 2026-12-27. [Version 0.1](https://github.com/brandalorian-dev/lexi/releases/tag/v0.1.0) was published the same day (#49). Steps 13 and 14 were added on 2026-12-27 and come after it. Step 13 is done (#50, 3.12), and step 14 has begun (3.11). Step 15 was added on 2026-12-28 and is built (3.13); trying it by hand is part E of the checklist. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: **questions answered by the owner** on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 12 done: all checks by hand for version 0.1 ([M3_GATE](M3_GATE.md) parts A to C) passed on 2026-12-27. [Version 0.1](https://github.com/brandalorian-dev/lexi/releases/tag/v0.1.0) was published the same day (#49). Steps 13 and 14 were added on 2026-12-27 and come after it. Step 13 is done (#50, 3.12), and step 14 has begun (3.11). Step 15 was added on 2026-12-28 and is done (#53, 3.13). Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -366,6 +366,7 @@ On the Ubuntu desktop: the short part of `M3_GATE.md` (3.10). In WSL: its other 
 | M3_GATE part C, the chapter | WSL | | 2026-12-27 | Pass. Paragraphs need their own indent and line spacing (5.4) |
 | M3_GATE U1 to U13 | Ubuntu desktop | `d7f4535` | 2026-12-27 | Pass. Lexi starts in 0.79 and 0.85 s (U1). The middle mouse button pastes the selected words (U5). After a crash Lexi asks whether to restore or discard the text that was not saved (U11) |
 | M3_GATE L1 to L5 | WSL | `afc69bf` | 2026-12-27 | Pass. LibreOffice showed the letter without its indents and spacing (L4), which is fixed since: WebKitGTK put styles of its own before them, at which LibreOffice stops reading |
+| M3_GATE L6 to L8 | WSL | `0f73792` | 2026-12-28 | Pass |
 | M3_GATE W1 to W10, with P1 to P6 and P8 | Windows Sandbox | `6b9438d` | 2026-12-28 | Pass, except for one point in P2: after a click on a file, Alt+Up and Alt+Down did nothing, because the click put the keys in the text. Mended since (3.5). W6 was done with Restore. W9 passed at 300% too |
 
 What became of the suggestions from P1 to P8 (choices are Claude's):
