@@ -21,6 +21,7 @@ use crate::error::ModelError;
 use crate::find::Match;
 use crate::format::Format;
 use crate::marks::{Marks, Run};
+use crate::metadata::Metadata;
 use crate::position::{Position, Selection};
 use crate::step::{Step, StepMap, check_range, runs_in};
 use crate::style::Style;
@@ -82,6 +83,8 @@ pub struct Changes {
     pub structure: bool,
     /// True when the style of the file changed.
     pub style: bool,
+    /// True when what the file says about itself changed.
+    pub metadata: bool,
 }
 
 /// How much of the selected text has a mark.
@@ -157,6 +160,7 @@ struct Tracker {
     removed: BTreeSet<BlockId>,
     structure: bool,
     style: bool,
+    metadata: bool,
 }
 
 impl Tracker {
@@ -179,6 +183,7 @@ impl Tracker {
             (Step::InsertBlock { id, .. }, _) => self.add(*id),
             (Step::InsertText { at, .. }, _) => self.update(at.block),
             (Step::SetStyle { .. }, _) => self.style = true,
+            (Step::SetMetadata { .. }, _) => self.metadata = true,
             (
                 Step::DeleteText { block, .. }
                 | Step::SetRuns { block, .. }
@@ -452,6 +457,7 @@ impl Editor {
             removed: t.removed.into_iter().collect(),
             structure: t.structure,
             style: t.style,
+            metadata: t.metadata,
         }
     }
 
@@ -856,6 +862,16 @@ impl Editor {
         self.edit(EditKind::Other, now, |d, sel| {
             if d.doc.style != style {
                 d.apply(Step::SetStyle { style })?;
+            }
+            Ok(sel)
+        })
+    }
+
+    /// Sets what the file says about itself. Each change is its own undo group.
+    pub fn set_metadata(&mut self, metadata: Metadata, now: f64) -> Result<(), ModelError> {
+        self.edit(EditKind::Other, now, |d, sel| {
+            if d.doc.metadata != metadata {
+                d.apply(Step::SetMetadata { metadata })?;
             }
             Ok(sel)
         })

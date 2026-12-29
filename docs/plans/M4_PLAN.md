@@ -1,6 +1,6 @@
 # M4 plan: Compendium and linking (0.2)
 
-Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Nothing is built yet. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Step 1 done: ADR-0018 accepted on 2026-12-29. Nothing of it shows in the app yet; that starts with step 4. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -44,7 +44,7 @@ Choices in this section are Claude's unless marked otherwise; the owner may over
 
 ### 3.1 What a file says about itself (step 1)
 
-ADR-0018 fixes the exact form. A sketch of an entry in `Compendium/Characters/Major`:
+[ADR-0018](../adr/0018-metadata-and-links.md) fixes the exact form. A sketch of an entry in `Compendium/Characters/Major`:
 
 ```yaml
 ---
@@ -53,33 +53,44 @@ names:
     kind: given name
   - name: Sparrow
     kind: nickname
-    underline: no
+    underline: false
 abstract: |-
   Keeps the lighthouse, and a secret about the night of the storm.
 keywords:
   - the keeper
 links:
-  - to: The Harbour Guild
+  - to: "[[The Harbour Guild]]"
     kind: member of
-  - to: The lighthouse
+  - to: "[[The lighthouse]]"
 fields:
   Role: Protagonist
   Age: 43
 ---
 ```
 
-- **Every file can have** an abstract, keywords and links. Only entries of the Compendium have names and fields. The names in the sketch are examples; their kinds come from the owner (3.6).
+- **Every file can have** an abstract, tags and links. Only entries of the Compendium have names, keywords and fields. The names in the sketch are examples; their kinds come from the owner (3.6).
 - **The folder decides the type** of an entry (Q8): what is in `Characters/Minor` is a minor character. Moving it to `Major` makes it a major one, and nothing in the file changes. PROJECT_PLAN 4.4 lists a `type` in the header; it is not needed then.
 - **Folders** get an abstract and tags too, in their `folder.yaml` (Q14), because a chapter or a part is a card in the Outline.
 - **Only what is filled in is written.** An entry without anything has no header.
 - **The rules of ADR-0012 hold:** a change touches only its own entry, and everything else in the header keeps its bytes. If Lexi cannot read a header safely, the fields are off, with a message, and the header stays as it is.
 - **Undo:** in an open file a change is one undo step, like a change of the style. The header belongs to the document in the engine.
 - **`format` stays 1.** Lexi 0.1 keeps the new entries as they are. It does not update links when it renames a file, but it damages nothing.
-- **Obsidian** shows the abstract and keywords as properties. It keeps names, links and fields, but cannot edit them in its property view.
+- **Obsidian** shows the abstract, tags and keywords as properties. It keeps names, links and fields, but cannot edit them in its property view.
+
+**As built** (choices are Claude's):
+
+- **Where:** `metadata.rs` in `lexi-core` has what a file says about itself, `markdown/metadata.rs` reads and changes it in a header, `folder.yaml` or `lexi.yaml`, and `markdown/links.rs` finds the links in a text and lets them lead elsewhere. The code for YAML entries stays in `yaml.rs`.
+- **What Lexi does not know stays with its item:** each name, link and field remembers where in the file it was read. If one is changed or moved, the other lines of the item go along byte for byte, whatever they hold. Comments at the end of such a line stay too.
+- **An open file** keeps this in its document, and a change is a step that undo takes back. A file that is not open is changed as a text, without reading its paragraphs.
+- **An entry of another form** (such as a list where a text belongs) can only not be changed itself; the others can.
+- **Changing links** is checked by reading both texts and comparing everything but the targets. If one link in a file cannot be changed, for example because the new name would start a code span with the words after it, the others still are, and Lexi knows how many were left.
+- **Left for later steps:** finding the file a link means (step 2), and links to web addresses (step 6). The ready-made kinds of relationships come with step 5.
+- **Found on the way:** when a text of several lines was removed from a header, a last line in it that began with `#` stayed behind. Fixed, with a test.
+- **Tests:** property tests write random names, links, fields and texts over each other, and two new fuzz targets, `metadata` and `links`, start from random headers and texts. They found one fault, a text that ends in a line of spaces, which is fixed.
 
 ### 3.2 How a link names its file (steps 1 and 2)
 
-- **In the text** a link is `[[Mara Voss]]`, or `[[Mara Voss|the keeper]]` with other words (ADR-0010). `links` in the header names a file in the same way, without the brackets.
+- **In the text** a link is `[[Mara Voss]]`, or `[[Mara Voss|the keeper]]` with other words (ADR-0010). `links` in the header names a file in the same way.
 - **By name, or with the path if needed** (Q2): the name alone while only one file in the project has it, else the path: `[[Compendium/Settings/Harbour|Harbour]]`. Obsidian reads both. When a name comes to be shared by something done in Lexi, the links that meant the first file get its path.
 - **A name shared because of another program** leaves a link unclear. Lexi shows that, and asks which file is meant when the link is followed.
 - **Upper and lower case** do not count, as in file names (ADR-0014). `[[File#Heading]]` leads to the file, and the part after `#` is kept.
@@ -118,9 +129,9 @@ fields:
 - **Details follows the file** shown in the half that is used. When cards are shown, it follows the selected card (step 9).
 - **What it shows:** the abstract, the keywords, what the file links to, and what links to it. Links to entries are grouped by their type: Characters, Settings and so on.
 - **Assigning characters and places to a scene** (Q10) means linking to them, with a field that finds entries by name or keyword. From step 7 on it suggests the entries that the text mentions; nothing is assigned by itself.
-- **Keywords on other files** than entries, and on folders, are plain tags (Q11, Q14), and Lexi calls them that. They show on the cards, where they can filter, and do not underline anything. M5 can search by them.
+- **Tags** are what keywords are on scenes, notes and folders (Q11, Q14). They have an entry of their own, `tags`, so that they do not turn into keywords when a file is moved. They show on the cards, where they can filter, and do not underline anything. M5 can search by them.
 - **A file that is not open,** such as that of a card, is changed on disk through a new operation; an open one through its document. Both save as always.
-- **Files outside a project** have an abstract and keywords, but no links.
+- **Files outside a project** have an abstract and tags, but no links.
 
 ### 3.6 Compendium (step 5)
 
@@ -141,7 +152,7 @@ The form stands in Details, above the links. The page keeps the free text. A fie
 - **Own fields** can be added to each entry, renamed and removed (owner's decision of 2026-12-19). Names used in other entries of the same type are offered.
 - **Fields from a form that is no longer there,** for example after moving a major character to the minor ones, still show as long as they have text.
 - **Relationships** are links between entries that have a kind (Q9). They are kept once, in the entry where they were made, and show in both: "member of" in one is "has member" in the other. Changing or removing one works from both sides.
-- **The kinds** Lexi starts with, unless the owner changes the list when this step is built: member of / has member; leads / led by; part of / has part; located in / location of; parent of / child of; and with one name for both sides: sibling of, partner of, friend of, enemy of, related to. Own kinds are typed in once, with the name for the other side, and are kept in `lexi.yaml`. A project gets that list only when something in it was changed.
+- **The kinds** Lexi starts with, unless the owner changes the list when this step is built: member of / has member; leads / led by; part of / has part; located in / location of; parent of / child of; and with one name for both sides: sibling of, partner of, friend of, enemy of, related to. Own kinds are typed in once, with the name for the other side, and are kept in `lexi.yaml`.
 
 ### 3.7 Links in the text (step 6)
 

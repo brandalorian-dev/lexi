@@ -1,5 +1,7 @@
-//! Changing the title in a file's YAML header (ADR-0014).
+//! Changing a file's YAML header, such as its title (ADR-0014), and nothing else in it.
 
+use super::metadata::{self, HeaderMetadata, yaml_metadata};
+use crate::metadata::Metadata;
 use crate::yaml::{self, Value, YamlProblem};
 
 /// A line without the line break and spaces at its end.
@@ -13,6 +15,32 @@ fn bare(line: &str) -> &str {
 /// # Errors
 /// The header cannot be read, or not changed without changing something else.
 pub fn with_title(text: &str, title: Option<&str>) -> Result<String, YamlProblem> {
+    let value = title.map(|t| Value::Text(t.to_owned()));
+    with_header(text, |inner| yaml::set(inner, "title", value.as_ref()))
+}
+
+/// What the header of a file's text says about the file (ADR-0018).
+pub fn metadata_of(text: &str) -> HeaderMetadata {
+    let body = text.strip_prefix('\u{feff}').unwrap_or(text);
+    split(body).map_or_else(HeaderMetadata::default, |(_, inner, _)| {
+        yaml_metadata(&inner.replace("\r\n", "\n"))
+    })
+}
+
+/// A file's text with `to` in its header, which comes from what was read there. Everything
+/// else stays as it is written.
+///
+/// # Errors
+/// The header cannot be read, or not changed without changing something else.
+pub fn with_metadata(text: &str, to: &Metadata) -> Result<String, YamlProblem> {
+    with_header(text, |inner| metadata::changed(inner, to))
+}
+
+/// A file's text with `change` made to the lines of its header.
+fn with_header(
+    text: &str,
+    change: impl FnOnce(&str) -> Result<String, YamlProblem>,
+) -> Result<String, YamlProblem> {
     let (bom, body) = match text.strip_prefix('\u{feff}') {
         Some(rest) => ("\u{feff}", rest),
         None => ("", text),
@@ -28,13 +56,12 @@ pub fn with_title(text: &str, title: Option<&str>) -> Result<String, YamlProblem
             text.to_owned()
         }
     };
-    let value = title.map(|t| Value::Text(t.to_owned()));
 
     let Some((open, inner, rest)) = split(body) else {
-        let Some(value) = value else {
+        let entry = change("")?;
+        if entry.is_empty() {
             return Ok(text.to_owned());
-        };
-        let entry = yaml::set("", "title", Some(&value))?;
+        }
         let gap = if body.is_empty() { "" } else { "\n" };
         return Ok(format!(
             "{bom}{}{body}",
@@ -42,9 +69,13 @@ pub fn with_title(text: &str, title: Option<&str>) -> Result<String, YamlProblem
         ));
     };
     let old = inner.replace("\r\n", "\n");
-    let new = yaml::set(&old, "title", value.as_ref())?;
+    let new = change(&old)?;
     if new == old {
         return Ok(text.to_owned());
+    }
+    // A line that looks like the end of the header would cut it short.
+    if new.lines().any(|l| matches!(bare(l), "---" | "...")) {
+        return Err(YamlProblem::NotWritable);
     }
     if new.trim().is_empty() {
         let (_, after) = rest.split_once('\n').unwrap_or((rest, ""));
@@ -71,6 +102,14 @@ pub(super) fn title_of(text: &str) -> Option<String> {
         Ok(Some(Value::Text(title))) => Some(title),
         _ => None,
     }
+}
+
+/// Where a file's text starts after its header.
+pub(super) fn body_start(text: &str) -> usize {
+    let body = text.strip_prefix('\u{feff}').unwrap_or(text);
+    split(body).map_or(text.len() - body.len(), |(_, _, rest)| {
+        text.len() - rest.len() + rest.find('\n').map_or(rest.len(), |i| i + 1)
+    })
 }
 
 /// The first line of the header, the lines between, and everything from its last line on.

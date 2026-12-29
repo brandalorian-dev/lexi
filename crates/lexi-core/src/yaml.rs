@@ -50,6 +50,29 @@ fn quoted(value: &str) -> String {
     out
 }
 
+/// A value as YAML, for an entry whose own lines start with `indent`: text of several
+/// lines as a block (`|-`) where that keeps it exactly.
+fn written(value: &str, indent: &str) -> String {
+    let is_plain = |c: char| {
+        c == '\n' || !(c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{feff}'))
+    };
+    let is_block = value.contains('\n')
+        && !value.starts_with([' ', '\t', '\n'])
+        && !value.ends_with([' ', '\t', '\n'])
+        && value.chars().all(is_plain);
+    if !is_block {
+        return scalar(value);
+    }
+    let mut out = String::from("|-");
+    for line in value.split('\n') {
+        out.push('\n');
+        if !line.is_empty() {
+            out.extend([indent, "  ", line]);
+        }
+    }
+    out
+}
+
 /// The length of the quoted value that `text` starts with, quotes included.
 fn quoted_end(text: &str) -> Option<usize> {
     let quote = text.chars().next().filter(|c| matches!(c, '"' | '\''))?;
@@ -182,19 +205,21 @@ impl<'a> Yaml<'a> {
             at.start + 1
         } else {
             let value = &self.text[at.clone()];
-            // The range of a block value (`|`, `>`) goes on to the next entry.
-            let block = matches!(
-                last,
-                Event::Scalar(_, ScalarStyle::Literal | ScalarStyle::Folded, ..)
-            );
-            let len = if block {
-                Some(value.trim_end().len())
-            } else {
-                quoted_end(value)
-            };
-            len.map_or(at.end, |len| at.start + len)
+            let end = || quoted_end(value).map(|len| at.start + len);
+            self.block_end(entry.end - 1).or_else(end).unwrap_or(at.end)
         };
         start..end
+    }
+
+    /// Where the last line of the block value (`|`, `>`) at `i` ends; `None` if it is none.
+    /// The parser's range goes on to the next entry.
+    fn block_end(&self, i: usize) -> Option<usize> {
+        let (event, at) = &self.events[i];
+        let is_block = matches!(
+            event,
+            Event::Scalar(_, ScalarStyle::Literal | ScalarStyle::Folded, ..)
+        );
+        is_block.then(|| at.start + self.text[at.clone()].trim_end().len())
     }
 
     /// Whether nothing is written after the colon.
@@ -210,6 +235,67 @@ impl<'a> Yaml<'a> {
             Some(_) => Err(YamlProblem::NotEntries),
             None => Ok(first),
         }
+    }
+
+    /// The text of the node at `i`, if it is one.
+    pub(crate) fn text_at(&self, i: usize) -> Option<&str> {
+        match &self.events[i].0 {
+            Event::Scalar(text, _, _, None) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// Whether an entry has no value, or says so.
+    pub(crate) fn is_null(&self, entry: Entry) -> bool {
+        self.has_no_value(entry)
+            || matches!(&self.events[entry.value].0, Event::Scalar(value, ScalarStyle::Plain, _, None)
+                if matches!(&**value, "null" | "Null" | "NULL" | "~"))
+    }
+
+    /// Where each item of the list at `i` starts; `None` if it is no list.
+    pub(crate) fn items(&self, i: usize) -> Option<Vec<usize>> {
+        if !matches!(self.events[i].0, Event::SequenceStart(..)) {
+            return None;
+        }
+        let end = self.end_of(i) - 1;
+        let mut at = i + 1;
+        let mut items = Vec::new();
+        while at < end {
+            items.push(at);
+            at = self.end_of(at);
+        }
+        Some(items)
+    }
+
+    /// The entries of the node at `i`; `None` if it is no mapping.
+    pub(crate) fn mapping(&self, i: usize) -> Option<Vec<Entry>> {
+        matches!(self.events[i].0, Event::MappingStart(..)).then(|| self.entries(i))
+    }
+
+    /// What an entry holds, for comparing.
+    fn contents(&self, entry: Entry) -> Vec<String> {
+        self.events[entry.key..entry.end]
+            .iter()
+            .map(|(event, _)| format!("{event:?}"))
+            .collect()
+    }
+
+    /// Entry `k` of a mapping as it is written, without its indent. `limit` is where the
+    /// mapping ends at the latest.
+    fn source(&self, entries: &[Entry], k: usize, limit: usize) -> Result<&'a str, YamlProblem> {
+        let entry = entries[k];
+        let start = self.events[entry.key].1.start;
+        let colon = self.after_colon(entry)?;
+        let value = &self.events[entry.value];
+        let is_flow = self.text[value.1.start..].starts_with(['{', '[']);
+        let end = if self.has_no_value(entry) {
+            colon
+        } else if matches!(value.0, Event::Scalar(..) | Event::Alias(_)) || is_flow {
+            self.value_range(entry).end + self.comment_after(entry, colon).len()
+        } else {
+            self.lines(entries, k, limit).end
+        };
+        Ok(self.text[start..end.max(colon)].trim_end())
     }
 
     /// The value of an entry as records, if it is a list of nothing else.
@@ -271,6 +357,13 @@ impl<'a> Yaml<'a> {
             if !line.is_empty() && !line.starts_with('#') {
                 end = at;
             }
+        }
+        // The last lines of a block value can look like comments.
+        let entry = entries[k];
+        let block = (entry.key..entry.end).rev().find_map(|i| self.block_end(i));
+        if let Some(last) = block.filter(|last| *last > end) {
+            let rest = &self.text[last..limit.max(last)];
+            end = last + rest.find('\n').map_or(rest.len(), |i| i + 1);
         }
         start..end
     }
@@ -335,15 +428,10 @@ pub fn get(text: &str, key: &str) -> Result<Option<Value>, YamlProblem> {
     let Some(entry) = yaml.find(&yaml.root(), key)? else {
         return Ok(None);
     };
-    if yaml.has_no_value(entry) {
+    if yaml.is_null(entry) {
         return Ok(None);
     }
     Ok(Some(match &yaml.events[entry.value].0 {
-        Event::Scalar(value, ScalarStyle::Plain, _, None)
-            if matches!(&**value, "null" | "Null" | "NULL" | "~") =>
-        {
-            return Ok(None);
-        }
         Event::Scalar(value, _, _, None) => Value::Text(value.to_string()),
         Event::SequenceStart(..) => yaml.events[entry.value + 1..entry.end - 1]
             .iter()
@@ -367,13 +455,12 @@ pub fn get(text: &str, key: &str) -> Result<Option<Value>, YamlProblem> {
 pub fn set(text: &str, key: &str, value: Option<&Value>) -> Result<String, YamlProblem> {
     let yaml = Yaml::parse(text)?;
     let root = yaml.root();
-    let entry = yaml.find(&root, key)?;
     let indent = root.first().map_or(Ok(""), |e| yaml.indent(*e))?;
     // What goes on the line of the key, and the lines below it.
-    let (inline, below) = match value {
-        None => (String::new(), String::new()),
-        Some(Value::Text(value)) => (format!(" {}", scalar(value)), String::new()),
-        Some(Value::List(items)) if items.is_empty() => (" []".to_owned(), String::new()),
+    let new = match value {
+        None => None,
+        Some(Value::Text(value)) => Some((format!(" {}", written(value, indent)), String::new())),
+        Some(Value::List(items)) if items.is_empty() => Some((" []".to_owned(), String::new())),
         Some(Value::Records(records)) => {
             // An empty list, or an empty record, would read back as something else.
             if records.is_empty() || records.iter().any(Vec::is_empty) {
@@ -387,48 +474,223 @@ pub fn set(text: &str, key: &str, value: Option<&Value>) -> Result<String, YamlP
                     lines.push_str(&format!("{indent}  {mark} {name}: {value}\n"));
                 }
             }
-            (String::new(), lines)
+            Some((String::new(), lines))
         }
         Some(Value::List(items)) => {
             let line = |item: &String| format!("{indent}  - {}\n", scalar(item));
-            (String::new(), items.iter().map(line).collect())
+            Some((String::new(), items.iter().map(line).collect()))
         }
         Some(Value::Other) => return Err(YamlProblem::NotWritable),
     };
+    let new = new.as_ref().map(|(inline, below)| (&**inline, &**below));
+    let out = yaml.replaced(key, new)?;
+    if get(&out, key)
+        .map_err(|_| YamlProblem::NotWritable)?
+        .as_ref()
+        == value
+    {
+        Ok(out)
+    } else {
+        Err(YamlProblem::NotWritable)
+    }
+}
 
-    let mut out = text.to_owned();
-    match (entry, value) {
-        (Some(entry), _) => {
-            yaml.indent(entry)?;
-            let k = root.iter().position(|e| e.key == entry.key).unwrap_or(0);
-            let lines = yaml.lines(&root, k, text.len());
-            if value.is_none() {
-                out.replace_range(lines, "");
-            } else {
-                let colon = yaml.after_colon(entry)?;
-                let comment = yaml.comment_after(entry, colon);
-                // The last lines of a block value can look like comments.
-                let mut end = lines.end.max(colon);
-                if matches!(yaml.events[entry.value].0, Event::Scalar(..)) {
-                    let value_end = yaml.value_range(entry).end;
+impl Yaml<'_> {
+    /// The text with entry `key` holding what is given: what goes on its line, and the
+    /// lines below that. Without it, the entry goes.
+    fn replaced(&self, key: &str, new: Option<(&str, &str)>) -> Result<String, YamlProblem> {
+        let text = self.text;
+        let root = self.root();
+        let mut out = text.to_owned();
+        match (self.find(&root, key)?, new) {
+            (Some(entry), new) => {
+                self.indent(entry)?;
+                let k = root.iter().position(|e| e.key == entry.key).unwrap_or(0);
+                let lines = self.lines(&root, k, text.len());
+                let mut end = lines.end;
+                if matches!(self.events[entry.value].0, Event::Scalar(..)) {
+                    let value_end = self.value_range(entry).end;
                     let line_end = text[value_end..].find('\n').map(|i| value_end + i + 1);
                     end = end.max(line_end.unwrap_or(text.len()));
                 }
-                out.replace_range(colon..end, &format!("{inline}{comment}\n{below}"));
+                if let Some((inline, below)) = new {
+                    let colon = self.after_colon(entry)?;
+                    let comment = self.comment_after(entry, colon);
+                    // Behind the first line of a block, as the others are its text.
+                    let (first, rest) = inline.split_once('\n').unwrap_or((inline, ""));
+                    let rest = if rest.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{rest}\n")
+                    };
+                    let new = format!("{first}{comment}\n{rest}{below}");
+                    out.replace_range(colon..end.max(colon), &new);
+                } else {
+                    out.replace_range(lines.start..end, "");
+                }
+            }
+            (None, None) => {}
+            (None, Some((inline, below))) => {
+                let indent = root.first().map_or(Ok(""), |e| self.indent(*e))?;
+                if !out.is_empty() && !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                out.push_str(&format!("{indent}{key}:{inline}\n{below}"));
             }
         }
-        (None, None) => {}
-        (None, Some(_)) => {
-            if !out.is_empty() && !out.ends_with('\n') {
-                out.push('\n');
-            }
-            out.push_str(&format!("{indent}{key}:{inline}\n{below}"));
+        let new = Yaml::parse(&out).map_err(|_| YamlProblem::NotWritable)?;
+        if new.others(key) == self.others(key) {
+            Ok(out)
+        } else {
+            Err(YamlProblem::NotWritable)
         }
     }
+}
 
-    let refused = |_| YamlProblem::NotWritable;
-    let new = Yaml::parse(&out).map_err(refused)?;
-    if get(&out, key).map_err(refused)?.as_ref() == value && new.others(key) == yaml.others(key) {
+/// One entry of a mapping as it is to be.
+#[derive(Clone, Debug)]
+pub(crate) enum Part {
+    /// The entry with this place in the mapping that is there: exactly as it is written.
+    Kept(usize),
+    Text(&'static str, String),
+    Switch(&'static str, bool),
+    /// An entry with a name of the user's.
+    Named(String, String),
+}
+
+impl Part {
+    /// As written in lines that start with `indent`.
+    fn written(&self, indent: &str) -> Option<String> {
+        match self {
+            Self::Kept(_) => None,
+            Self::Text(name, value) => Some(format!("{name}: {}", written(value, indent))),
+            Self::Switch(name, value) => Some(format!("{name}: {value}")),
+            Self::Named(name, value) => {
+                Some(format!("{}: {}", scalar(name), written(value, indent)))
+            }
+        }
+    }
+}
+
+/// What an entry with entries in it is to hold.
+#[derive(Clone, Debug)]
+pub(crate) enum Nested {
+    Mapping(Vec<Part>),
+    /// A list of mappings, each with the place of the item its kept parts come from.
+    Items(Vec<(Option<usize>, Vec<Part>)>),
+}
+
+/// Sets an entry that has entries in it. Those that are kept stay as they are written,
+/// whatever they hold; an empty one goes. The caller checks that the new parts read back.
+pub(crate) fn set_nested(text: &str, key: &str, new: &Nested) -> Result<String, YamlProblem> {
+    let yaml = Yaml::parse(text)?;
+    let root = yaml.root();
+    let entry = yaml.find(&root, key)?;
+    let indent = root.first().map_or(Ok(""), |e| yaml.indent(*e))?;
+    let line_of = |i: usize| yaml.line_start(yaml.events[i].1.start);
+    let end = entry.map_or(0, |entry| {
+        let k = root.iter().position(|e| e.key == entry.key).unwrap_or(0);
+        yaml.lines(&root, k, text.len()).end
+    });
+
+    // The mappings that are there, each with where it ends at the latest.
+    let old: Vec<(Vec<Entry>, usize)> = match (entry, new) {
+        (None, _) => Vec::new(),
+        (Some(entry), Nested::Mapping(_)) => yaml
+            .mapping(entry.value)
+            .map(|entries| (entries, end))
+            .into_iter()
+            .collect(),
+        (Some(entry), Nested::Items(_)) => {
+            let items = yaml.items(entry.value).unwrap_or_default();
+            let ends = items.iter().skip(1).map(|i| line_of(*i)).chain([end]);
+            items
+                .iter()
+                .zip(ends)
+                .map(|(i, end)| (yaml.mapping(*i).unwrap_or_default(), end))
+                .collect()
+        }
+    };
+    let as_wanted: Vec<(Option<usize>, &[Part])> = match new {
+        Nested::Mapping(parts) => vec![(Some(0), parts)],
+        Nested::Items(items) => items
+            .iter()
+            .map(|(from, parts)| (*from, &**parts))
+            .collect(),
+    };
+    let as_wanted: Vec<_> = as_wanted
+        .into_iter()
+        .filter(|(_, p)| !p.is_empty())
+        .collect();
+    if as_wanted.is_empty() {
+        return yaml.replaced(key, None);
+    }
+
+    // What stands before the first and the other entries of a mapping: as it is now, so
+    // that values of several lines can stay.
+    let before = old
+        .first()
+        .and_then(|(entries, _)| entries.first())
+        .map(|e| &text[line_of(e.key)..yaml.events[e.key].1.start])
+        .filter(|before| {
+            let rest = before.trim_start_matches(' ');
+            match new {
+                Nested::Mapping(_) => rest.is_empty() && !before.is_empty(),
+                Nested::Items(_) => {
+                    rest.starts_with("- ") && rest[1..].trim_start_matches(' ').is_empty()
+                }
+            }
+        });
+    let first = match (before, new) {
+        (Some(before), _) => before.to_owned(),
+        (None, Nested::Mapping(_)) => format!("{indent}  "),
+        (None, Nested::Items(_)) => format!("{indent}  - "),
+    };
+    let others = first.replace('-', " ");
+
+    let mut below = String::new();
+    let mut kept = Vec::new();
+    for (from, parts) in &as_wanted {
+        let old = from.and_then(|i| old.get(i));
+        for (i, part) in parts.iter().enumerate() {
+            below.push_str(if i == 0 { &first } else { &others });
+            if let Part::Kept(k) = part {
+                let (entries, end) = old.ok_or(YamlProblem::NotWritable)?;
+                let entry = *entries.get(*k).ok_or(YamlProblem::NotWritable)?;
+                below.push_str(yaml.source(entries, *k, *end)?);
+                kept.push(Some(yaml.contents(entry)));
+            } else {
+                below.push_str(&part.written(&others).unwrap_or_default());
+                kept.push(None);
+            }
+            below.push('\n');
+        }
+    }
+    let out = yaml.replaced(key, Some(("", &below)))?;
+
+    let is_as_wanted = || {
+        let yaml = Yaml::parse(&out).ok()?;
+        let entry = yaml.find(&yaml.root(), key).ok()??;
+        let mappings: Vec<Vec<Entry>> = match new {
+            Nested::Mapping(_) => vec![yaml.mapping(entry.value)?],
+            Nested::Items(_) => {
+                let items = yaml.items(entry.value)?;
+                items
+                    .iter()
+                    .map(|i| yaml.mapping(*i))
+                    .collect::<Option<_>>()?
+            }
+        };
+        let is_long = |(m, (_, parts)): (&Vec<Entry>, &(_, &[Part]))| m.len() == parts.len();
+        let same_form =
+            mappings.len() == as_wanted.len() && mappings.iter().zip(&as_wanted).all(is_long);
+        let entries: Vec<Entry> = mappings.into_iter().flatten().collect();
+        let same = |(entry, kept): (&Entry, &Option<Vec<String>>)| {
+            kept.as_ref().is_none_or(|k| *k == yaml.contents(*entry))
+        };
+        Some(same_form && entries.iter().zip(&kept).all(same))
+    };
+    if is_as_wanted() == Some(true) {
         Ok(out)
     } else {
         Err(YamlProblem::NotWritable)

@@ -10,6 +10,8 @@
 //! reduced to their [saved form](saved_form).
 
 mod header;
+mod links;
+mod metadata;
 mod raw;
 mod read;
 mod saved;
@@ -20,12 +22,17 @@ use std::collections::HashMap;
 
 use crate::block::{BlockContent, BlockId};
 use crate::document::Document;
+use crate::metadata::Metadata;
 use crate::style::Style;
 
 pub use header::{HeaderProblem, HeaderStyle, with_yaml_style, yaml_style};
+pub use links::{TextLink, links, with_targets};
+pub use metadata::{
+    HeaderMetadata, with_yaml_metadata, with_yaml_relationships, yaml_metadata, yaml_relationships,
+};
 pub use raw::RawKind;
 pub use saved::{link_target_is_writable, saved_form};
-pub use title::with_title;
+pub use title::{metadata_of, with_metadata, with_title};
 
 /// A Markdown file read into a document.
 #[derive(Clone, Debug)]
@@ -41,6 +48,7 @@ pub struct Source {
     crlf: bool,
     header: Option<String>,
     header_style: HeaderStyle,
+    header_metadata: HeaderMetadata,
     /// The title the file has got since it was read, or that it has none any more.
     title: Option<Option<String>>,
     groups: Vec<Group>,
@@ -81,6 +89,29 @@ impl Source {
         &self.header_style
     }
 
+    /// What the header says about the file.
+    pub fn header_metadata(&self) -> &HeaderMetadata {
+        &self.header_metadata
+    }
+
+    /// Whether [`write()`] can put `metadata` in the header. If not, the header would stay as
+    /// it was read.
+    pub fn check_metadata(&self, metadata: &Metadata) -> Result<(), HeaderProblem> {
+        self.with_metadata(self.header(), metadata).map(|_| ())
+    }
+
+    /// `header`, which came from this file, with `metadata` in it.
+    fn with_metadata(
+        &self,
+        header: Option<&str>,
+        metadata: &Metadata,
+    ) -> Result<Option<String>, HeaderProblem> {
+        if self.header_metadata.metadata == *metadata {
+            return Ok(header.map(str::to_owned));
+        }
+        header::with_inner(header, |inner| metadata::changed(inner, metadata))
+    }
+
     /// Whether [`write()`] can put `style` in the header. If not, the header would stay
     /// as it was read.
     pub fn check_style(&self, style: &Style) -> Result<(), HeaderProblem> {
@@ -107,6 +138,7 @@ impl Source {
             crlf: self.crlf,
             header: self.header.clone(),
             header_style: self.header_style.clone(),
+            header_metadata: self.header_metadata.clone(),
             title: self.title.clone(),
             ..Source::default()
         }

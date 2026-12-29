@@ -1,0 +1,391 @@
+//! Reading and changing what the YAML header says about the file (ADR-0018).
+//!
+//! As with the style, a change touches only the entry it is about. Every result is read
+//! again, and refused if it does not hold what was wanted.
+
+use super::header::{HeaderProblem, split_end};
+use crate::metadata::{Field, Link, Metadata, MetadataEntry, Name, Origin, Relationship};
+use crate::yaml::{self, Entry, Nested, Part, Value, Yaml};
+
+/// What a header says about its file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct HeaderMetadata {
+    pub metadata: Metadata,
+    /// Entries Lexi cannot use, because they have another form. They are empty in
+    /// `metadata`, stay in the file and cannot be changed.
+    pub unusable: Vec<MetadataEntry>,
+    /// Set when nothing can be read or changed.
+    pub problem: Option<HeaderProblem>,
+}
+
+/// The entry of `lexi.yaml` with a project's own kinds of relationships.
+const RELATIONSHIPS: &str = "relationships";
+
+/// What a YAML text says: the lines of a header, or `folder.yaml` with what is said about a
+/// folder.
+pub fn yaml_metadata(text: &str) -> HeaderMetadata {
+    let yaml = match Yaml::parse(text) {
+        Ok(yaml) => yaml,
+        Err(problem) => {
+            return HeaderMetadata {
+                problem: Some(problem),
+                ..HeaderMetadata::default()
+            };
+        }
+    };
+    let mut read = HeaderMetadata::default();
+    for entry in MetadataEntry::ALL {
+        if yaml.read_into(&mut read.metadata, entry).is_none() {
+            read.unusable.push(entry);
+        }
+    }
+    read
+}
+
+/// The YAML text with `to` in it. `to` comes from what was read there.
+///
+/// # Errors
+/// The text cannot be read, or not changed without changing something else in it.
+pub fn with_yaml_metadata(text: &str, to: &Metadata) -> Result<String, HeaderProblem> {
+    let (body, tail) = split_end(text);
+    let new = changed(&body, to)?;
+    if new == body {
+        return Ok(text.to_owned());
+    }
+    let written = format!("{new}{tail}");
+    // What was in front of the end is still all there is.
+    if yaml_metadata(&written) == yaml_metadata(&new) {
+        Ok(written)
+    } else {
+        Err(HeaderProblem::NotWritable)
+    }
+}
+
+/// The lines of a header with `to` in them.
+pub(super) fn changed(original: &str, to: &Metadata) -> Result<String, HeaderProblem> {
+    let read = yaml_metadata(original);
+    let to = without_empty(to, &read.metadata);
+    let differs = |e: &MetadataEntry| !e.is_same(&read.metadata, &to);
+    let changed: Vec<MetadataEntry> = MetadataEntry::ALL.into_iter().filter(differs).collect();
+    if changed.is_empty() {
+        return Ok(original.to_owned());
+    }
+    if let Some(problem) = read.problem {
+        return Err(problem);
+    }
+    if changed.iter().any(|e| read.unusable.contains(e)) {
+        return Err(HeaderProblem::NotWritable);
+    }
+    let mut text = original.to_owned();
+    for entry in changed {
+        let key = entry.key();
+        let list = |texts: &[String]| (!texts.is_empty()).then(|| Value::List(texts.to_vec()));
+        text = match entry {
+            MetadataEntry::Summary => {
+                yaml::set(&text, key, to.summary.clone().map(Value::Text).as_ref())?
+            }
+            MetadataEntry::Tags => yaml::set(&text, key, list(&to.tags).as_ref())?,
+            MetadataEntry::Keywords => yaml::set(&text, key, list(&to.keywords).as_ref())?,
+            MetadataEntry::Names => {
+                let known = |n: &Name| {
+                    [
+                        Known::text("name", n.name.as_deref()),
+                        Known::text("kind", n.kind.as_deref()),
+                        Known(
+                            "underline",
+                            n.underline.map(|u| Part::Switch("underline", u)),
+                        ),
+                    ]
+                };
+                set_items(
+                    &text,
+                    key,
+                    &read.metadata.names,
+                    &to.names,
+                    |n| n.origin,
+                    known,
+                )?
+            }
+            MetadataEntry::Links => {
+                let known = |l: &Link| {
+                    [
+                        Known::text("to", Some(l.to())),
+                        Known::text("kind", l.kind.as_deref()),
+                    ]
+                };
+                set_items(
+                    &text,
+                    key,
+                    &read.metadata.links,
+                    &to.links,
+                    |l| l.origin,
+                    known,
+                )?
+            }
+            MetadataEntry::Fields => {
+                let part = |field: &Field| {
+                    let old = field
+                        .origin
+                        .0
+                        .filter(|i| read.metadata.fields.get(*i) == Some(field));
+                    match (old, &field.value) {
+                        (Some(i), _) => Ok(Part::Kept(i)),
+                        (None, Some(value)) => Ok(Part::Named(field.name.clone(), value.clone())),
+                        (None, None) => Err(HeaderProblem::NotWritable),
+                    }
+                };
+                let parts = to.fields.iter().map(part).collect::<Result<_, _>>()?;
+                yaml::set_nested(&text, key, &Nested::Mapping(parts))?
+            }
+        };
+    }
+    let again = yaml_metadata(&text);
+    if again.metadata == to && again.unusable == read.unusable {
+        Ok(text)
+    } else {
+        Err(HeaderProblem::NotWritable)
+    }
+}
+
+/// `to` without what is empty: that is not written. What is empty in the file already stays.
+fn without_empty(to: &Metadata, read: &Metadata) -> Metadata {
+    fn is_there<T: PartialEq>(read: &[T], item: &T, origin: Origin) -> bool {
+        origin.0.and_then(|i| read.get(i)) == Some(item)
+    }
+    fn filled(text: Option<&String>) -> Option<String> {
+        text.filter(|t| !t.is_empty()).cloned()
+    }
+    let mut to = to.clone();
+    to.summary = filled(to.summary.as_ref());
+    to.tags.retain(|t| !t.is_empty());
+    to.keywords.retain(|k| !k.is_empty());
+    for name in &mut to.names {
+        name.name = filled(name.name.as_ref());
+        name.kind = filled(name.kind.as_ref());
+    }
+    for link in &mut to.links {
+        link.kind = filled(link.kind.as_ref());
+    }
+    to.names.retain(|n| {
+        let is_empty = n.name.is_none() && n.kind.is_none() && n.underline.is_none();
+        !is_empty || is_there(&read.names, n, n.origin)
+    });
+    to.links
+        .retain(|l| !l.target().is_empty() || is_there(&read.links, l, l.origin));
+    to.fields
+        .retain(|f| f.value.as_deref() != Some("") || is_there(&read.fields, f, f.origin));
+    to
+}
+
+/// An entry of an item that Lexi knows: its name, and how it is written if it has a value.
+struct Known(&'static str, Option<Part>);
+
+impl Known {
+    fn text(name: &'static str, value: Option<&str>) -> Self {
+        Self(name, value.map(|v| Part::Text(name, v.to_owned())))
+    }
+
+    fn is_same(&self, other: &Self) -> bool {
+        match (&self.1, &other.1) {
+            (Some(Part::Text(_, a)), Some(Part::Text(_, b))) => a == b,
+            (Some(Part::Switch(_, a)), Some(Part::Switch(_, b))) => a == b,
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+/// Sets a list of items. What has not changed in an item, and what Lexi does not know in it,
+/// stays as it is written.
+fn set_items<T, const N: usize>(
+    text: &str,
+    key: &str,
+    read: &[T],
+    to: &[T],
+    origin: impl Fn(&T) -> Origin,
+    known: impl Fn(&T) -> [Known; N],
+) -> Result<String, HeaderProblem> {
+    let yaml = Yaml::parse(text)?;
+    let old = match yaml.find(&yaml.root(), key)? {
+        Some(entry) => yaml.items(entry.value).unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let items = to.iter().map(|item| {
+        let from = origin(item).0.filter(|i| *i < read.len());
+        let mut new = known(item);
+        let Some(i) = from else {
+            return (None, new.into_iter().filter_map(|k| k.1).collect());
+        };
+        let before = known(&read[i]);
+        let entries = old
+            .get(i)
+            .and_then(|i| yaml.mapping(*i))
+            .unwrap_or_default();
+        let mut parts = Vec::new();
+        for (k, entry) in entries.iter().enumerate() {
+            let name = yaml.name(*entry);
+            match new.iter().position(|known| Some(known.0) == name) {
+                Some(n) if !new[n].is_same(&before[n]) => parts.extend(new[n].1.take()),
+                Some(n) => {
+                    new[n].1 = None;
+                    parts.push(Part::Kept(k));
+                }
+                None => parts.push(Part::Kept(k)),
+            }
+        }
+        parts.extend(new.into_iter().filter_map(|k| k.1));
+        (from, parts)
+    });
+    yaml::set_nested(text, key, &Nested::Items(items.collect()))
+}
+
+/// The kinds of relationships in the text of a `lexi.yaml`.
+///
+/// # Errors
+/// The text or the entry cannot be read.
+pub fn yaml_relationships(text: &str) -> Result<Vec<Relationship>, HeaderProblem> {
+    let yaml = Yaml::parse(text)?;
+    let Some(entry) = yaml.find(&yaml.root(), RELATIONSHIPS)? else {
+        return Ok(Vec::new());
+    };
+    let kind = |item: &[Entry], origin| {
+        let name = yaml.text(item, "name")?.filter(|n| !n.is_empty())?;
+        let other = yaml.text(item, "other")?.filter(|n| !n.is_empty());
+        Some(Relationship {
+            name,
+            other,
+            origin,
+        })
+    };
+    yaml.records_of(entry, kind)
+        .ok_or(HeaderProblem::NotEntries)
+}
+
+/// The text of a `lexi.yaml` with these kinds of relationships, which come from what was
+/// read there.
+///
+/// # Errors
+/// The text cannot be read, or not changed without changing something else in it.
+pub fn with_yaml_relationships(text: &str, to: &[Relationship]) -> Result<String, HeaderProblem> {
+    let read = yaml_relationships(text)?;
+    if read == to {
+        return Ok(text.to_owned());
+    }
+    let known = |r: &Relationship| {
+        [
+            Known::text("name", Some(&r.name)),
+            Known::text("other", r.other.as_deref()),
+        ]
+    };
+    let (body, tail) = split_end(text);
+    let body = set_items(&body, RELATIONSHIPS, &read, to, |r| r.origin, known)?;
+    let written = format!("{body}{tail}");
+    if yaml_relationships(&written).as_deref() == Ok(to) {
+        Ok(written)
+    } else {
+        Err(HeaderProblem::NotWritable)
+    }
+}
+
+/// `None` in these functions means that an entry has another form than expected.
+impl Yaml<'_> {
+    fn read_into(&self, to: &mut Metadata, entry: MetadataEntry) -> Option<()> {
+        let Some(found) = self.find(&self.root(), entry.key()).ok()? else {
+            return Some(());
+        };
+        if self.is_null(found) {
+            return Some(());
+        }
+        match entry {
+            MetadataEntry::Summary => {
+                let text = self.text_at(found.value)?;
+                to.summary = (!text.is_empty()).then(|| text.to_owned());
+            }
+            MetadataEntry::Tags => to.tags = self.texts(found)?,
+            MetadataEntry::Keywords => to.keywords = self.texts(found)?,
+            MetadataEntry::Names => {
+                to.names = self.records_of(found, |item, origin| {
+                    let filled = |key| Some(self.text(item, key)?.filter(|t| !t.is_empty()));
+                    Some(Name {
+                        name: filled("name")?,
+                        kind: filled("kind")?,
+                        underline: self.text(item, "underline")?.as_deref().and_then(switch),
+                        origin,
+                    })
+                })?;
+            }
+            MetadataEntry::Links => {
+                to.links = self.records_of(found, |item, origin| {
+                    let kind = self.text(item, "kind")?.filter(|k| !k.is_empty());
+                    Some(Link::read(self.text(item, "to")??, kind, origin))
+                })?;
+            }
+            MetadataEntry::Fields => {
+                let mut fields: Vec<Field> = Vec::new();
+                for (i, entry) in self.mapping(found.value)?.into_iter().enumerate() {
+                    let name = self.text_at(entry.key)?;
+                    if fields.iter().any(|f| f.name == name) {
+                        return None;
+                    }
+                    let value = if self.is_null(entry) {
+                        Some("")
+                    } else {
+                        self.text_at(entry.value)
+                    };
+                    fields.push(Field {
+                        name: name.to_owned(),
+                        value: value.map(str::to_owned),
+                        origin: Origin(Some(i)),
+                    });
+                }
+                to.fields = fields;
+            }
+        }
+        Some(())
+    }
+
+    /// A list of texts, or a single one. Empty ones do not count.
+    fn texts(&self, entry: Entry) -> Option<Vec<String>> {
+        let texts: Vec<&str> = match self.items(entry.value) {
+            Some(items) => items
+                .into_iter()
+                .map(|i| self.text_at(i))
+                .collect::<Option<_>>()?,
+            None => vec![self.text_at(entry.value)?],
+        };
+        let filled = texts.into_iter().filter(|t| !t.is_empty());
+        Some(filled.map(str::to_owned).collect())
+    }
+
+    /// The text of the entry `key`, if it is there and has a value.
+    fn text(&self, item: &[Entry], key: &str) -> Option<Option<String>> {
+        match self.find(item, key).ok()? {
+            Some(entry) if !self.is_null(entry) => {
+                Some(Some(self.text_at(entry.value)?.to_owned()))
+            }
+            _ => Some(None),
+        }
+    }
+
+    fn records_of<T>(
+        &self,
+        entry: Entry,
+        read: impl Fn(&[Entry], Origin) -> Option<T>,
+    ) -> Option<Vec<T>> {
+        if self.is_null(entry) {
+            return Some(Vec::new());
+        }
+        let items = self.items(entry.value)?.into_iter().enumerate();
+        items
+            .map(|(i, item)| read(&self.mapping(item)?, Origin(Some(i))))
+            .collect()
+    }
+}
+
+fn switch(text: &str) -> Option<bool> {
+    match text.to_ascii_lowercase().as_str() {
+        "true" | "yes" => Some(true),
+        "false" | "no" => Some(false),
+        _ => None,
+    }
+}

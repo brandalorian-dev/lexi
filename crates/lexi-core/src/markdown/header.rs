@@ -37,10 +37,21 @@ pub(super) fn with_style(
     read: &HeaderStyle,
     to: &Style,
 ) -> Result<Option<String>, HeaderProblem> {
+    with_inner(header, |inner| {
+        Ok(changed(inner, read, to)?.unwrap_or_else(|| inner.to_owned()))
+    })
+}
+
+/// The header with `change` made to the lines in it. `None` if nothing is left in it.
+pub(super) fn with_inner(
+    header: Option<&str>,
+    change: impl FnOnce(&str) -> Result<String, HeaderProblem>,
+) -> Result<Option<String>, HeaderProblem> {
     let (open, original, close) = header.map_or(("---\n", "", "---\n"), split);
-    let Some(inner) = changed(original, read, to)? else {
+    let inner = change(original)?;
+    if inner == original {
         return Ok(header.map(str::to_owned));
-    };
+    }
     // Only an emptied header goes: one that was empty to begin with stays.
     if inner.trim().is_empty() && (header.is_none() || !original.trim().is_empty()) {
         return Ok(None);
@@ -76,6 +87,22 @@ pub fn with_yaml_style(
     read: &HeaderStyle,
     to: &Style,
 ) -> Result<String, HeaderProblem> {
+    let (body, tail) = split_end(text);
+    let Some(body) = changed(&body, read, to)? else {
+        return Ok(text.to_owned());
+    };
+    let written = format!("{body}{tail}");
+    let again = yaml_style(&written);
+    let is_same = |s: Setting| again.style.text(s) == to.text(s);
+    if again.problem.is_some() || !Setting::ALL.into_iter().all(is_same) {
+        return Err(HeaderProblem::NotWritable);
+    }
+    Ok(written)
+}
+
+/// A YAML text with a line break at its end, and what comes from a line on that ends the
+/// YAML.
+pub(super) fn split_end(text: &str) -> (String, String) {
     let mut whole = text.to_owned();
     if !whole.is_empty() && !whole.ends_with('\n') {
         whole.push('\n');
@@ -92,17 +119,8 @@ pub fn with_yaml_style(
         }
         end += line.len();
     }
-    let (body, tail) = whole.split_at(end);
-    let Some(body) = changed(body, read, to)? else {
-        return Ok(text.to_owned());
-    };
-    let written = format!("{body}{tail}");
-    let again = yaml_style(&written);
-    let is_same = |s: Setting| again.style.text(s) == to.text(s);
-    if again.problem.is_some() || !Setting::ALL.into_iter().all(is_same) {
-        return Err(HeaderProblem::NotWritable);
-    }
-    Ok(written)
+    let tail = whole.split_off(end);
+    (whole, tail)
 }
 
 /// The lines of a header with the settings of `to` that differ from `read`; `None` if none do.
@@ -131,7 +149,7 @@ fn changed(
 }
 
 /// A header's first line, the lines between, and its last line.
-fn split(header: &str) -> (&str, &str, &str) {
+pub(super) fn split(header: &str) -> (&str, &str, &str) {
     let start = header.find('\n').map_or(header.len(), |i| i + 1);
     let end = header.strip_suffix('\n').unwrap_or(header);
     let end = end.rfind('\n').map_or(start, |i| i + 1).max(start);

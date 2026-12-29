@@ -5,7 +5,8 @@ use std::ops::Range;
 
 use pulldown_cmark::{Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
 
-use super::header::read_style;
+use super::header::{read_style, split};
+use super::metadata::yaml_metadata;
 use super::saved::is_blank;
 use super::{Group, MarkdownFile, Source};
 use crate::block::{BlockContent, BlockKind};
@@ -590,11 +591,17 @@ impl Builder<'_> {
         };
         let header_style = header.as_deref().map(read_style).unwrap_or_default();
         document.style = header_style.style.clone();
+        let header_metadata = header
+            .as_deref()
+            .map(|h| yaml_metadata(split(h).1))
+            .unwrap_or_default();
+        document.metadata = header_metadata.metadata.clone();
         let mut source = Source {
             bom,
             crlf,
             header,
             header_style,
+            header_metadata,
             trailing,
             ..Source::default()
         };

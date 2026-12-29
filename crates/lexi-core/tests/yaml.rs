@@ -92,6 +92,25 @@ fn replaces_block_values() {
 }
 
 #[test]
+fn comments_after_a_block_value_stay() {
+    let text =
+        "a:\n  - b: |\n      c\n      # d\n\n# about k\nk: |-\n  x\n  # y\n# about z\nz: 1\n";
+    assert_eq!(
+        set(text, "k", None).as_deref(),
+        Ok("a:\n  - b: |\n      c\n      # d\n\n# about k\n# about z\nz: 1\n")
+    );
+    assert_eq!(
+        set(text, "a", None).as_deref(),
+        Ok("\n# about k\nk: |-\n  x\n  # y\n# about z\nz: 1\n")
+    );
+    let two = text.replace("  x\n", "  z\n  x\n");
+    assert_eq!(
+        set(text, "k", Some(&self::text("z\nx\n# y"))).as_deref(),
+        Ok(&*two)
+    );
+}
+
+#[test]
 fn null_is_no_value_unless_quoted() {
     for null in ["null", "Null", "NULL", "~"] {
         assert_eq!(get(&format!("k: {null}\n"), "k"), Ok(None));
