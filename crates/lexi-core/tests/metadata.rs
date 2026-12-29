@@ -288,6 +288,133 @@ fn other_layouts_can_be_changed() {
 }
 
 #[test]
+fn what_lexi_does_not_know_stays_when_the_rest_is_cleared() {
+    let clear = |text: &str| {
+        let mut to = yaml_metadata(text).metadata;
+        for name in &mut to.names {
+            (name.name, name.kind, name.underline) = (None, Some(String::new()), None);
+        }
+        for link in &mut to.links {
+            link.set_target("");
+            link.kind = None;
+        }
+        with_yaml_metadata(text, &to).unwrap()
+    };
+    for (before, after) in [
+        (
+            "names:\n  - kind: full\n    since: 1890\n  - name: b\n",
+            "names:\n  - since: 1890\n",
+        ),
+        (
+            "names:\n  - name: a\n    underline: maybe\n",
+            "names:\n  - underline: maybe\n",
+        ),
+        ("names:\n  - name: a\n    underline: yes\n", ""),
+        (
+            "links:\n  - to: '[[a]]'\n    since: 1890\n    kind: b\n  - to: c\n",
+            "links:\n  - to: \"[[]]\"\n    since: 1890\n",
+        ),
+    ] {
+        assert_eq!(clear(before), after);
+        // It can go as a whole.
+        assert_eq!(
+            with_yaml_metadata(before, &Metadata::default()).as_deref(),
+            Ok("")
+        );
+    }
+}
+
+#[test]
+fn a_header_that_ends_at_a_lone_carriage_return_is_left_alone() {
+    let mut to = Metadata::default();
+    to.tags.push("x".into());
+    for text in [
+        "---\n...\rb: \n---\n\nOne\n",
+        "---\ra: 1\r---\rOne\r",
+        "---\ra: 1\n---\nOne\n",
+    ] {
+        assert_eq!(with_metadata(text, &to), Err(HeaderProblem::NotWritable));
+    }
+    let written = with_metadata("One\rTwo\r", &to).unwrap();
+    assert_eq!(written, "---\ntags:\n  - x\n---\n\nOne\rTwo\r");
+}
+
+#[test]
+fn text_that_ends_in_another_space_can_be_changed() {
+    for end in ["\n\u{a0}", "\u{3000}", "\n\u{2003}\u{a0}"] {
+        let to = Metadata {
+            summary: Some(format!("a\nb{end}")),
+            fields: vec![Field::new("A", &format!("a\nb{end}")), Field::new("B", "1")],
+            ..Metadata::default()
+        };
+        let text = with_metadata("One\n", &to).unwrap();
+        assert_eq!(metadata_of(&text).metadata, to);
+        changed(&text, |m| m.fields[1].value = Some("2".into()));
+        changed(&text, |m| m.summary = Some("c".into()));
+        let without = changed(&text, |m| m.summary = None);
+        assert!(!without.contains("abstract"));
+    }
+}
+
+#[test]
+fn unusual_lists_can_be_changed() {
+    for (before, after) in [
+        // An empty item.
+        (
+            "names:\n  - {}\n  - name: a\n",
+            "names:\n  - {}\n  - name: z\n",
+        ),
+        // Blank lines that are part of a value.
+        (
+            "names:\n  - name: b\n    x: |+\n      1\n\n  - name: a\n",
+            "names:\n  - name: b\n    x: |+\n      1\n\n  - name: z\n",
+        ),
+        (
+            "names:\n  - x:\n      - >+ # y\n        1\n\n\n    name: a\nb: 1\n",
+            "names:\n  - x:\n      - >+ # y\n        1\n\n\n    name: z\nb: 1\n",
+        ),
+        // And those that are not.
+        (
+            "names:\n  - x: |\n      1\n\n    name: a\n\n\nb: 1\n",
+            "names:\n  - x: |\n      1\n    name: z\n\n\nb: 1\n",
+        ),
+        // Spaces that are part of a value.
+        (
+            "names:\n  - x: |-\n      1 \n         \n    name: a\n",
+            "names:\n  - x: |-\n      1 \n         \n    name: z\n",
+        ),
+        // Items with other indents.
+        (
+            "names:\n  -   name: a\n  - name: b\n    z:\n      q: 1\n    y: |2\n        1\n\n      2\n",
+            "names:\n  -   name: z\n  -   name: b\n      z:\n        q: 1\n      y: |2\n          1\n\n        2\n",
+        ),
+        (
+            "names:\n  - name: a\n  -\n        z:\n        - q: 1\n        y: \"1\n          2\"\n",
+            "names:\n  - name: z\n  - z:\n    - q: 1\n    y: \"1\n          2\"\n",
+        ),
+        // A dash on a line of its own after a nested entry.
+        (
+            "names:\n  - name: a\n    z:\n      q: 1\n  # c\n  -\n    name: b\n",
+            "names:\n  - name: z\n    z:\n      q: 1\n  - name: b\n",
+        ),
+        // Over several lines in brackets.
+        (
+            "names: [{x: [1,\n  2], name: a}]\n",
+            "names:\n  - x: [1,\n     2]\n    name: z\n",
+        ),
+    ] {
+        let mut to = yaml_metadata(before).metadata;
+        let is_a = |n: &&mut Name| n.name.as_deref() == Some("a");
+        to.names.iter_mut().find(is_a).unwrap().name = Some("z".into());
+        assert_eq!(
+            with_yaml_metadata(before, &to).as_deref(),
+            Ok(after),
+            "{before}"
+        );
+    }
+}
+
+#[test]
 fn style_title_and_metadata_go_together() {
     let mut file = read("One\n");
     let styled = read("---\nstyle:\n  size: 9pt\n---\n");
@@ -378,7 +505,83 @@ fn metadata() -> impl Strategy<Value = Metadata> {
     })
 }
 
+/// Lines of an entry Lexi does not know, for a key that stands at `column`.
+fn unknown(column: usize) -> impl Strategy<Value = String> {
+    let i = " ".repeat(column);
+    prop::sample::select(vec![
+        "x: 1".to_owned(),
+        "x: 1 # c".to_owned(),
+        "x:".to_owned(),
+        "x: a\u{a0}".to_owned(),
+        format!("x:\n{i}  q: 1\n{i}  r: [1,\n{i}    2]"),
+        format!("x:\n{i}- 1\n\n{i}  # c\n{i}- q: 1\n{i}  r: 2"),
+        format!("x: |+\n{i}  1\n{i}   2\n\n"),
+        format!("x: |\n{i}  1\n{i}  # 2\n\n"),
+        format!("x: |-\n{i} 1 \n{i}    \n{i} \u{a0}"),
+        format!("x: >1\n{i}  1\n\n{i} 2"),
+        format!("x:\n{i} - q: |+\n{i}     1\n\n\n{i}   r: 1"),
+        format!("x: \"1\n\n{i}   2 \\\n{i} 3\""),
+        format!("x: 1\n{i}   2\n{i} 3"),
+        format!("x: {{q: 1,\n{i}  r: 2}} # c"),
+    ])
+}
+
+/// An item of a list as another program could write it, with a name in it or none.
+fn item() -> impl Strategy<Value = String> {
+    let entries = |column: usize, first: String| {
+        let name = prop::option::of(prop::sample::select(vec!["name: a", "kind: b # c"]));
+        (unknown(column), name, any::<bool>()).prop_map(move |(x, name, after)| {
+            let mut all = vec![x];
+            all.extend(name.map(str::to_owned));
+            if after {
+                all.reverse();
+            }
+            let between = format!("\n{}", " ".repeat(column));
+            format!("{first}{}\n", all.join(&between))
+        })
+    };
+    prop_oneof![
+        entries(4, "  - ".into()),
+        entries(6, "  -   ".into()),
+        entries(5, "  -\n     ".into()),
+        entries(4, "\n  # c\n  - ".into()),
+        Just("  - {}\n".to_owned()),
+        Just("  - {x: 1, name: a}\n".to_owned()),
+    ]
+}
+
 proptest! {
+    /// Lists of other programs can be changed, and what Lexi does not know stays.
+    /// No blank line follows the list: it would become part of a `|+` value moved to its end.
+    #[test]
+    fn any_layout_can_be_changed(
+        items in prop::collection::vec(item(), 1..5),
+        which in any::<prop::sample::Index>(),
+        what in 0..4,
+        crlf in any::<bool>(),
+    ) {
+        let mut text = format!("a: 1\nnames:\n{}  - name: c\n# end\nb: 1\n", items.concat());
+        if crlf {
+            text = text.replace('\n', "\r\n");
+        }
+        let read = yaml_metadata(&text);
+        prop_assert!(read.problem.is_none() && read.unusable.is_empty(), "{}", text);
+        let mut to = read.metadata;
+        let i = which.index(items.len());
+        match what {
+            0 => to.names[i].name = Some("z".into()),
+            1 => (to.names[i].name, to.names[i].kind) = (None, None),
+            2 => to.names.reverse(),
+            _ => to.names.insert(i, name("z", None)),
+        }
+        let written = with_yaml_metadata(&text, &to);
+        prop_assert!(written.is_ok(), "{}", text);
+        let written = written.unwrap();
+        prop_assert_eq!(written.matches("x:").count(), text.matches("x:").count(), "{}", written);
+        prop_assert!(written.replace('\r', "").ends_with("\n# end\nb: 1\n"), "{}", written);
+        prop_assert_eq!(yaml_metadata(&written).metadata, to);
+    }
+
     /// Whatever is filled in reads back, in a new header and over an old one.
     #[test]
     fn anything_reads_back(first in metadata(), second in metadata()) {

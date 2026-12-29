@@ -127,6 +127,24 @@ fn a_document_start_is_no_entry() {
 }
 
 #[test]
+fn a_key_written_with_a_question_mark_hinders_no_other() {
+    let text = "? - name: m\nb: 1\n";
+    let with = format!("{text}k: x\n");
+    assert_eq!(set(text, "k", None).as_deref(), Ok(text));
+    assert_eq!(set(text, "k", Some(&self::text("x"))), Ok(with.clone()));
+    assert_eq!(set(&with, "k", None).as_deref(), Ok(text));
+}
+
+#[test]
+fn blank_lines_go_with_the_value_they_are_part_of() {
+    for (block, rest) in [("|+", ""), ("|", "\n"), ("|- # +", "\n")] {
+        let text = format!("k: {block}\n  a\n\nb: 1\n");
+        let after = set(&text, "k", None);
+        assert_eq!(after, Ok(format!("{rest}b: 1\n")));
+    }
+}
+
+#[test]
 fn refuses_what_it_cannot_write() {
     let x = text("x");
     assert_eq!(

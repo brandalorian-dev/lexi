@@ -2,6 +2,7 @@
 //! stand, also in blocks that Lexi cannot edit (ADR-0018). Links in the header are part of
 //! its [`Metadata`](crate::Metadata).
 
+use std::collections::VecDeque;
 use std::ops::Range;
 
 use pulldown_cmark::{CowStr, Event, LinkType, Parser, Tag, TagEnd};
@@ -25,8 +26,9 @@ pub struct TextLink {
     in_table: bool,
 }
 
-/// More links than this are not tried one by one.
-const TRIED: usize = 200;
+/// How much text is read at the most to find the links in a block that cannot be changed.
+/// Each try reads the whole block; only a very long one with many such links gets near this.
+const TRIED: usize = 100_000_000;
 
 /// Whether a tag is a link of this form, and what it leads to.
 fn wiki<'a, 'b>(tag: &'b Tag<'a>) -> Option<(&'b CowStr<'a>, bool, bool)> {
@@ -100,70 +102,162 @@ pub fn links(text: &str) -> Vec<TextLink> {
 /// were. `change` gives the new target for one, or `None` if it stays. The words a link
 /// shows stay, and so does everything else in the text.
 pub fn with_targets(text: &str, change: impl Fn(&str) -> Option<String>) -> (String, usize) {
-    let changes: Vec<(TextLink, String)> = links(text)
-        .into_iter()
-        .filter_map(|link| {
-            let new = change(&link.target).filter(|new| *new != link.target)?;
-            Some((link, new))
-        })
-        .collect();
-    if changes.is_empty() {
-        return (text.to_owned(), 0);
-    }
-    let start = body_start(text);
-    let all: Vec<bool> = vec![true; changes.len()];
-    let is_right = |written: &str, chosen: &[bool]| {
-        // The links are met in the same order.
-        let mut next = changes.iter().zip(chosen).peekable();
-        let wanted = shape(&text[start..], |at| {
-            let ((_, new), chosen) =
-                next.next_if(|((link, _), _)| link.range.start == start + at)?;
-            chosen.then_some(&**new)
-        });
-        body_start(written) == start && shape(&written[start..], |_| None) == wanted
-    };
-    if let Some(written) = replaced(text, &changes, &all).filter(|w| is_right(w, &all)) {
-        return (written, 0);
-    }
-    let mut chosen = vec![false; changes.len()];
-    let mut written = text.to_owned();
-    for i in 0..changes.len().min(TRIED) {
-        chosen[i] = true;
-        match replaced(text, &changes, &chosen).filter(|w| is_right(w, &chosen)) {
-            Some(with_it) => written = with_it,
-            None => chosen[i] = false,
+    let mut changes: Vec<Change> = Vec::new();
+    let mut failed = 0;
+    for link in links(text) {
+        let Some(new) = change(&link.target).filter(|new| *new != link.target) else {
+            continue;
+        };
+        match replacement(&link, &new) {
+            Some(written) => changes.push(Change {
+                at: link.range,
+                new,
+                written,
+            }),
+            None => failed += 1,
         }
     }
-    let failed = chosen.iter().filter(|c| !**c).count();
+    let start = body_start(text);
+    let whole = Piece {
+        text: &text[start..],
+        start,
+        changes: &changes,
+    };
+    let is_right = |chosen: &[bool]| {
+        let written = format!("{}{}", &text[..start], whole.with(chosen));
+        (body_start(&written) == start && whole.is_right(&written[start..], chosen))
+            .then_some(written)
+    };
+    if let Some(written) = is_right(&vec![true; changes.len()]) {
+        return (written, failed);
+    }
+    // What a link does to the text around it ends with its paragraph, list or table.
+    let mut chosen = Vec::with_capacity(changes.len());
+    for block in blocks(whole.text) {
+        let left = &changes[chosen.len()..];
+        let len = left.partition_point(|c| c.at.start < start + block.end);
+        let piece = Piece {
+            text: &whole.text[block.clone()],
+            start: start + block.start,
+            changes: &left[..len],
+        };
+        chosen.extend(piece.possible());
+    }
+    chosen.resize(changes.len(), false);
+    let written = is_right(&chosen).or_else(|| {
+        chosen = whole.possible();
+        is_right(&chosen)
+    });
+    let Some(written) = written else {
+        return (text.to_owned(), failed + changes.len());
+    };
+    failed += chosen.iter().filter(|c| !**c).count();
     (written, failed)
 }
 
-/// The text with the chosen changes; `None` if one cannot be written.
-fn replaced(text: &str, changes: &[(TextLink, String)], chosen: &[bool]) -> Option<String> {
-    let mut out = String::with_capacity(text.len());
-    let mut at = 0;
-    for ((link, new), _) in changes.iter().zip(chosen).filter(|(_, chosen)| **chosen) {
-        if !link_target_is_writable(new) {
-            return None;
+/// Where the blocks of a text stand that are in no other block.
+fn blocks(body: &str) -> Vec<Range<usize>> {
+    let mut depth = 0usize;
+    let mut blocks = Vec::new();
+    for (event, range) in Parser::new_ext(body, options()).into_offset_iter() {
+        match event {
+            Event::Start(_) => {
+                if depth == 0 {
+                    blocks.push(range);
+                }
+                depth += 1;
+            }
+            Event::End(_) => depth -= 1,
+            _ => {}
         }
-        out.push_str(&text[at..link.range.start]);
-        if link.named || link.embed {
-            out.push_str(new);
-        } else {
-            // The brackets around it are there already.
-            let written = link_to(new, &link.target)?;
-            let inner = written.strip_prefix("[[")?.strip_suffix("]]")?;
-            if link.in_table {
-                let (target, words) = inner.split_once('|')?;
-                out.push_str(&format!("{target}\\|{words}"));
-            } else {
-                out.push_str(inner);
+    }
+    blocks
+}
+
+/// A part of a text with the changes in it.
+struct Piece<'a> {
+    text: &'a str,
+    /// Where it starts in the whole text.
+    start: usize,
+    changes: &'a [Change],
+}
+
+impl Piece<'_> {
+    /// Which of the changes can be made together: all, or else what is found by trying each
+    /// half by itself. The longer ones come first, so that most are done if there are too many.
+    fn possible(&self) -> Vec<bool> {
+        let mut chosen = vec![false; self.changes.len()];
+        let mut left = VecDeque::new();
+        left.push_back(0..chosen.len());
+        let mut tried = 0;
+        while let Some(part) = left.pop_front() {
+            if part.is_empty() || tried > TRIED {
+                continue;
+            }
+            tried += self.text.len();
+            chosen[part.clone()].fill(true);
+            if self.is_right(&self.with(&chosen), &chosen) {
+                continue;
+            }
+            chosen[part.clone()].fill(false);
+            if part.len() > 1 {
+                let middle = part.start + part.len() / 2;
+                left.extend([part.start..middle, middle..part.end]);
             }
         }
-        at = link.range.end;
+        chosen
     }
-    out.push_str(&text[at..]);
-    Some(out)
+
+    /// The text with the chosen changes.
+    fn with(&self, chosen: &[bool]) -> String {
+        let mut out = String::with_capacity(self.text.len());
+        let mut at = 0;
+        for (change, _) in self.changes.iter().zip(chosen).filter(|(_, c)| **c) {
+            out.push_str(&self.text[at..change.at.start - self.start]);
+            out.push_str(&change.written);
+            at = change.at.end - self.start;
+        }
+        out.push_str(&self.text[at..]);
+        out
+    }
+
+    /// Whether `written` reads as this text with the chosen changes, and nothing else.
+    fn is_right(&self, written: &str, chosen: &[bool]) -> bool {
+        // The links are met in the same order.
+        let mut next = self.changes.iter().zip(chosen).peekable();
+        let wanted = shape(self.text, |at| {
+            let (change, chosen) = next.next_if(|(c, _)| c.at.start == self.start + at)?;
+            chosen.then_some(&*change.new)
+        });
+        shape(written, |_| None) == wanted
+    }
+}
+
+/// Another target for a link.
+struct Change {
+    /// Where the old one stands in the text.
+    at: Range<usize>,
+    new: String,
+    /// What is written there instead.
+    written: String,
+}
+
+/// What to write in the place of a link's target; `None` if a link cannot have the new one.
+fn replacement(link: &TextLink, new: &str) -> Option<String> {
+    if !link_target_is_writable(new) {
+        return None;
+    }
+    if link.named || link.embed {
+        return Some(new.to_owned());
+    }
+    // The brackets around it are there already.
+    let written = link_to(new, &link.target)?;
+    let inner = written.strip_prefix("[[")?.strip_suffix("]]")?;
+    if !link.in_table {
+        return Some(inner.to_owned());
+    }
+    let (target, words) = inner.split_once('|')?;
+    Some(format!("{target}\\|{words}"))
 }
 
 /// What a text reads as, for comparing: `change` gives another target for the link whose

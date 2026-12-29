@@ -73,6 +73,12 @@ fn written(value: &str, indent: &str) -> String {
     out
 }
 
+/// The text without the white space at its end that YAML does not count as text. A no-break
+/// space, for one, is text.
+fn bare(text: &str) -> &str {
+    text.trim_end_matches([' ', '\t', '\r', '\n'])
+}
+
 /// The length of the quoted value that `text` starts with, quotes included.
 fn quoted_end(text: &str) -> Option<usize> {
     let quote = text.chars().next().filter(|c| matches!(c, '"' | '\''))?;
@@ -212,14 +218,34 @@ impl<'a> Yaml<'a> {
     }
 
     /// Where the last line of the block value (`|`, `>`) at `i` ends; `None` if it is none.
-    /// The parser's range goes on to the next entry.
+    /// The parser's range goes on to the next entry. Blank lines after the text count only
+    /// where they are part of it (`|+`).
     fn block_end(&self, i: usize) -> Option<usize> {
         let (event, at) = &self.events[i];
         let is_block = matches!(
             event,
             Event::Scalar(_, ScalarStyle::Literal | ScalarStyle::Folded, ..)
         );
-        is_block.then(|| at.start + self.text[at.clone()].trim_end().len())
+        if !is_block {
+            return None;
+        }
+        let mut block = &self.text[at.clone()];
+        // The indent of the next entry.
+        let last = block.rfind('\n').map_or(block.len(), |i| i + 1);
+        if at.end < self.text.len() && block[last..].trim_matches(' ').is_empty() {
+            block = &block[..last];
+        }
+        let first = block.lines().next().unwrap_or("");
+        let keeps_blank = first.split('#').next().unwrap_or(first).contains('+');
+        let line_end = |text: &str| text.strip_suffix('\n').map(str::len);
+        let mut len = line_end(block).unwrap_or(block.len());
+        loop {
+            len -= usize::from(block[..len].ends_with('\r'));
+            match line_end(&block[..len]) {
+                Some(shorter) if !keeps_blank => len = shorter,
+                _ => return Some(at.start + len),
+            }
+        }
     }
 
     /// Whether nothing is written after the colon.
@@ -280,22 +306,66 @@ impl<'a> Yaml<'a> {
             .collect()
     }
 
-    /// Entry `k` of a mapping as it is written, without its indent. `limit` is where the
-    /// mapping ends at the latest.
-    fn source(&self, entries: &[Entry], k: usize, limit: usize) -> Result<&'a str, YamlProblem> {
+    /// Entry `k` of a mapping as it is written, for a place where its key stands at `column`.
+    /// `limit` is where the mapping ends at the latest.
+    fn source(
+        &self,
+        entries: &[Entry],
+        k: usize,
+        limit: usize,
+        column: usize,
+    ) -> Result<String, YamlProblem> {
         let entry = entries[k];
         let start = self.events[entry.key].1.start;
         let colon = self.after_colon(entry)?;
         let value = &self.events[entry.value];
         let is_flow = self.text[value.1.start..].starts_with(['{', '[']);
-        let end = if self.has_no_value(entry) {
-            colon
-        } else if matches!(value.0, Event::Scalar(..) | Event::Alias(_)) || is_flow {
-            self.value_range(entry).end + self.comment_after(entry, colon).len()
+        let block = self.block_end(entry.value);
+        let is_scalar = matches!(value.0, Event::Scalar(..) | Event::Alias(_));
+        // Whether its lines are nested by their indent.
+        let is_nested = block.is_some() || !(is_scalar || is_flow);
+        let source = if self.has_no_value(entry) {
+            &self.text[start..colon]
+        } else if let Some(end) = block {
+            &self.text[start..end]
+        } else if is_nested {
+            let lines = &self.text[start..self.lines(entries, k, limit).end];
+            lines.strip_suffix('\n').unwrap_or(lines)
         } else {
-            self.lines(entries, k, limit).end
+            let end = self.value_range(entry).end + self.comment_after(entry, colon).len();
+            bare(&self.text[start..end])
         };
-        Ok(self.text[start..end.max(colon)].trim_end())
+
+        let old = start - self.line_start(start);
+        let mut out = String::with_capacity(source.len());
+        for (i, line) in source.split('\n').enumerate() {
+            let text = line.trim_start_matches(' ');
+            if i > 0 {
+                out.push('\n');
+            }
+            if i == 0 || matches!(text, "" | "\r") && line.len() == text.len() {
+                out.push_str(line);
+                continue;
+            }
+            let indent = line.len() - text.len();
+            let indent = if is_nested {
+                (indent + column).saturating_sub(old)
+            } else {
+                indent.max(column + 1)
+            };
+            out.extend(std::iter::repeat_n(' ', indent));
+            out.push_str(text);
+        }
+        Ok(out)
+    }
+
+    /// The start of the line with the dash of the list item whose contents start at `at`.
+    fn item_line(&self, at: usize) -> usize {
+        let mut line = self.line_start(at);
+        while line > 0 && !self.text[line..].trim_start_matches(' ').starts_with('-') {
+            line = self.line_start(line - 1);
+        }
+        line
     }
 
     /// The value of an entry as records, if it is a list of nothing else.
@@ -332,6 +402,12 @@ impl<'a> Yaml<'a> {
         self.text[..at].rfind('\n').map_or(0, |i| i + 1)
     }
 
+    /// The indent of the entries of the text. One with a `?` before its key does not show it.
+    fn root_indent(&self) -> &'a str {
+        let mut root = self.root().into_iter();
+        root.find_map(|e| self.indent(e).ok()).unwrap_or("")
+    }
+
     /// The indent of the line an entry starts on, if nothing else is before its key.
     pub(crate) fn indent(&self, entry: Entry) -> Result<&'a str, YamlProblem> {
         let key = self.events[entry.key].1.start;
@@ -353,7 +429,7 @@ impl<'a> Yaml<'a> {
         let mut at = start;
         for line in self.text[start..limit].split_inclusive('\n') {
             at += line.len();
-            let line = line.trim();
+            let line = bare(line).trim_start_matches([' ', '\t']);
             if !line.is_empty() && !line.starts_with('#') {
                 end = at;
             }
@@ -382,7 +458,7 @@ impl<'a> Yaml<'a> {
         } else {
             self.value_range(entry).end
         };
-        let rest = self.text[from..line_end(from)].trim_end();
+        let rest = bare(&self.text[from..line_end(from)]);
         if rest.trim_start().starts_with('#') {
             rest
         } else {
@@ -454,8 +530,7 @@ pub fn get(text: &str, key: &str) -> Result<Option<Value>, YamlProblem> {
 /// The text cannot be read, or the entry not written without changing another.
 pub fn set(text: &str, key: &str, value: Option<&Value>) -> Result<String, YamlProblem> {
     let yaml = Yaml::parse(text)?;
-    let root = yaml.root();
-    let indent = root.first().map_or(Ok(""), |e| yaml.indent(*e))?;
+    let indent = yaml.root_indent();
     // What goes on the line of the key, and the lines below it.
     let new = match value {
         None => None,
@@ -531,7 +606,7 @@ impl Yaml<'_> {
             }
             (None, None) => {}
             (None, Some((inline, below))) => {
-                let indent = root.first().map_or(Ok(""), |e| self.indent(*e))?;
+                let indent = self.root_indent();
                 if !out.is_empty() && !out.ends_with('\n') {
                     out.push('\n');
                 }
@@ -581,12 +656,13 @@ pub(crate) enum Nested {
 }
 
 /// Sets an entry that has entries in it. Those that are kept stay as they are written,
-/// whatever they hold; an empty one goes. The caller checks that the new parts read back.
+/// whatever they hold. A mapping without parts goes, but an item that was empty before stays.
+/// The caller checks that the new parts read back.
 pub(crate) fn set_nested(text: &str, key: &str, new: &Nested) -> Result<String, YamlProblem> {
     let yaml = Yaml::parse(text)?;
     let root = yaml.root();
     let entry = yaml.find(&root, key)?;
-    let indent = root.first().map_or(Ok(""), |e| yaml.indent(*e))?;
+    let indent = yaml.root_indent();
     let line_of = |i: usize| yaml.line_start(yaml.events[i].1.start);
     let end = entry.map_or(0, |entry| {
         let k = root.iter().position(|e| e.key == entry.key).unwrap_or(0);
@@ -603,7 +679,11 @@ pub(crate) fn set_nested(text: &str, key: &str, new: &Nested) -> Result<String, 
             .collect(),
         (Some(entry), Nested::Items(_)) => {
             let items = yaml.items(entry.value).unwrap_or_default();
-            let ends = items.iter().skip(1).map(|i| line_of(*i)).chain([end]);
+            let ends = items
+                .iter()
+                .skip(1)
+                .map(|i| yaml.item_line(yaml.events[*i].1.start));
+            let ends = ends.chain([end]);
             items
                 .iter()
                 .zip(ends)
@@ -620,7 +700,7 @@ pub(crate) fn set_nested(text: &str, key: &str, new: &Nested) -> Result<String, 
     };
     let as_wanted: Vec<_> = as_wanted
         .into_iter()
-        .filter(|(_, p)| !p.is_empty())
+        .filter(|(from, p)| !p.is_empty() || (from.is_some() && matches!(new, Nested::Items(_))))
         .collect();
     if as_wanted.is_empty() {
         return yaml.replaced(key, None);
@@ -652,12 +732,15 @@ pub(crate) fn set_nested(text: &str, key: &str, new: &Nested) -> Result<String, 
     let mut kept = Vec::new();
     for (from, parts) in &as_wanted {
         let old = from.and_then(|i| old.get(i));
+        if parts.is_empty() {
+            below.push_str(&format!("{first}{{}}\n"));
+        }
         for (i, part) in parts.iter().enumerate() {
             below.push_str(if i == 0 { &first } else { &others });
             if let Part::Kept(k) = part {
                 let (entries, end) = old.ok_or(YamlProblem::NotWritable)?;
                 let entry = *entries.get(*k).ok_or(YamlProblem::NotWritable)?;
-                below.push_str(yaml.source(entries, *k, *end)?);
+                below.push_str(&yaml.source(entries, *k, *end, others.len())?);
                 kept.push(Some(yaml.contents(entry)));
             } else {
                 below.push_str(&part.written(&others).unwrap_or_default());

@@ -64,7 +64,7 @@ pub fn with_yaml_metadata(text: &str, to: &Metadata) -> Result<String, HeaderPro
 /// The lines of a header with `to` in them.
 pub(super) fn changed(original: &str, to: &Metadata) -> Result<String, HeaderProblem> {
     let read = yaml_metadata(original);
-    let to = without_empty(to, &read.metadata);
+    let to = without_empty(to, &read.metadata, original);
     let differs = |e: &MetadataEntry| !e.is_same(&read.metadata, &to);
     let changed: Vec<MetadataEntry> = MetadataEntry::ALL.into_iter().filter(differs).collect();
     if changed.is_empty() {
@@ -147,8 +147,9 @@ pub(super) fn changed(original: &str, to: &Metadata) -> Result<String, HeaderPro
     }
 }
 
-/// `to` without what is empty: that is not written. What is empty in the file already stays.
-fn without_empty(to: &Metadata, read: &Metadata) -> Metadata {
+/// `to` without what is empty: that is not written. What is empty in the file already stays,
+/// and so does an item in which `text`, where it comes from, has more than Lexi reads.
+fn without_empty(to: &Metadata, read: &Metadata, text: &str) -> Metadata {
     fn is_there<T: PartialEq>(read: &[T], item: &T, origin: Origin) -> bool {
         origin.0.and_then(|i| read.get(i)) == Some(item)
     }
@@ -166,15 +167,39 @@ fn without_empty(to: &Metadata, read: &Metadata) -> Metadata {
     for link in &mut to.links {
         link.kind = filled(link.kind.as_ref());
     }
+    let has_more = |items: &[bool], origin: Origin| {
+        let more = origin.0.and_then(|i| items.get(i));
+        more.copied().unwrap_or(false)
+    };
+    let more = items_with_more(text, MetadataEntry::Names, &["name", "kind", "underline"]);
     to.names.retain(|n| {
         let is_empty = n.name.is_none() && n.kind.is_none() && n.underline.is_none();
-        !is_empty || is_there(&read.names, n, n.origin)
+        !is_empty || is_there(&read.names, n, n.origin) || has_more(&more, n.origin)
     });
-    to.links
-        .retain(|l| !l.target().is_empty() || is_there(&read.links, l, l.origin));
+    let more = items_with_more(text, MetadataEntry::Links, &["to", "kind"]);
+    to.links.retain(|l| {
+        let is_empty = l.target().is_empty();
+        !is_empty || is_there(&read.links, l, l.origin) || has_more(&more, l.origin)
+    });
     to.fields
         .retain(|f| f.value.as_deref() != Some("") || is_there(&read.fields, f, f.origin));
     to
+}
+
+/// For each item of a list, whether it has something in it that Lexi does not read: an entry
+/// of another name, or a value for `underline` that says neither yes nor no.
+fn items_with_more(text: &str, entry: MetadataEntry, known: &[&str]) -> Vec<bool> {
+    let Ok(yaml) = Yaml::parse(text) else {
+        return Vec::new();
+    };
+    let found = yaml.find(&yaml.root(), entry.key()).ok().flatten();
+    let items = found.and_then(|e| yaml.items(e.value)).unwrap_or_default();
+    let is_more = |e: Entry| match yaml.name(e) {
+        Some("underline") => !yaml.is_null(e) && yaml.text_at(e.value).and_then(switch).is_none(),
+        name => name.is_none_or(|n| !known.contains(&n)),
+    };
+    let has_more = |i| yaml.mapping(i).is_some_and(|m| m.into_iter().any(is_more));
+    items.into_iter().map(has_more).collect()
 }
 
 /// An entry of an item that Lexi knows: its name, and how it is written if it has a value.

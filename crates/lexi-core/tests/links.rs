@@ -74,6 +74,35 @@ fn a_link_that_cannot_be_written_stays() {
     assert_eq!((&*text, failed), ("[[a|1]] [[z|2]]", 1));
 }
 
+#[test]
+fn one_that_cannot_be_written_holds_back_no_other() {
+    let rename = |from: &'static str, to: &'static str| {
+        move |t: &str| {
+            t.split_whitespace()
+                .eq(from.split(' '))
+                .then(|| to.to_owned())
+        }
+    };
+    // Over two lines, and another target that cannot be written.
+    let many = "[[Mara]] ran.\n\n".repeat(4000);
+    let text = format!("[[Mara\nVoss]]\n\n{many}");
+    let change = |t: &str| Some(if t == "Mara" { "Nora" } else { "x]" }.to_owned());
+    let (written, failed) = with_targets(&text, change);
+    assert_eq!(failed, 1);
+    assert_eq!(written.matches("[[Nora|Mara]]").count(), 4000);
+    // One that would start code with what comes after it.
+    let text = format!("[[Mara Voss]] and `code\n\n{many}[[Mara Voss]]\n");
+    let (written, failed) = with_targets(&text, rename("Mara Voss", "a`b"));
+    assert_eq!(failed, 1);
+    assert!(written.starts_with("[[Mara Voss]] and `code\n"));
+    assert!(written.ends_with("[[a`b|Mara Voss]]\n"));
+    // Many of those.
+    let text = "[[Mara Voss]] and `code\n\n[[Mara Voss]]\n\n".repeat(1000);
+    let (written, failed) = with_targets(&text, rename("Mara Voss", "a`b"));
+    assert_eq!(failed, 1000);
+    assert_eq!(written.matches("[[a`b|Mara Voss]]\n").count(), 1000);
+}
+
 proptest! {
     #[test]
     fn nothing_else_changes(

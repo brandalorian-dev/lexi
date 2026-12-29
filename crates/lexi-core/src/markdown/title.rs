@@ -58,6 +58,10 @@ fn with_header(
     };
 
     let Some((open, inner, rest)) = split(body) else {
+        // As a document it has a header: a `\r` alone ends a line there.
+        if body.contains('\r') && split(&body.replace("\r\n", "\n").replace('\r', "\n")).is_some() {
+            return Err(YamlProblem::NotWritable);
+        }
         let entry = change("")?;
         if entry.is_empty() {
             return Ok(text.to_owned());
@@ -73,8 +77,12 @@ fn with_header(
     if new == old {
         return Ok(text.to_owned());
     }
-    // A line that looks like the end of the header would cut it short.
-    if new.lines().any(|l| matches!(bare(l), "---" | "...")) {
+    // A line that looks like the end of the header would cut it short, also one that ends in
+    // a `\r` alone.
+    if new
+        .split(['\n', '\r'])
+        .any(|l| matches!(bare(l), "---" | "..."))
+    {
         return Err(YamlProblem::NotWritable);
     }
     if new.trim().is_empty() {

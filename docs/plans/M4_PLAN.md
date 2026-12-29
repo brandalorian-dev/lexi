@@ -80,13 +80,13 @@ fields:
 **As built** (choices are Claude's):
 
 - **Where:** `metadata.rs` in `lexi-core` has what a file says about itself, `markdown/metadata.rs` reads and changes it in a header, `folder.yaml` or `lexi.yaml`, and `markdown/links.rs` finds the links in a text and lets them lead elsewhere. The code for YAML entries stays in `yaml.rs`.
-- **What Lexi does not know stays with its item:** each name, link and field remembers where in the file it was read. If one is changed or moved, the other lines of the item go along byte for byte, whatever they hold. Comments at the end of such a line stay too.
+- **What Lexi does not know stays with its item:** each name, link and field remembers where in the file it was read. If one is changed or moved, the other lines of the item go along byte for byte, whatever they hold. Comments at the end of such a line stay too. An item in which everything Lexi knows is cleared stays if it holds something else, and goes only when it is removed as a whole.
 - **An open file** keeps this in its document, and a change is a step that undo takes back. A file that is not open is changed as a text, without reading its paragraphs.
 - **An entry of another form** (such as a list where a text belongs) can only not be changed itself; the others can.
-- **Changing links** is checked by reading both texts and comparing everything but the targets. If one link in a file cannot be changed, for example because the new name would start a code span with the words after it, the others still are, and Lexi knows how many were left.
+- **Changing links** is checked by reading both texts and comparing everything but the targets. If one link in a file cannot be changed, for example because the new name would start a code span with the words after it, the others still are, and Lexi knows how many were left. To find such links it settles each paragraph, list or table by itself and then checks the whole text.
 - **Left for later steps:** finding the file a link means (step 2), and links to web addresses (step 6). The ready-made kinds of relationships come with step 5.
-- **Found on the way:** when a text of several lines was removed from a header, a last line in it that began with `#` stayed behind. Fixed, with a test.
-- **Tests:** property tests write random names, links, fields and texts over each other, and two new fuzz targets, `metadata` and `links`, start from random headers and texts. They found one fault, a text that ends in a line of spaces, which is fixed.
+- **Found on the way:** when a text of several lines was removed from a header, a last line in it that began with `#` stayed behind. And a YAML text that begins with a key written as `? key` could not be changed at all. Both are fixed, with tests.
+- **Tests:** property tests write random names, links, fields and texts over each other, and two new fuzz targets, `metadata` and `links`, start from random headers and texts. They found one fault, a text that ends in a line of spaces, which is fixed. A third property test, added after the review, changes lists as other programs could write them: other indents, blank lines that belong to a value, empty items.
 
 ### 3.2 How a link names its file (steps 1 and 2)
 
