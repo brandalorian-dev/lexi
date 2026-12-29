@@ -21,10 +21,13 @@ enum Last {
 }
 
 pub(super) fn write(doc: &Document, source: &Source) -> String {
-    // A style that cannot be written leaves the header as read; `Source::check_style`
-    // tells beforehand.
+    // What cannot be written leaves the header as it is; `Source::check_style` and
+    // `Source::check_metadata` tell beforehand.
     let header = with_style(source.header(), &source.header_style, doc.style())
         .unwrap_or_else(|_| source.header.clone());
+    let header = source
+        .with_metadata(header.as_deref(), doc.metadata())
+        .unwrap_or(header);
     let mut w = Writer {
         source,
         out: header.clone().unwrap_or_default(),
@@ -554,6 +557,18 @@ fn inline(content: &BlockContent, style: Style, heading: bool) -> String {
         i = j;
     }
     out
+}
+
+/// A link to `target` that shows `words`, which are plain text.
+pub(super) fn link_to(target: &str, words: &str) -> Option<String> {
+    let marks = Marks {
+        link: Some(target.to_owned()),
+        ..Marks::none()
+    };
+    let content = BlockContent::new(BlockKind::Paragraph, words)
+        .and_then(|c| c.with_runs(vec![Run::new(0, words.len(), marks)]))
+        .ok()?;
+    Some(inline(&content, Style::Markdown, false))
 }
 
 /// The text cut at run boundaries, each piece with its marks.

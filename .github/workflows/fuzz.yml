@@ -39,6 +39,8 @@ jobs:
           - { target: settle, dict: markdown, seeds: ../crates/lexi-core/tests/fixtures/markdown }
           - { target: paste, dict: markdown }
           - { target: style, dict: yaml }
+          - { target: metadata, dict: yaml }
+          - { target: links, dict: markdown, seeds: ../crates/lexi-core/tests/fixtures/markdown }
           - { target: pack, dict: yaml }
           - { target: entries, dict: yaml }
           - { target: project, dict: yaml, options: -len_control=0 }

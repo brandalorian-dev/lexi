@@ -36,6 +36,7 @@ pub mod find;
 mod format;
 pub mod markdown;
 mod marks;
+pub mod metadata;
 mod position;
 mod step;
 pub mod style;
@@ -53,6 +54,7 @@ pub use editor::{
 pub use error::ModelError;
 pub use format::{Format, ParagraphSetting};
 pub use marks::{Marks, Run, normalize_runs};
+pub use metadata::Metadata;
 pub use position::{Position, Selection};
 pub use step::{Bias, Mapping, Step, StepMap};
 pub use style::Style;

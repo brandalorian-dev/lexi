@@ -11,6 +11,7 @@ use crate::document::Document;
 use crate::error::ModelError;
 use crate::format::Format;
 use crate::marks::{Run, normalize_runs};
+use crate::metadata::Metadata;
 use crate::position::Position;
 use crate::style::Style;
 
@@ -68,6 +69,8 @@ pub enum Step {
     RemoveBlock { block: BlockId },
     /// Sets the style of the file.
     SetStyle { style: Style },
+    /// Sets what the file says about itself.
+    SetMetadata { metadata: Metadata },
 }
 
 /// Which way a position goes when text is inserted, or a block split, exactly
@@ -187,6 +190,10 @@ impl Document {
             Step::SetStyle { style } => {
                 let style = std::mem::replace(&mut self.style, style.clone());
                 Ok((Step::SetStyle { style }, StepMap::Identity))
+            }
+            Step::SetMetadata { metadata } => {
+                let metadata = std::mem::replace(&mut self.metadata, metadata.clone());
+                Ok((Step::SetMetadata { metadata }, StepMap::Identity))
             }
         }
     }
