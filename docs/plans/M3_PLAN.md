@@ -378,6 +378,7 @@ On the Ubuntu desktop: the short part of `M3_GATE.md` (3.10). In WSL: its other 
 | M2_GATE F1 to F6, T1 to T5, S1 to S4, R1 to R4, C3 to C5, A1 to A5 | Windows Sandbox | `2522c57` | 2026-12-28 | Pass. F5: without unsaved text the file is read again and nothing is asked, which is right since step 7 (3.6) |
 | M2_GATE C1 and C2 | Windows Sandbox (`2522c57`) and Edge (`0f73792`), with Word on the owner's own Windows | | 2026-12-28 | Pass. C1: in Edge. Into the Sandbox the text came without its formatting, probably because of the clipboard it shares with Windows. C2: the heading arrives as one with **Keep Source Formatting**. By default Word merges the formatting of other programs, and then it is only bold |
 | M3_GATE P2 again, and the caret of a file that is clicked in the Explorer | Windows Sandbox | `2522c57` | 2026-12-28 | Pass |
+| M3_GATE V1 to V4, the Windows download of 0.1.1 | Windows Sandbox | `lexi-windows-016ffc8` | 2026-12-28 | Pass. Windows said nothing before Lexi started. The zip file came from the PC and not from a browser, so this does not show what Windows says after a download |
 | The budgets of M2 | Windows Sandbox | `2522c57` | 2026-12-28 | Pass. A keystroke in 50,000 words: median 1.4 ms, 95th percentile 2.3 ms, longest 3.8 ms (limit 16 ms). In 100,000 words: find 7.5 ms (100 ms), replace all 74.8 ms (1 s), save 57.4 ms (200 ms), open a file 131.4 ms (1 s) |
 
 What became of the suggestions from P1 to P8 (choices are Claude's):
