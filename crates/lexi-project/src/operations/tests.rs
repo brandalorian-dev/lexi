@@ -431,6 +431,65 @@ fn writes_nothing_to_a_damaged_folder_file() {
     }
 }
 
+/// The Archive's file is damaged, but says where its items came from.
+#[test]
+fn says_when_the_records_of_the_archive_cannot_be_kept() {
+    let temp = Temp::new();
+    let project = book(&temp);
+    let c = "Publications/Book/c.md";
+    new_paths(project.archive(&[c]).unwrap());
+    let good = text(&project, "Archive/folder.yaml");
+    let bad = format!("order: x\n{good}");
+    let damage = || put_file(&project, "Archive/folder.yaml", &bad);
+    let unchanged = || assert_eq!(text(&project, "Archive/folder.yaml"), bad);
+
+    // Where it came from has another name, and undoing that is not held up.
+    damage();
+    let renamed = project.rename(BOOK, "Novel").unwrap();
+    assert_eq!(renamed.notices, [Notice::Records]);
+    let back = project.undo(&renamed.undo.unwrap()).unwrap();
+    assert_eq!(back.notices, []);
+    unchanged();
+    // The same if it is damaged only after that.
+    put_file(&project, "Archive/folder.yaml", &good);
+    let renamed = project.rename(BOOK, "Novel").unwrap();
+    assert_eq!(renamed.notices, []);
+    let now = format!("order: x\n{}", text(&project, "Archive/folder.yaml"));
+    put_file(&project, "Archive/folder.yaml", &now);
+    let back = project.undo(&renamed.undo.unwrap()).unwrap();
+    assert_eq!(back.notices, [Notice::Records]);
+    assert!(project.root().join(BOOK).is_dir());
+    assert_eq!(text(&project, "Archive/folder.yaml"), now);
+    damage();
+    let renamed = project.rename("Archive/c.md", "d").unwrap();
+    assert!(renamed.notices.contains(&Notice::Records));
+    project.undo(&renamed.undo.unwrap()).unwrap();
+    // What has nothing to do with the records says nothing.
+    assert_eq!(project.rename("Research/1.md", "3").unwrap().notices, []);
+
+    // Restored, but still in the records: a new item of that name would come from there.
+    let restored = project.restore(&["Archive/c.md"]);
+    assert_eq!(restored.moved, [("Archive/c.md".to_owned(), c.to_owned())]);
+    assert!(restored.notices.contains(&Notice::Records));
+    let made = project.create_file("Archive", "c", None).unwrap();
+    assert!(made.notices.contains(&Notice::Records));
+    unchanged();
+    fs::remove_file(project.root().join("Archive/c.md")).unwrap();
+
+    // Undoing a restore would put it into the Archive without a record.
+    put_file(&project, "Archive/folder.yaml", "");
+    new_paths(project.archive(&[c]).unwrap());
+    let restored = project.restore(&["Archive/c.md"]);
+    put_file(&project, "Archive/folder.yaml", "order: x\n");
+    let undone = project.undo(&restored.undo.unwrap());
+    assert!(matches!(undone, Err(OperationError::Damaged)));
+    assert!(project.root().join(c).is_file());
+
+    // Records that cannot be read are not worth a notice each time.
+    put_file(&project, "Archive/folder.yaml", "archived: x\n");
+    assert_eq!(project.rename(BOOK, "Novel").unwrap().notices, []);
+}
+
 #[cfg(unix)]
 #[test]
 fn does_not_go_through_links() {

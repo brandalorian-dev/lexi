@@ -32,7 +32,7 @@ function setup() {
     if (!project) throw new FileError("notAProject", "no");
     return project;
   };
-  const did = (moved: Done["moved"], failed: Done["failed"] = null): Done => ({ moved, failed, unordered: [], untitled: [], undo: null });
+  const did = (moved: Done["moved"], failed: Done["failed"] = null): Done => ({ moved, failed, unordered: [], untitled: [], unrecorded: false, undo: null });
   const put = (root: string, place: string, item: ProjectItem): void => {
     const into = (of: readonly ProjectItem[]): ProjectItem[] =>
       of.map((i) => ({ ...i, items: i.path === place ? [...i.items, item] : into(i.items) }));

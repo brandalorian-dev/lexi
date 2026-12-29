@@ -165,7 +165,7 @@ const UNREADABLE = "The project could not be read again";
 /** What the operations are called when they fail. */
 type Verb = "moved" | "archived" | "restored" | "deleted";
 
-const NOTHING_DONE: Done = { moved: [], failed: null, unordered: [], untitled: [], undo: null };
+const NOTHING_DONE: Done = { moved: [], failed: null, unordered: [], untitled: [], unrecorded: false, undo: null };
 
 /** What an operation is called afterwards. */
 type Said = (done: Done, project: ProjectData) => string;

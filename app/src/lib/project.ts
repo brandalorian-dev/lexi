@@ -553,6 +553,8 @@ export interface Done {
   readonly unordered: readonly string[];
   /** The items whose full name could not be written. */
   readonly untitled: readonly string[];
+  /** Where archived items came from could not be kept right. */
+  readonly unrecorded: boolean;
   /** What the backend needs to undo it, or null if nothing has changed that can be undone. */
   readonly undo: unknown;
 }
@@ -575,6 +577,9 @@ export function noticeOf(done: Done, items: readonly ProjectItem[]): string | nu
     ...done.unordered.map(
       (path) => `The order in ${path === "" ? "the project" : name(path)} could not be kept: its folder.yaml cannot be changed.`,
     ),
+    ...(done.unrecorded
+      ? ["Lexi could not keep track of where archived items came from: the Archive's folder.yaml cannot be changed."]
+      : []),
   ];
   return notices.join(" ") || null;
 }

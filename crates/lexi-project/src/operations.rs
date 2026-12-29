@@ -103,6 +103,9 @@ pub enum Notice {
     Order(String),
     /// The full name of this item could not be written; it has its name on disk.
     Title(String),
+    /// Where archived items came from could not be kept right. Restoring them may fail, or
+    /// lead to another place.
+    Records,
 }
 
 /// What an operation has done.
@@ -165,7 +168,8 @@ impl Project {
         let mut done = Done::default();
         if self.is_archive(folder) {
             // Of an item with this name that was deleted.
-            let _ = self.edit_archive(|list| list.retain(|r| !is_called(r, disk)));
+            let cleared = self.edit_archive(|list| list.retain(|r| !is_called(r, disk)));
+            self.note_records(cleared, &mut done);
         }
         let place = self.place(folder, place).unwrap_or(Place::Last);
         let ordered = self.edit_order(folder, false, |list| put(list, &[disk], &place));
@@ -219,11 +223,13 @@ impl Project {
             done.note(ordered, Notice::Order(folder.to_owned()));
             before_change();
             file::rename(&from, &parent.join(&new))?;
-            self.follow(path, &to_path);
+            let followed = self.follow(path, &to_path);
+            self.note_records(followed, &mut done);
             let ordered = self.leave_order(folder, &[old]);
             done.note(ordered, Notice::Order(folder.to_owned()));
         } else if has_title && title_for(self.title(path), was).as_deref() != title {
-            self.follow(path, path);
+            let followed = self.follow(path, path);
+            self.note_records(followed, &mut done);
         }
         if has_title {
             self.put_title(&to_path, title, was, &mut done);
@@ -320,7 +326,8 @@ impl Project {
                     done.failed = Some(((*path).to_owned(), e));
                     break;
                 }
-                self.follow(path, &to_path);
+                let followed = self.follow(path, &to_path);
+                self.note_records(followed, &mut done);
                 if let Some(title) = title {
                     let old = split(path).1;
                     let was = parts(old, is_folder(&parent.join(name))).0;
@@ -357,7 +364,8 @@ impl Project {
             let ordered = self.leave_order(from, &names);
             done.note(ordered, Notice::Order(from.to_owned()));
             if self.is_archive(from) {
-                let _ = self.leave_archive(&names);
+                let left = self.leave_archive(&names);
+                self.note_records(left, &mut done);
             }
         }
         Ok(done)
@@ -921,17 +929,25 @@ impl Project {
         })
     }
 
+    /// Notes that the records of the Archive could not be changed. If they cannot even be
+    /// read, nothing can be restored anyway, and the change may not have been needed.
+    fn note_records(&self, changed: Result<()>, done: &mut Done) {
+        if changed.is_err() && !matches!(self.records(), Err(OperationError::Damaged)) {
+            done.note(changed, Notice::Records);
+        }
+    }
+
     /// Keeps the records of the Archive right after an item was renamed or moved. If it
     /// fails, restoring what came from there only needs a place chosen by hand.
-    fn follow(&self, old: &str, new: &str) {
+    fn follow(&self, old: &str, new: &str) -> Result<()> {
         let archive = self.archive_folder();
         if fs::symlink_metadata(self.root().join(&archive)).is_err() {
-            return;
+            return Ok(());
         }
         let ((old_folder, old_name), (new_folder, new_name)) = (split(old), split(new));
         let was_archived = old_folder == archive;
         let renamed_here = old_folder == new_folder;
-        let _ = self.edit_archive(|list| {
+        self.edit_archive(|list| {
             let is_item = |r: &Record| was_archived && field(r, "name") == Some(old_name);
             let item = list.iter().find(|r| is_item(r)).cloned();
             if was_archived && renamed_here {
@@ -966,7 +982,7 @@ impl Project {
                     set_field(record, "after", new_name);
                 }
             }
-        });
+        })
     }
 }
 

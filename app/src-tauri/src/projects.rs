@@ -168,6 +168,8 @@ pub struct DoneData {
     unordered: Vec<String>,
     /// The items whose full name could not be written.
     untitled: Vec<String>,
+    /// Where archived items came from could not be kept right.
+    unrecorded: bool,
     /// For `undo_operation`; the interface only keeps it.
     undo: Option<Undo>,
 }
@@ -180,11 +182,12 @@ pub struct FailedItem {
 
 impl From<Done> for DoneData {
     fn from(done: Done) -> Self {
-        let (mut unordered, mut untitled) = (Vec::new(), Vec::new());
+        let (mut unordered, mut untitled, mut unrecorded) = (Vec::new(), Vec::new(), false);
         for notice in done.notices {
             match notice {
                 Notice::Order(folder) => unordered.push(folder),
                 Notice::Title(item) => untitled.push(item),
+                Notice::Records => unrecorded = true,
             }
         }
         let failed = done.failed.map(|(path, e)| FailedItem {
@@ -196,6 +199,7 @@ impl From<Done> for DoneData {
             failed,
             unordered,
             untitled,
+            unrecorded,
             undo: done.undo,
         }
     }
