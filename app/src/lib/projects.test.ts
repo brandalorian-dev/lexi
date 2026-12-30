@@ -1,3 +1,4 @@
+import { bondOf } from "./details";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LinkTarget } from "./details";
 import { AUTOSAVE_IDLE_MS, FileError, type Question } from "./files";
@@ -17,7 +18,7 @@ function setup() {
   const watched: Array<string | null> = [];
   const released: string[] = [];
   const add = (root: string, items: ProjectItem[] = sampleItems()): void => {
-    projects.set(root, { root, name: root.slice(1), readable: true, compendium: "Compendium", style: NO_STYLE, items, problems: [] });
+    projects.set(root, { root, name: root.slice(1), readable: true, compendium: "Compendium", moments: [], style: NO_STYLE, items, problems: [] });
     const addFiles = (of: readonly ProjectItem[]): void => {
       for (const item of of) {
         if (item.kind === "text") disk.files.set(`${root}/${item.path}`, `text of ${item.name}`);
@@ -33,7 +34,7 @@ function setup() {
     if (!project) throw new FileError("notAProject", "no");
     return project;
   };
-  const did = (moved: Done["moved"], failed: Done["failed"] = null): Done => ({ moved, failed, unordered: [], untitled: [], unrecorded: false, unlinked: [], links: [], undo: null });
+  const did = (moved: Done["moved"], failed: Done["failed"] = null): Done => ({ moved, failed, unordered: [], untitled: [], unrecorded: false, unlinked: [], unrenamed: [], moments: null, links: [], undo: null });
   const put = (root: string, place: string, item: ProjectItem): void => {
     const into = (of: readonly ProjectItem[]): ProjectItem[] =>
       of.map((i) => ({ ...i, items: i.path === place ? [...i.items, item] : into(i.items) }));
@@ -206,6 +207,30 @@ function setup() {
         disk.files.set(`${root}/${path}`, text.replaceAll(`[[${to.replace(/^.*\/|\.md$/g, "")}]]`, ""));
         return did([[path, path]]);
       }),
+    lookAtMoments: async () => [],
+    changeMoments: (root, change) =>
+      undoable(root, async () => {
+        const { moments } = get(root);
+        if ("add" in change) {
+          if (moments.includes(change.add)) throw new FileError("exists", "exists");
+          projects.set(root, { ...get(root), moments: [...moments, change.add] });
+          return did([]);
+        }
+        if (!("rename" in change)) throw new FileError("inUse", "in use");
+        const [from, to] = change.rename;
+        projects.set(root, { ...get(root), moments: moments.map((m) => (m === from ? to : m)) });
+        const has = [...disk.files].filter(([, content]) => content.includes(`@${from};`));
+        for (const [path, content] of has) disk.files.set(path, content.replaceAll(`@${from};`, `@${to};`));
+        lastMoved = has.map(([path]) => path.slice(root.length + 1));
+        return { ...did(lastMoved.map((path) => [path, path])), moments: [from, to] };
+      }),
+    setMoment: (root, path, moment) =>
+      undoable(root, async () => {
+        const file = `${root}/${path}`;
+        const content = disk.files.get(file);
+        if (content !== undefined) disk.files.set(file, `${content}@${moment};`);
+        return did(content === undefined ? [] : [[path, path]]);
+      }),
     remove: (root, paths) => each(paths, (path) => move(root, path, "")),
     recent: async () => opened.map((root) => ({ root, name: root.slice(1) })),
     isThere: async (root) => projects.has(root),
@@ -271,7 +296,7 @@ describe("links in the header of another file", () => {
     t.disk.files.set(`/Saga/${END}`, "[[Start]] [[In]]");
     await t.p.open("/Saga");
     t.disk.files.set(`/Saga/${END}`, "[[Start]] [[In]]");
-    await t.p.changeLinks(END, START, null, { into: null });
+    await t.p.changeLinks(END, START, bondOf(null), { into: null });
     expect(t.disk.files.get(`/Saga/${END}`)).toBe(" [[In]]");
     expect(t.state().last?.text).toBe("Removed the link to Start from End?");
     await t.p.undo();
@@ -286,9 +311,9 @@ describe("links in the header of another file", () => {
     await t.tabs.openNamed(`/Saga/${END}`);
     const end = t.view();
     await t.tabs.openNamed(`/Saga/${START}`);
-    await t.p.changeLinks(END, START, "near", { into: null });
+    await t.p.changeLinks(END, START, bondOf("near"), { into: null });
     expect(end.text).toBe("[[In]] [[Start]] [[Start]]");
-    await t.p.changeLinks(END, START, null, { into: null });
+    await t.p.changeLinks(END, START, bondOf(null), { into: null });
     expect(end.text).toBe("[[In]]  ");
     expect(t.state().last).toBeNull();
     // At once, so that the other file no longer shows it.
@@ -305,10 +330,10 @@ describe("links in the header of another file", () => {
     const { lookUp } = t.backend;
     t.backend.lookUp = async (...args) => {
       const found = await lookUp(...args);
-      end.changeLinks(["Old"], null, { into: null });
+      end.changeLinks(["Old"], bondOf(null), { into: null });
       return found;
     };
-    await t.p.changeLinks(END, START, null, { into: null });
+    await t.p.changeLinks(END, START, bondOf(null), { into: null });
     expect(end.text).toBe("  [[In]]");
   });
 
@@ -324,10 +349,10 @@ describe("links in the header of another file", () => {
       return changeLinks(...args);
     };
     const changes = [{ note: "a" }, { note: "b" }, { into: null }];
-    await Promise.all(changes.map((change) => t.p.changeLinks(END, START, "near", change)));
+    await Promise.all(changes.map((change) => t.p.changeLinks(END, START, bondOf("near"), change)));
     expect(asked).toEqual(changes);
     // Not in another project than the one they were made in.
-    const [opening, change] = [t.p.close(), t.p.changeLinks(END, START, null, { into: null })];
+    const [opening, change] = [t.p.close(), t.p.changeLinks(END, START, bondOf(null), { into: null })];
     await Promise.all([opening, change]);
     expect(asked.length).toBe(3);
   });
@@ -336,8 +361,41 @@ describe("links in the header of another file", () => {
     const t = setup();
     await t.p.open("/Saga");
     await t.tabs.openNamed(`/Saga/${END}`);
-    await t.p.changeLinks(END, START, "near", { note: "a" });
+    await t.p.changeLinks(END, START, bondOf("near"), { note: "a" });
     expect(t.state().message).toBe("The link in End? could not be changed: it is no longer there.");
+  });
+
+  it("say why the moments cannot be changed", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    expect(await t.p.changeMoments({ add: "Book 1" })).toBeNull();
+    expect(t.state().project?.moments).toEqual(["Book 1"]);
+    expect(t.state().last?.text).toBe("Added the moment Book 1");
+    expect(await t.p.changeMoments({ add: "Book 1" })).toBe("There is a moment with this name already.");
+    expect(await t.p.changeMoments({ remove: ["Book 1", null] })).toBe("It is in use since. Choose what takes its place.");
+  });
+
+  it("set and follow a moment, in documents and on disk", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    await t.p.changeMoments({ add: "Book 1" });
+    await t.tabs.openNamed(`/Saga/${END}`);
+    const end = t.view();
+    expect(await t.p.setMoment(END, "Book 1")).toBeNull();
+    expect(end.text).toContain("@Book 1;");
+    await t.tabs.openNamed(`/Saga/${START}`);
+    const { reloads } = end;
+    expect(await t.p.changeMoments({ rename: ["Book 1", "Part 1"] })).toBeNull();
+    expect(t.state().project?.moments).toEqual(["Part 1"]);
+    expect(end.text).toContain("@Part 1;");
+    expect(end.reloads).toBe(reloads);
+    expect(t.disk.files.get(`/Saga/${END}`)).toContain("@Part 1;");
+    // One in no tab is changed on disk.
+    const other = "Publications/One/In/Deep.md";
+    if (t.disk.files.has(`/Saga/${other}`)) {
+      expect(await t.p.setMoment(other, "Part 1")).toBeNull();
+      expect(t.disk.files.get(`/Saga/${other}`)).toContain("@Part 1;");
+    }
   });
 
   it("say why a kind of relationship cannot be added", async () => {
@@ -359,11 +417,11 @@ describe("links in the header of another file", () => {
     const t = setup();
     await t.p.open("/Saga");
     t.disk.files.delete(`/Saga/${END}`);
-    await t.p.changeLinks(END, START, null, { into: null });
+    await t.p.changeLinks(END, START, bondOf(null), { into: null });
     expect(t.state().message).toBe("The link in End? could not be removed: it does not exist.");
     t.disk.files.set(`/Saga/${END}`, "locked [[Start]]");
     await t.tabs.openNamed(`/Saga/${END}`);
-    await t.p.changeLinks(END, START, null, { into: null });
+    await t.p.changeLinks(END, START, bondOf(null), { into: null });
     expect(t.state().message).toBe("The link in End? could not be removed: it is locked.");
   });
 
@@ -607,7 +665,7 @@ describe("a new file", () => {
 
   it("says so if there is no place for it", async () => {
     const t = setup();
-    t.projects.set("/Bare", { root: "/Bare", name: "Bare", readable: true, compendium: "Compendium", style: NO_STYLE, items: [], problems: [] });
+    t.projects.set("/Bare", { root: "/Bare", name: "Bare", readable: true, compendium: "Compendium", moments: [], style: NO_STYLE, items: [], problems: [] });
     await t.p.open("/Bare");
     await t.p.newFile();
     expect(t.state().naming).toBeNull();

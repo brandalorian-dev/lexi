@@ -20,6 +20,7 @@ import {
   type FileBackend,
   type FileState,
   type LinkChanges,
+  type MomentNames,
 } from "./files";
 import { fullPath } from "./project";
 import { NO_COPIES, type Copy, type CopyStore } from "./recovery";
@@ -98,6 +99,8 @@ export type Moves = ReadonlyMap<string, string | null>;
 export interface Relocated {
   readonly moves: Moves;
   readonly links: LinkChanges;
+  /** For a moment of the project that has another name. */
+  readonly moment?: MomentNames | null;
 }
 
 /** Of a command that never waits for the user. */
@@ -465,7 +468,7 @@ export class Tabs<D extends TabDocument> {
         const names = new Set(open.filter(isOurs).flatMap((tab) => tab.file.linkNames));
         const ours = new Set(held.filter((h) => isOurs(h.tab)).map((h) => h.tab));
         ran = true;
-        const { moves, links } = await run([...names]);
+        const { moves, links, moment = null } = await run([...names]);
         const gone = new Set<Tab<D>>();
         const follow: Array<() => void> = [];
         if (links.length > 0) for (const tab of linked) follow.push(await tab.file.followed(null, links));
@@ -474,7 +477,7 @@ export class Tabs<D extends TabDocument> {
           if (to === null) gone.add(tab);
           else {
             const now = to === undefined ? null : rest === "" ? to : fullPath(to, rest);
-            follow.push(await tab.file.followed(now, ours.has(tab) ? links : []));
+            follow.push(await tab.file.followed(now, ours.has(tab) ? links : [], moment));
           }
         }
         // The user goes on writing meanwhile: what an input method has not given yet would be

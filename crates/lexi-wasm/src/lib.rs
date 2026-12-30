@@ -14,6 +14,7 @@ mod json;
 mod session;
 
 use lexi_core::Marks;
+use lexi_core::metadata::{Bond, Times};
 use wasm_bindgen::prelude::{JsError, wasm_bindgen};
 
 use crate::session::Session;
@@ -84,6 +85,17 @@ pub fn engine_version() -> String {
 #[wasm_bindgen]
 pub struct Editor {
     session: Session,
+}
+
+/// Of a kind, and the moments after and until which something holds; empty texts for none.
+fn bond_of(texts: Vec<String>) -> Bond {
+    let mut texts = texts.into_iter().map(|t| (!t.is_empty()).then_some(t));
+    let mut next = || texts.next().flatten();
+    let (kind, after, until) = (next(), next(), next());
+    Bond {
+        kind,
+        times: Times { after, until },
+    }
 }
 
 fn js(result: session::Result<()>) -> Result<(), JsError> {
@@ -225,9 +237,12 @@ impl Editor {
         from: Vec<i32>,
         names: Vec<String>,
         kinds: Vec<String>,
+        after: Vec<String>,
+        until: Vec<String>,
         now: f64,
     ) -> Result<(), JsError> {
-        js(self.session.set_names(&from, names, kinds, now))
+        let times = (after, until);
+        js(self.session.set_names(&from, names, kinds, times, now))
     }
 
     /// Fills in a field of the group `at` in a field; an empty one goes.
@@ -278,16 +293,62 @@ impl Editor {
         js(self.session.add_headings(levels, &texts, now))
     }
 
-    /// Sets the note of the links of one kind that say one of `targets`.
+    /// Sets what a field was until a moment; without a text it goes out of the history.
+    #[wasm_bindgen(js_name = setPast)]
+    pub fn set_past(
+        &mut self,
+        until: &str,
+        field: &str,
+        text: Option<String>,
+        now: f64,
+    ) -> Result<(), JsError> {
+        js(self.session.set_past(until, field, text.as_deref(), now))
+    }
+
+    #[wasm_bindgen(js_name = setPastNote)]
+    pub fn set_past_note(&mut self, until: &str, note: &str, now: f64) -> Result<(), JsError> {
+        js(self.session.set_past_note(until, note, now))
+    }
+
+    #[wasm_bindgen(js_name = dropPast)]
+    pub fn drop_past(&mut self, until: &str, now: f64) -> Result<(), JsError> {
+        js(self.session.drop_past(until, now))
+    }
+
+    /// Lets the file take place at one of the moments of the project, or at none.
+    #[wasm_bindgen(js_name = setMoment)]
+    pub fn set_moment(
+        &mut self,
+        moment: Option<String>,
+        moments: Vec<String>,
+        now: f64,
+    ) -> Result<(), JsError> {
+        js(self.session.set_moment(moment.as_deref(), &moments, now))
+    }
+
+    /// Gives a moment another name, as was done in the file on disk. It is no edit.
+    #[wasm_bindgen(js_name = followMoment)]
+    pub fn follow_moment(&mut self, from: &str, to: &str) {
+        self.session.follow_moment(from, to);
+    }
+
+    /// Whether a file that had the text `before` has `after` only because its title and the name
+    /// of this moment have changed.
+    #[wasm_bindgen(js_name = explainsMoment)]
+    pub fn explains_moment(before: &str, after: &str, from: &str, to: &str) -> bool {
+        Session::explains_moment(before, after, from, to)
+    }
+
+    /// Sets the note of the links of one bond that say one of `targets`.
     #[wasm_bindgen(js_name = setNote)]
     pub fn set_note(
         &mut self,
         targets: Vec<String>,
-        kind: Option<String>,
+        bond: Vec<String>,
         note: &str,
         now: f64,
     ) -> Result<(), JsError> {
-        js(self.session.set_note(&targets, kind.as_deref(), note, now))
+        js(self.session.set_note(&targets, &bond_of(bond), note, now))
     }
 
     /// Fills in a field of an entry; an empty one goes.
@@ -312,18 +373,21 @@ impl Editor {
         js(self.session.add_link(target, kind.as_deref(), now))
     }
 
-    /// Gives the links of one kind that say one of `targets` the kind `into`; without it
-    /// they go.
+    /// Lets the links of one bond that say one of `targets` have the bond `into`; without it
+    /// they go. A bond is a kind, and the moments after and until which it holds: empty texts
+    /// for none.
     #[wasm_bindgen(js_name = changeLinks)]
     pub fn change_links(
         &mut self,
         targets: Vec<String>,
-        kind: Option<String>,
-        into: Option<String>,
+        bond: Vec<String>,
+        into: Option<Vec<String>>,
         now: f64,
     ) -> Result<(), JsError> {
-        let (kind, into) = (kind.as_deref(), into.as_deref());
-        js(self.session.change_links(&targets, kind, into, now))
+        let (bond, into) = (bond_of(bond), into.map(bond_of));
+        js(self
+            .session
+            .change_links(&targets, &bond, into.as_ref(), now))
     }
 
     /// `[anchorBlock, anchorOffset, headBlock, headOffset]`.

@@ -587,6 +587,36 @@ impl Yaml<'_> {
         Ok(Some(format!("{}\n", self.source(&entries, k, limit, 0)?)))
     }
 
+    /// Where each item of the list in the entry `key` starts, with where it ends at the latest.
+    /// `None` if it is no list.
+    pub(crate) fn items_with_ends(&self, key: &str) -> Option<Vec<(usize, usize)>> {
+        let root = self.root();
+        let entry = self.find(&root, key).ok()??;
+        let at = root.iter().position(|e| e.key == entry.key)?;
+        let items = self.items(entry.value)?;
+        let next = items.iter().skip(1);
+        let ends = next.map(|i| self.item_line(self.events[*i].1.start));
+        let ends: Vec<usize> = ends
+            .chain([self.lines(&root, at, self.text.len()).end])
+            .collect();
+        Some(items.into_iter().zip(ends).collect())
+    }
+
+    /// The entry `key` of the mapping at `item`, which ends at `limit` at the latest, as a YAML
+    /// text of its own. `None` if it is not there.
+    pub(crate) fn alone_in(
+        &self,
+        item: usize,
+        limit: usize,
+        key: &str,
+    ) -> Result<Option<String>, YamlProblem> {
+        let entries = self.mapping(item).unwrap_or_default();
+        let Some(k) = entries.iter().position(|e| self.name(*e) == Some(key)) else {
+            return Ok(None);
+        };
+        Ok(Some(format!("{}\n", self.source(&entries, k, limit, 0)?)))
+    }
+
     /// The text with entry `key` holding what is given: what goes on its line, and the
     /// lines below that. Without it, the entry goes.
     fn replaced(&self, key: &str, new: Option<(&str, &str)>) -> Result<String, YamlProblem> {

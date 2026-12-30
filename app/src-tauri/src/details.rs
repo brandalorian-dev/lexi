@@ -2,6 +2,7 @@
 
 use std::path::Path;
 
+use lexi_core::metadata::{Bond, Times};
 use lexi_project::details::{EntryType, Form, Group, Rank, Used};
 use lexi_project::index::{Index, Listed, Target};
 use lexi_project::name_kinds::Kind as NameKind;
@@ -29,7 +30,7 @@ pub struct FileData {
 }
 
 impl FileData {
-    fn new(index: &Index, file: &Listed) -> Self {
+    pub fn new(index: &Index, file: &Listed) -> Self {
         Self {
             path: file.path.clone(),
             name: file.shown_name().to_owned(),
@@ -70,8 +71,17 @@ pub struct LinkedFromData {
     kinds: Vec<Option<String>>,
     /// What is noted about each of these.
     notes: Vec<Option<String>>,
+    /// When each of these holds.
+    times: Vec<TimesData>,
     #[serde(rename = "inText")]
     in_text: bool,
+}
+
+/// `Times` in `moments.ts`.
+#[derive(Debug, Serialize)]
+pub struct TimesData {
+    after: Option<String>,
+    until: Option<String>,
 }
 
 /// `Lookup` in `details.ts`.
@@ -234,6 +244,12 @@ pub fn look_up_links(
                     file: FileData::new(index, &l.file),
                     kinds: l.kinds,
                     notes: l.notes,
+                    times: (l.times.into_iter())
+                        .map(|t| TimesData {
+                            after: t.after,
+                            until: t.until,
+                        })
+                        .collect(),
                     in_text: l.in_text,
                 })
                 .collect(),
@@ -273,34 +289,53 @@ pub fn find_entries(
     found.unwrap_or_default()
 }
 
+/// `Bond` in `details.ts`: what links in a header say besides their target.
+#[derive(Debug, Deserialize)]
+pub struct BondData {
+    kind: Option<String>,
+    after: Option<String>,
+    until: Option<String>,
+}
+
+impl From<BondData> for Bond {
+    fn from(data: BondData) -> Self {
+        let BondData { kind, after, until } = data;
+        Self {
+            kind,
+            times: Times { after, until },
+        }
+    }
+}
+
 /// What happens to links in a header (`LinkChange` in `details.ts`).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LinkChangeData {
-    /// They get this kind; without one they go.
-    Into(Option<String>),
+    /// They get this kind and hold at this time; without it they go.
+    Into(Option<BondData>),
     Note(String),
 }
 
-/// Changes the links of one kind to the file `to`, in the header of a file that is not open.
+/// Changes the links of one kind and time to the file `to`, in the header of a file that is not open.
 #[tauri::command(async)]
 pub fn change_links(
     indexes: State<'_, Indexes>,
     root: &Path,
     path: &str,
     to: &str,
-    kind: Option<&str>,
+    bond: BondData,
     change: LinkChangeData,
 ) -> Result<DoneData, CommandError> {
     let project = Project::open(root)?;
-    let change = match &change {
-        LinkChangeData::Into(kind) => LinkChange::Kind(kind.as_deref()),
-        LinkChangeData::Note(note) => LinkChange::Note(note),
+    let bond = Bond::from(bond);
+    let change = match change {
+        LinkChangeData::Into(into) => LinkChange::Into(into.map(Bond::from)),
+        LinkChangeData::Note(ref note) => LinkChange::Note(note),
     };
     let done = {
         let operating = indexes.operating(root);
         operating.with_index(root, |index| {
-            project.change_header_links(index, path, to, kind, change)
+            project.change_header_links(index, path, to, &bond, &change)
         })?
     };
     indexes.written();

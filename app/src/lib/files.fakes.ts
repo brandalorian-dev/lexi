@@ -1,8 +1,8 @@
 // Stand-ins for a document and the disk, for the tests of files.ts and tabs.ts.
 
-import type { LinkChange } from "./details";
+import type { Bond, LinkChange } from "./details";
 import type { StyleValues } from "./engine";
-import { FileError, type Expect, type FileBackend, type LinkChanges } from "./files";
+import { FileError, type Expect, type FileBackend, type LinkChanges, type MomentNames } from "./files";
 import type { Copy, CopyStore } from "./recovery";
 import type { Spot } from "./session";
 import type { TabDocument } from "./tabs";
@@ -34,13 +34,13 @@ export class FakeView implements TabDocument {
   }
   /** Its links stand in the text here, all without a kind. */
   get metadata() {
-    return { links: Array.from(this.text.matchAll(/\[\[(.*?)\]\]/g), ([, target = ""]) => ({ target, kind: null, note: null })) };
+    return { links: Array.from(this.text.matchAll(/\[\[(.*?)\]\]/g), ([, target = ""]) => ({ target, kind: null, note: null, after: null, until: null })) };
   }
-  changeLinks(targets: readonly string[], kind: string | null, change: LinkChange): string | null {
+  changeLinks(targets: readonly string[], { kind }: Bond, change: LinkChange): string | null {
     if (this.text.startsWith("locked")) return "it is locked";
     if (kind !== null || !("into" in change)) return null;
     const { into } = change;
-    this.text = this.text.replace(/\[\[(.*?)\]\]/g, (link, target) => (targets.includes(target) ? (into ?? "") : link));
+    this.text = this.text.replace(/\[\[(.*?)\]\]/g, (link, target) => (targets.includes(target) ? (into === null ? "" : link) : link));
     this.revision++;
     this.onChange?.();
     return null;
@@ -80,6 +80,20 @@ export class FakeView implements TabDocument {
   followTitle(_before: string, after: string): void {
     const [title = ""] = /^#.*\n/.exec(after) ?? [];
     this.text = title + this.text.replace(/^#.*\n/, "");
+  }
+  /** A moment stands in the text as "@Book 1;". */
+  setMoment(moment: string | null, _moments: readonly string[]): string | null {
+    if (this.text.startsWith("locked")) return "it is locked";
+    this.type(moment === null ? "" : `@${moment};`);
+    return null;
+  }
+  followMoment([from, to]: MomentNames): void {
+    this.text = this.text.replaceAll(`@${from};`, `@${to};`);
+    this.revision++;
+    this.onChange?.();
+  }
+  explainsMoment(before: string, after: string, [from, to]: MomentNames): boolean {
+    return before.replaceAll(`@${from};`, `@${to};`) === after;
   }
   /** Links that an undo would bring back. */
   undoneLinks: string[] = [];

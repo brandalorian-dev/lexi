@@ -171,6 +171,14 @@ pub fn with_links(text: &str, to: &Relink) -> (String, usize) {
     (text, failed + more)
 }
 
+/// A file's text in which a moment has another name (ADR-0019), unless its header cannot be
+/// changed.
+pub fn with_moment(text: &str, from: &str, to: &str) -> Option<String> {
+    let mut metadata = metadata_of(text).metadata;
+    metadata.rename_moment(from, to);
+    with_metadata(text, &metadata).ok()
+}
+
 /// Whether all that is different between two texts of a file is its title and where its links
 /// lead. How it is written does not matter outside the header.
 pub fn differs_in_links(before: &str, after: &str) -> bool {

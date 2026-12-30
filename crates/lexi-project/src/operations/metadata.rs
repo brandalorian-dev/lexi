@@ -2,6 +2,7 @@
 
 use lexi_core::Metadata;
 use lexi_core::markdown::{metadata_of, with_metadata};
+use lexi_core::metadata::Bond;
 
 use super::links::Kept;
 use super::{Done, OperationError, Result, TRIES, before_change};
@@ -10,10 +11,10 @@ use crate::index::{Index, Target};
 use crate::project::{Project, text_stem};
 
 /// What happens to links in a header.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkChange<'a> {
-    /// They get another kind; without one they go.
-    Kind(Option<&'a str>),
+    /// They get another kind or hold at another time; without either they go.
+    Into(Option<Bond>),
     /// They get another note, or none if it is empty.
     Note(&'a str),
 }
@@ -59,8 +60,8 @@ impl Project {
         Ok(done)
     }
 
-    /// Changes the links of one kind that lead to the file `to`, in the header of another file.
-    /// `kind` is `None` for those without a kind.
+    /// Changes the links of one kind and time that lead to the file `to`, in the header of
+    /// another file.
     ///
     /// # Errors
     /// As for [`change_metadata`](Self::change_metadata).
@@ -69,13 +70,13 @@ impl Project {
         index: &Index,
         path: &str,
         to: &str,
-        kind: Option<&str>,
-        change: LinkChange,
+        bond: &Bond,
+        change: &LinkChange,
     ) -> Result<Done> {
         let leads = |target: &str| matches!(index.resolve(target), Target::File(f) if f == to);
         self.change_metadata(path, |metadata| match change {
-            LinkChange::Kind(into) => metadata.change_links(kind, into, leads),
-            LinkChange::Note(note) => metadata.set_note(kind, note, leads),
+            LinkChange::Into(into) => metadata.change_links(bond, into.as_ref(), leads),
+            LinkChange::Note(note) => metadata.set_note(bond, note, leads),
         })
     }
 

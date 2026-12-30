@@ -8,7 +8,7 @@ export { Key };
 
 export const editor = () => $('.current .editor');
 
-/** Shows a part of the Information pane: "details" or "style". */
+/** Shows a part of the Information pane: "details", "style" or "moments". */
 export async function showPart(part) {
   await $(`#information-${part}`).waitForDisplayed({ timeout: 30_000 });
   await $(`#information-${part}`).click();

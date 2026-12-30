@@ -97,13 +97,14 @@ export function savePane(name: PaneName, pane: PaneLayout, storage: Pick<Storage
   storage.setItem(paneKey(name), `${pane.width}${pane.shown ? "" : " hidden"}`);
 }
 
-/** The parts of the Information pane: what the file says about itself, and its style. */
-export type InformationPart = "details" | "style";
+/** The parts of the Information pane: what the file says about itself, its style, and the moments of the project. */
+export type InformationPart = "details" | "style" | "moments";
 
 const INFORMATION_KEY = "lexi.information";
 
 export function loadInformation(storage: Pick<Storage, "getItem"> = localStorage): InformationPart {
-  return storage.getItem(INFORMATION_KEY) === "style" ? "style" : "details";
+  const part = storage.getItem(INFORMATION_KEY);
+  return part === "style" || part === "moments" ? part : "details";
 }
 
 export function saveInformation(part: InformationPart, storage: Pick<Storage, "setItem"> = localStorage): void {

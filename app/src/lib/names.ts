@@ -23,6 +23,9 @@ export interface NewNameKind {
 export interface NameEntry {
   readonly name: string | null;
   readonly kind: string | null;
+  /** When it holds, by moments of the project (moments.ts). */
+  readonly after?: string | null;
+  readonly until?: string | null;
 }
 
 /** One as it is to be: `from` is its number in the header now, or -1 if it is new. */
@@ -49,13 +52,16 @@ export interface NameContext {
 }
 
 export function rowsOf(names: readonly NameEntry[]): NameRow[] {
-  return names.map(({ name, kind }, from) => ({ name, kind, from }));
+  return names.map((name, from) => ({ ...name, from }));
 }
+
+/** Whether it holds now. One that does not stays as it is, and nothing is built from it. */
+export const isCurrent = ({ until }: NameEntry): boolean => !until;
 
 /** The first name of each kind, by the kind in lower case. */
 function partsOf(rows: readonly NameEntry[], { file, isCharacter }: NameContext): Map<string, string> {
   const parts = new Map<string, string>();
-  for (const { name, kind } of rows) {
+  for (const { name, kind } of rows.filter(isCurrent)) {
     const key = kind?.toLowerCase();
     if (key && !parts.has(key)) parts.set(key, name ?? file);
   }
@@ -126,6 +132,10 @@ function settled(before: readonly NameRow[], after: readonly NameRow[], context:
   const { file, kinds, isCharacter } = context;
   let rows: NameRow[] = [];
   for (const row of after) {
+    if (!isCurrent(row)) {
+      rows.push(row);
+      continue;
+    }
     const kind = kindOf(kinds, row.kind);
     const text = row.name ?? file;
     const was = variants(kind, before, context).indexOf(text);
@@ -143,7 +153,7 @@ function settled(before: readonly NameRow[], after: readonly NameRow[], context:
     else rows.push({ ...row, kind: null }, ...(now === undefined ? [] : [{ from: -1, name: now, kind: row.kind }]));
   }
   if (isCharacter) {
-    const has = (kind: string): boolean => rows.some((r) => isSame(r.kind, kind));
+    const has = (kind: string): boolean => rows.some((r) => isCurrent(r) && isSame(r.kind, kind));
     const isImplied = !has(GIVEN) && nameOf(rows, GIVEN, context) !== "";
     if (isImplied && has(FAMILY)) rows = withFileKind(rows, GIVEN);
     if (!has(FULL) && has(GIVEN) && has(FAMILY)) {
@@ -151,7 +161,7 @@ function settled(before: readonly NameRow[], after: readonly NameRow[], context:
       if (full !== null) rows.push({ from: -1, name: full, kind: FULL });
     }
     // The file has that name already.
-    const same = rows.find((r) => r.name === file && isSame(r.kind, FULL));
+    const same = rows.find((r) => r.name === file && isCurrent(r) && isSame(r.kind, FULL));
     if (same) rows = withFileKind(rows.filter((r) => r !== same), FULL);
   }
   return rows.filter((r) => r.name !== null || r.kind !== null || r.from >= 0);
@@ -160,7 +170,7 @@ function settled(before: readonly NameRow[], after: readonly NameRow[], context:
 /** Says of what kind the name of the file is. */
 export function withFileKind(rows: readonly NameRow[], kind: string | null): NameRow[] {
   const at = rows.findIndex((r) => r.name === null);
-  const row = { from: rows[at]?.from ?? -1, name: null, kind };
+  const row = { from: -1, ...rows[at], name: null, kind };
   return at < 0 ? [row, ...rows] : rows.map((r, i) => (i === at ? row : r));
 }
 
@@ -168,7 +178,7 @@ export function withFileKind(rows: readonly NameRow[], kind: string | null): Nam
 export function withName(rows: readonly NameRow[], kind: string, typed: string, context: NameContext): NameRow[] {
   const text = typed.trim();
   if (text === nameOf(rows, kind, context)) return [...rows];
-  const at = rows.findIndex((r) => isSame(r.kind, kind));
+  const at = rows.findIndex((r) => isCurrent(r) && isSame(r.kind, kind));
   let next: NameRow[] = [...rows];
   const row = next[at];
   if (row && row.name !== null) {
@@ -186,7 +196,7 @@ export function withName(rows: readonly NameRow[], kind: string, typed: string, 
 export function withRow(rows: readonly NameRow[], at: number, row: NameEntry | null, context: NameContext): NameRow[] {
   const next = [...rows];
   if (row === null) next.splice(at, 1);
-  else next[at] = { ...row, from: rows[at]?.from ?? -1 };
+  else next[at] = { from: -1, ...rows[at], ...row };
   return settled(rows, next, context);
 }
 
@@ -201,7 +211,7 @@ export function withParts(rows: readonly NameRow[], parts: readonly NameEntry[],
  */
 export function fileNameFor(rows: readonly NameEntry[], { file, isCharacter }: NameContext): string | null {
   if (!isCharacter) return null;
-  const named = (kind: string): string | null | undefined => rows.find((r) => isSame(r.kind, kind))?.name;
+  const named = (kind: string): string | null | undefined => rows.find((r) => isCurrent(r) && isSame(r.kind, kind))?.name;
   const full = named(FULL);
   // Null: it is the name of the file.
   const wanted = full === undefined ? named(GIVEN) : full;
@@ -210,7 +220,7 @@ export function fileNameFor(rows: readonly NameEntry[], { file, isCharacter }: N
 
 /** The names once the file is no longer called `old`, but by the full or given name. */
 export function afterRename(rows: readonly NameRow[], old: string, now: string): NameRow[] {
-  const at = rows.findIndex((r) => r.name === now && (isSame(r.kind, FULL) || isSame(r.kind, GIVEN)));
+  const at = rows.findIndex((r) => r.name === now && isCurrent(r) && (isSame(r.kind, FULL) || isSame(r.kind, GIVEN)));
   const next: NameRow[] = [];
   for (const [i, row] of rows.entries()) {
     if (i === at) next.unshift({ ...row, name: null });
@@ -219,6 +229,27 @@ export function afterRename(rows: readonly NameRow[], old: string, now: string):
     else if (row.kind !== null) next.push({ ...row, name: old });
   }
   return next;
+}
+
+/** The names that a change has replaced by others of the same kind, as they were. */
+export function replacedBy(before: readonly NameRow[], after: readonly NameRow[], { file }: NameContext): NameEntry[] {
+  const text = (row: NameEntry): string => row.name ?? file;
+  const same = (a: NameEntry, b: NameEntry): boolean => isSame(a.kind, b.kind ?? "") && isCurrent(b);
+  const gone = before.filter((row) => {
+    if (row.kind === null || !isCurrent(row)) return false;
+    const now = after.filter((r) => same(row, r));
+    return now.length > 0 && now.every((r) => text(r) !== text(row)) && now.some((r) => !before.some((b) => same(row, b) && text(b) === text(r)));
+  });
+  return gone.map((row) => ({ ...row, name: text(row) }));
+}
+
+/** The names with others that held until a moment. What has taken their place holds after it. */
+export function withKept(rows: readonly NameRow[], old: readonly NameEntry[], until: string): NameRow[] {
+  const next = rows.map((row) => {
+    const isNew = isCurrent(row) && !row.after && old.some((o) => isSame(row.kind, o.kind ?? ""));
+    return isNew ? { ...row, after: until } : row;
+  });
+  return [...next, ...old.map(({ name, kind, after }) => ({ name, kind, after, until, from: -1 }))];
 }
 
 /** Words that belong to the family name after them. */

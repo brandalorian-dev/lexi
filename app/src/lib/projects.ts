@@ -47,8 +47,9 @@ import {
   type Selection,
   type StyleChanges,
 } from "./project";
-import type { EntryType, FoundEntry, LinkChange, Lookup } from "./details";
+import { sameBond, type Bond, type EntryType, type FoundEntry, type LinkChange, type Lookup } from "./details";
 import type { HeaderLink } from "./engine";
+import type { MomentChange, MomentUse } from "./moments";
 import type { NewNameKind } from "./names";
 import { readSession, storedSession, type Session, type StoredSession, type TabRecords } from "./session";
 import type { Relocated, TabsState } from "./tabs";
@@ -94,9 +95,15 @@ export interface ProjectBackend {
   /** Those of these types, or of all if there are none. */
   findEntries(root: string, query: string, types: readonly EntryType[]): Promise<FoundEntry[]>;
   /**
-   * Changes the links of one kind to the file `to`, in the header of a file that is not open.
+   * Changes the links of one kind and time to the file `to`, in the header of a file that is not
+   * open.
    */
-  changeLinks(root: string, path: string, to: string, kind: string | null, change: LinkChange): Promise<Done>;
+  changeLinks(root: string, path: string, to: string, bond: Bond, change: LinkChange): Promise<Done>;
+  /** What has each of the moments. */
+  lookAtMoments(root: string): Promise<MomentUse[]>;
+  changeMoments(root: string, change: MomentChange): Promise<Done>;
+  /** Lets a folder, or a file that is not open, take place at a moment, or at none. */
+  setMoment(root: string, path: string, moment: string | null): Promise<Done>;
   /** Adds a kind of name for entries of the type of the one at `path`. */
   addNameKind(root: string, path: string, kind: NewNameKind): Promise<void>;
   lookAtCompendiumName(root: string, name: string): Promise<CompendiumChange>;
@@ -121,10 +128,12 @@ export interface ProjectBackend {
 export interface LinkedDocument {
   readonly metadata: { readonly links: readonly HeaderLink[] } | null;
   /**
-   * Changes those of one kind that say one of `targets`. Returns why that was not possible,
-   * if so.
+   * Changes those of one kind and time that say one of `targets`. Returns why that was not
+   * possible, if so.
    */
-  changeLinks(targets: readonly string[], kind: string | null, change: LinkChange): string | null;
+  changeLinks(targets: readonly string[], bond: Bond, change: LinkChange): string | null;
+  /** Lets it take place at one of the moments of the project, or at none. */
+  setMoment(moment: string | null, moments: readonly string[]): string | null;
 }
 
 /** What is needed from the tabs. */
@@ -217,7 +226,7 @@ const UNREADABLE = "The project could not be read again";
 /** What the operations are called when they fail. */
 type Verb = "moved" | "archived" | "restored" | "deleted";
 
-const NOTHING_DONE: Done = { moved: [], failed: null, unordered: [], untitled: [], unrecorded: false, unlinked: [], links: [], undo: null };
+const NOTHING_DONE: Done = { moved: [], failed: null, unordered: [], untitled: [], unrecorded: false, unlinked: [], unrenamed: [], moments: null, links: [], undo: null };
 
 /** An operation on the items at `paths`. `names` are what links in open documents name. */
 type Run = (root: string, paths: string[], names: readonly string[]) => Promise<Done>;
@@ -230,6 +239,15 @@ function errorOf({ kind, message }: { kind: string; message: string }): FileErro
 }
 
 /** A sentence from a reason, which may end in a period or not. */
+/** What a change of the moments has done. */
+function momentText(change: MomentChange): string {
+  if ("add" in change) return `Added the moment ${change.add.trim()}`;
+  if ("move" in change) return `Moved the moment ${change.move[0]}`;
+  if ("rename" in change) return `Renamed the moment ${change.rename[0]} to ${change.rename[1].trim()}`;
+  const [name, instead] = change.remove;
+  return instead === null ? `Removed the moment ${name}` : `Put the moment ${instead} in the place of ${name}`;
+}
+
 function because(what: string, error: unknown): string {
   return `${what}: ${reason(error).replace(/\.$/, "")}.`;
 }
@@ -953,12 +971,12 @@ export class Projects {
   }
 
   /**
-   * Changes the links of one kind to the file `to`, in the header of another file: in its
+   * Changes the links of one kind and time to the file `to`, in the header of another file: in its
    * document if it is open, where that is one undo step, otherwise on disk, which the status
    * bar can undo. If something else is running, it waits for that: leaving a field can make
    * one change, and the click that left it the next.
    */
-  async changeLinks(path: string, to: string, kind: string | null, change: LinkChange): Promise<void> {
+  async changeLinks(path: string, to: string, bond: Bond, change: LinkChange): Promise<void> {
     const root = this.state.project?.root;
     while (this.busy) await this.free;
     if (this.state.project?.root !== root) return;
@@ -970,16 +988,16 @@ export class Projects {
       const missing = new FileError("other", "it is no longer there");
       try {
         const error = await this.tabs.changeDocument(fullPath(project.root, path), async (document) => {
-          const targets = (document.metadata?.links ?? []).filter((l) => l.kind === kind).map((l) => l.target);
+          const targets = (document.metadata?.links ?? []).filter((l) => sameBond(l, bond)).map((l) => l.target);
           const found = await this.lookUp(path, targets);
           const leads = targets.filter((_, i) => found?.targets[i]?.file?.path === to);
           if (leads.length === 0) return isRemoval ? null : missing.message;
-          return document.changeLinks(leads, kind, change);
+          return document.changeLinks(leads, bond, change);
         });
         if (error === false) {
           const done = await this.change(
             [path],
-            (root, [at = path]) => this.backend.changeLinks(root, at, to, kind, change),
+            (root, [at = path]) => this.backend.changeLinks(root, at, to, bond, change),
             () =>
               isRemoval
                 ? `Removed the link to ${name(to)} from ${name(path)}`
@@ -991,6 +1009,78 @@ export class Projects {
         this.set({ message: because(`The link in ${name(path)} could not be ${isRemoval ? "removed" : "changed"}`, error) });
       }
     });
+  }
+
+  // Moments
+
+  /** What has each moment of the project (`ProjectBackend.lookAtMoments`). */
+  async lookAtMoments(): Promise<MomentUse[]> {
+    const { project } = this.state;
+    return project ? this.backend.lookAtMoments(project.root) : [];
+  }
+
+  /** Changes the list of moments, with all that has them. Returns why it could not, if so. */
+  async changeMoments(change: MomentChange): Promise<string | null> {
+    let result: string | null = "Lexi is still busy with something else.";
+    const root = this.state.project?.root;
+    while (this.busy) await this.free;
+    if (this.state.project?.root !== root) return null;
+    await this.command(async () => {
+      const { project } = this.state;
+      result = null;
+      if (!project) return;
+      const isEverywhere = "rename" in change || ("remove" in change && change.remove[1] !== null);
+      try {
+        await this.change(
+          // Any file can have it, and an open one in its undo history only.
+          isEverywhere ? project.items.map((i) => i.path) : [],
+          (root) => this.backend.changeMoments(root, change),
+          () => momentText(change),
+        );
+      } catch (error) {
+        const kind = error instanceof FileError ? error.kind : null;
+        if (kind === "exists") result = "There is a moment with this name already.";
+        else if (kind === "badName") result = "A moment cannot have this name.";
+        else if (kind === "inUse") result = "It is in use since. Choose what takes its place.";
+        else result = because("The moments could not be changed", error);
+      }
+    });
+    return result;
+  }
+
+  /**
+   * Lets a folder or file take place at a moment, or at none: a file that is open in its
+   * document. Returns why it could not, if so.
+   */
+  async setMoment(path: string, moment: string | null): Promise<string | null> {
+    let result: string | null = null;
+    const root = this.state.project?.root;
+    while (this.busy) await this.free;
+    if (this.state.project?.root !== root) return null;
+    await this.command(async () => {
+      const { project } = this.state;
+      const item = project && findItem(project.items, path);
+      if (!project || !item) return;
+      try {
+        const isFolder = item.kind === "folder";
+        const error = isFolder
+          ? false
+          : await this.tabs.changeDocument(fullPath(project.root, path), async (document) => document.setMoment(moment, project.moments));
+        if (error !== false) {
+          result = error;
+          return;
+        }
+        await this.change(
+          // Nothing in a folder changes.
+          isFolder ? [] : [path],
+          (root) => this.backend.setMoment(root, path, moment),
+          () => (moment === null ? `${item.name} takes place at no moment in particular` : `${item.name} takes place at ${moment}`),
+        );
+      } catch (error) {
+        result = because(`${item.name} could not be changed`, error);
+      }
+    });
+    return result;
   }
 
   /** Adds a kind of relationship to those of the project. Returns why it could not, if so. */
@@ -1207,7 +1297,7 @@ export class Projects {
             done = result;
             read = await this.read(project).catch(() => null);
             const moves = new Map(result.moved.map(([from, to]) => [full(from), to === "" ? null : full(to)]));
-            return { moves, links: result.links };
+            return { moves, links: result.links, moment: result.moments };
           },
           () => {
             if (!done) return;
@@ -1220,7 +1310,8 @@ export class Projects {
             const now = read ?? project;
             const { undo, moved } = done;
             let last: LastOperation | null =
-              said && undo ? { text: said(done, now), paths: moved.map(([, to]) => to), undo } : null;
+              // For a moment all files were held, and are again to undo it.
+              said && undo ? { text: said(done, now), paths: done.moments ? paths : moved.map(([, to]) => to), undo } : null;
             // Nothing has changed, so what was before can still be undone.
             if (done.failed && moved.length === 0) last = this.state.last;
             this.set({ ...this.after(done, paths, now, stays), last, ...then });

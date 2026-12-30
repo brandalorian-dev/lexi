@@ -3,9 +3,11 @@
   // does not have: the user's own, and for a minor character any of a major one.
   import { tick, untrack } from "svelte";
   import { isInputMethodKey, type EntryForm } from "./details";
-  import type { FieldData } from "./engine";
+  import type { FieldData, PastData } from "./engine";
   import { groupPlaces, groupsCalled, hintFor, moreFields, names, sectionsOf, type FormField, type FormGroups, type FormSection } from "./forms";
   import GrowingField from "./GrowingField.svelte";
+  import KeepOffer from "./KeepOffer.svelte";
+  import { hasPast } from "./moments";
   import { loadFolded, saveFolded } from "./settings";
 
   interface Props {
@@ -20,14 +22,44 @@
     ondropgroup: (field: string, at: number) => Promise<boolean>;
     /** Shows a message; none if it is empty. */
     onmessage: (text: string) => void;
+    /** The moment as of which it shows, or null for now. Only the values can be changed then. */
+    at: string | null;
+    moments: readonly string[];
+    history: readonly PastData[];
+    /** Keeps the old text of a field in the history. */
+    onkeep: (name: string, old: string, until: string) => Promise<boolean>;
+    onmoment: (name: string) => Promise<boolean>;
   }
 
-  let { form, fields, disabled, onset, onrename, ongroup, ondropgroup, onmessage }: Props = $props();
+  let { form, fields, disabled, onset, onrename, ongroup, ondropgroup, onmessage, at: asOf, moments, history, onkeep, onmoment }: Props = $props();
 
   const values = $derived(new Map(fields.map((f) => [f.name, f])));
   const sections = $derived(sectionsOf(form.key));
   const inForm = $derived(new Set(names(sections)));
   const offered = $derived(new Map(form.values));
+
+  /** Groups have no history (ADR-0019). */
+  const groupsLocked = $derived(disabled || asOf !== null);
+
+  /** The field changed last, with what it said before; gone when the user goes on. */
+  let changed = $state.raw<{ name: string; old: string } | null>(null);
+  const offer = $derived(asOf === null && changed && textOf(changed.name) !== changed.old ? changed : null);
+
+  function textOf(name: string): string {
+    return values.get(name)?.value ?? "";
+  }
+
+  async function set(name: string, text: string): Promise<boolean> {
+    // While a text is typed it counts several times.
+    const old = offer?.name === name ? offer.old : textOf(name);
+    const done = await onset(name, text);
+    if (done) changed = old === "" || asOf !== null ? null : { name, old };
+    return done;
+  }
+
+  async function keep(name: string, old: string, until: string): Promise<void> {
+    if (await onkeep(name, old, until)) changed = null;
+  }
 
   // Folding
 
@@ -73,7 +105,7 @@
   function setOther(name: string, text: string): Promise<boolean> {
     // It stays here if it is emptied.
     if (!added.includes(name)) added = [...added, name];
-    return onset(name, text);
+    return set(name, text);
   }
 
   const fieldId = (name: string): string => `details-field-${name}`;
@@ -106,6 +138,7 @@
 
   async function dropField(name: string): Promise<void> {
     if (!(await onset(name, ""))) return;
+    changed = null;
     added = added.filter((n) => n !== name);
     newField?.focus();
   }
@@ -234,11 +267,28 @@
   }
 </script>
 
-{#snippet text(name: string, hint: string, id: string, value: string | null, values: readonly string[], take: (text: string) => Promise<boolean>)}
+{#snippet text(name: string, hint: string, id: string, value: string | null, values: readonly string[], take: (text: string) => Promise<boolean>, locked = disabled)}
   {#if value === null}
     <p class="none">This is not plain text, so Lexi cannot change it. It stays as it is.</p>
   {:else}
-    <GrowingField {id} rows={1} text={value} {hint} {values} {disabled} ontake={take} />
+    <GrowingField {id} rows={1} text={value} {hint} {values} disabled={locked} ontake={take} />
+  {/if}
+{/snippet}
+
+{#snippet keepOffer(name: string)}
+  {#if offer?.name === name}
+    {const old = $derived(offer.old)}
+    {#key old}
+      <KeepOffer
+        {old}
+        {moments}
+        {disabled}
+        {onmoment}
+        taken={(moment) => hasPast(history, moment, name)}
+        onkeep={(until) => void keep(name, old, until)}
+        ondismiss={() => (changed = null)}
+      />
+    {/key}
   {/if}
 {/snippet}
 
@@ -246,8 +296,9 @@
   <div class="field">
     <label for={fieldId(name)}>{name}</label>
     {@render text(name, hint, fieldId(name), values.get(name)?.value ?? (values.has(name) ? null : ""), offered.get(name) ?? [], (t) =>
-      onset(name, t),
+      set(name, t),
     )}
+    {@render keepOffer(name)}
   </div>
 {/snippet}
 
@@ -256,7 +307,7 @@
   {const places = $derived(placesIn(groups.field))}
   {#if there && there.groups.length === 0 && there.value !== ""}
     <!-- Another program has put something else there. -->
-    {@render text(groups.field, "", fieldId(groups.field), there.value, [], (t) => onset(groups.field, t))}
+    {@render text(groups.field, "", fieldId(groups.field), there.value, [], (t) => onset(groups.field, t), groupsLocked)}
   {:else}
     <ul class="groups" aria-label={groups.field}>
       {#each places as place, at (at)}
@@ -267,7 +318,7 @@
         <li>
           <div class="head">
             <button type="button" class="fold" aria-expanded={unfolded.has(key)} onclick={() => show(key, !unfolded.has(key))}>{title}</button>
-            <button type="button" class="drop" aria-label={`Remove ${title}`} title="Remove" {disabled} onclick={() => void dropGroup(groups.field, at)}
+            <button type="button" class="drop" aria-label={`Remove ${title}`} title="Remove" disabled={groupsLocked} onclick={() => void dropGroup(groups.field, at)}
               >×</button
             >
           </div>
@@ -275,7 +326,7 @@
             {#each all as { name, hint, value } (name)}
               <div class="field">
                 <label for={groupId(groups.field, at, name)}>{name}</label>
-                {@render text(name, hint, groupId(groups.field, at, name), value, [], (t) => setInGroup(groups.field, at, name, t))}
+                {@render text(name, hint, groupId(groups.field, at, name), value, [], (t) => setInGroup(groups.field, at, name, t), groupsLocked)}
               </div>
             {/each}
           {/if}
@@ -283,7 +334,7 @@
       {/each}
     </ul>
     {#if places.length === 0 || places.at(-1) !== null}
-      <button type="button" class="more" id={`details-add-${groups.field}`} {disabled} onclick={() => void addGroup(groups)}>
+      <button type="button" class="more" id={`details-add-${groups.field}`} disabled={groupsLocked} onclick={() => void addGroup(groups)}>
         + {groups.one}
       </button>
     {/if}
@@ -328,7 +379,7 @@
           />
         {:else}
           <label for={fieldId(name)}>{name}</label>
-          {#if !groups && there?.value !== null}
+          {#if !groups && there?.value !== null && asOf === null}
             <button type="button" class="more" aria-label={`Rename the field ${name}`} {disabled} onclick={() => void startRenaming(name)}
               >Rename</button
             >
@@ -347,6 +398,7 @@
         {@render groupList(groups)}
       {:else}
         {@render text(name, hintFor(form.key, name), fieldId(name), there ? there.value : "", offered.get(name) ?? [], (t) => setOther(name, t))}
+        {@render keepOffer(name)}
       {/if}
     </div>
   {/each}

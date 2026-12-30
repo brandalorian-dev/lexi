@@ -14,6 +14,29 @@ impl PartialEq for Origin {
 
 impl Eq for Origin {}
 
+/// The moment that lies before all others of a project, which does not list it (ADR-0019).
+pub const EARLIER: &str = "Earlier";
+
+/// Whether two names mean the same moment.
+pub fn same_moment(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+/// When a name or a relationship holds: by names of moments of the project.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Times {
+    /// It holds after this moment; without one, from the start.
+    pub after: Option<String>,
+    /// It held until this moment, that one included; without one it still does.
+    pub until: Option<String>,
+}
+
+impl Times {
+    fn all(&mut self) -> impl Iterator<Item = &mut String> {
+        self.after.iter_mut().chain(&mut self.until)
+    }
+}
+
 /// A name of an entry.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Name {
@@ -23,6 +46,7 @@ pub struct Name {
     pub kind: Option<String>,
     /// Whether it is underlined in texts, if that is said.
     pub underline: Option<bool>,
+    pub times: Times,
     pub origin: Origin,
 }
 
@@ -35,6 +59,7 @@ pub struct Link {
     pub kind: Option<String>,
     /// What the user has noted about it.
     pub note: Option<String>,
+    pub times: Times,
     pub origin: Origin,
 }
 
@@ -44,6 +69,7 @@ impl Link {
             to: format!("[[{target}]]"),
             kind: kind.map(str::to_owned),
             note: None,
+            times: Times::default(),
             origin: Origin::default(),
         }
     }
@@ -52,12 +78,14 @@ impl Link {
         to: String,
         kind: Option<String>,
         note: Option<String>,
+        times: Times,
         origin: Origin,
     ) -> Self {
         Self {
             to,
             kind,
             note,
+            times,
             origin,
         }
     }
@@ -127,6 +155,38 @@ impl Field {
     }
 }
 
+/// What was different about an entry until some moment.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Past {
+    /// The moment, that one included.
+    pub until: String,
+    /// What happened then.
+    pub note: Option<String>,
+    /// The fields that had another value. An empty one had none yet.
+    pub fields: Vec<Field>,
+    pub origin: Origin,
+}
+
+/// Which links of a header are meant, by what they say besides their target.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Bond {
+    pub kind: Option<String>,
+    pub times: Times,
+}
+
+impl Bond {
+    pub fn of(kind: Option<&str>) -> Self {
+        Self {
+            kind: kind.map(str::to_owned),
+            times: Times::default(),
+        }
+    }
+
+    fn is_of(&self, link: &Link) -> bool {
+        (&self.kind, &self.times) == (&link.kind, &link.times)
+    }
+}
+
 /// A kind of name that a project has of its own (ADR-0019).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NameKind {
@@ -159,28 +219,27 @@ pub struct Metadata {
     pub names: Vec<Name>,
     pub links: Vec<Link>,
     pub fields: Vec<Field>,
+    pub history: Vec<Past>,
 }
 
 impl Metadata {
-    /// Gives the links of one kind that are `meant`, by their target, the kind `into`. They go
-    /// without it, and only one of those stays that say the same afterwards.
-    pub fn change_links(
-        &mut self,
-        kind: Option<&str>,
-        into: Option<&str>,
-        meant: impl Fn(&str) -> bool,
-    ) {
-        if into.is_some() && into == kind {
+    /// Lets the links of one bond that are `meant`, by their target, have the bond `into`. They
+    /// go without it, and only one of those stays that say the same afterwards.
+    pub fn change_links(&mut self, bond: &Bond, into: Option<&Bond>, meant: impl Fn(&str) -> bool) {
+        if into == Some(bond) {
             return;
         }
-        let is_meant = |l: &Link, kind| l.kind.as_deref() == kind && meant(l.target());
-        let mut has = into.is_none() || self.links.iter().any(|l| is_meant(l, into));
+        let is_meant = |l: &Link, bond: &Bond| bond.is_of(l) && meant(l.target());
+        let mut has = into.is_none_or(|into| self.links.iter().any(|l| is_meant(l, into)));
         let mut notes = Vec::new();
         self.links.retain_mut(|link| {
-            if !is_meant(link, kind) {
+            if !is_meant(link, bond) {
                 return true;
             }
-            link.kind = into.map(str::to_owned);
+            if let Some(into) = into {
+                link.kind.clone_from(&into.kind);
+                link.times.clone_from(&into.times);
+            }
             let stays = !std::mem::replace(&mut has, true);
             if !stays {
                 notes.extend(link.note.take());
@@ -188,25 +247,159 @@ impl Metadata {
             stays
         });
         // What was noted about those that went is not lost.
-        let kept = self.links.iter_mut().find(|l| is_meant(l, into));
-        if let Some(kept) = kept.filter(|_| into.is_some()) {
-            let mut all: Vec<String> = kept.note.take().into_iter().collect();
-            for note in notes {
-                if !all.contains(&note) {
-                    all.push(note);
-                }
-            }
-            kept.note = (!all.is_empty()).then(|| all.join("; "));
+        let kept = into.and_then(|into| self.links.iter_mut().find(|l| is_meant(l, into)));
+        if let Some(kept) = kept {
+            kept.note = joined(kept.note.take().into_iter().chain(notes));
         }
     }
 
-    /// Sets the note of the links of one kind that are `meant`, by their target.
-    pub fn set_note(&mut self, kind: Option<&str>, note: &str, meant: impl Fn(&str) -> bool) {
+    /// Sets the note of the links of one bond that are `meant`, by their target.
+    pub fn set_note(&mut self, bond: &Bond, note: &str, meant: impl Fn(&str) -> bool) {
         let note = note.trim();
         for link in &mut self.links {
-            if link.kind.as_deref() == kind && meant(link.target()) {
+            if bond.is_of(link) && meant(link.target()) {
                 link.note = (!note.is_empty()).then(|| note.to_owned());
             }
+        }
+    }
+
+    /// Sets what a field was until a moment. An empty text says that there was nothing yet;
+    /// `None` takes it out of the history. Says whether that is possible: the field can hold
+    /// something else there.
+    pub fn set_past(&mut self, until: &str, field: &str, text: Option<&str>) -> bool {
+        // A moment can come twice, if another program wrote it.
+        let same = |p: &&mut Past| same_moment(&p.until, until);
+        let has = |p: &Past| p.fields.iter().any(|f| f.name == field);
+        let all = || self.history.iter().filter(|p| same_moment(&p.until, until));
+        let is_there = all().any(has);
+        if !is_there && text.is_none() {
+            return true;
+        }
+        if all().next().is_none() {
+            self.history.push(Past {
+                until: until.trim().to_owned(),
+                ..Past::default()
+            });
+        }
+        let mut pasts = self.history.iter_mut().filter(same);
+        let Some(past) = pasts.find(|p| !is_there || has(p)) else {
+            return false;
+        };
+        match (past.fields.iter().position(|f| f.name == field), text) {
+            (Some(i), _) if past.fields[i].value.is_none() => return false,
+            (Some(i), Some(text)) => past.fields[i].value = Some(text.to_owned()),
+            (Some(i), None) => drop(past.fields.remove(i)),
+            (None, Some(text)) => past.fields.push(Field::new(field, text)),
+            (None, None) => {}
+        }
+        true
+    }
+
+    /// Notes what happened at the end of a moment, or takes that out if it is empty.
+    pub fn set_past_note(&mut self, until: &str, note: &str) {
+        let note = note.trim();
+        let note = (!note.is_empty()).then(|| note.to_owned());
+        let mut pasts = self.history.iter_mut();
+        match pasts.find(|p| same_moment(&p.until, until)) {
+            Some(past) => past.note = note,
+            None if note.is_none() => {}
+            None => self.history.push(Past {
+                until: until.trim().to_owned(),
+                note,
+                ..Past::default()
+            }),
+        }
+    }
+
+    /// Takes what is noted until a moment out of the history. Names and relationships stay.
+    pub fn drop_past(&mut self, until: &str) {
+        self.history.retain(|p| !same_moment(&p.until, until));
+    }
+
+    /// The moments named in the history, the names and the links. One can come several times.
+    pub fn moments(&self) -> impl Iterator<Item = &str> {
+        let past = self.history.iter().map(|p| &p.until);
+        let names = self.names.iter().map(|n| &n.times);
+        let times = names.chain(self.links.iter().map(|l| &l.times));
+        let all = past.chain(times.flat_map(|t| t.after.iter().chain(&t.until)));
+        all.map(String::as_str).filter(|m| !m.trim().is_empty())
+    }
+
+    /// Whether a moment is named here, by a tag too if `tags`.
+    pub fn has_moment(&self, name: &str, tags: bool) -> bool {
+        (tags && self.tags.iter().any(|t| same_moment(t, name)))
+            || self.moments().any(|m| same_moment(m, name))
+    }
+
+    /// Gives a moment another name, wherever it is named. If there is something about the other
+    /// one already, both become one: what that has goes first, and nothing else is lost.
+    pub fn rename_moment(&mut self, from: &str, to: &str) {
+        self.rename_tag(from, to);
+        let names = self.names.iter_mut().map(|n| &mut n.times);
+        let times = names.chain(self.links.iter_mut().map(|l| &mut l.times));
+        for moment in times.flat_map(Times::all) {
+            if same_moment(moment, from) {
+                to.clone_into(moment);
+            }
+        }
+        if same_moment(from, to) {
+            let same = self.history.iter_mut();
+            same.filter(|p| same_moment(&p.until, from))
+                .for_each(|p| to.clone_into(&mut p.until));
+            return;
+        }
+        let mut target = (self.history.iter()).position(|p| same_moment(&p.until, to));
+        let mut i = 0;
+        while i < self.history.len() {
+            if !same_moment(&self.history[i].until, from) {
+                i += 1;
+                continue;
+            }
+            let Some(at) = target else {
+                to.clone_into(&mut self.history[i].until);
+                target = Some(i);
+                continue;
+            };
+            let old = self.history.remove(i);
+            let at = if i < at { at - 1 } else { at };
+            target = Some(at);
+            let past = &mut self.history[at];
+            past.note = joined(past.note.take().into_iter().chain(old.note));
+            for mut field in old.fields {
+                if !past.fields.iter().any(|f| f.name == field.name) {
+                    // It comes from another place.
+                    field.origin = Origin::default();
+                    past.fields.push(field);
+                }
+            }
+        }
+    }
+
+    /// Gives a tag another name; one that is there already does not come twice.
+    pub fn rename_tag(&mut self, from: &str, to: &str) {
+        let has = !same_moment(from, to) && self.tags.iter().any(|t| same_moment(t, to));
+        if has {
+            self.tags.retain(|t| !same_moment(t, from));
+        }
+        for tag in &mut self.tags {
+            if same_moment(tag, from) {
+                to.clone_into(tag);
+            }
+        }
+    }
+
+    /// Lets a file or folder take place at a moment, or at none in particular. `moments` are
+    /// those of the project: a tag with another one of them goes.
+    pub fn set_moment(&mut self, moment: Option<&str>, moments: &[String]) {
+        let is_moment = |tag: &String| {
+            let mut all = moments.iter().map(String::as_str).chain([EARLIER]);
+            all.any(|m| same_moment(tag, m))
+        };
+        let at = self.tags.iter().position(is_moment);
+        self.tags.retain(|t| !is_moment(t));
+        if let Some(moment) = moment {
+            let at = at.unwrap_or(self.tags.len());
+            self.tags.insert(at, moment.to_owned());
         }
     }
 
@@ -284,6 +477,17 @@ impl Metadata {
     }
 }
 
+/// Notes as one, each once.
+fn joined(notes: impl Iterator<Item = String>) -> Option<String> {
+    let mut all: Vec<String> = Vec::new();
+    for note in notes {
+        if !all.contains(&note) {
+            all.push(note);
+        }
+    }
+    (!all.is_empty()).then(|| all.join("; "))
+}
+
 /// One entry of the header that [`Metadata`] holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MetadataEntry {
@@ -293,16 +497,18 @@ pub enum MetadataEntry {
     Names,
     Links,
     Fields,
+    History,
 }
 
 impl MetadataEntry {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Names,
         Self::Keywords,
         Self::Tags,
         Self::Summary,
         Self::Links,
         Self::Fields,
+        Self::History,
     ];
 
     /// Its name in the header.
@@ -314,6 +520,7 @@ impl MetadataEntry {
             Self::Names => "names",
             Self::Links => "links",
             Self::Fields => "fields",
+            Self::History => "history",
         }
     }
 
@@ -326,6 +533,7 @@ impl MetadataEntry {
             Self::Names => a.names == b.names,
             Self::Links => a.links == b.links,
             Self::Fields => a.fields == b.fields,
+            Self::History => a.history == b.history,
         }
     }
 }
@@ -344,7 +552,13 @@ mod tests {
             ("  ", "", "  Nora"),
             ("[[Mara", "[[Mara", "Nora"),
         ] {
-            let mut link = Link::read(to.to_owned(), None, None, Origin::default());
+            let mut link = Link::read(
+                to.to_owned(),
+                None,
+                None,
+                Times::default(),
+                Origin::default(),
+            );
             assert_eq!(link.target(), target);
             link.set_target("Nora");
             assert_eq!(link.to(), changed);
@@ -360,7 +574,7 @@ mod tests {
             ("B", Some("x")),
             ("a", Some("x")),
         ];
-        let changed = |kind, into| {
+        let changed = |kind, into: Option<&str>| {
             let links = links
                 .iter()
                 .map(|(to, kind)| Link::new(to, *kind))
@@ -369,7 +583,11 @@ mod tests {
                 links,
                 ..Metadata::default()
             };
-            metadata.change_links(kind, into, |to| to.eq_ignore_ascii_case("a"));
+            metadata.change_links(
+                &Bond::of(kind),
+                into.map(|k| Bond::of(Some(k))).as_ref(),
+                |to| to.eq_ignore_ascii_case("a"),
+            );
             let shown = metadata.links.iter().map(|l| {
                 let kind = l.kind.as_deref().unwrap_or("-");
                 format!("{} {kind}", l.target())
@@ -392,7 +610,11 @@ mod tests {
                 link.note = (!note.is_empty()).then(|| note.to_owned());
                 metadata.links.push(link);
             }
-            metadata.change_links(Some("rival of"), Some("friend of"), |to| to == "Tom");
+            metadata.change_links(
+                &Bond::of(Some("rival of")),
+                Some(&Bond::of(Some("friend of"))),
+                |to| to == "Tom",
+            );
             assert_eq!(metadata.links.len(), 1);
             metadata.links.remove(0).note
         };

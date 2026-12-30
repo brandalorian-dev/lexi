@@ -110,6 +110,17 @@ export interface HeaderLink {
   target: string;
   kind: string | null;
   note: string | null;
+  /** When it holds, by moments of the project (ADR-0019). */
+  after: string | null;
+  until: string | null;
+}
+
+/** What was different about an entry until a moment, that one included (ADR-0019). */
+export interface PastData {
+  until: string;
+  note: string | null;
+  /** An empty one had no value yet. */
+  fields: FieldData[];
 }
 
 /** One of the fields of an entry, or of a group in one. */
@@ -127,9 +138,10 @@ export interface MetadataData {
   tags: string[];
   keywords: string[];
   /** One without a name is the first, which is that of the file (ADR-0018). */
-  names: Array<{ name: string | null; kind: string | null }>;
+  names: Array<{ name: string | null; kind: string | null; after: string | null; until: string | null }>;
   links: HeaderLink[];
   fields: FieldData[];
+  history: PastData[];
   /** Entries whose form in the file Lexi cannot use. They stay as they are. */
   unusable: string[];
   /** Why the header can be neither read nor changed, if so. */

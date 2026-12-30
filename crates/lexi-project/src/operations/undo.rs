@@ -36,10 +36,13 @@ pub struct Undo {
     pub(super) vague: Vec<String>,
     /// A file of which only the header was changed.
     #[serde(default)]
-    changed: Option<Kept>,
+    pub(super) changed: Option<Kept>,
     /// What the Compendium was called, for an operation that has done nothing else.
     #[serde(default)]
     compendium: Option<String>,
+    /// For an operation that has changed nothing but moments.
+    #[serde(default)]
+    moments: Option<super::moments::Before>,
 }
 
 impl Undo {
@@ -58,6 +61,13 @@ impl Undo {
         }
     }
 
+    pub(super) fn of_moments(before: super::moments::Before) -> Self {
+        Self {
+            moments: Some(before),
+            ..Self::empty()
+        }
+    }
+
     fn empty() -> Self {
         Self {
             items: Vec::new(),
@@ -68,6 +78,7 @@ impl Undo {
             vague: Vec::new(),
             changed: None,
             compendium: None,
+            moments: None,
         }
     }
 }
@@ -182,6 +193,9 @@ impl Project {
             let mut done = self.rename_compendium(name)?;
             done.undo = None;
             return Ok(done);
+        }
+        if let Some(moments) = &undo.moments {
+            return self.moments_back(moments);
         }
         let steps: Vec<_> = undo
             .items

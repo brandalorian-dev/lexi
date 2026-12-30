@@ -2,13 +2,14 @@
 
 use std::path::Path;
 
-use lexi_core::Style;
 use lexi_core::markdown::{
-    HeaderProblem, HeaderStyle, with_yaml_name_kinds, with_yaml_relationships, with_yaml_style,
-    yaml_name_kinds, yaml_relationships, yaml_style,
+    HeaderMetadata, HeaderProblem, HeaderStyle, with_yaml_metadata, with_yaml_name_kinds,
+    with_yaml_relationships, with_yaml_style, yaml_metadata, yaml_name_kinds, yaml_relationships,
+    yaml_style,
 };
 use lexi_core::metadata::{NameKind, Relationship};
 use lexi_core::yaml::{self, Value, YamlProblem};
+use lexi_core::{Metadata, Style};
 
 use crate::file::{self, Expect, FileError, Version};
 
@@ -118,6 +119,21 @@ impl Settings {
     /// The file cannot be changed safely; it stays as it was.
     pub fn set_name_kinds(&mut self, kinds: &[NameKind]) -> Result<(), HeaderProblem> {
         self.text = with_yaml_name_kinds(&self.text, kinds)?;
+        Ok(())
+    }
+
+    /// What `folder.yaml` says about its folder, such as its tags (ADR-0018).
+    #[must_use]
+    pub fn metadata(&self) -> HeaderMetadata {
+        yaml_metadata(&self.text)
+    }
+
+    /// Changes it, and leaves the rest as it is.
+    ///
+    /// # Errors
+    /// The file cannot be changed safely; it stays as it was.
+    pub fn set_metadata(&mut self, metadata: &Metadata) -> Result<(), HeaderProblem> {
+        self.text = with_yaml_metadata(&self.text, metadata)?;
         Ok(())
     }
 

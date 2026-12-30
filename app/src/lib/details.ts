@@ -3,6 +3,7 @@
 
 import type { HeaderLink } from "./engine";
 import type { FormKey } from "./forms";
+import { ALWAYS, sameTimes, type Times } from "./moments";
 import type { NameKind } from "./names";
 import type { Rank } from "./titles";
 
@@ -87,11 +88,26 @@ export interface LinkedFrom {
   /** The kinds of the links in its header, and what is noted about each. */
   readonly kinds: ReadonlyArray<string | null>;
   readonly notes: ReadonlyArray<string | null>;
+  readonly times: readonly Times[];
   readonly inText: boolean;
 }
 
-/** What happens to links in a header: they get a kind, go (null), or get a note. */
-export type LinkChange = { readonly into: string | null } | { readonly note: string };
+/** What links in a header say besides their target: a kind, if any, and when it holds. */
+export interface Bond extends Times {
+  readonly kind: string | null;
+}
+
+export const bondOf = (kind: string | null, times: Times = ALWAYS): Bond => ({ kind, after: times.after, until: times.until });
+
+export function sameBond(a: Bond, b: Bond): boolean {
+  return a.kind === b.kind && sameTimes(a, b);
+}
+
+/** As the engine takes it: empty texts for what there is not. */
+export const bondTexts = ({ kind, after, until }: Bond): string[] => [kind ?? "", after ?? "", until ?? ""];
+
+/** What happens to links in a header: they get another bond, go (null), or get a note. */
+export type LinkChange = { readonly into: Bond | null } | { readonly note: string };
 
 /** A kind of relationship, with its name for the other side if that is another one. */
 export interface Relationship {
@@ -131,6 +147,7 @@ export interface RelationRow {
   /** Its kind in the header of the other file, if it has it. */
   readonly other: string | null;
   readonly note: string;
+  readonly times: Times;
   /** Lexi does not know the kind, so `label` may be meant from the other side. */
   readonly isUnknown: boolean;
 }
@@ -139,6 +156,7 @@ export interface RelationRow {
 export interface LostRow {
   readonly target: string;
   readonly kind: string | null;
+  readonly times: Times;
   readonly unclear: boolean;
   /** It is in the header, and not only in the text. */
   readonly own: boolean;
@@ -170,18 +188,18 @@ export function linksOf(path: string, links: readonly HeaderLink[], texts: reado
   const to = new Map<string, LinkRow>();
   const relations = new Map<string, RelationRow>();
   const lost = new Map<string, LostRow>();
-  const key = (file: ProjectFile, label: string): string => JSON.stringify([file.path, label]);
+  const key = (file: ProjectFile, label: string, { after, until }: Times): string => JSON.stringify([file.path, label, after, until]);
   const here = lookup.form?.entry ?? null;
-  const all: HeaderLink[] = [...links, ...texts.map((target) => ({ target, kind: null, note: null }))];
+  const all: HeaderLink[] = [...links, ...texts.map((target) => ({ target, kind: null, note: null, ...ALWAYS }))];
   const linked = new Set<string>();
-  for (const [i, { target, kind, note }] of all.entries()) {
+  for (const [i, { target, kind, note, after, until }] of all.entries()) {
     const found = lookup.targets[i];
     const own = i < links.length ? [target] : [];
     if (!found || found.leads === "here" || target === "") continue;
     if (found.leads !== "to") {
       const isOwn = own.length > 0;
-      const same = JSON.stringify([target, kind]);
-      if (isOwn || !linked.has(target)) lost.set(same, { target, kind, unclear: found.leads === "unclear", own: isOwn });
+      const same = JSON.stringify([target, kind, after, until]);
+      if (isOwn || !linked.has(target)) lost.set(same, { target, kind, times: { after, until }, unclear: found.leads === "unclear", own: isOwn });
       linked.add(target);
       continue;
     }
@@ -190,14 +208,16 @@ export function linksOf(path: string, links: readonly HeaderLink[], texts: reado
     if (file.path === path || (own.length === 0 && linked.has(file.path))) continue;
     linked.add(file.path);
     if (kind !== null) {
-      const row = relations.get(key(file, kind));
+      const times = { after, until };
+      const row = relations.get(key(file, kind, times));
       const isUnknown = otherSide(kind, lookup.relationships, here, file.entry) === null;
-      relations.set(key(file, kind), {
+      relations.set(key(file, kind, times), {
         file,
         label: kind,
         own: [...(row?.own ?? []), ...own],
         other: null,
         note: row?.note || (note ?? ""),
+        times,
         isUnknown,
       });
       continue;
@@ -206,14 +226,15 @@ export function linksOf(path: string, links: readonly HeaderLink[], texts: reado
   }
 
   const from: LinkRow[] = [];
-  for (const { file, kinds, notes, inText } of lookup.from) {
+  for (const { file, kinds, notes, times: all, inText } of lookup.from) {
     for (const [i, kind] of kinds.entries()) {
       if (kind === null) continue;
       const seen = otherSide(kind, lookup.relationships, file.entry, here);
       const label = seen ?? kind;
-      const row = relations.get(key(file, label));
+      const times = all[i] ?? ALWAYS;
+      const row = relations.get(key(file, label, times));
       const note = row?.note || (notes[i] ?? "");
-      relations.set(key(file, label), { file, label, own: row?.own ?? [], other: kind, note, isUnknown: seen === null });
+      relations.set(key(file, label, times), { file, label, own: row?.own ?? [], other: kind, note, times, isUnknown: seen === null });
     }
     const same = to.get(file.path);
     const isAssigned = kinds.includes(null);

@@ -13,6 +13,8 @@
     type RelationRow,
   } from "./details";
   import EntryField from "./EntryField.svelte";
+  import { timesText, type Times } from "./moments";
+  import WhenPart from "./WhenPart.svelte";
 
   interface Props {
     rows: readonly RelationRow[];
@@ -26,13 +28,19 @@
     name: Snippet<[ProjectFile]>;
     /** Gives one another kind, or takes it away. */
     onrelate: (row: RelationRow, into: string | null) => Promise<void>;
+    /** Says when it holds. */
+    ontimes: (row: RelationRow, times: Times) => Promise<void>;
     onnote: (row: RelationRow, note: string) => Promise<void>;
     onadd: (entry: FoundEntry, kind: string) => void;
     /** Adds a kind to the project. Returns whether that was possible. */
     onkind: (name: string, other: string | null) => Promise<boolean>;
+    /** Shows how it was, which cannot be changed. */
+    past: boolean;
+    moments: readonly string[];
+    onmoment: (name: string) => Promise<boolean>;
   }
 
-  let { rows, all, entry, path, disabled, find, name, onrelate, onnote, onadd, onkind }: Props = $props();
+  let { rows, all, entry, path, disabled, find, name, onrelate, ontimes, onnote, onadd, onkind, past, moments, onmoment }: Props = $props();
 
   let field: EntryField | undefined = $state();
   const groups = $derived(kindGroups(all, entry));
@@ -45,9 +53,17 @@
   let relatesNext = $state(false);
   let kindName = $state("");
   let kindOther = $state("");
-  const keyOf = (row: RelationRow): string => `${row.file.path}\n${row.label}`;
+  const keyOf = (row: Pick<RelationRow, "file" | "label" | "times">): string => JSON.stringify([row.file.path, row.label, row.times.after, row.times.until]);
   /** The one that gets a note. */
   let noting: string | null = $state(null);
+  /** The one for which it is to be said when it holds. */
+  let timing: string | null = $state(null);
+
+  async function setTimes(row: RelationRow, times: Times): Promise<void> {
+    // One that has ended goes to the history.
+    timing = times.until === null ? keyOf({ ...row, times }) : null;
+    await ontimes(row, times);
+  }
 
   async function drop(row: RelationRow): Promise<void> {
     await onrelate(row, null);
@@ -116,7 +132,7 @@
   <h3>Relationships</h3>
   <ul class="rows" aria-label="Relationships">
     {#each rows as row (keyOf(row))}
-      {const isLocked = $derived(disabled && row.own.length > 0)}
+      {const isLocked = $derived(past || (disabled && row.own.length > 0))}
       {const fitting = $derived(kindGroups(all, entry, row.file.entry))}
       {const isListed = $derived(!row.isUnknown && fitting.some((g) => g.kinds.some((k) => k.name === row.label)))}
       <li>
@@ -134,13 +150,23 @@
           {@render options(fitting, isListed ? null : row.label)}
         </select>
         {@render name(row.file)}
-        {#if row.note === "" && noting !== keyOf(row)}
+        {#if row.note === "" && noting !== keyOf(row) && !past}
           <button
             type="button"
             class="more"
             aria-label={`Add a note about ${row.file.name}`}
             disabled={isLocked}
             onclick={(e) => void startNote(row, e)}>Note</button
+          >
+        {/if}
+        {#if !past}
+          <button
+            type="button"
+            class="drop"
+            aria-label={`When the relationship with ${row.file.name} holds`}
+            title={timesText(row.times) || "When it holds"}
+            aria-expanded={timing === keyOf(row)}
+            onclick={() => (timing = timing === keyOf(row) ? null : keyOf(row))}>◷</button
           >
         {/if}
         <button
@@ -168,10 +194,15 @@
             onblur={() => (noting = null)}
           />
         {/if}
+        {#if timing === keyOf(row) && !past}
+          <WhenPart of={`${row.label} ${row.file.name}`} times={row.times} {moments} disabled={isLocked} {onmoment} ontimes={(times) => void setTimes(row, times)} />
+        {/if}
       </li>
     {/each}
   </ul>
-  {#if makes || !kind}
+  {#if past}
+    {#if rows.length === 0}<p class="none">None then.</p>{/if}
+  {:else if makes || !kind}
     <div class="make">
       <input
         id="details-kind-name"

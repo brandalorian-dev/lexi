@@ -2,7 +2,7 @@
 // shows (M3_PLAN sections 3.4 and 3.5). Pure functions.
 
 import type { StyleSetting, StyleValues } from "./engine";
-import type { LinkChanges } from "./files";
+import type { LinkChanges, MomentNames } from "./files";
 
 export type ItemKind = "folder" | "text" | "other" | "folderLink";
 
@@ -17,6 +17,8 @@ export interface ProjectItem {
   readonly kind: ItemKind;
   /** One of the folders every project has. */
   readonly fixed: boolean;
+  /** Those of a folder. */
+  readonly tags: readonly string[];
   readonly items: readonly ProjectItem[];
   readonly problems: readonly Problem[];
 }
@@ -29,6 +31,8 @@ export interface ProjectData {
   readonly readable: boolean;
   /** What the Compendium is called, and its folder. */
   readonly compendium: string;
+  /** The moments of the story, in their order (moments.ts). */
+  readonly moments: readonly string[];
   readonly style: ProjectStyle;
   readonly items: readonly ProjectItem[];
   readonly problems: readonly Problem[];
@@ -118,6 +122,7 @@ export function keepItems(old: readonly ProjectItem[], now: readonly ProjectItem
       item.name === was.name &&
       item.kind === was.kind &&
       item.fixed === was.fixed &&
+      item.tags.join("\n") === was.tags.join("\n") &&
       item.problems.join() === was.problems.join();
     return isSame ? was : { ...item, items };
   });
@@ -567,6 +572,10 @@ export interface Done {
   readonly unrecorded: boolean;
   /** The files in which not all links could follow. */
   readonly unlinked: readonly string[];
+  /** The files and folders that have kept the old name of a moment. */
+  readonly unrenamed: readonly string[];
+  /** The old and the new name of a moment. */
+  readonly moments: MomentNames | null;
   /** What links named, and what they name now. */
   readonly links: LinkChanges;
   /** What the backend needs to undo it, or null if nothing has changed that can be undone. */
@@ -587,6 +596,12 @@ function unlinkedNotice(files: readonly string[]): string[] {
   if (files.length === 0) return [];
   const more = files.length > LISTED ? ` and ${files.length - LISTED} more` : "";
   return [`Some links could not be changed. They are in: ${files.slice(0, LISTED).join(", ")}${more}.`];
+}
+
+function unrenamedNotice(files: readonly string[]): string[] {
+  if (files.length === 0) return [];
+  const more = files.length > LISTED ? ` and ${files.length - LISTED} more` : "";
+  return [`These still have the old name, so both moments stay in the list: ${files.slice(0, LISTED).join(", ")}${more}.`];
 }
 
 /** What to say when Lexi was stopped before all links had followed, and some still cannot. */
@@ -621,6 +636,7 @@ export function noticeOf(done: Done, items: readonly ProjectItem[]): string | nu
       ? ["Lexi could not keep track of where archived items came from: the Archive's folder.yaml cannot be changed."]
       : []),
     ...unlinkedNotice(done.unlinked.map(name)),
+    ...unrenamedNotice(done.unrenamed.map(name)),
   ];
   return notices.join(" ") || null;
 }

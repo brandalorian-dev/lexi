@@ -5,7 +5,7 @@
 
 use super::header::{HeaderProblem, split_end};
 use crate::metadata::{
-    Field, Group, Link, Metadata, MetadataEntry, Name, NameKind, Origin, Relationship,
+    Field, Group, Link, Metadata, MetadataEntry, Name, NameKind, Origin, Past, Relationship, Times,
 };
 use crate::yaml::{self, Entry, Nested, Part, Value, Yaml, scalar};
 
@@ -92,14 +92,14 @@ pub(super) fn changed(original: &str, to: &Metadata) -> Result<String, HeaderPro
             MetadataEntry::Keywords => yaml::set(&text, key, list(&to.keywords).as_ref())?,
             MetadataEntry::Names => {
                 let known = |n: &Name| {
-                    [
+                    let underline = n.underline.map(|u| Part::Switch("underline", u));
+                    Ok([
                         Known::text("name", n.name.as_deref()),
                         Known::text("kind", n.kind.as_deref()),
-                        Known(
-                            "underline",
-                            n.underline.map(|u| Part::Switch("underline", u)),
-                        ),
-                    ]
+                        Known("underline", underline),
+                        Known::text("after", n.times.after.as_deref()),
+                        Known::text("until", n.times.until.as_deref()),
+                    ])
                 };
                 set_items(
                     &text,
@@ -115,11 +115,13 @@ pub(super) fn changed(original: &str, to: &Metadata) -> Result<String, HeaderPro
             }
             MetadataEntry::Links => {
                 let known = |l: &Link| {
-                    [
+                    Ok([
                         Known::text("to", Some(l.to())),
                         Known::text("kind", l.kind.as_deref()),
+                        Known::text("after", l.times.after.as_deref()),
+                        Known::text("until", l.times.until.as_deref()),
                         Known::text("note", l.note.as_deref()),
-                    ]
+                    ])
                 };
                 set_items(
                     &text,
@@ -149,6 +151,19 @@ pub(super) fn changed(original: &str, to: &Metadata) -> Result<String, HeaderPro
                 let parts = to.fields.iter().map(part).collect::<Result<_, _>>()?;
                 yaml::set_nested(&text, key, &Nested::Mapping(parts))?
             }
+            MetadataEntry::History => {
+                let read = &read.metadata.history;
+                let yaml = Yaml::parse(&text)?;
+                let old = history_items(&yaml);
+                let known = |p: &Past| {
+                    Ok([
+                        Known::text("until", Some(&p.until)),
+                        Known::text("note", p.note.as_deref()),
+                        Known("fields", with_past(&yaml, &old, read, p)?.map(Part::Whole)),
+                    ])
+                };
+                set_items(&text, key, read, &to.history, |p| p.origin, known)?
+            }
         };
     }
     let again = yaml_metadata(&text);
@@ -162,7 +177,7 @@ pub(super) fn changed(original: &str, to: &Metadata) -> Result<String, HeaderPro
 /// Whether the links are the same ones, only with other targets.
 fn leads_elsewhere(read: &[Link], to: &[Link]) -> bool {
     let is_one = |(i, (a, b)): (usize, (&Link, &Link))| {
-        b.origin.0 == Some(i) && (&a.kind, &a.note) == (&b.kind, &b.note)
+        b.origin.0 == Some(i) && (&a.kind, &a.note, &a.times) == (&b.kind, &b.note, &b.times)
     };
     read.len() == to.len() && read.iter().zip(to).enumerate().all(is_one)
 }
@@ -240,6 +255,51 @@ fn with_groups(text: &str, read: &[Field], field: &Field) -> Result<String, Head
     yaml::set_nested(&alone, &field.name, &Nested::Items(groups))
 }
 
+/// The places of the items of the history, with where each ends at the latest.
+fn history_items(yaml: &Yaml) -> Vec<(usize, usize)> {
+    let key = MetadataEntry::History.key();
+    yaml.items_with_ends(key).unwrap_or_default()
+}
+
+/// The fields of an item of the history as a YAML text of its own; `None` without any. `yaml`
+/// is the header that it comes from, with the history `read`, whose items are at `old`. What
+/// has not changed stays as it is written there.
+fn with_past(
+    yaml: &Yaml,
+    old: &[(usize, usize)],
+    read: &[Past],
+    past: &Past,
+) -> Result<Option<String>, HeaderProblem> {
+    const KEY: &str = "fields";
+    let from = past.origin.0;
+    let before = from.and_then(|i| read.get(i));
+    let alone = match from.and_then(|i| old.get(i)) {
+        Some((item, end)) => yaml.alone_in(*item, *end, KEY)?,
+        None => None,
+    };
+    if past.fields.is_empty() && before.is_none_or(|b| !b.fields.is_empty()) {
+        return Ok(None);
+    }
+    let Some(alone) = alone.or_else(|| (!past.fields.is_empty()).then(|| format!("{KEY}:\n")))
+    else {
+        return Ok(None);
+    };
+    if before.is_some_and(|b| b.fields == past.fields) {
+        return Ok(Some(alone));
+    }
+    let part = |f: &Field| {
+        let kept = f.origin.0;
+        let kept = kept.filter(|i| before.and_then(|b| b.fields.get(*i)) == Some(f));
+        match (kept, &f.value) {
+            (Some(i), _) => Ok(Part::Kept(i)),
+            (None, Some(value)) => Ok(Part::Named(f.name.clone(), value.clone())),
+            (None, None) => Err(HeaderProblem::NotWritable),
+        }
+    };
+    let parts = past.fields.iter().map(part).collect::<Result<_, _>>()?;
+    yaml::set_nested(&alone, KEY, &Nested::Mapping(parts)).map(Some)
+}
+
 /// `to` without what is empty: that is not written. What is empty in the file already stays,
 /// and so does an item in which `text`, where it comes from, has more than Lexi reads.
 fn without_empty(to: &Metadata, read: &Metadata, text: &str) -> Metadata {
@@ -249,6 +309,10 @@ fn without_empty(to: &Metadata, read: &Metadata, text: &str) -> Metadata {
     fn filled(text: Option<&String>) -> Option<String> {
         text.filter(|t| !t.is_empty()).cloned()
     }
+    let timed = |times: &Times| Times {
+        after: filled(times.after.as_ref()),
+        until: filled(times.until.as_ref()),
+    };
     let mut to = to.clone();
     to.summary = filled(to.summary.as_ref());
     to.tags.retain(|t| !t.is_empty());
@@ -256,24 +320,37 @@ fn without_empty(to: &Metadata, read: &Metadata, text: &str) -> Metadata {
     for name in &mut to.names {
         name.name = filled(name.name.as_ref());
         name.kind = filled(name.kind.as_ref());
+        name.times = timed(&name.times);
     }
     for link in &mut to.links {
         link.kind = filled(link.kind.as_ref());
         link.note = filled(link.note.as_ref());
+        link.times = timed(&link.times);
+    }
+    for past in &mut to.history {
+        past.note = filled(past.note.as_ref());
     }
     let has_more = |items: &[bool], origin: Origin| {
         let more = origin.0.and_then(|i| items.get(i));
         more.copied().unwrap_or(false)
     };
-    let more = items_with_more(text, MetadataEntry::Names, &["name", "kind", "underline"]);
+    let known = ["name", "kind", "underline", "after", "until"];
+    let more = items_with_more(text, MetadataEntry::Names, &known);
     to.names.retain(|n| {
-        let is_empty = n.name.is_none() && n.kind.is_none() && n.underline.is_none();
+        let says = n.underline.is_some() || n.times != Times::default();
+        let is_empty = n.name.is_none() && n.kind.is_none() && !says;
         !is_empty || is_there(&read.names, n, n.origin) || has_more(&more, n.origin)
     });
-    let more = items_with_more(text, MetadataEntry::Links, &["to", "kind", "note"]);
+    let known = ["to", "kind", "note", "after", "until"];
+    let more = items_with_more(text, MetadataEntry::Links, &known);
     to.links.retain(|l| {
         let is_empty = l.target().is_empty();
         !is_empty || is_there(&read.links, l, l.origin) || has_more(&more, l.origin)
+    });
+    let more = items_with_more(text, MetadataEntry::History, &["until", "note", "fields"]);
+    to.history.retain(|p| {
+        let is_empty = p.note.is_none() && p.fields.is_empty();
+        !is_empty || is_there(&read.history, p, p.origin) || has_more(&more, p.origin)
     });
     for field in &mut to.fields {
         if is_there(&read.fields, field, field.origin) {
@@ -335,6 +412,7 @@ impl Known {
         match (&self.1, &other.1) {
             (Some(Part::Text(_, a)), Some(Part::Text(_, b))) => a == b,
             (Some(Part::Switch(_, a)), Some(Part::Switch(_, b))) => a == b,
+            (Some(Part::Whole(a)), Some(Part::Whole(b))) => a == b,
             (None, None) => true,
             _ => false,
         }
@@ -349,7 +427,7 @@ fn set_items<T, const N: usize>(
     read: &[T],
     to: &[T],
     origin: impl Fn(&T) -> Origin,
-    known: impl Fn(&T) -> [Known; N],
+    known: impl Fn(&T) -> Result<[Known; N], HeaderProblem>,
 ) -> Result<String, HeaderProblem> {
     let yaml = Yaml::parse(text)?;
     let old = match yaml.find(&yaml.root(), key)? {
@@ -358,11 +436,11 @@ fn set_items<T, const N: usize>(
     };
     let items = to.iter().map(|item| {
         let from = origin(item).0.filter(|i| *i < read.len());
-        let mut new = known(item);
+        let mut new = known(item)?;
         let Some(i) = from else {
-            return (None, new.into_iter().filter_map(|k| k.1).collect());
+            return Ok((None, new.into_iter().filter_map(|k| k.1).collect()));
         };
-        let before = known(&read[i]);
+        let before = known(&read[i])?;
         let entries = old
             .get(i)
             .and_then(|i| yaml.mapping(*i))
@@ -380,9 +458,10 @@ fn set_items<T, const N: usize>(
             }
         }
         parts.extend(new.into_iter().filter_map(|k| k.1));
-        (from, parts)
+        Ok((from, parts))
     });
-    yaml::set_nested(text, key, &Nested::Items(items.collect()))
+    let items = items.collect::<Result<_, HeaderProblem>>()?;
+    yaml::set_nested(text, key, &Nested::Items(items))
 }
 
 /// The kinds of relationships in the text of a `lexi.yaml`.
@@ -418,10 +497,10 @@ pub fn with_yaml_relationships(text: &str, to: &[Relationship]) -> Result<String
         return Ok(text.to_owned());
     }
     let known = |r: &Relationship| {
-        [
+        Ok([
             Known::text("name", Some(&r.name)),
             Known::text("other", r.other.as_deref()),
-        ]
+        ])
     };
     let (body, tail) = split_end(text);
     let body = set_items(&body, RELATIONSHIPS, &read, to, |r| r.origin, known)?;
@@ -466,12 +545,12 @@ pub fn with_yaml_name_kinds(text: &str, to: &[NameKind]) -> Result<String, Heade
         return Ok(text.to_owned());
     }
     let known = |k: &NameKind| {
-        [
+        Ok([
             Known::text("name", Some(&k.name)),
             Known::text("use", k.usage.as_deref()),
             Known::text("pattern", k.pattern.as_deref()),
             Known::text("for", k.entries.as_deref()),
-        ]
+        ])
     };
     let (body, tail) = split_end(text);
     let body = set_items(&body, NAME_KINDS, &read, to, |k| k.origin, known)?;
@@ -506,6 +585,7 @@ impl Yaml<'_> {
                         name: filled("name")?,
                         kind: filled("kind")?,
                         underline: self.text(item, "underline")?.as_deref().and_then(switch),
+                        times: self.times(item)?,
                         origin,
                     })
                 })?;
@@ -514,7 +594,22 @@ impl Yaml<'_> {
                 to.links = self.records_of(found, |item, origin| {
                     let filled = |key| Some(self.text(item, key)?.filter(|t| !t.is_empty()));
                     let to = self.text(item, "to")??;
-                    Some(Link::read(to, filled("kind")?, filled("note")?, origin))
+                    let (kind, note) = (filled("kind")?, filled("note")?);
+                    Some(Link::read(to, kind, note, self.times(item)?, origin))
+                })?;
+            }
+            MetadataEntry::History => {
+                to.history = self.records_of(found, |item, origin| {
+                    let fields = match self.find(item, "fields").ok()? {
+                        Some(entry) if !self.is_null(entry) => self.fields(entry.value)?,
+                        _ => Vec::new(),
+                    };
+                    Some(Past {
+                        until: self.text(item, "until")??,
+                        note: self.text(item, "note")?.filter(|t| !t.is_empty()),
+                        fields,
+                        origin,
+                    })
                 })?;
             }
             MetadataEntry::Fields => {
@@ -528,6 +623,15 @@ impl Yaml<'_> {
             }
         }
         Some(())
+    }
+
+    /// When a name or a link holds.
+    fn times(&self, item: &[Entry]) -> Option<Times> {
+        let filled = |key| Some(self.text(item, key)?.filter(|t| !t.is_empty()));
+        Some(Times {
+            after: filled("after")?,
+            until: filled("until")?,
+        })
     }
 
     /// The entries of the mapping at `i`, those that are texts with their value.

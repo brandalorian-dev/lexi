@@ -13,8 +13,8 @@ import {
   type StyleData,
   type StyleValues,
 } from "../engine";
-import type { LinkChange } from "../details";
-import type { DocumentView, LinkChanges } from "../files";
+import { bondTexts, type Bond, type LinkChange } from "../details";
+import type { DocumentView, LinkChanges, MomentNames } from "../files";
 import { followSpot, type Spot } from "../session";
 import type { Drawing } from "./page";
 import { BLOCK_ATTR, blockId } from "./render";
@@ -146,6 +146,17 @@ export class OpenDocument implements DocumentView {
     });
   }
 
+  followMoment([from, to]: MomentNames): void {
+    this.relink((editor) => {
+      editor.followMoment(from, to);
+      return true;
+    });
+  }
+
+  explainsMoment(before: string, after: string, [from, to]: MomentNames): boolean {
+    return Editor.explainsMoment(before, after, from, to);
+  }
+
   takeLinks(before: string, after: string): boolean {
     return this.relink((editor) => editor.takeLinks(before, after));
   }
@@ -186,14 +197,23 @@ export class OpenDocument implements DocumentView {
   }
 
   /**
-   * Changes the links of one kind in the header that say one of `targets`. That is one undo
-   * step, whether a page shows the document or not. Returns why that was not possible, if so.
+   * Changes the links of one kind and time in the header that say one of `targets`. Returns why
+   * that was not possible, if so.
    */
-  changeLinks(targets: readonly string[], kind: string | null, to: LinkChange): string | null {
-    const change = (editor: Editor, now: number): void => {
-      if ("note" in to) editor.setNote([...targets], kind ?? undefined, to.note, now);
-      else editor.changeLinks([...targets], kind ?? undefined, to.into ?? undefined, now);
-    };
+  changeLinks(targets: readonly string[], bond: Bond, to: LinkChange): string | null {
+    return this.changeHeader((editor, now) => {
+      if ("note" in to) editor.setNote([...targets], bondTexts(bond), to.note, now);
+      else editor.changeLinks([...targets], bondTexts(bond), to.into ? bondTexts(to.into) : undefined, now);
+    });
+  }
+
+  /** Lets the file take place at one of the moments of the project, or at none. */
+  setMoment(moment: string | null, moments: readonly string[]): string | null {
+    return this.changeHeader((editor, now) => editor.setMoment(moment ?? undefined, [...moments], now));
+  }
+
+  /** That is one undo step, whether a page shows the document or not. */
+  private changeHeader(change: (editor: Editor, now: number) => void): string | null {
     if (this.page) return this.page.changeMetadata(change);
     const { editor } = this;
     if (!editor) return null;

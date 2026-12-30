@@ -209,9 +209,39 @@ The form stands in Details, above the links. The page keeps the free text. A fie
 - **The page's headings** come with a new file, and a button adds those that are missing. The button shows as long as one is missing, also after the user has taken one out.
 - **A relationship** shows once, named from this side, also if both files have it. It is changed and removed in whichever file has it. The kinds are offered by what the two entries are, and after choosing a kind only entries that it can be with are found. One of a kind Lexi does not know, from another file, shows with "as it says there". A note is written in the file that has the relationship, and in both if both have it. If two relationships become one, because the second gets the kind of the first, their notes are joined.
 - **The Settings window** opens from the status bar, the menu of the Explorer and with Ctrl+comma. If Lexi is stopped while the Compendium gets another name, and `lexi.yaml` cannot be written at the next start either, Lexi tries again each time the project opens.
-- **Not yet here:** the switch for each name that decides whether it is underlined comes with the underlines (step 7). Moments and history are step 5b, and the questions when an entry or a name of it is renamed, archived or deleted (3.4), or a rank of an organization changes, are step 5c.
+- **Not yet here:** the switch for each name that decides whether it is underlined comes with the underlines (step 7). Moments and history came with step 5b, and the questions when an entry or a name of it is renamed, archived or deleted (3.4), or a rank of an organization changes, are step 5c.
 - **Speed:** in the large sample project, with a release build in WSL, the details of the entry that 212 files link to, now with its form, show within 54 ms (limit 100 ms).
 - **Tests:** the property tests and the fuzz targets `metadata` and `project` now cover groups, notes, kinds of names and another name for the Compendium.
+
+**Moments** (step 5b). [ADR-0019](../adr/0019-profiles-and-moments.md) has the format and [character.md](../profiles/character.md) 2.4 what a profile does with them. The owner's answers of 2026-12-30:
+
+- **The list is a third tab of the Information pane,** Moments, next to Details and Style. It is about the project, so it works without an open file.
+- **When a folder or scene takes place is set in that list only:** a moment is opened there, and folders and scenes are added to it or taken out. The Explorer's menu stays as it is. A tag with the name of a moment, typed in Details, does the same.
+- **"As of" holds for one profile only,** and each starts with "Now" when it is opened.
+
+The rest is Claude's proposal:
+
+- **The tab** shows the moments in the order of the story. Each says how much is in it, or "not used yet"; opened, it shows its folders and scenes, and the profiles with history there. Moments are added, renamed, moved up and down, and removed. Each change of the list can be undone like an operation of the Explorer.
+- **A scene takes place at one moment.** Adding it to a moment takes the tag of its old one away.
+- **Renaming** writes the new name into the list next to the old one, then changes profiles, tags and folders, and takes the old one out at the end. So if Lexi is stopped in between, or a file cannot be changed, both are in the list, nothing has lost its moment, and removing the old one with the new one in its place does the rest.
+- **Removing** a moment that is in use asks which other one takes its place, "Earlier" included. Where both have a value for the same field, that of the other one stays, and the notes are joined.
+- **A moment that is only in a profile** shows below the list, with "Add to the list".
+- **In a profile,** changing a value as of a moment writes it into the history until that moment. A value that is the same as what shows without it is taken out again. Groups such as outfits have no history and cannot be changed there; names and relationships show as they were, and are changed under "Now", where each says when it holds.
+- **"Keep the old value"** shows below a field after it was changed, until the user goes on to something else. For names it keeps all that the change has replaced, such as the family name and the full name with it.
+
+**As built in step 5b** (choices are Claude's):
+
+- **"As of"** stands at the top of the details of each entry: Now, Earlier and the moments of the project. For a moment the fields can be changed; names, relationships and groups only show. The abstract, tags and keywords have no history and stay as they are now.
+- **The history** stands below the relationships as soon as there is any: "Until Book 1" with the fields, names and relationships that ended then, and what happened. A click on the heading shows the entry as of that moment. What is taken out there with the × is gone from the history, and one step of undo brings it back.
+- **When a name or relationship holds** is set with the clock next to it, after one moment and until another. Once it has an end, it moves to the history. The three main names of a character have no clock: they go there with "Keep … in the history". What took their place holds from then on, so the profile shows the right one at each moment.
+- **A built name** is made only from names that hold now.
+- **"Keep … in the history"** shows with the text it is about. A moment for which the history already has a value of that field cannot be chosen.
+- **A new moment** can be made wherever one is chosen. It comes at the end of the list.
+- **Folders and scenes** are found by name in the tab, with the folder that they are in. Entries of the Compendium and what is in the Archive are not offered. A file that is open is changed in its document, so that this is a step of undo there; anything else is undone in the status bar.
+- **Another name for a moment** goes into open documents with their undo history, so that an earlier step does not bring the old name back.
+- **Not yet here:** the scene's card and Details that show its characters as of its moment (D18) come in step 6.
+- **Speed:** the details of the entry that 212 files link to show within 59 ms (limit 100 ms), and the other budgets still hold. How long the tab and another name for a moment take in the large sample project has not been measured.
+- **Tests:** property tests and the fuzz targets `metadata` and `project` cover the history, the times and all changes of moments; the window suite `moments` goes through the tab and a profile.
 
 ### 3.7 Links in the text (step 6)
 
