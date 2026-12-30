@@ -332,7 +332,8 @@ impl Metadata {
     }
 
     /// Gives a moment another name, wherever it is named. If there is something about the other
-    /// one already, both become one: what that has goes first, and nothing else is lost.
+    /// one already, both become one: what that has goes first. What cannot go there, because
+    /// Lexi does not read it, stays in an item of its own.
     pub fn rename_moment(&mut self, from: &str, to: &str) {
         self.rename_tag(from, to);
         let names = self.names.iter_mut().map(|n| &mut n.times);
@@ -360,17 +361,31 @@ impl Metadata {
                 target = Some(i);
                 continue;
             };
-            let old = self.history.remove(i);
-            let at = if i < at { at - 1 } else { at };
-            target = Some(at);
+            let there = self.history.iter().filter(|p| same_moment(&p.until, to));
+            let there = there.flat_map(|p| p.fields.iter().map(|f| f.name.clone()));
+            let there: Vec<String> = there.collect();
+            let old = &mut self.history[i];
+            to.clone_into(&mut old.until);
+            let note = old.note.take();
+            let mut fields = std::mem::take(&mut old.fields);
+            fields.retain(|f| !there.contains(&f.name));
+            let (plain, other): (Vec<_>, Vec<_>) =
+                fields.into_iter().partition(|f| f.value.is_some());
+            old.fields = other;
+            // One without anything goes when it is written, unless there is more in the file.
+            let is_gone = old.fields.is_empty() && old.origin.0.is_none();
             let past = &mut self.history[at];
-            past.note = joined(past.note.take().into_iter().chain(old.note));
-            for mut field in old.fields {
-                if !past.fields.iter().any(|f| f.name == field.name) {
-                    // It comes from another place.
-                    field.origin = Origin::default();
-                    past.fields.push(field);
-                }
+            past.note = joined(past.note.take().into_iter().chain(note));
+            past.fields.extend(plain.into_iter().map(|f| Field {
+                // It comes from another place.
+                origin: Origin::default(),
+                ..f
+            }));
+            if is_gone {
+                self.history.remove(i);
+                target = Some(if i < at { at - 1 } else { at });
+            } else {
+                i += 1;
             }
         }
     }

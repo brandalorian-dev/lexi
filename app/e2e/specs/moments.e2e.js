@@ -103,6 +103,10 @@ describe("The moments of a project", () => {
     await $(".details .error").waitForDisplayed();
     expect(await $(".details .error").getText()).toBe("There is a moment with this name already.");
     expect(await value("#moments-new")()).toBe("book 1");
+    await labelled("Name of the moment Book 2").click();
+    await type("!!");
+    await press(Key.Escape);
+    await become(moments, "Book 1, Book 2");
     await fill($("#moments-new"), "Book 3");
     await become(moments, "Book 1, Book 2, Book 3");
     await labelled("Remove the moment Book 3").click();
@@ -138,6 +142,15 @@ describe("The moments of a project", () => {
       await browser.execute(() => document.querySelectorAll('.details h3 .fold[aria-expanded="false"]').forEach((b) => b.click()));
     }
     await become(value(OCCUPATION), "Pilot");
+    // Half a word is no old value.
+    const personality = '[id="details-field-Personality"]';
+    await $(personality).click();
+    await type("Stub");
+    await has(entry("Mara"), "Personality: Stub\n");
+    await type("born");
+    await press(Key.Tab);
+    await has(entry("Mara"), "Personality: Stubborn\n");
+    expect(await button("Keep “Stub” in the history").isExisting()).toBe(false);
     await write(OCCUPATION, "Captain");
     await button("Keep “Pilot” in the history").click();
     await choose(labelled("Keep “Pilot” until"), "Book 1");
@@ -229,6 +242,14 @@ describe("The moments of a project", () => {
     await become(moments, "Book 1, Wedding");
     await has(entry("Mara"), "    kind: friend of\n    until: Book 1\n");
     await hasNot(entry("Mara"), "Book 2");
+    // A scene that has it goes to the one before all others, and shows there.
+    await labelled("Remove the moment Book 1").click();
+    await choose(labelled("What takes the place of Book 1"), "Earlier");
+    await labelled("Take start out of Earlier").waitForExist();
+    await undo();
+    await become(moments, "Book 1, Wedding");
+    await labelled("Take start out of Earlier").waitForExist({ reverse: true });
+    await has(path.join(book, "start.md"), "  - Book 1\n");
   });
 
   it("are offered for the list if another program has written them", async () => {

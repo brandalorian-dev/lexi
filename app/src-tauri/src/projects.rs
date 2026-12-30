@@ -196,6 +196,9 @@ pub struct DoneData {
     unrenamed: Vec<String>,
     /// The old and the new name of a moment.
     moments: Option<(String, String)>,
+    /// The only files in which it has that, or null if none had it before.
+    #[serde(rename = "momentsIn")]
+    moments_in: Option<Vec<String>>,
     /// What links named, and what they name now.
     links: Vec<(String, String)>,
     /// For `undo_operation`; the interface only keeps it.
@@ -234,6 +237,7 @@ impl From<Done> for DoneData {
             unlinked,
             unrenamed,
             moments: done.moments,
+            moments_in: done.moments_in,
             links: done.links,
             undo: done.undo,
         }

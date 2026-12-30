@@ -71,7 +71,11 @@ function partsOf(rows: readonly NameEntry[], { file, isCharacter }: NameContext)
   return parts;
 }
 
-const fileKind = (rows: readonly NameEntry[]): string | null => rows.find((r) => r.name === null)?.kind ?? null;
+/** Where the name of the file stands, if it does; the file can also have been called something else once. */
+const fileRow = (rows: readonly NameEntry[]): number => rows.findIndex((r) => r.name === null && isCurrent(r));
+
+/** Of what kind the name of the file is. */
+export const fileKind = (rows: readonly NameEntry[]): string | null => rows[fileRow(rows)]?.kind ?? null;
 
 /** The text of the first name of a kind; empty if there is none. */
 export function nameOf(rows: readonly NameEntry[], kind: string, context: NameContext): string {
@@ -169,7 +173,7 @@ function settled(before: readonly NameRow[], after: readonly NameRow[], context:
 
 /** Says of what kind the name of the file is. */
 export function withFileKind(rows: readonly NameRow[], kind: string | null): NameRow[] {
-  const at = rows.findIndex((r) => r.name === null);
+  const at = fileRow(rows);
   const row = { from: -1, ...rows[at], name: null, kind };
   return at < 0 ? [row, ...rows] : rows.map((r, i) => (i === at ? row : r));
 }
@@ -226,29 +230,36 @@ export function afterRename(rows: readonly NameRow[], old: string, now: string):
     if (i === at) next.unshift({ ...row, name: null });
     // What it was called stays only if that was a name of some kind.
     else if (row.name !== null) next.push(row);
-    else if (row.kind !== null) next.push({ ...row, name: old });
+    else if (row.kind !== null || !isCurrent(row)) next.push({ ...row, name: old });
   }
   return next;
 }
 
-/** The names that a change has replaced by others of the same kind, as they were. */
-export function replacedBy(before: readonly NameRow[], after: readonly NameRow[], { file }: NameContext): NameEntry[] {
-  const text = (row: NameEntry): string => row.name ?? file;
-  const same = (a: NameEntry, b: NameEntry): boolean => isSame(a.kind, b.kind ?? "") && isCurrent(b);
-  const gone = before.filter((row) => {
-    if (row.kind === null || !isCurrent(row)) return false;
-    const now = after.filter((r) => same(row, r));
-    return now.length > 0 && now.every((r) => text(r) !== text(row)) && now.some((r) => !before.some((b) => same(row, b) && text(b) === text(r)));
-  });
-  return gone.map((row) => ({ ...row, name: text(row) }));
+/** What a change has done to names of the same kinds: those that are gone, and what came for them. */
+export interface Replaced {
+  readonly old: readonly NameEntry[];
+  readonly by: readonly NameEntry[];
+}
+
+export const NOTHING_REPLACED: Replaced = { old: [], by: [] };
+
+/** All with their text, also those that are the name of the file. */
+export function replacedBy(before: readonly NameRow[], after: readonly NameRow[], { file }: NameContext): Replaced {
+  const named = (rows: readonly NameRow[]) =>
+    rows.filter((r) => isCurrent(r) && r.kind !== null).map((r) => ({ ...r, name: r.name ?? file }));
+  const [was, is] = [named(before), named(after)];
+  const has = (rows: readonly NameEntry[], { name, kind }: NameEntry): boolean => rows.some((r) => r.name === name && isSame(r.kind, kind ?? ""));
+  const gone = was.filter((r) => !has(is, r));
+  const come = is.filter((r) => !has(was, r));
+  const ofKindIn = (rows: readonly NameEntry[]) => (r: NameEntry): boolean => rows.some((o) => isSame(o.kind, r.kind ?? ""));
+  return { old: gone.filter(ofKindIn(come)), by: come.filter(ofKindIn(gone)) };
 }
 
 /** The names with others that held until a moment. What has taken their place holds after it. */
-export function withKept(rows: readonly NameRow[], old: readonly NameEntry[], until: string): NameRow[] {
-  const next = rows.map((row) => {
-    const isNew = isCurrent(row) && !row.after && old.some((o) => isSame(row.kind, o.kind ?? ""));
-    return isNew ? { ...row, after: until } : row;
-  });
+export function withKept(rows: readonly NameRow[], { old, by }: Replaced, until: string, { file }: NameContext): NameRow[] {
+  const isNew = (row: NameRow): boolean =>
+    isCurrent(row) && by.some((b) => isSame(row.kind, b.kind ?? "") && (row.name ?? file) === b.name);
+  const next = rows.map((row) => (isNew(row) ? { ...row, after: until } : row));
   return [...next, ...old.map(({ name, kind, after }) => ({ name, kind, after, until, from: -1 }))];
 }
 

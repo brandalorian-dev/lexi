@@ -77,7 +77,7 @@
     /** The moments of the project, in the order of the story. */
     moments: readonly string[];
     /** Adds one to them. Returns why it could not, if so. */
-    onmoment: (name: string) => Promise<string | null>;
+    onmoment: (name: string) => Promise<string | false | null>;
   }
 
   let { view, metadata, revision, path, indexed, lookUp, findEntries, onopen, onlinks, onkind, onnamekind, onrename, moments, onmoment }: Props = $props();
@@ -141,8 +141,9 @@
   }
 
   async function addMoment(name: string): Promise<boolean> {
-    message = (await onmoment(name)) ?? "";
-    return message === "";
+    const error = await onmoment(name);
+    message = error || "";
+    return error === null;
   }
 
   /** Says when a name holds, or takes it away. */
@@ -247,10 +248,10 @@
   let linkField: EntryField | undefined = $state();
   let relationField: EntryField | undefined = $state();
 
-  async function dropLink({ file, own, other }: LinkRow): Promise<void> {
+  async function dropLink({ file, own, times, other, otherTimes }: LinkRow): Promise<void> {
     // If both files have it, it goes from both.
-    if (own.length > 0 && !(await changeOwn(own, bondOf(null), null))) return;
-    if (other && path !== null) onlinks(file.path, path, bondOf(null), { into: null });
+    for (const t of times) if (!(await changeOwn(own, bondOf(null, t), null))) return;
+    if (other && path !== null) for (const t of otherTimes) onlinks(file.path, path, bondOf(null, t), { into: null });
     linkField?.focus();
   }
 
@@ -363,6 +364,8 @@
       {#each whole.has(`${side} ${group}`) ? rows : rows.slice(0, SHOWN) as row (row.file.path)}
         <li>
           {@render name(row.file)}
+          {const when = $derived([...row.times, ...row.otherTimes].map(timesText).find((t) => t !== ""))}
+          {#if when}<span class="note">{when}</span>{/if}
           {#if isAssigned(row)}
             <button
               type="button"

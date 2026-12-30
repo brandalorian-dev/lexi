@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { FieldData, PastData } from "./engine";
 import { ALWAYS, EARLIER, fieldsAt, findScenes, foldersAt, hasPast, historyOf, holdsAt, pastText, timesText, usedText } from "./moments";
-import { replacedBy, rowsOf, withKept, type NameContext } from "./names";
+import { afterRename, fileKind, NOTHING_REPLACED, replacedBy, rowsOf, withFileKind, withKept, withName, withRow, type NameContext } from "./names";
 import { folder, text } from "./project.fakes";
+import { rankChanges } from "./titles";
 
 const MOMENTS = ["Book 1", "Book 2", "Book 3"];
 const field = (name: string, value: string): FieldData => ({ name, value, groups: [] });
@@ -83,8 +84,8 @@ describe("a name or relationship", () => {
     ]);
     const after = before.map((r) => ({ ...r, name: r.name?.replace("Voss", "Hale") ?? null }));
     const old = replacedBy(before, after, context);
-    expect(old.map((r) => r.name)).toEqual(["Voss", "Mara Voss"]);
-    const kept = withKept(after, old, "Book 1");
+    expect(old.old.map((r) => r.name)).toEqual(["Voss", "Mara Voss"]);
+    const kept = withKept(after, old, "Book 1", context);
     expect(kept.map((r) => `${r.name} ${timesText(r)}`.trim())).toEqual([
       "null",
       "Hale after Book 1",
@@ -94,12 +95,49 @@ describe("a name or relationship", () => {
       "Mara Voss until Book 1",
     ]);
     // Taking one out or adding one replaces nothing.
-    expect(replacedBy(before, before.slice(0, 3), context)).toEqual([]);
-    expect(replacedBy(before, [...before, { name: "Mo", kind: "nickname", from: -1 }], context)).toEqual([]);
-    expect(replacedBy(kept, kept.slice(0, 4), context)).toEqual([]);
+    expect(replacedBy(before, before.slice(0, 3), context)).toEqual(NOTHING_REPLACED);
+    expect(replacedBy(before, [...before, { name: "Mo", kind: "nickname", from: -1 }], context)).toEqual(NOTHING_REPLACED);
+    expect(replacedBy(kept, kept.slice(0, 4), context)).toEqual(NOTHING_REPLACED);
     // The name of the file counts with its text.
-    const [file] = replacedBy(before, [{ name: "Nora", kind: "given name", from: -1 }], context);
+    const { old: [file] } = replacedBy(before, [{ name: "Nora", kind: "given name", from: -1 }], context);
     expect(file?.name).toBe("Mara");
+  });
+});
+
+describe("names that change again", () => {
+  const context: NameContext = { file: "Voss", isCharacter: true, kinds: [], familyFirst: false };
+  const show = (rows: ReturnType<typeof rowsOf>): string[] => rows.map((r) => `${r.name} ${timesText(r)}`.trim());
+
+  it("each hold after the one before", () => {
+    const first = rowsOf([{ name: "Hale", kind: "family name", after: "Book 1" }]);
+    const second = withName(first, "family name", "Stone", context);
+    const kept = withKept(second, replacedBy(first, second, context), "Book 2", context);
+    expect(show(kept).filter((n) => n !== "null")).toEqual(["Stone after Book 2", "Hale after Book 1, until Book 2"]);
+  });
+
+  it("leave others of their kind alone", () => {
+    const before = rowsOf([{ name: "Red", kind: "nickname" }, { name: "Rusty", kind: "nickname" }]);
+    const after = withRow(before, 0, { name: "Ruby", kind: "nickname" }, context);
+    const kept = withKept(after, replacedBy(before, after, context), "Book 1", context);
+    expect(show(kept).filter((n) => n !== "null")).toEqual(["Ruby after Book 1", "Rusty", "Red until Book 1"]);
+  });
+
+  it("do not take a past name of the file for the one it has", () => {
+    const past = rowsOf([{ name: null, kind: "nickname", until: "Book 1" }]);
+    expect(fileKind(past)).toBeNull();
+    const rows = withFileKind(past, "given name");
+    expect(rows.map((r) => `${r.kind} ${r.until ?? ""}`.trim())).toEqual(["given name", "nickname Book 1"]);
+    // It was called so, whatever the file is called next.
+    const renamed = afterRename(rowsOf([{ name: null, kind: null, until: "Book 1" }, { name: "Stone", kind: "full name" }]), "Voss", "Stone");
+    expect(renamed.map((r) => r.name)).toEqual([null, "Voss"]);
+  });
+
+  it("do not count for a rank", () => {
+    const own = [{ name: "Warden", abbreviation: "Wdn", addressedAs: null }] as unknown as Parameters<typeof rankChanges>[3];
+    const typed = { name: "Capt.", kind: "rank abbreviation" };
+    const changed = (names: Parameters<typeof rankChanges>[0]) => rankChanges(names, "", "Warden", own).map((c) => c.name);
+    expect(changed([typed])).toEqual(["Warden"]);
+    expect(changed([{ ...typed, until: "Book 1" }])).toEqual(["Warden", "Wdn"]);
   });
 });
 

@@ -133,8 +133,12 @@ export interface LinkRow {
   readonly file: ProjectFile;
   /** What those in the header of this file say. */
   readonly own: readonly string[];
+  /** When they hold, each once. */
+  readonly times: readonly Times[];
   /** The header of the other file has it. */
   readonly other: boolean;
+  /** When it holds there. */
+  readonly otherTimes: readonly Times[];
 }
 
 /** A relationship of the file with another one, which one of them or both have in the header. */
@@ -173,6 +177,8 @@ export interface FileLinks {
   readonly lost: readonly LostRow[];
   readonly from: readonly RowGroup[];
 }
+
+const eachOnce = (all: readonly Times[]): Times[] => all.filter((t, i) => all.findIndex((other) => sameTimes(other, t)) === i);
 
 /** Whether a row can be taken out of a header; otherwise the link is only in a text. */
 export function isAssigned({ own, other }: LinkRow): boolean {
@@ -222,7 +228,9 @@ export function linksOf(path: string, links: readonly HeaderLink[], texts: reado
       });
       continue;
     }
-    to.set(file.path, { file, own: [...(to.get(file.path)?.own ?? []), ...own], other: false });
+    const row = to.get(file.path);
+    const times = own.length > 0 ? eachOnce([...(row?.times ?? []), { after, until }]) : [];
+    to.set(file.path, { file, own: [...(row?.own ?? []), ...own], times, other: false, otherTimes: [] });
   }
 
   const from: LinkRow[] = [];
@@ -238,8 +246,9 @@ export function linksOf(path: string, links: readonly HeaderLink[], texts: reado
     }
     const same = to.get(file.path);
     const isAssigned = kinds.includes(null);
-    if (isAssigned && same && same.own.length > 0) to.set(file.path, { ...same, other: true });
-    else if (isAssigned || (inText && kinds.length === 0)) from.push({ file, own: [], other: isAssigned });
+    const otherTimes = eachOnce(kinds.flatMap((kind, i) => (kind === null ? [all[i] ?? ALWAYS] : [])));
+    if (isAssigned && same && same.own.length > 0) to.set(file.path, { ...same, other: true, otherTimes });
+    else if (isAssigned || (inText && kinds.length === 0)) from.push({ file, own: [], times: [], other: isAssigned, otherTimes });
   }
   return { relations: [...relations.values()], to: grouped([...to.values()]), lost: [...lost.values()], from: grouped(from) };
 }

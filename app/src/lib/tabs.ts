@@ -99,8 +99,8 @@ export type Moves = ReadonlyMap<string, string | null>;
 export interface Relocated {
   readonly moves: Moves;
   readonly links: LinkChanges;
-  /** For a moment of the project that has another name. */
-  readonly moment?: MomentNames | null;
+  /** For a moment of the project that has another name, and the open files that it has it in. */
+  readonly moment?: { readonly names: MomentNames; readonly isIn: (path: string) => boolean } | null;
 }
 
 /** Of a command that never waits for the user. */
@@ -477,7 +477,8 @@ export class Tabs<D extends TabDocument> {
           if (to === null) gone.add(tab);
           else {
             const now = to === undefined ? null : rest === "" ? to : fullPath(to, rest);
-            follow.push(await tab.file.followed(now, ours.has(tab) ? links : [], moment));
+            const names = moment?.isIn(rest === "" ? at : fullPath(at, rest)) ? moment.names : null;
+            follow.push(await tab.file.followed(now, ours.has(tab) ? links : [], names));
           }
         }
         // The user goes on writing meanwhile: what an input method has not given yet would be

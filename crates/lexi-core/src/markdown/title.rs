@@ -44,6 +44,33 @@ pub fn unread_links(text: &str, header: &HeaderMetadata) -> Vec<String> {
         .collect()
 }
 
+/// Whether a header names a moment where Lexi cannot read it, as far as that shows: `header` is
+/// what was read there. It cannot get another name.
+pub fn unread_moment(text: &str, header: &HeaderMetadata, name: &str) -> bool {
+    let body = text.strip_prefix('\u{feff}').unwrap_or(text);
+    split(body).is_some_and(|(_, inner, _)| yaml_unread_moment(inner, header, name))
+}
+
+/// The same for a YAML file.
+pub fn yaml_unread_moment(text: &str, header: &HeaderMetadata, name: &str) -> bool {
+    use MetadataEntry::{History, Links, Names, Tags};
+    let is_read = |e| !header.unusable.contains(&e);
+    if header.problem.is_none() && [Tags, Names, Links, History].into_iter().all(is_read) {
+        return false;
+    }
+    let (text, name) = (text.to_lowercase(), name.trim().to_lowercase());
+    if name.is_empty() {
+        return false;
+    }
+    let mut found = text.match_indices(&name);
+    found.any(|(at, _)| {
+        // Not as a part of a longer word.
+        let before = text[..at].chars().next_back();
+        let after = text[at + name.len()..].chars().next();
+        !before.into_iter().chain(after).any(char::is_alphanumeric)
+    })
+}
+
 /// A file's text with `to` in its header, which comes from what was read there. Everything
 /// else stays as it is written.
 ///

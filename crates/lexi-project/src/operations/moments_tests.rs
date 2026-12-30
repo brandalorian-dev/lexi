@@ -204,12 +204,6 @@ fn another_moment_takes_the_place() {
 fn a_file_that_cannot_follow_keeps_its_moment() {
     let temp = Temp::new();
     let project = story(&temp);
-    // Twice the same field: the header can be read, but not be written with the change.
-    put_file(
-        &project,
-        "Publications/Book/folder.yaml",
-        "order: {a: 1}\ntags: [Book 1]\n",
-    );
     let done = change(&project, MomentChange::Rename("Book 1", "One")).unwrap();
     assert_eq!(done.notices, []);
     let read = std::fs::metadata(project.root().join(MARA))
@@ -226,6 +220,76 @@ fn a_file_that_cannot_follow_keeps_its_moment() {
     change(&project, MomentChange::Remove("One", Some("Two"))).unwrap();
     assert_eq!(moments(&project), ["War", "Two", "Book 2"]);
     assert!(text(&project, MARA).contains("until: Two"));
+}
+
+#[test]
+fn what_cannot_be_read_keeps_its_moment() {
+    let broken = "---\nhistory:\n  - until: Book 1\n  - note: a\n---\n";
+    let folder = "Publications/Book/folder.yaml";
+    for (file, notice, text) in [
+        (folder, BOOK, "order: {a: 1}\ntags: [Book 1]\n"),
+        (folder, BOOK, "tags: {a: Book 1}\n"),
+        (folder, BOOK, "tags: [Book 1\n"),
+        (MARA, MARA, broken),
+        (MARA, MARA, "---\nhistory: [Book 1\n---\n"),
+    ] {
+        let temp = Temp::new();
+        let project = story(&temp);
+        for (path, blank) in [(folder, "x: 1\n"), (SCENE, ""), (TOM, ""), (MARA, "")] {
+            put_file(&project, path, blank);
+        }
+        put_file(&project, file, text);
+        let remove = MomentChange::Remove("Book 1", None);
+        let refused = change(&project, remove).unwrap_err();
+        assert!(matches!(refused, OperationError::InUse), "{text}");
+        let done = change(&project, MomentChange::Rename("Book 1", "One")).unwrap();
+        assert_eq!(done.notices, [Notice::Moments(notice.into())], "{text}");
+        assert_eq!(moments(&project), ["War", "Book 1", "One", "Book 2"]);
+        undo(&project, done);
+        assert_eq!(moments(&project), ["War", "Book 1", "Book 2"]);
+    }
+}
+
+#[test]
+fn undoing_leaves_what_had_the_other_moment() {
+    let temp = Temp::new();
+    let project = story(&temp);
+    put_file(&project, SCENE, "---\ntags:\n  - Book 1\n---\nOne\n");
+    put_file(&project, PLAIN, "---\ntags:\n  - Book 2\n---\nTwo\n");
+    let done = change(&project, MomentChange::Remove("Book 1", Some("Book 2"))).unwrap();
+    assert_eq!(done.moments_in, None);
+    let undone = undo(&project, done);
+    // Mara had both, and got the old text back.
+    let only = undone.moments_in.unwrap();
+    assert!(only.contains(&SCENE.to_owned()));
+    assert!(!only.contains(&PLAIN.to_owned()) && !only.contains(&MARA.to_owned()));
+    assert!(text(&project, PLAIN).contains("Book 2"));
+
+    // With a name that nothing had, any open document can follow.
+    let done = change(&project, MomentChange::Rename("Book 1", "One")).unwrap();
+    assert_eq!(undo(&project, done).moments_in, None);
+    // Only a file knows this one, not the list.
+    let done = change(&project, MomentChange::Rename("Book 1", "The storm")).unwrap();
+    let only = undo(&project, done).moments_in.unwrap();
+    assert!(only.contains(&SCENE.to_owned()));
+}
+
+#[test]
+fn the_old_name_comes_back_to_a_file_that_was_edited() {
+    let temp = Temp::new();
+    let project = story(&temp);
+    put_file(&project, SCENE, "---\ntags: [Book 1, night]\n---\nOne\n");
+    let done = change(&project, MomentChange::Rename("Book 1", "One")).unwrap();
+    let edited = text(&project, SCENE).replace("\nOne\n", "\nOne more\n");
+    put_file(&project, SCENE, &edited);
+    let undone = undo(&project, done);
+    assert_eq!(undone.notices, []);
+    let now = text(&project, SCENE);
+    assert!(
+        now.contains("- Book 1") && now.contains("One more"),
+        "{now}"
+    );
+    assert_eq!(moments(&project), ["War", "Book 1", "Book 2"]);
 }
 
 #[test]

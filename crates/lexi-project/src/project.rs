@@ -545,7 +545,13 @@ pub(crate) fn read_folder(
     let mut title = None;
     if let Some(at) = folder_file {
         match read_folder_file(&entries[at].1.path()) {
-            Ok(read) => (order, title, folder.tags) = read,
+            Ok((read, tags)) => {
+                folder.tags = tags;
+                match read {
+                    Ok(read) => (order, title) = read,
+                    Err(problem) => folder.add_problem(problem),
+                }
+            }
             Err(problem) => folder.add_problem(problem),
         }
     }
@@ -637,19 +643,18 @@ pub(crate) fn moments_in(settings: &Settings) -> Option<Vec<String>> {
     Some(moments)
 }
 
-/// The `order`, `title` and `tags` in a `folder.yaml`.
-type FolderFile = (Option<Vec<String>>, Option<String>, Vec<String>);
+/// The `order` and `title` in a `folder.yaml`.
+type OrderAndTitle = Result<(Option<Vec<String>>, Option<String>), FolderProblem>;
 
-fn read_folder_file(path: &Path) -> Result<FolderFile, FolderProblem> {
+/// Those, and the tags, which can be read also if the order cannot.
+fn read_folder_file(path: &Path) -> Result<(OrderAndTitle, Vec<String>), FolderProblem> {
     let settings = Settings::read(path).map_err(|_| FolderProblem::Order)?;
-    let (order, title) = order_and_title(&settings)?;
-    Ok((order, title, settings.metadata().metadata.tags))
+    let tags = settings.metadata().metadata.tags;
+    Ok((order_and_title(&settings), tags))
 }
 
 /// The `order` and `title` in one that is read already.
-pub(crate) fn order_and_title(
-    settings: &Settings,
-) -> Result<(Option<Vec<String>>, Option<String>), FolderProblem> {
+pub(crate) fn order_and_title(settings: &Settings) -> OrderAndTitle {
     let get = |key| settings.get(key).map_err(|_| FolderProblem::Order);
     let order = match get("order")? {
         None => None,
@@ -688,7 +693,8 @@ fn read_item(
             read_folder(&path, &place, within, own_order, true)
         } else {
             let file = read_folder_file(&path.join(FOLDER_FILE));
-            (Folder::default(), file.ok().and_then(|(_, title, _)| title))
+            let read = file.ok().and_then(|(read, _)| read.ok());
+            (Folder::default(), read.and_then(|(_, title)| title))
         };
         title = title_for(full, name);
         Content::Folder(folder)

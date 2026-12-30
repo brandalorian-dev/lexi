@@ -2,8 +2,9 @@
 
 use lexi_core::Editor;
 use lexi_core::markdown::{
-    HeaderProblem, metadata_of, read, with_metadata, with_yaml_metadata, with_yaml_name_kinds,
-    with_yaml_relationships, write, yaml_metadata, yaml_name_kinds, yaml_relationships,
+    HeaderProblem, metadata_of, read, unread_moment, with_metadata, with_yaml_metadata,
+    with_yaml_name_kinds, with_yaml_relationships, write, yaml_metadata, yaml_name_kinds,
+    yaml_relationships, yaml_unread_moment,
 };
 use lexi_core::metadata::{
     Bond, Field, Group, Link, Metadata, MetadataEntry, Name, NameKind, Past, Relationship, Times,
@@ -772,14 +773,18 @@ fn a_moment_gets_another_name() {
     assert_eq!(back, HISTORY.replace("until: book 1", "until: Book 1"));
 
     // Another one takes its place. What that has goes first.
+    let plain = HISTORY.replace("      Seen: [1, 2]\n", "");
+    let plain = plain.replace("    since: 1 # by another program\n", "");
     let into = |m: &mut Metadata, from, to| {
         m.rename_moment(from, to);
+        let written = with_yaml_metadata(&plain, m).unwrap();
+        *m = yaml_metadata(&written).metadata;
         assert_eq!(m.history.len(), 1);
         let fields = m.history[0].fields.iter();
         let fields = fields.map(|f| format!("{}={}", f.name, f.value.as_deref().unwrap_or("?")));
         (m.history[0].until.clone(), fields.collect::<Vec<_>>())
     };
-    let mut m = yaml_metadata(&HISTORY.replace("      Seen: [1, 2]\n", "")).metadata;
+    let mut m = yaml_metadata(&plain).metadata;
     m.set_past_note("Before the war", "Peace");
     let (until, fields) = into(&mut m.clone(), "Book 1", "Before the war");
     assert_eq!(
@@ -794,6 +799,36 @@ fn a_moment_gets_another_name() {
     let note = m.history[0].note.as_deref();
     assert_eq!(note, Some("She married Jon Hale.; Peace"));
     assert!(m.has_moment("book 1", false) && !m.has_moment("Before the war", true));
+
+    // What Lexi does not read stays in an item of its own.
+    let written = yaml_changed(HISTORY, |m| m.rename_moment("Book 1", "Before the war"));
+    let history = written.split_once("history:\n").unwrap().1;
+    assert_eq!(
+        history,
+        "  - until: Before the war\n    since: 1 # by another program\n    fields:\n      Seen: [1, 2]\n  \
+         - until: Before the war\n    fields:\n      Age: 20\n      Secret: \"\"\n    note: She married Jon Hale.\n"
+    );
+    // Unless the other one has a field of that name.
+    let both = HISTORY.replace("{Age: 20}", "{Seen: now}");
+    let written = yaml_changed(&both, |m| m.rename_moment("Book 1", "Before the war"));
+    assert!(
+        written.contains("Seen: now") && !written.contains("[1, 2]"),
+        "{written}"
+    );
+}
+
+#[test]
+fn finds_a_moment_that_cannot_be_read() {
+    let unread = |text: &str, name| yaml_unread_moment(text, &yaml_metadata(text), name);
+    let history = "history:\n  - until: Book 1\n  - note: a\n";
+    assert!(unread(history, " book 1"));
+    // Another one, or a part of another name.
+    assert!(!unread(history, "Book 2") && !unread(history, "Boo"));
+    assert!(!unread("tags: [Book 1]\n", "Book 1"));
+    assert!(unread("tags: {a: Book 1}\n", "Book 1") && unread("tags: [Book 1\n", "Book 1"));
+    let file = "---\ntags: {a: Book 1}\n---\nBook 2\n";
+    let header = metadata_of(file);
+    assert!(unread_moment(file, &header, "Book 1") && !unread_moment(file, &header, "Book 2"));
 }
 
 #[test]

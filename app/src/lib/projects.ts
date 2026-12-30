@@ -226,7 +226,7 @@ const UNREADABLE = "The project could not be read again";
 /** What the operations are called when they fail. */
 type Verb = "moved" | "archived" | "restored" | "deleted";
 
-const NOTHING_DONE: Done = { moved: [], failed: null, unordered: [], untitled: [], unrecorded: false, unlinked: [], unrenamed: [], moments: null, links: [], undo: null };
+const NOTHING_DONE: Done = { moved: [], failed: null, unordered: [], untitled: [], unrecorded: false, unlinked: [], unrenamed: [], moments: null, momentsIn: null, links: [], undo: null };
 
 /** An operation on the items at `paths`. `names` are what links in open documents name. */
 type Run = (root: string, paths: string[], names: readonly string[]) => Promise<Done>;
@@ -1019,9 +1019,12 @@ export class Projects {
     return project ? this.backend.lookAtMoments(project.root) : [];
   }
 
-  /** Changes the list of moments, with all that has them. Returns why it could not, if so. */
-  async changeMoments(change: MomentChange): Promise<string | null> {
-    let result: string | null = "Lexi is still busy with something else.";
+  /**
+   * Changes the list of moments, with all that has them. Returns why it could not, or false if
+   * the user cancelled.
+   */
+  async changeMoments(change: MomentChange): Promise<string | false | null> {
+    let result: string | false | null = "Lexi is still busy with something else.";
     const root = this.state.project?.root;
     while (this.busy) await this.free;
     if (this.state.project?.root !== root) return null;
@@ -1031,12 +1034,13 @@ export class Projects {
       if (!project) return;
       const isEverywhere = "rename" in change || ("remove" in change && change.remove[1] !== null);
       try {
-        await this.change(
+        const done = await this.change(
           // Any file can have it, and an open one in its undo history only.
           isEverywhere ? project.items.map((i) => i.path) : [],
           (root) => this.backend.changeMoments(root, change),
           () => momentText(change),
         );
+        if (!done) result = false;
       } catch (error) {
         const kind = error instanceof FileError ? error.kind : null;
         if (kind === "exists") result = "There is a moment with this name already.";
@@ -1050,10 +1054,10 @@ export class Projects {
 
   /**
    * Lets a folder or file take place at a moment, or at none: a file that is open in its
-   * document. Returns why it could not, if so.
+   * document. Returns why it could not, or false if the user cancelled.
    */
-  async setMoment(path: string, moment: string | null): Promise<string | null> {
-    let result: string | null = null;
+  async setMoment(path: string, moment: string | null): Promise<string | false | null> {
+    let result: string | false | null = null;
     const root = this.state.project?.root;
     while (this.busy) await this.free;
     if (this.state.project?.root !== root) return null;
@@ -1070,12 +1074,13 @@ export class Projects {
           result = error;
           return;
         }
-        await this.change(
+        const done = await this.change(
           // Nothing in a folder changes.
           isFolder ? [] : [path],
           (root) => this.backend.setMoment(root, path, moment),
           () => (moment === null ? `${item.name} takes place at no moment in particular` : `${item.name} takes place at ${moment}`),
         );
+        if (!done) result = false;
       } catch (error) {
         result = because(`${item.name} could not be changed`, error);
       }
@@ -1297,7 +1302,10 @@ export class Projects {
             done = result;
             read = await this.read(project).catch(() => null);
             const moves = new Map(result.moved.map(([from, to]) => [full(from), to === "" ? null : full(to)]));
-            return { moves, links: result.links, moment: result.moments };
+            const { moments, momentsIn, unrenamed } = result;
+            const [only, not] = [momentsIn && new Set(momentsIn.map(full)), new Set(unrenamed.map(full))];
+            const isIn = (path: string): boolean => !not.has(path) && (only?.has(path) ?? true);
+            return { moves, links: result.links, moment: moments && { names: moments, isIn } };
           },
           () => {
             if (!done) return;
@@ -1346,11 +1354,13 @@ export class Projects {
     const { selection, open } = this.state;
     const folders = new Set([...open].map(follow).filter(isPlace));
     const rows = this.rows(project, folders);
+    // All are where they were, such as after a change in the files.
+    const isInPlace = !done.failed && done.moved.every(([from, to]) => from === to);
     let next = selectionIn(
       { items: new Set([...selection.items].map(follow).filter(isPlace)), current: follow(selection.current), anchor: follow(selection.anchor) },
       rows,
     );
-    if (!stays && (next.current === null || paths.some((p) => parentOf(follow(p) ?? "") !== parentOf(p)))) {
+    if (!stays && !isInPlace && (next.current === null || paths.some((p) => parentOf(follow(p) ?? "") !== parentOf(p)))) {
       // They went somewhere else. What could not is still selected, or else what was next to them.
       const gone = done.moved.map(([from]) => from);
       const left = paths.filter((p) => !gone.includes(p));

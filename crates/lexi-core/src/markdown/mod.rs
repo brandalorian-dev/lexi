@@ -36,7 +36,10 @@ pub use metadata::{
 };
 pub use raw::RawKind;
 pub use saved::{link_target_is_writable, saved_form};
-pub use title::{metadata_of, title_of, unread_links, with_metadata, with_title};
+pub use title::{
+    metadata_of, title_of, unread_links, unread_moment, with_metadata, with_title,
+    yaml_unread_moment,
+};
 
 /// A Markdown file read into a document.
 #[derive(Clone, Debug)]

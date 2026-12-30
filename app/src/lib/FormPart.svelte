@@ -49,9 +49,9 @@
     return values.get(name)?.value ?? "";
   }
 
-  async function set(name: string, text: string): Promise<boolean> {
-    // While a text is typed it counts several times.
-    const old = offer?.name === name ? offer.old : textOf(name);
+  /** While a text is typed it is set several times: `before` is what was there at first. */
+  async function set(name: string, text: string, before = textOf(name)): Promise<boolean> {
+    const old = offer?.name === name ? offer.old : before;
     const done = await onset(name, text);
     if (done) changed = old === "" || asOf !== null ? null : { name, old };
     return done;
@@ -102,10 +102,10 @@
     Array.from(new Set([...moreFields(form.key), ...form.fieldNames])).filter((name) => !inForm.has(name) && !others.includes(name)),
   );
 
-  function setOther(name: string, text: string): Promise<boolean> {
+  function setOther(name: string, text: string, before: string): Promise<boolean> {
     // It stays here if it is emptied.
     if (!added.includes(name)) added = [...added, name];
-    return set(name, text);
+    return set(name, text, before);
   }
 
   const fieldId = (name: string): string => `details-field-${name}`;
@@ -267,7 +267,7 @@
   }
 </script>
 
-{#snippet text(name: string, hint: string, id: string, value: string | null, values: readonly string[], take: (text: string) => Promise<boolean>, locked = disabled)}
+{#snippet text(name: string, hint: string, id: string, value: string | null, values: readonly string[], take: (text: string, before: string) => Promise<boolean>, locked = disabled)}
   {#if value === null}
     <p class="none">This is not plain text, so Lexi cannot change it. It stays as it is.</p>
   {:else}
@@ -295,8 +295,8 @@
 {#snippet field({ name, hint }: FormField)}
   <div class="field">
     <label for={fieldId(name)}>{name}</label>
-    {@render text(name, hint, fieldId(name), values.get(name)?.value ?? (values.has(name) ? null : ""), offered.get(name) ?? [], (t) =>
-      set(name, t),
+    {@render text(name, hint, fieldId(name), values.get(name)?.value ?? (values.has(name) ? null : ""), offered.get(name) ?? [], (t, before) =>
+      set(name, t, before),
     )}
     {@render keepOffer(name)}
   </div>
@@ -397,7 +397,7 @@
       {#if groups}
         {@render groupList(groups)}
       {:else}
-        {@render text(name, hintFor(form.key, name), fieldId(name), there ? there.value : "", offered.get(name) ?? [], (t) => setOther(name, t))}
+        {@render text(name, hintFor(form.key, name), fieldId(name), there ? there.value : "", offered.get(name) ?? [], (t, before) => setOther(name, t, before))}
         {@render keepOffer(name)}
       {/if}
     </div>

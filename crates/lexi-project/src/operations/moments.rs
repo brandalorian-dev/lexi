@@ -1,7 +1,7 @@
 //! The moments of a project: their list in `lexi.yaml` and what has them (ADR-0019).
 
 use lexi_core::Metadata;
-use lexi_core::markdown::with_moment;
+use lexi_core::markdown::{metadata_of, unread_moment, with_moment};
 use lexi_core::metadata::{EARLIER, same_moment};
 use lexi_core::yaml::Value;
 use serde::{Deserialize, Serialize};
@@ -33,6 +33,9 @@ pub(super) struct Before {
     list: Option<Vec<String>>,
     /// The name that a moment has got, and the one it had.
     names: Option<(String, String)>,
+    /// That name was in use before, for the moment that has taken the place of the other one.
+    #[serde(default)]
+    is_merged: bool,
     /// The files in which it has got that.
     files: Vec<String>,
     /// Those for which the names are not enough, because two moments have become one.
@@ -51,6 +54,16 @@ fn tagged<'a>(folder: &'a Folder, name: &str, all: &mut Vec<(&'a str, &'a [Strin
             all.push((&item.path, &folder.tags));
         }
         tagged(folder, name, all);
+    }
+}
+
+/// All folders in this one.
+fn folders_in<'a>(folder: &'a Folder, all: &mut Vec<&'a str>) {
+    for item in &folder.items {
+        if let Some(folder) = item.folder() {
+            all.push(&item.path);
+            folders_in(folder, all);
+        }
     }
 }
 
@@ -108,7 +121,9 @@ impl Project {
                         let to = to.ok_or(OperationError::NoMoment)?;
                         return self.replace_moment(index, &list, &new, &old, &to);
                     }
-                    None if self.uses_moment(index, &old) => return Err(OperationError::InUse),
+                    None if self.uses_moment(index, &old, false) => {
+                        return Err(OperationError::InUse);
+                    }
                     None => {}
                 }
             }
@@ -176,7 +191,8 @@ impl Project {
         })
     }
 
-    fn uses_moment(&self, index: &Index, name: &str) -> bool {
+    /// Whether a file or folder has a moment, one of the Compendium also by a tag if `all_tags`.
+    fn uses_moment(&self, index: &Index, name: &str, all_tags: bool) -> bool {
         let tree = self.tree();
         let mut folders = Vec::new();
         tagged(&tree, name, &mut folders);
@@ -184,10 +200,33 @@ impl Project {
         !folders.is_empty()
             || files.any(|f| {
                 // A tag of an entry says nothing about a moment.
-                let tags = index.form_of(&f.path).is_none();
+                let tags = all_tags || index.form_of(&f.path).is_none();
                 let contents = index.contents(&f.path);
                 contents.is_some_and(|c| c.header.metadata.has_moment(name, tags))
             })
+            || !self.unread_with(index, &tree, name).is_empty()
+    }
+
+    /// The files and folders that name a moment where Lexi cannot read it.
+    fn unread_with(&self, index: &Index, tree: &Folder, name: &str) -> Vec<String> {
+        let files = index.files().filter(|f| {
+            let header = index.contents(&f.path).map(|c| &c.header);
+            let header = header.filter(|h| h.problem.is_some() || !h.unusable.is_empty());
+            header.is_some_and(|h| {
+                let text = self.text_of(&f.path);
+                text.is_ok_and(|t| unread_moment(&t, h, name))
+            })
+        });
+        let mut all: Vec<String> = files.map(|f| f.path.clone()).collect();
+        let mut folders = Vec::new();
+        folders_in(tree, &mut folders);
+        let folders = folders.into_iter().filter(|path| {
+            let file = super::folder_file(&self.root().join(path));
+            let settings = crate::settings::Settings::read(&file);
+            settings.is_ok_and(|s| s.has_unread_moment(name))
+        });
+        all.extend(folders.map(str::to_owned));
+        all
     }
 
     /// Gives a moment another name, or puts another one in its place. `new` is the list from
@@ -212,6 +251,8 @@ impl Project {
         let files: Vec<String> = files.map(|f| f.path.clone()).collect();
         let mut folders = Vec::new();
         tagged(&tree, from, &mut folders);
+        let unread = self.unread_with(index, &tree, from);
+        let is_merged = !same_moment(from, to) && self.uses_moment(index, to, true);
 
         let mut both = list.to_vec();
         if place_of(list, to).is_none() && !same_moment(to, EARLIER) {
@@ -225,26 +266,32 @@ impl Project {
         let mut before = Before {
             list: Some(list.to_vec()),
             names: Some((to.to_owned(), from.to_owned())),
+            is_merged,
             ..Before::default()
         };
+        done.notices.extend(unread.into_iter().map(Notice::Moments));
         for path in files {
             match self.rename_moment_in(&path, from, to) {
                 Ok(None) => {}
                 Ok(Some(kept)) => {
                     done.moved.push((path.clone(), path.clone()));
-                    let back = with_moment(&self.text_of(&path)?, to, from);
+                    // If it cannot be read now, all of the old text is kept.
+                    let now = self.text_of(&path).ok();
+                    let back = now.and_then(|text| with_moment(&text, to, from));
                     if back.as_deref() == Some(&*kept.text) {
                         before.files.push(path);
                     } else {
                         before.texts.push(kept);
                     }
                 }
+                Err(_) if done.notices.contains(&Notice::Moments(path.clone())) => {}
                 Err(_) => done.notices.push(Notice::Moments(path)),
             }
         }
         for (path, tags) in folders {
             match self.edit_tags(path, |m| m.rename_tag(from, to)) {
                 Ok(()) => before.folders.push((path.to_owned(), tags.to_vec())),
+                Err(_) if done.notices.contains(&Notice::Moments(path.to_owned())) => {}
                 Err(_) => done.notices.push(Notice::Moments(path.to_owned())),
             }
         }
@@ -293,18 +340,30 @@ impl Project {
             self.write_moments(if is_enough { list } else { &both })?;
         }
         if let Some((from, to)) = &before.names {
-            let mut rename = |path: &String| match self.rename_moment_in(path, from, to) {
-                Ok(_) => done.moved.push((path.clone(), path.clone())),
-                Err(_) => done.notices.push(Notice::Moments(path.clone())),
-            };
-            before.files.iter().for_each(&mut rename);
+            let mut renamed = Vec::new();
+            let mut rename =
+                |done: &mut Done, path: &String| match self.rename_moment_in(path, from, to) {
+                    Ok(_) => {
+                        done.moved.push((path.clone(), path.clone()));
+                        renamed.push(path.clone());
+                    }
+                    Err(_) => done.notices.push(Notice::Moments(path.clone())),
+                };
+            for path in &before.files {
+                rename(&mut done, path);
+            }
             for kept in &before.texts {
-                // It has changed since: then the names are all that can be brought back.
-                match self.text_back(kept) {
-                    Ok(()) => done.moved.push((kept.path.clone(), kept.path.clone())),
-                    Err(_) => done.notices.push(Notice::Moments(kept.path.clone())),
+                let had_both = || metadata_of(&kept.text).metadata.has_moment(from, true);
+                if self.text_back(kept).is_ok() {
+                    done.moved.push((kept.path.clone(), kept.path.clone()));
+                } else if had_both() {
+                    // It has changed since, and what was there of which moment does not show.
+                    done.notices.push(Notice::Moments(kept.path.clone()));
+                } else {
+                    rename(&mut done, &kept.path);
                 }
             }
+            done.moments_in = before.is_merged.then_some(renamed);
             done.moments = Some((from.clone(), to.clone()));
         }
         for (path, tags) in &before.folders {

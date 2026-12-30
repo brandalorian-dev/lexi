@@ -38,7 +38,7 @@ enum Change<'a> {
     NameTimes(u8, Option<&'a str>, Option<&'a str>),
     LinkTimes(u8, Option<&'a str>, Option<&'a str>),
     SetPast(&'a str, &'a str, Option<&'a str>),
-    ChangePast(u8, u8, Option<&'a str>),
+    PastField(u8, u8, Option<&'a str>),
     NotePast(u8, &'a str),
     DropPast(u8),
     SwapPasts,
@@ -82,7 +82,7 @@ impl Change<'_> {
             Self::SetPast(until, field, value) => {
                 m.set_past(until, field, value);
             }
-            Self::ChangePast(i, field, value) => {
+            Self::PastField(i, field, value) => {
                 if let Some(past) = at(&mut m.history, i)
                     && let Some(field) = at(&mut past.fields, field)
                 {

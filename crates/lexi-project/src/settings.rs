@@ -5,7 +5,7 @@ use std::path::Path;
 use lexi_core::markdown::{
     HeaderMetadata, HeaderProblem, HeaderStyle, with_yaml_metadata, with_yaml_name_kinds,
     with_yaml_relationships, with_yaml_style, yaml_metadata, yaml_name_kinds, yaml_relationships,
-    yaml_style,
+    yaml_style, yaml_unread_moment,
 };
 use lexi_core::metadata::{NameKind, Relationship};
 use lexi_core::yaml::{self, Value, YamlProblem};
@@ -126,6 +126,11 @@ impl Settings {
     #[must_use]
     pub fn metadata(&self) -> HeaderMetadata {
         yaml_metadata(&self.text)
+    }
+
+    /// Whether it names a moment where Lexi cannot read it.
+    pub(crate) fn has_unread_moment(&self, name: &str) -> bool {
+        yaml_unread_moment(&self.text, &self.metadata(), name)
     }
 
     /// Changes it, and leaves the rest as it is.

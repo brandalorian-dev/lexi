@@ -6,7 +6,7 @@
   import "./details.css";
   import EntryField from "./EntryField.svelte";
   import MomentPick from "./MomentPick.svelte";
-  import { findScenes, foldersAt, sameMoment, usedText, type MomentChange, type MomentUse } from "./moments";
+  import { EARLIER, findScenes, foldersAt, sameMoment, usedText, type MomentChange, type MomentUse } from "./moments";
   import type { ProjectData } from "./project";
 
   interface Props {
@@ -14,10 +14,10 @@
     /** Goes up when something in the index has changed. */
     indexed: number;
     look: () => Promise<MomentUse[]>;
-    /** Changes the list. Returns why it could not, if so. */
-    onchange: (change: MomentChange) => Promise<string | null>;
-    /** Lets a file or folder take place at a moment, or at none. Returns why it could not, if so. */
-    onset: (path: string, moment: string | null) => Promise<string | null>;
+    /** Changes the list. Returns why it could not, or false if the user cancelled. */
+    onchange: (change: MomentChange) => Promise<string | false | null>;
+    /** Lets a file or folder take place at a moment, or at none, and returns the same. */
+    onset: (path: string, moment: string | null) => Promise<string | false | null>;
     onopen: (path: string, across: boolean) => void;
   }
 
@@ -44,24 +44,25 @@
 
   const NOTHING: Omit<MomentUse, "name" | "listed"> = { files: [], profiles: [], period: null };
   /** The list itself comes from the project, so that it is never behind. */
-  const rows = $derived.by(() => {
-    const row = (name: string) => {
-      const use = uses.find((u) => sameMoment(u.name, name)) ?? NOTHING;
-      return { ...NOTHING, ...use, name, folders: foldersAt(project.items, name) };
-    };
-    return project.moments.map(row);
-  });
-  const unlisted = $derived(uses.filter((u) => !project.moments.some((m) => sameMoment(m, u.name))));
+  function rowOf(name: string) {
+    const use = uses.find((u) => sameMoment(u.name, name)) ?? NOTHING;
+    return { ...NOTHING, ...use, name, folders: foldersAt(project.items, name) };
+  }
+  const rows = $derived(project.moments.map(rowOf));
+  /** It is not in the list, and shows if something has it. */
+  const earlier = $derived(rowOf(EARLIER));
+  const unlisted = $derived(uses.filter((u) => ![EARLIER, ...project.moments].some((m) => sameMoment(m, u.name))));
   type Row = (typeof rows)[number];
   const isUsed = ({ folders, files, profiles }: Row): boolean => folders.length + files.length + profiles.length > 0;
 
   async function run(change: MomentChange): Promise<boolean> {
-    message = (await onchange(change)) ?? "";
-    return message === "";
+    const error = await onchange(change);
+    message = error || "";
+    return error === null;
   }
 
   async function set(path: string, moment: string | null): Promise<void> {
-    message = (await onset(path, moment)) ?? "";
+    message = (await onset(path, moment)) || "";
   }
 
   async function add(field: HTMLInputElement): Promise<void> {
@@ -121,10 +122,11 @@
     return folders.length > 0 ? ` · ${folders.join(" / ")}` : "";
   };
 
-  function onKey(e: KeyboardEvent & { currentTarget: HTMLInputElement }): void {
+  /** `was` is what Escape brings back. */
+  function onKey(e: KeyboardEvent & { currentTarget: HTMLInputElement }, was: string): void {
     if (isInputMethodKey(e) || (e.key !== "Enter" && e.key !== "Escape")) return;
     e.preventDefault();
-    if (e.key === "Escape") e.currentTarget.value = e.currentTarget.defaultValue;
+    if (e.key === "Escape") e.currentTarget.value = was;
     else takeNow(e.currentTarget);
   }
 </script>
@@ -144,6 +146,31 @@
 
 {#snippet drop(what: string, path: string, moment: string)}
   <button type="button" class="drop" aria-label={`Take ${what} out of ${moment}`} title="Take it out" onclick={() => void set(path, null)}>×</button>
+{/snippet}
+
+{#snippet scenes(row: Row)}
+  <ul aria-label={`What takes place at ${row.name}`}>
+    {#each row.folders as folder (folder.path)}
+      <li class="line">
+        <span class="name" title={folder.path}>{folder.name}</span><span class="note">folder</span>
+        {@render drop(folder.name, folder.path, row.name)}
+      </li>
+    {/each}
+    {#each row.files as file (file.path)}
+      <li class="line">{@render name(file)}{@render drop(file.name, file.path, row.name)}</li>
+    {/each}
+  </ul>
+{/snippet}
+
+{#snippet profiles(row: Row)}
+  {#if row.profiles.length > 0}
+    <h4>History in</h4>
+    <ul aria-label={`History until ${row.name}`}>
+      {#each row.profiles as file (file.path)}
+        <li class="line">{@render name(file)}<span class="note">{GROUP_NAMES[file.group]}</span></li>
+      {/each}
+    </ul>
+  {/if}
 {/snippet}
 
 <section
@@ -166,7 +193,7 @@
             aria-label={`Name of the moment ${row.name}`}
             autocomplete="off"
             value={row.name}
-            onkeydown={onKey}
+            onkeydown={(e) => onKey(e, row.name)}
             onchange={(e) => void rename(e.currentTarget, row.name)}
           />
           <button type="button" class="drop" data-label="up" aria-label={`Move ${row.name} up`} title="Move up" disabled={at === 0} onclick={(e) => void move(e, row.name, at - 1)}>↑</button>
@@ -192,14 +219,7 @@
         </button>
         {#if unfolded.has(row.name)}
           <div class="uses">
-            <ul aria-label={`What takes place at ${row.name}`}>
-              {#each row.folders as folder (folder.path)}
-                <li class="line"><span class="name" title={folder.path}>{folder.name}</span><span class="note">folder</span>{@render drop(folder.name, folder.path, row.name)}</li>
-              {/each}
-              {#each row.files as file (file.path)}
-                <li class="line">{@render name(file)}{@render drop(file.name, file.path, row.name)}</li>
-              {/each}
-            </ul>
+            {@render scenes(row)}
             <EntryField
               id={`moment-${at}-found`}
               label={`Folder or scene that takes place at ${row.name}`}
@@ -210,14 +230,7 @@
               note={placeOf}
               onpick={(entry) => void set(entry.file.path, row.name)}
             />
-            {#if row.profiles.length > 0}
-              <h4>History in</h4>
-              <ul aria-label={`History until ${row.name}`}>
-                {#each row.profiles as file (file.path)}
-                  <li class="line">{@render name(file)}<span class="note">{GROUP_NAMES[file.group]}</span></li>
-                {/each}
-              </ul>
-            {/if}
+            {@render profiles(row)}
             {#if row.period}
               <h4>Period</h4>
               <div class="line">{@render name(row.period)}</div>
@@ -234,17 +247,23 @@
     placeholder="Add a moment, such as Book 1"
     autocomplete="off"
     bind:this={newField}
-    onkeydown={onKey}
+    onkeydown={(e) => onKey(e, "")}
     onchange={(e) => void add(e.currentTarget)}
   />
-  {#each unlisted as { name: moment, listed, profiles } (moment)}
+  {#if isUsed(earlier)}
+    <div class="part apart" role="group" aria-label={EARLIER}>
+      <h4>{EARLIER}</h4>
+      <p class="none">Before all others in the list.</p>
+      {@render scenes(earlier)}
+      {@render profiles(earlier)}
+    </div>
+  {/if}
+  {#each unlisted as { name: moment, profiles } (moment)}
     <div class="part apart" role="group" aria-label={moment}>
       <h4>{moment}</h4>
-      <p class="none">
-        {listed ? "Before all others. These have history until then:" : "Not in the list, so it does not count yet. These have history until then:"}
-      </p>
+      <p class="none">Not in the list, so it does not count yet. These have history until then:</p>
       <ul>{#each profiles as file (file.path)}<li class="line">{@render name(file)}</li>{/each}</ul>
-      {#if !listed}<button type="button" class="button" onclick={() => void run({ add: moment })}>Add to the list</button>{/if}
+      <button type="button" class="button" onclick={() => void run({ add: moment })}>Add to the list</button>
     </div>
   {/each}
 </section>

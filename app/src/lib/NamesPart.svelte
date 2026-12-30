@@ -4,11 +4,12 @@
   import { tick } from "svelte";
   import { isInputMethodKey, takeNow, type EntryForm } from "./details";
   import KeepOffer from "./KeepOffer.svelte";
-  import { ALWAYS, timesText } from "./moments";
+  import { ALWAYS, holdsAt, timesText } from "./moments";
   import {
     afterRename,
     example,
     FAMILY,
+    fileKind as fileKindOf,
     fileNameFor,
     FULL,
     GIVEN,
@@ -16,6 +17,7 @@
     kindGroups,
     MAIN_NAMES,
     nameOf,
+    NOTHING_REPLACED,
     replacedBy,
     rowsOf,
     takeApart,
@@ -30,6 +32,7 @@
     type NameKind,
     type NameRow,
     type NewNameKind,
+    type Replaced,
   } from "./names";
   import { FORMAL_RANK, offersFor, rankChanges, titleKind } from "./titles";
   import WhenPart from "./WhenPart.svelte";
@@ -74,7 +77,7 @@
         return false;
       });
   });
-  const fileKind = $derived(rows.find((r) => r.name === null && isCurrent(r))?.kind ?? null);
+  const fileKind = $derived(fileKindOf(rows));
   /** The name of the file stands in a row unless it is in one of the main fields. */
   const showsFile = $derived(!main.some((k) => nameOf(rows, k, context) === file));
 
@@ -105,8 +108,8 @@
   );
 
   /** The names that the last change has replaced, until the user goes on. */
-  let replaced: readonly NameEntry[] = $state.raw([]);
-  const offered = $derived(replaced.filter((old) => !rows.some((r) => isCurrent(r) && isSame(r.kind, old.kind ?? "") && (r.name ?? file) === old.name)));
+  let replaced: Replaced = $state.raw(NOTHING_REPLACED);
+  const offered = $derived(replaced.old.filter((old) => !rows.some((r) => isCurrent(r) && isSame(r.kind, old.kind ?? "") && (r.name ?? file) === old.name)));
   /** The one for which it is to be said when it holds. */
   let timing: number | null = $state(null);
 
@@ -118,7 +121,7 @@
   }
 
   async function keep(until: string): Promise<void> {
-    if (await onnames(withKept(rows, offered, until))) replaced = [];
+    if (await onnames(withKept(rows, { ...replaced, old: offered }, until, context))) replaced = NOTHING_REPLACED;
   }
 
   /** Takes a field over, and shows again what is so if nothing has changed. */
@@ -194,7 +197,7 @@
   let declined: string | null = $state(null);
   const whole = $derived(nameOf(rows, FULL, context) || file);
   const parts = $derived.by(() => {
-    const isApart = rows.some((r) => isSame(r.kind, GIVEN) || isSame(r.kind, FAMILY));
+    const isApart = rows.some((r) => isCurrent(r) && (isSame(r.kind, GIVEN) || isSame(r.kind, FAMILY)));
     if (!isCharacter || isApart || declined === whole) return [];
     const inFront = form.names.filter(([kind]) => kindCalled(kind)?.usage === "inFront");
     const used = (title: string): string | null => inFront.find(([, all]) => all.some((t) => isSame(t, title)))?.[0] ?? null;
@@ -237,7 +240,7 @@
   /** Adds a name of a kind: one that can be built at once, otherwise a row to type it in. */
   async function addOf(kind: NameKind): Promise<void> {
     const [built] = variants(kind, rows, context);
-    if (built !== undefined && !rows.some((r) => isSame(r.kind, kind.name))) {
+    if (built !== undefined && !rows.some((r) => isCurrent(r) && isSame(r.kind, kind.name))) {
       await onnames(withRow(rows, rows.length, { name: built, kind: kind.name }, context));
       return;
     }
@@ -390,7 +393,7 @@
   {#if offered.length > 0}
     {const old = $derived(offered.map((o) => o.name).join(", "))}
     {#key old}
-      <KeepOffer {old} {moments} {disabled} {onmoment} onkeep={(until) => void keep(until)} ondismiss={() => (replaced = [])} />
+      <KeepOffer {old} {moments} {disabled} {onmoment} taken={(m) => offered.some((o) => !holdsAt({ after: o.after }, m, moments))} onkeep={(until) => void keep(until)} ondismiss={() => (replaced = NOTHING_REPLACED)} />
     {/key}
   {/if}
   {#if makes}

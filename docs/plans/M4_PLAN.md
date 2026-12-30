@@ -236,6 +236,9 @@ The rest is Claude's proposal:
 - **When a name or relationship holds** is set with the clock next to it, after one moment and until another. Once it has an end, it moves to the history. The three main names of a character have no clock: they go there with "Keep … in the history". What took their place holds from then on, so the profile shows the right one at each moment.
 - **A built name** is made only from names that hold now.
 - **"Keep … in the history"** shows with the text it is about. A moment for which the history already has a value of that field cannot be chosen.
+- **What Lexi cannot read** keeps its moment: a file or folder whose header names one where Lexi cannot read it is named in the status bar, both moments stay in the list, and the moment counts as in use. If another moment takes the place of one, what another program has written in the history there stays in an item of its own.
+- **Undoing** "put in its place" changes only the files that had the moment that went. A file that had both and was changed since keeps the new one, and is named.
+- **"Earlier"** shows in the tab, below the list, once something takes place then or has history until then.
 - **A new moment** can be made wherever one is chosen. It comes at the end of the list.
 - **Folders and scenes** are found by name in the tab, with the folder that they are in. Entries of the Compendium and what is in the Archive are not offered. A file that is open is changed in its document, so that this is a step of undo there; anything else is undone in the status bar.
 - **Another name for a moment** goes into open documents with their undo history, so that an earlier step does not bring the old name back.

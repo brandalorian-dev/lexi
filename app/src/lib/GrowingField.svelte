@@ -14,8 +14,8 @@
     hint?: string;
     /** What is offered. */
     values?: readonly string[];
-    /** Takes the text over. Returns whether that was possible. */
-    ontake: (text: string) => Promise<boolean>;
+    /** Takes the text over; `before` is what was there when the user came. Returns whether that was possible. */
+    ontake: (text: string, before: string) => Promise<boolean>;
   }
 
   let { id, text, rows, disabled, hint = "", values = [], ontake }: Props = $props();
@@ -24,6 +24,8 @@
   const OFFERED = 6;
   let field: HTMLTextAreaElement;
   let typing: ReturnType<typeof setTimeout> | undefined;
+  /** The text when the field got the focus. */
+  let before: string | undefined;
 
   function fit(): void {
     const pane = field.closest(".pane");
@@ -92,7 +94,7 @@
     clearTimeout(typing);
     typing = undefined;
     if (disabled || field.value.trimEnd() === text) return;
-    if (!(await ontake(field.value)) && field) show(text);
+    if (!(await ontake(field.value, before ?? text)) && field) show(text);
   }
 
   $effect(() => {
@@ -128,9 +130,11 @@
     onkeydown={onKey}
     oncompositionend={takeSoon}
     onchange={take}
+    onfocus={() => (before = text)}
     onblur={() => {
       offers = [];
       void take();
+      before = undefined;
     }}
   ></textarea>
   {#if values.length > 0}

@@ -576,6 +576,8 @@ export interface Done {
   readonly unrenamed: readonly string[];
   /** The old and the new name of a moment. */
   readonly moments: MomentNames | null;
+  /** The only files in which it is that now, or null if no other moment had the name before. */
+  readonly momentsIn: readonly string[] | null;
   /** What links named, and what they name now. */
   readonly links: LinkChanges;
   /** What the backend needs to undo it, or null if nothing has changed that can be undone. */

@@ -109,6 +109,14 @@ describe("linksOf", () => {
     expect(found.relations.map((r) => [r.times.until, r.other])).toEqual([[null, null], ["Book 1", "friend of"]]);
   });
 
+  it("knows when links without a kind hold", () => {
+    const then = { after: null, until: "Book 1" };
+    const from = [{ ...linked("Mara", [null]), times: [then] }, { ...linked("Ada", [null]), times: [then] }];
+    const found = linksOf("research/Me.md", [{ ...link("Mara"), ...then }, link("Mara")], [], lookup([to("Mara"), to("Mara")], from));
+    expect(found.to[0]?.rows[0]).toMatchObject({ times: [then, ALWAYS], otherTimes: [then] });
+    expect(found.from[0]?.rows[0]).toMatchObject({ times: [], otherTimes: [then] });
+  });
+
   it("names those that lead nowhere", () => {
     const targets: LinkTarget[] = [{ leads: "nowhere" }, { leads: "unclear" }, { leads: "here" }, { leads: "nowhere" }];
     const found = linksOf("a.md", [link("Gone"), link("Two"), link("#Here")], ["Gone"], lookup(targets));

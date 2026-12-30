@@ -147,6 +147,9 @@ pub struct Done {
     pub links: Vec<(String, String)>,
     /// The name that a moment had, and what it is called now or what has taken its place.
     pub moments: Option<(String, String)>,
+    /// The only files in which it is that name now. The others can have had it before, for
+    /// another moment. `None` if none had.
+    pub moments_in: Option<Vec<String>>,
 }
 
 type Result<T, E = OperationError> = std::result::Result<T, E>;
