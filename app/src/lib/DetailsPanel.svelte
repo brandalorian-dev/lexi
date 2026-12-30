@@ -5,6 +5,20 @@
   // saved with the file. App.svelte makes another one of these for each document.
   import { tick, untrack } from "svelte";
   import {
+    ALWAYS,
+    EARLIER,
+    fieldsAt,
+    historyOf,
+    holdsAt,
+    pastText,
+    placeOf,
+    sameTimes,
+    timesText,
+    type Times,
+  } from "./moments";
+  import {
+    bondOf,
+    bondTexts,
     GROUP_NAMES,
     isAssigned,
     isInputMethodKey,
@@ -13,6 +27,7 @@
     linksOf,
     otherSide,
     wordsIn,
+    type Bond,
     type EntryType,
     type FileLinks,
     type FoundEntry,
@@ -30,7 +45,8 @@
   import EntryField from "./EntryField.svelte";
   import FormPart from "./FormPart.svelte";
   import GrowingField from "./GrowingField.svelte";
-  import type { NameRow, NewNameKind } from "./names";
+  import HistoryPart from "./HistoryPart.svelte";
+  import { rowsOf, type NameRow, type NewNameKind } from "./names";
   import NamesPart from "./NamesPart.svelte";
   import RelationsPart from "./RelationsPart.svelte";
 
@@ -48,18 +64,23 @@
     findEntries: (query: string, types: readonly EntryType[]) => Promise<FoundEntry[]>;
     onopen: (path: string, across: boolean) => void;
     /**
-     * Changes the links of one kind to the file at `to`, in the header of the file at `from`.
+     * Changes the links of one kind and time to the file at `to`, in the header of the file at
+     * `from`.
      */
-    onlinks: (from: string, to: string, kind: string | null, change: LinkChange) => void;
+    onlinks: (from: string, to: string, bond: Bond, change: LinkChange) => void;
     /** Adds a kind of relationship to the project. Returns why it could not, if so. */
     onkind: (name: string, other: string | null) => Promise<string | null>;
     /** Adds a kind of name for entries like the one at `path`. Returns why it could not, if so. */
     onnamekind: (path: string, kind: NewNameKind) => Promise<string | null>;
     /** Gives the file another name. Returns why it could not, or false if the user cancelled. */
     onrename: (path: string, name: string) => Promise<string | false | null>;
+    /** The moments of the project, in the order of the story. */
+    moments: readonly string[];
+    /** Adds one to them. Returns why it could not, if so. */
+    onmoment: (name: string) => Promise<string | false | null>;
   }
 
-  let { view, metadata, revision, path, indexed, lookUp, findEntries, onopen, onlinks, onkind, onnamekind, onrename }: Props = $props();
+  let { view, metadata, revision, path, indexed, lookUp, findEntries, onopen, onlinks, onkind, onnamekind, onrename, moments, onmoment }: Props = $props();
 
   type WordEntry = "tags" | "keywords";
 
@@ -67,7 +88,7 @@
   const LINKS_MS = 300;
   /** So many files of a group show at first. A character can be in hundreds of scenes. */
   const SHOWN = 20;
-  const ENTRIES = ["abstract", "tags", "keywords", "names", "links", "fields"];
+  const ENTRIES = ["abstract", "tags", "keywords", "names", "links", "fields", "history"];
 
   const locked = $derived(!metadata || metadata.problem !== null);
   const isUsable = (entry: string): boolean => !locked && !metadata?.unusable.includes(entry);
@@ -95,7 +116,39 @@
     const from = Int32Array.from(rows, (r) => r.from);
     const names = rows.map((r) => r.name ?? "");
     const kinds = rows.map((r) => r.kind ?? "");
-    return change(() => view.changeMetadata((ed, now) => ed.setNames(from, names, kinds, now)));
+    const after = rows.map((r) => r.after ?? "");
+    const until = rows.map((r) => r.until ?? "");
+    return change(() => view.changeMetadata((ed, now) => ed.setNames(from, names, kinds, after, until, now)));
+  }
+
+  // History
+
+  /** The moment as of which the entry shows; it starts with now. */
+  let chosen: string | null = $state(null);
+  const at = $derived(chosen !== null && placeOf(chosen, moments) !== null ? chosen : null);
+  const names = $derived(rowsOf(metadata?.names ?? []));
+  const history = $derived(metadata?.history ?? []);
+  const fields = $derived(at === null ? (metadata?.fields ?? []) : fieldsAt(metadata?.fields ?? [], history, at, moments));
+
+  function setField(name: string, text: string): Promise<boolean> {
+    if (at === null) return change(() => view.changeMetadata((ed, now) => ed.setField(name, text, now)));
+    const past = pastText(name, text, metadata?.fields ?? [], history, at, moments);
+    return setPast(at, name, past);
+  }
+
+  function setPast(until: string, field: string, text: string | null): Promise<boolean> {
+    return change(() => view.changeMetadata((ed, now) => ed.setPast(until, field, text ?? undefined, now)));
+  }
+
+  async function addMoment(name: string): Promise<boolean> {
+    const error = await onmoment(name);
+    message = error || "";
+    return error === null;
+  }
+
+  /** Says when a name holds, or takes it away. */
+  function setNameTimes(row: NameRow, times: Times | null): void {
+    void setNames(names.flatMap((n) => (n.from !== row.from ? [n] : times === null ? [] : [{ ...n, ...times }])));
   }
 
   async function rename(name: string): Promise<boolean> {
@@ -186,24 +239,24 @@
     onopen(file.path, e.ctrlKey || e.metaKey);
   }
 
-  function changeOwn(targets: readonly string[], kind: string | null, into: string | null): Promise<boolean> {
+  function changeOwn(targets: readonly string[], bond: Bond, into: Bond | null): Promise<boolean> {
     return change(() =>
-      view.changeMetadata((ed, now) => ed.changeLinks([...targets], kind ?? undefined, into ?? undefined, now)),
+      view.changeMetadata((ed, now) => ed.changeLinks([...targets], bondTexts(bond), into ? bondTexts(into) : undefined, now)),
     );
   }
 
   let linkField: EntryField | undefined = $state();
   let relationField: EntryField | undefined = $state();
 
-  async function dropLink({ file, own, other }: LinkRow): Promise<void> {
+  async function dropLink({ file, own, times, other, otherTimes }: LinkRow): Promise<void> {
     // If both files have it, it goes from both.
-    if (own.length > 0 && !(await changeOwn(own, null, null))) return;
-    if (other && path !== null) onlinks(file.path, path, null, { into: null });
+    for (const t of times) if (!(await changeOwn(own, bondOf(null, t), null))) return;
+    if (other && path !== null) for (const t of otherTimes) onlinks(file.path, path, bondOf(null, t), { into: null });
     linkField?.focus();
   }
 
-  async function dropLost({ target, kind }: LostRow): Promise<void> {
-    if (await changeOwn([target], kind, null)) linkField?.focus();
+  async function dropLost({ target, kind, times }: LostRow): Promise<void> {
+    if (await changeOwn([target], bondOf(kind, times), null)) linkField?.focus();
   }
 
   /** The entries that the header has already, without a kind. */
@@ -213,7 +266,7 @@
 
   async function link(entry: FoundEntry, kind: string | null): Promise<void> {
     const { target, file } = entry;
-    const is = (r: RelationRow): boolean => r.file.path === file.path && r.label === kind;
+    const is = (r: RelationRow): boolean => r.file.path === file.path && r.label === kind && sameTimes(r.times, ALWAYS);
     if (kind === null ? assigned.has(file.path) : links?.relations.some(is)) return;
     if (target === null) {
       message = `Lexi cannot link to ${file.name}, because its name or that of a folder it is in has a character that links cannot have.`;
@@ -226,20 +279,29 @@
 
   const relationships = $derived(known?.lookup.relationships ?? []);
 
-  /** Gives it another kind, or takes it away, in whichever file has it, or in both. */
-  async function relate(row: RelationRow, into: string | null): Promise<void> {
-    if (row.own.length > 0 && !(await changeOwn(row.own, row.label, into))) return;
+  const relations = $derived(links?.relations ?? []);
+  const past = $derived(form ? historyOf(history, names.filter((n) => n.until), relations.filter((r) => r.times.until !== null), moments) : []);
+
+  /**
+   * Gives it another kind, lets it hold at other times, or takes it away, in whichever file has
+   * it, or in both.
+   */
+  async function relate(row: RelationRow, into: string | null, times: Times = row.times): Promise<void> {
+    const bond = bondOf(row.label, row.times);
+    if (row.own.length > 0 && !(await changeOwn(row.own, bond, into === null ? null : bondOf(into, times)))) return;
     if (row.other === null || path === null) return;
-    const there = into === null ? null : otherSide(into, relationships, form?.entry ?? null, row.file.entry);
-    if (into === null || there !== null) onlinks(row.file.path, path, row.other, { into: there });
+    // What Lexi does not know keeps what it is called there.
+    const other = into === null ? null : into === row.label ? row.other : otherSide(into, relationships, form?.entry ?? null, row.file.entry);
+    const there = other === null ? null : bondOf(other, times);
+    if (into === null || there !== null) onlinks(row.file.path, path, bondOf(row.other, row.times), { into: there });
   }
 
   /** Its note, in the file that has the relationship, or in both. */
   async function noteOn(row: RelationRow, note: string): Promise<void> {
     const set = (): string | null =>
-      view.changeMetadata((ed, now) => ed.setNote([...row.own], row.label, note, now));
+      view.changeMetadata((ed, now) => ed.setNote([...row.own], bondTexts(bondOf(row.label, row.times)), note, now));
     if (row.own.length > 0 && !(await change(set))) return;
-    if (row.other !== null && path !== null) onlinks(row.file.path, path, row.other, { note });
+    if (row.other !== null && path !== null) onlinks(row.file.path, path, bondOf(row.other, row.times), { note });
   }
 
   async function addKind(name: string, other: string | null): Promise<boolean> {
@@ -302,6 +364,8 @@
       {#each whole.has(`${side} ${group}`) ? rows : rows.slice(0, SHOWN) as row (row.file.path)}
         <li>
           {@render name(row.file)}
+          {const when = $derived([...row.times, ...row.otherTimes].map(timesText).find((t) => t !== ""))}
+          {#if when}<span class="note">{when}</span>{/if}
           {#if isAssigned(row)}
             <button
               type="button"
@@ -355,6 +419,30 @@
   </div>
 
   {#if form}
+    <div class="line as-of">
+      <label for="details-as-of">As of</label>
+      <select id="details-as-of" value={at ?? ""} onchange={(e) => (chosen = e.currentTarget.value || null)}>
+        <option value="">Now</option>
+        {#each [EARLIER, ...moments] as moment (moment)}<option value={moment}>{moment}</option>{/each}
+      </select>
+    </div>
+  {/if}
+  {#if form && at !== null}
+    <p class="note then">
+      As it was at {at}. A field that you change here says so until then. Names, relationships and named groups are changed
+      under “Now”.
+    </p>
+    <div class="part names">
+      <h3>Names</h3>
+      <ul aria-label="Names then">
+        {#each names.filter((n) => holdsAt(n, at, moments)) as row (row.from)}
+          <li>{row.name ?? known?.lookup.name} {#if row.kind}<span class="note">{row.kind}</span>{/if}</li>
+        {:else}
+          <li>{known?.lookup.name}</li>
+        {/each}
+      </ul>
+    </div>
+  {:else if form}
     <NamesPart
       {form}
       file={known?.lookup.name ?? ""}
@@ -363,12 +451,21 @@
       onnames={setNames}
       onrename={rename}
       onkind={addNameKind}
+      {moments}
+      onmoment={addMoment}
     />
+  {/if}
+  {#if form}
     <FormPart
       {form}
-      fields={metadata?.fields ?? []}
-      disabled={!isUsable("fields")}
-      onset={(name, text) => change(() => view.changeMetadata((ed, now) => ed.setField(name, text, now)))}
+      {fields}
+      disabled={!isUsable(at === null ? "fields" : "history")}
+      {at}
+      {moments}
+      {history}
+      onset={setField}
+      onkeep={(name, old, until) => setPast(until, name, old)}
+      onmoment={addMoment}
       onrename={(name, to) => change(() => view.changeMetadata((ed, now) => ed.renameField(name, to, now)))}
       ongroup={(field, at, isNew, name, text) =>
         change(() =>
@@ -390,7 +487,7 @@
   {/if}
   {#if links && (form || links.relations.length > 0)}
     <RelationsPart
-      rows={links.relations}
+      rows={form ? relations.filter((r) => holdsAt(r.times, at, moments)) : relations}
       all={relationships}
       entry={form?.entry ?? null}
       {path}
@@ -398,9 +495,31 @@
       find={findEntries}
       {name}
       onrelate={relate}
+      ontimes={(row, times) => relate(row, row.label, times)}
+      past={at !== null}
+      {moments}
+      onmoment={addMoment}
       onnote={noteOn}
       onadd={(entry, kind) => void link(entry, kind)}
       onkind={addKind}
+    />
+  {/if}
+  {#if past.length > 0}
+    <HistoryPart
+      rows={past}
+      file={known?.lookup.name ?? ""}
+      {moments}
+      disabled={!isUsable("history") || !isUsable("names") || !isUsable("links")}
+      {name}
+      onshow={(moment) => {
+        chosen = moment;
+        document.getElementById("details-as-of")?.focus();
+      }}
+      ondropfield={(until, field) => void setPast(until, field, null)}
+      onnote={(until, note) => void change(() => view.changeMetadata((ed, now) => ed.setPastNote(until, note, now)))}
+      onname={setNameTimes}
+      onrelation={(row, times) => void relate(row, times === null ? null : row.label, times ?? undefined)}
+      onmoment={addMoment}
     />
   {/if}
 
@@ -435,10 +554,10 @@
       {#if links.lost.length > 0}
         <h4>Not found</h4>
         <ul class="links" aria-label="Not found">
-          {#each links.lost as row (`${row.target}\n${row.kind ?? ""}`)}
+          {#each links.lost as row (JSON.stringify([row.target, row.kind, row.times.after, row.times.until]))}
             <li>
               <span class="name">{row.target}</span>
-              {#if row.kind !== null}<span class="note">{row.kind}</span>{/if}
+              {#if row.kind !== null}<span class="note">{[row.kind, timesText(row.times)].filter((t) => t !== "").join(", ")}</span>{/if}
               <span class="note">{row.unclear ? "several files fit" : row.own ? "no such file" : "in the text"}</span>
               {#if row.own}
                 <button
@@ -467,6 +586,15 @@
   /* A drawing layer of its own, as for the style panel. */
   .details {
     will-change: transform;
+  }
+
+  .as-of label {
+    margin: 0;
+    flex: none;
+  }
+
+  .then {
+    margin: 0 0 0.6rem;
   }
 
   .words {

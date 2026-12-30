@@ -11,6 +11,7 @@ use std::thread;
 
 use lexi_core::Style;
 use lexi_core::markdown::{HeaderProblem, HeaderStyle};
+use lexi_core::metadata::{EARLIER, same_moment};
 use lexi_core::style::Setting;
 use lexi_core::yaml::{self, Value};
 
@@ -118,6 +119,7 @@ pub struct Project {
     readable: bool,
     style: HeaderStyle,
     compendium: String,
+    moments: Vec<String>,
     pub(crate) links: Links,
 }
 
@@ -186,6 +188,8 @@ pub struct Folder {
     pub items: Vec<Item>,
     /// The user decides the order, not the names.
     pub own_order: bool,
+    /// The tags in its `folder.yaml`.
+    pub tags: Vec<String>,
     /// What could not be read, each kind once.
     pub problems: Vec<FolderProblem>,
 }
@@ -252,6 +256,7 @@ impl Project {
             _ => COMPENDIUM.to_owned(),
         };
         Ok(Self {
+            moments: moments_in(&settings).unwrap_or_default(),
             compendium,
             name: name.unwrap_or_else(|| {
                 let folder = root.file_name().unwrap_or(root.as_os_str());
@@ -280,6 +285,7 @@ impl Project {
             root: root.to_owned(),
             name: folder.to_string_lossy().into_owned(),
             compendium: compendium.to_owned(),
+            moments: Vec::new(),
             links: Links::default(),
             readable: false,
             style: HeaderStyle::default(),
@@ -306,6 +312,12 @@ impl Project {
     #[must_use]
     pub fn compendium(&self) -> &str {
         &self.compendium
+    }
+
+    /// The moments of the story in their order, without [`EARLIER`] (ADR-0019).
+    #[must_use]
+    pub fn moments(&self) -> &[String] {
+        &self.moments
     }
 
     pub(crate) fn fixed(&self) -> [Fixed<'_>; 4] {
@@ -533,7 +545,13 @@ pub(crate) fn read_folder(
     let mut title = None;
     if let Some(at) = folder_file {
         match read_folder_file(&entries[at].1.path()) {
-            Ok(read) => (order, title) = read,
+            Ok((read, tags)) => {
+                folder.tags = tags;
+                match read {
+                    Ok(read) => (order, title) = read,
+                    Err(problem) => folder.add_problem(problem),
+                }
+            }
             Err(problem) => folder.add_problem(problem),
         }
     }
@@ -607,15 +625,36 @@ fn called(entries: &[(String, DirEntry)], name: &str) -> Option<usize> {
     exact.or_else(|| entries.iter().position(|(n, _)| same_name(n, name)))
 }
 
-/// The `order` and `title` in a `folder.yaml`.
-fn read_folder_file(path: &Path) -> Result<(Option<Vec<String>>, Option<String>), FolderProblem> {
-    order_and_title(&Settings::read(path).map_err(|_| FolderProblem::Order)?)
+/// The moments in the text of a `lexi.yaml`, each once. `None` if they cannot be read.
+pub(crate) fn moments_in(settings: &Settings) -> Option<Vec<String>> {
+    let names = match settings.get("moments").ok()? {
+        None => Vec::new(),
+        Some(Value::List(names)) => names,
+        Some(Value::Text(name)) => vec![name],
+        Some(_) => return None,
+    };
+    let mut moments: Vec<String> = Vec::new();
+    for name in names.iter().map(|n| n.trim()) {
+        let is_known = moments.iter().any(|m| same_moment(m, name));
+        if !name.is_empty() && !is_known && !same_moment(name, EARLIER) {
+            moments.push(name.to_owned());
+        }
+    }
+    Some(moments)
 }
 
-/// The same for one that is read already.
-pub(crate) fn order_and_title(
-    settings: &Settings,
-) -> Result<(Option<Vec<String>>, Option<String>), FolderProblem> {
+/// The `order` and `title` in a `folder.yaml`.
+type OrderAndTitle = Result<(Option<Vec<String>>, Option<String>), FolderProblem>;
+
+/// Those, and the tags, which can be read also if the order cannot.
+fn read_folder_file(path: &Path) -> Result<(OrderAndTitle, Vec<String>), FolderProblem> {
+    let settings = Settings::read(path).map_err(|_| FolderProblem::Order)?;
+    let tags = settings.metadata().metadata.tags;
+    Ok((order_and_title(&settings), tags))
+}
+
+/// The `order` and `title` in one that is read already.
+pub(crate) fn order_and_title(settings: &Settings) -> OrderAndTitle {
     let get = |key| settings.get(key).map_err(|_| FolderProblem::Order);
     let order = match get("order")? {
         None => None,
@@ -654,7 +693,8 @@ fn read_item(
             read_folder(&path, &place, within, own_order, true)
         } else {
             let file = read_folder_file(&path.join(FOLDER_FILE));
-            (Folder::default(), file.ok().and_then(|(_, title)| title))
+            let read = file.ok().and_then(|(read, _)| read.ok());
+            (Folder::default(), read.and_then(|(_, title)| title))
         };
         title = title_for(full, name);
         Content::Folder(folder)
@@ -787,7 +827,7 @@ fn missing_folder(place: &str, name: &str, within: &[Fixed]) -> Item {
         content: Content::Folder(Folder {
             items,
             own_order: path == PUBLICATIONS,
-            problems: Vec::new(),
+            ..Folder::default()
         }),
         path,
     }

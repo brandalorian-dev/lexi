@@ -12,8 +12,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use lexi_core::metadata::same_moment;
 use lexi_project::index::{Index, Target, listed};
-use lexi_project::operations::{Done, Notice, OperationError, Place};
+use lexi_project::operations::{Done, MomentChange, Notice, OperationError, Place};
 use lexi_project::project::{Content, Folder, FolderProblem, Project};
 use libfuzzer_sys::arbitrary::{self, Arbitrary};
 use libfuzzer_sys::fuzz_target;
@@ -36,6 +37,16 @@ const FOLDERS: [&str; 5] = [
     "Archive",
     "Research",
 ];
+/// Headers of files, by their number; the rest has none.
+const HEADERS: [&str; 5] = [
+    "tags: [War, x, Book 1]",
+    "tags: [book 1]\nhistory:\n  - until: Book 1\n    note: n # c\n    fields:\n      Age: 24\n  - until: War\n    fields: {Age: 20, b: [1]}",
+    "names:\n  - name: A\n    until: War\n    after: 'BOOK 1'\nlinks:\n  - to: '[[a]]'\n    until: x\n",
+    "history:\n  - {until: x, note: a}\n  - {until: War, note: b, q: 1}\n  - {until: war, note: c}",
+    "history: [{until: War}]\ntags: a: b",
+];
+const MOMENTS: [&str; 6] = ["War", "Book 1", "Book 2", "x", "Earlier", "Late: 1"];
+
 /// What the files can be about, besides anything else.
 const NAMES: [&str; 16] = [
     "Lore",
@@ -145,6 +156,15 @@ enum Op<'a> {
     Sort(u8),
     /// Another name for the Compendium.
     Compendium(Name<'a>),
+    AddMoment(&'a str),
+    MoveMoment(u8, u8),
+    RenameMoment(u8, u8),
+    RemoveMoment(u8, Option<u8>),
+    SetMoment(u8, bool, Option<u8>),
+}
+
+fn moment(i: u8) -> &'static str {
+    MOMENTS[usize::from(i) % MOMENTS.len()]
 }
 
 #[derive(Arbitrary, Debug)]
@@ -154,6 +174,9 @@ struct Input<'a> {
     folders: [FolderFile<'a>; 5],
     /// The links in each file, one for each bit.
     links: [u8; 8],
+    headers: [u8; 8],
+    /// The moments that `lexi.yaml` lists, one for each bit.
+    moments: u8,
     /// `lexi.yaml`; without one it is as Lexi writes it.
     project: Option<&'a str>,
 }
@@ -269,6 +292,7 @@ fn following(
 }
 
 fn run(project: &Project, seen: &Seen, op: &Op) -> Result<Done, OperationError> {
+    let moments = |c| project.change_moments(&mut Index::new(project.root()), c);
     let two = |of: &[u8; 2]| of.map(|i| seen.item(i));
     match op {
         Op::File(f, name, p) => {
@@ -289,7 +313,49 @@ fn run(project: &Project, seen: &Seen, op: &Op) -> Result<Done, OperationError> 
         Op::Restore(items) => Ok(project.restore(&two(items))),
         Op::Sort(f) => project.sort_by_name(seen.folder(*f)),
         Op::Compendium(name) => project.rename_compendium(name.text()),
+        Op::AddMoment(name) => moments(MomentChange::Add(name)),
+        Op::MoveMoment(i, to) => moments(MomentChange::Move(moment(*i), (*to).into())),
+        Op::RenameMoment(i, to) => moments(MomentChange::Rename(moment(*i), moment(*to))),
+        Op::RemoveMoment(i, to) => moments(MomentChange::Remove(moment(*i), to.map(moment))),
+        Op::SetMoment(i, is_folder, to) => {
+            let path = if *is_folder {
+                seen.folder(*i)
+            } else {
+                seen.item(*i)
+            };
+            project.set_moment(path, to.map(moment))
+        }
     }
+}
+
+/// Whether an operation can change `lexi.yaml`.
+fn writes_settings(op: &Op) -> bool {
+    use Op::{AddMoment, Compendium, MoveMoment, RemoveMoment, RenameMoment};
+    matches!(
+        op,
+        Compendium(_) | AddMoment(_) | MoveMoment(..) | RenameMoment(..) | RemoveMoment(..)
+    )
+}
+
+/// Nothing has the old name of a moment any more, unless that was said.
+fn moments_followed(project: &Project, done: Option<&Done>) {
+    let Some(done) = done.filter(|d| d.notices.is_empty()) else {
+        return;
+    };
+    let Some((from, to)) = &done.moments else {
+        return;
+    };
+    if same_moment(from, to) {
+        return;
+    }
+    let mut index = Index::new(project.root());
+    index.update(listed(&project.tree()));
+    for file in index.files() {
+        if let Some(contents) = index.contents(&file.path) {
+            assert!(!contents.header.metadata.has_moment(from, true), "{from}");
+        }
+    }
+    assert!(!project.moments().iter().any(|m| same_moment(m, from)));
 }
 
 fuzz_target!(|input: Input| {
@@ -297,14 +363,20 @@ fuzz_target!(|input: Input| {
     let (project, _) = Project::create(parent, "P", None).unwrap();
     let root = project.root().to_owned();
     let mut all = Vec::new();
-    for (file, links) in FILES.iter().zip(input.links) {
+    let headers = input
+        .headers
+        .iter()
+        .map(|h| HEADERS.get(usize::from(h % 8)));
+    for ((file, links), header) in FILES.iter().zip(input.links).zip(headers) {
         let mine = LINKS.iter().enumerate();
         let mine = mine.filter(|(i, _)| links >> i & 1 == 1);
         let mine: Vec<&str> = mine.map(|(_, link)| *link).collect();
         let path = root.join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         all.push(format!("text of {file}"));
-        fs::write(path, format!("text of {file}\n\n{}\n", mine.join(" "))).unwrap();
+        let header = header.map_or(String::new(), |h| format!("---\n{h}\n---\n"));
+        let text = format!("{header}text of {file}\n\n{}\n", mine.join(" "));
+        fs::write(path, text).unwrap();
     }
     all.sort();
     for (folder, file) in FOLDERS.iter().zip(&input.folders) {
@@ -314,6 +386,11 @@ fuzz_target!(|input: Input| {
     }
     if let Some(text) = input.project {
         fs::write(root.join("lexi.yaml"), text).unwrap();
+    } else if input.moments != 0 {
+        let listed = MOMENTS.iter().enumerate();
+        let listed = listed.filter(|(i, _)| input.moments >> i & 1 == 1);
+        let listed: String = listed.map(|(_, m)| format!("  - '{m}'\n")).collect();
+        fs::write(root.join("lexi.yaml"), format!("moments:\n{listed}")).unwrap();
     }
     let about = fs::read(root.join("lexi.yaml")).unwrap();
     // One that a newer Lexi has made is not opened.
@@ -362,6 +439,7 @@ fuzz_target!(|input: Input| {
             still(&linked, &format!("{op:?}"));
         }
         let after = check(&before, &format!("{op:?}"));
+        moments_followed(&open(), done.as_ref());
         let undo = done.filter(|_| *undone).and_then(|d| d.undo);
         let Some(undo) = undo else {
             before = after;
@@ -378,7 +456,7 @@ fuzz_target!(|input: Input| {
         }
         before = now;
     }
-    if !(input.ops.iter()).any(|(op, _)| matches!(op, Op::Compendium(_))) {
+    if !(input.ops.iter()).any(|(op, _)| writes_settings(op)) {
         assert_eq!(fs::read(root.join("lexi.yaml")).unwrap(), about);
     }
 });

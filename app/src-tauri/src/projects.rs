@@ -40,6 +40,7 @@ impl From<OperationError> for CommandError {
             OperationError::NoRecycleBin(_) => "noRecycleBin",
             OperationError::File(e) => return e.into(),
             OperationError::BadName => "badName",
+            OperationError::InUse => "inUse",
             _ => "other",
         };
         Self::new(kind, &e)
@@ -54,6 +55,8 @@ pub struct ItemData {
     path: String,
     kind: &'static str,
     fixed: bool,
+    /// Those of a folder.
+    tags: Vec<String>,
     items: Vec<ItemData>,
     problems: Vec<&'static str>,
 }
@@ -77,6 +80,7 @@ impl From<Item> for ItemData {
             path: item.path,
             fixed: item.fixed,
             problems: problems(&folder),
+            tags: folder.tags,
             items: folder.items.into_iter().map(Self::from).collect(),
         }
     }
@@ -100,6 +104,8 @@ pub struct ProjectData {
     readable: bool,
     /// What the Compendium is called.
     compendium: String,
+    /// The moments of the story, in their order.
+    moments: Vec<String>,
     style: StyleData,
     items: Vec<ItemData>,
     problems: Vec<&'static str>,
@@ -141,6 +147,7 @@ impl ProjectData {
             name: project.name().to_owned(),
             readable: project.is_readable(),
             compendium: project.compendium().to_owned(),
+            moments: project.moments().to_vec(),
             style: project.style().into(),
             problems: problems(&tree),
             items: tree.items.into_iter().map(ItemData::from).collect(),
@@ -185,6 +192,13 @@ pub struct DoneData {
     unrecorded: bool,
     /// The files in which not all links could follow.
     unlinked: Vec<String>,
+    /// The files and folders that have kept the old name of a moment.
+    unrenamed: Vec<String>,
+    /// The old and the new name of a moment.
+    moments: Option<(String, String)>,
+    /// The only files in which it has that, or null if none had it before.
+    #[serde(rename = "momentsIn")]
+    moments_in: Option<Vec<String>>,
     /// What links named, and what they name now.
     links: Vec<(String, String)>,
     /// For `undo_operation`; the interface only keeps it.
@@ -200,13 +214,14 @@ pub struct FailedItem {
 impl From<Done> for DoneData {
     fn from(done: Done) -> Self {
         let (mut unordered, mut untitled, mut unrecorded) = (Vec::new(), Vec::new(), false);
-        let mut unlinked = Vec::new();
+        let (mut unlinked, mut unrenamed) = (Vec::new(), Vec::new());
         for notice in done.notices {
             match notice {
                 Notice::Order(folder) => unordered.push(folder),
                 Notice::Title(item) => untitled.push(item),
                 Notice::Records => unrecorded = true,
                 Notice::Links(file) => unlinked.push(file),
+                Notice::Moments(item) => unrenamed.push(item),
             }
         }
         let failed = done.failed.map(|(path, e)| FailedItem {
@@ -220,6 +235,9 @@ impl From<Done> for DoneData {
             untitled,
             unrecorded,
             unlinked,
+            unrenamed,
+            moments: done.moments,
+            moments_in: done.moments_in,
             links: done.links,
             undo: done.undo,
         }

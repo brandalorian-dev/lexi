@@ -50,6 +50,7 @@
   import StartScreen from "./lib/StartScreen.svelte";
   import type { Lookup } from "./lib/details";
   import DetailsPanel from "./lib/DetailsPanel.svelte";
+  import MomentsPanel from "./lib/MomentsPanel.svelte";
   import StylePanel from "./lib/StylePanel.svelte";
   import { indexAt } from "./lib/TabBar.svelte";
   import { NO_TABS, Tabs, type Half as HalfName, type TabsState } from "./lib/tabs";
@@ -98,6 +99,7 @@
   const INFORMATION: ReadonlyArray<readonly [InformationPart, string]> = [
     ["details", "Details"],
     ["style", "Style"],
+    ["moments", "Moments"],
   ];
   /** As text, so that the same settings are the same value. */
   const paragraphs = $derived(JSON.stringify(stats.selection?.paragraphs ?? []));
@@ -387,7 +389,8 @@
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     const at = INFORMATION.findIndex(([part]) => part === settings.information);
-    const [next] = INFORMATION[(at + 1) % INFORMATION.length] ?? ["details"];
+    const by = e.key === "ArrowRight" ? 1 : INFORMATION.length - 1;
+    const [next] = INFORMATION[(at + by) % INFORMATION.length] ?? ["details"];
     settings.showInformation(next);
     e.currentTarget.querySelector<HTMLElement>(`#information-${next}`)?.focus();
   }
@@ -756,6 +759,21 @@
           project={projectsState.project?.style ?? null}
           onproject={async (changes) => (await projects?.setStyle(changes)) ?? null}
         />
+      {:else if settings.information === "moments"}
+        {#if projects && projectsState.project}
+          {#key projectsState.project.root}
+            <MomentsPanel
+              project={projectsState.project}
+              {indexed}
+              look={async () => (await projects?.lookAtMoments()) ?? []}
+              onchange={async (change) => (await projects?.changeMoments(change)) ?? null}
+              onset={async (path, moment) => (await projects?.setMoment(path, moment)) ?? null}
+              onopen={(path, across) => void projects?.openAt(path, across)}
+            />
+          {/key}
+        {:else}
+          <p class="muted">Open a project to see its moments.</p>
+        {/if}
       {:else if shownFile && view && projects}
         {#key tabsState.active?.id}
           <DetailsPanel
@@ -767,7 +785,9 @@
             lookUp={lookUpLinks}
             findEntries={async (query, types) => (await projects?.findEntries(query, types)) ?? []}
             onopen={(path, across) => void projects?.openAt(path, across)}
-            onlinks={(from, to, kind, change) => void projects?.changeLinks(from, to, kind, change)}
+            onlinks={(from, to, bond, change) => void projects?.changeLinks(from, to, bond, change)}
+            moments={projectsState.project?.moments ?? []}
+            onmoment={async (name) => (projects ? projects.changeMoments({ add: name }) : null)}
             onkind={async (name, other) => (await projects?.addRelationship(name, other)) ?? null}
             onnamekind={async (path, kind) => (await projects?.addNameKind(path, kind)) ?? null}
             onrename={async (path, name) => (projects ? projects.renameEntry(path, name) : false)}

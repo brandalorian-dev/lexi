@@ -81,6 +81,9 @@ export interface DocumentView {
    * by one, and returns true. For links that were alike and no longer are.
    */
   takeLinks(before: string, after: string): boolean;
+  /** The same as for links, for a moment that has another name. */
+  followMoment(names: MomentNames): void;
+  explainsMoment(before: string, after: string, names: MomentNames): boolean;
   focus(): void;
   /** The same, unless a part of the window that keeps the focus has it (the find bar). */
   returnFocus(): void;
@@ -88,6 +91,9 @@ export interface DocumentView {
 
 /** What links to some files said, and what they say now. */
 export type LinkChanges = ReadonlyArray<readonly [string, string]>;
+
+/** The name that a moment had, and the one it has now. */
+export type MomentNames = readonly [from: string, to: string];
 
 export interface Question<Id extends string = string> {
   title: string;
@@ -501,12 +507,13 @@ export class DocumentFile {
   }
 
   /**
-   * The file is at the path `to` now, unless that is null, and `links` have changed in it.
+   * The file is at the path `to` now, unless that is null, and `links` or the name of a
+   * moment have changed in it.
    * Returns what makes it so here, to be called once all files are known. The operation may
    * have changed the title too. Anything else that is different was another program, and the
    * file is read again.
    */
-  async followed(to: string | null, links: LinkChanges): Promise<() => void> {
+  async followed(to: string | null, links: LinkChanges, moment: MomentNames | null = null): Promise<() => void> {
     const identity = to === null ? this.identity : await this.backend.identity(to);
     const path = to ?? this.state.path;
     const before = this.heldText;
@@ -517,7 +524,7 @@ export class DocumentFile {
       const isRestored = this.restored === this.view.revision;
       this.taking = true;
       try {
-        this.takeOver(before, now, links);
+        this.takeOver(before, now, links, moment);
       } catch (error) {
         // The next save finds that the file is another one.
         console.error("lexi: what has changed in the file could not be taken over", error);
@@ -529,15 +536,22 @@ export class DocumentFile {
     };
   }
 
-  private takeOver(before: string | null, now: { text: string; version: Version } | null, links: LinkChanges): void {
+  private takeOver(
+    before: string | null,
+    now: { text: string; version: Version } | null,
+    links: LinkChanges,
+    moment: MomentNames | null,
+  ): void {
     const isSaved = !this.hasUnsaved();
     const isChanged = before !== null && now !== null && now.version !== this.version;
     if (isChanged) this.view.followTitle(before, now.text);
     if (links.length > 0) this.view.followLinks(links);
+    if (moment) this.view.followMoment(moment);
     if (isChanged) {
       const { version, text } = now;
       const isSame = (): boolean => isSaved && this.view.markdown() === text;
-      if (isSame() || this.view.explains(before, text, links) || this.view.takeLinks(before, text)) {
+      const isMoment = (): boolean => moment !== null && this.view.explainsMoment(before, text, moment);
+      if (isSame() || this.view.explains(before, text, links) || isMoment() || this.view.takeLinks(before, text)) {
         this.version = version;
         if (isSame()) return this.markSaved(text, this.view.revision);
         // The user has typed meanwhile, or the document writes the same in another way.

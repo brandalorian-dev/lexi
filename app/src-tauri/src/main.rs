@@ -9,6 +9,7 @@ mod files;
 mod fonts;
 mod index;
 mod memory;
+mod moments;
 mod projects;
 mod recovery;
 mod watch;
@@ -94,6 +95,9 @@ fn main() {
             details::add_relationship,
             details::add_name_kind,
             details::look_at_compendium_name,
+            moments::look_at_moments,
+            moments::change_moments,
+            moments::set_moment,
             projects::rename_compendium,
             projects::startup,
             projects::open_project,

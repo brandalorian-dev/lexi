@@ -1,7 +1,7 @@
 // Titles and ranks that the form of a character offers as examples (docs/profiles/character.md,
 // sections 3.2 and 8). Any other can be typed in.
 
-import type { NameEntry } from "./names";
+import { isCurrent, type NameEntry } from "./names";
 
 export const FORMAL_RANK = "formal rank";
 const ABBREVIATION = "rank abbreviation";
@@ -201,7 +201,7 @@ export function rankChanges(names: readonly NameEntry[], old: string, typed: str
     [ABBREVIATION, abbreviation, before.map((r) => r.abbreviation)],
     [ADDRESSED, addressedAs, before.map((r) => r.addressedAs)],
   ] as const) {
-    const there = names.find((n) => n.kind?.toLowerCase() === kind)?.name;
+    const there = names.find((n) => isCurrent(n) && n.kind?.toLowerCase() === kind)?.name;
     if (there === undefined ? now !== null : was.includes(there)) changes.push({ name: now ?? "", kind });
   }
   return changes;

@@ -4,6 +4,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use lexi_core::Metadata;
+use lexi_core::metadata::Bond;
 use proptest::prelude::*;
 
 use super::*;
@@ -1025,8 +1026,8 @@ fn changes_the_header_of_a_file() {
             &index,
             "Research/a.md",
             "Research/b.md",
-            None,
-            LinkChange::Kind(None),
+            &Bond::default(),
+            &LinkChange::Into(None),
         )
     };
     assert!(stopped(Some(0), remove).is_none());
@@ -1042,13 +1043,12 @@ fn changes_the_header_of_a_file() {
     let undo = done.undo.unwrap();
     assert!(project.undo(&undo).unwrap().failed.is_none());
     assert_eq!(text(&project, "Research/a.md"), before);
-    let near = Some("near");
     let change = project.change_header_links(
         &index,
         "Research/a.md",
         "Research/b.md",
-        near,
-        LinkChange::Kind(Some("far")),
+        &Bond::of(Some("near")),
+        &LinkChange::Into(Some(Bond::of(Some("far")))),
     );
     assert_eq!(
         text(&project, "Research/a.md"),

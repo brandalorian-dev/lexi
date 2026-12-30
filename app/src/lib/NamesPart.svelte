@@ -3,20 +3,27 @@
   // in names.ts; here every change goes to the document as a whole, as one undo step.
   import { tick } from "svelte";
   import { isInputMethodKey, takeNow, type EntryForm } from "./details";
+  import KeepOffer from "./KeepOffer.svelte";
+  import { ALWAYS, holdsAt, timesText } from "./moments";
   import {
     afterRename,
     example,
     FAMILY,
+    fileKind as fileKindOf,
     fileNameFor,
     FULL,
     GIVEN,
+    isCurrent,
     kindGroups,
     MAIN_NAMES,
     nameOf,
+    NOTHING_REPLACED,
+    replacedBy,
     rowsOf,
     takeApart,
     variants,
     withFileKind,
+    withKept,
     withName,
     withParts,
     withRow,
@@ -25,8 +32,10 @@
     type NameKind,
     type NameRow,
     type NewNameKind,
+    type Replaced,
   } from "./names";
   import { FORMAL_RANK, offersFor, rankChanges, titleKind } from "./titles";
+  import WhenPart from "./WhenPart.svelte";
 
   interface Props {
     form: EntryForm;
@@ -40,9 +49,11 @@
     onrename: (name: string) => Promise<boolean>;
     /** Adds a kind of name to the project. Returns whether that was possible. */
     onkind: (kind: NewNameKind) => Promise<boolean>;
+    moments: readonly string[];
+    onmoment: (name: string) => Promise<boolean>;
   }
 
-  let { form, file, names, disabled, onnames, onrename, onkind }: Props = $props();
+  let { form, file, names, disabled, onnames, onrename, onkind, moments, onmoment }: Props = $props();
 
   const isCharacter = $derived(form.entry === "character");
   const context: NameContext = $derived({ file, isCharacter, kinds: form.nameKinds, familyFirst: form.familyFirst });
@@ -58,13 +69,15 @@
     return rows
       .map((row, at) => ({ row, at }))
       .filter(({ row }) => {
+        // The others are in the history.
+        if (!isCurrent(row)) return false;
         const kind = main.find((k) => isSame(row.kind, k));
         if (kind === undefined || seen.has(kind)) return row.name !== null;
         seen.add(kind);
         return false;
       });
   });
-  const fileKind = $derived(rows.find((r) => r.name === null)?.kind ?? null);
+  const fileKind = $derived(fileKindOf(rows));
   /** The name of the file stands in a row unless it is in one of the main fields. */
   const showsFile = $derived(!main.some((k) => nameOf(rows, k, context) === file));
 
@@ -94,9 +107,26 @@
     ),
   );
 
+  /** The names that the last change has replaced, until the user goes on. */
+  let replaced: Replaced = $state.raw(NOTHING_REPLACED);
+  const offered = $derived(replaced.old.filter((old) => !rows.some((r) => isCurrent(r) && isSame(r.kind, old.kind ?? "") && (r.name ?? file) === old.name)));
+  /** The one for which it is to be said when it holds. */
+  let timing: number | null = $state(null);
+
+  async function change(next: readonly NameRow[]): Promise<boolean> {
+    const old = replacedBy(rows, next, context);
+    const done = await onnames(next);
+    if (done) [replaced, timing] = [old, null];
+    return done;
+  }
+
+  async function keep(until: string): Promise<void> {
+    if (await onnames(withKept(rows, { ...replaced, old: offered }, until, context))) replaced = NOTHING_REPLACED;
+  }
+
   /** Takes a field over, and shows again what is so if nothing has changed. */
   async function take(field: HTMLInputElement, next: readonly NameRow[], now: () => string): Promise<void> {
-    await onnames(next);
+    await change(next);
     await tick();
     if (field.isConnected) field.value = now();
   }
@@ -131,7 +161,7 @@
   }
 
   async function drop(at: number): Promise<void> {
-    await onnames(withRow(rows, at, null, context));
+    await change(withRow(rows, at, null, context));
     adder?.focus();
   }
 
@@ -167,7 +197,7 @@
   let declined: string | null = $state(null);
   const whole = $derived(nameOf(rows, FULL, context) || file);
   const parts = $derived.by(() => {
-    const isApart = rows.some((r) => isSame(r.kind, GIVEN) || isSame(r.kind, FAMILY));
+    const isApart = rows.some((r) => isCurrent(r) && (isSame(r.kind, GIVEN) || isSame(r.kind, FAMILY)));
     if (!isCharacter || isApart || declined === whole) return [];
     const inFront = form.names.filter(([kind]) => kindCalled(kind)?.usage === "inFront");
     const used = (title: string): string | null => inFront.find(([, all]) => all.some((t) => isSame(t, title)))?.[0] ?? null;
@@ -210,7 +240,7 @@
   /** Adds a name of a kind: one that can be built at once, otherwise a row to type it in. */
   async function addOf(kind: NameKind): Promise<void> {
     const [built] = variants(kind, rows, context);
-    if (built !== undefined && !rows.some((r) => isSame(r.kind, kind.name))) {
+    if (built !== undefined && !rows.some((r) => isCurrent(r) && isSame(r.kind, kind.name))) {
       await onnames(withRow(rows, rows.length, { name: built, kind: kind.name }, context));
       return;
     }
@@ -284,7 +314,7 @@
       />
     </div>
     {#if kind === FULL && text !== ""}
-      {@render switcher(kind, text, (name) => void onnames(withName(rows, kind, name, context)))}
+      {@render switcher(kind, text, (name) => void change(withName(rows, kind, name, context)))}
     {/if}
   {/each}
   {#if parts.length > 0}
@@ -317,11 +347,29 @@
           onkeydown={onEnter}
           onchange={(e) => void setOther(e.currentTarget, at, row.kind)}
         />
+        <button
+          type="button"
+          class="drop when"
+          aria-label={`When the name ${row.name} holds`}
+          title={timesText(row) || "When it holds"}
+          aria-expanded={timing === at}
+          onclick={() => (timing = timing === at ? null : at)}>◷</button
+        >
         <button type="button" class="drop" aria-label={`Remove the name ${row.name}`} title="Remove" {disabled} onclick={() => void drop(at)}
           >×</button
         >
+        {#if timing === at}
+          <WhenPart
+            of={row.name ?? file}
+            times={{ after: row.after ?? null, until: row.until ?? null }}
+            {moments}
+            {disabled}
+            {onmoment}
+            ontimes={(times) => void onnames(rows.map((r, i) => (i === at ? { ...r, ...ALWAYS, ...times } : r))).then((done) => done && times.until !== null && (timing = null))}
+          />
+        {/if}
       </li>
-      {@render switcher(row.kind, row.name ?? "", (name) => void onnames(withRow(rows, at, { name, kind: row.kind }, context)))}
+      {@render switcher(row.kind, row.name ?? "", (name) => void change(withRow(rows, at, { name, kind: row.kind }, context)))}
     {/each}
     {#if added !== null}
       <li>
@@ -342,6 +390,12 @@
       </li>
     {/if}
   </ul>
+  {#if offered.length > 0}
+    {const old = $derived(offered.map((o) => o.name).join(", "))}
+    {#key old}
+      <KeepOffer {old} {moments} {disabled} {onmoment} taken={(m) => offered.some((o) => !holdsAt({ after: o.after }, m, moments))} onkeep={(until) => void keep(until)} ondismiss={() => (replaced = NOTHING_REPLACED)} />
+    {/key}
+  {/if}
   {#if makes}
     <div class="make">
       <input
@@ -410,6 +464,10 @@
 
   .line input {
     flex: 1;
+  }
+
+  .rows li {
+    flex-wrap: wrap;
   }
 
   .kind {

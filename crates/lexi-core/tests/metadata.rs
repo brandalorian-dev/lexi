@@ -2,11 +2,12 @@
 
 use lexi_core::Editor;
 use lexi_core::markdown::{
-    HeaderProblem, metadata_of, read, with_metadata, with_yaml_metadata, with_yaml_name_kinds,
-    with_yaml_relationships, write, yaml_metadata, yaml_name_kinds, yaml_relationships,
+    HeaderProblem, metadata_of, read, unread_moment, with_metadata, with_yaml_metadata,
+    with_yaml_name_kinds, with_yaml_relationships, write, yaml_metadata, yaml_name_kinds,
+    yaml_relationships, yaml_unread_moment,
 };
 use lexi_core::metadata::{
-    Field, Group, Link, Metadata, MetadataEntry, Name, NameKind, Relationship,
+    Bond, Field, Group, Link, Metadata, MetadataEntry, Name, NameKind, Past, Relationship, Times,
 };
 use proptest::prelude::*;
 
@@ -230,6 +231,11 @@ fn other_forms_are_kept() {
             names: vec![name("x", None)],
             links: vec![Link::new("x", None)],
             fields: vec![Field::new("x", "x")],
+            history: vec![Past {
+                until: "x".into(),
+                note: Some("x".into()),
+                ..Past::default()
+            }],
         };
         assert_eq!(
             with_yaml_metadata(&text, &to),
@@ -618,7 +624,9 @@ fn groups_come_into_a_file_without_any() {
 fn a_relationship_can_have_a_note() {
     let text = "links:\n  - to: \"[[Tomas]]\"\n    kind: sibling of\n";
     let mut to = yaml_metadata(text).metadata;
-    to.set_note(Some("sibling of"), " Has not written \n", |t| t == "Tomas");
+    to.set_note(&Bond::of(Some("sibling of")), " Has not written \n", |t| {
+        t == "Tomas"
+    });
     let written = with_yaml_metadata(text, &to).unwrap();
     assert_eq!(written, format!("{text}    note: Has not written\n"));
     let mut to = yaml_metadata(&written).metadata;
@@ -627,10 +635,254 @@ fn a_relationship_can_have_a_note() {
     to.links[0].set_target("Tom");
     let other = with_yaml_metadata(&written, &to).unwrap();
     assert_eq!(other, written.replace("Tomas", "Tom"));
-    to.set_note(Some("sibling of"), "", |_| true);
+    to.set_note(&Bond::of(Some("sibling of")), "", |_| true);
     assert_eq!(
         with_yaml_metadata(&other, &to),
         Ok(text.replace("Tomas", "Tom"))
+    );
+}
+
+const HISTORY: &str = "\
+names:
+  - name: Mara Hale
+  - name: Mara Voss
+    kind: full name
+    until: Book 1
+links:
+  - to: \"[[Harbor Guard]]\"
+    kind: member of
+    until: book 1
+fields:
+  Age: 31
+history:
+  - until: Book 1
+    since: 1 # by another program
+    note: She married Jon Hale.
+    fields:
+      Age: 24 # or 25
+      Secret:
+      Seen: [1, 2]
+  - until: Before the war
+    fields: {Age: 20}
+";
+
+fn until(moment: &str) -> Times {
+    Times {
+        until: Some(moment.to_owned()),
+        after: None,
+    }
+}
+
+/// The YAML text after a change of what it says.
+fn yaml_changed(text: &str, change: impl FnOnce(&mut Metadata)) -> String {
+    let mut to = yaml_metadata(text).metadata;
+    change(&mut to);
+    let written = with_yaml_metadata(text, &to).unwrap();
+    assert_eq!(yaml_metadata(&written).metadata, to, "{written}");
+    written
+}
+
+#[test]
+fn reads_a_history() {
+    let read = yaml_metadata(HISTORY);
+    assert!(read.unusable.is_empty());
+    let m = read.metadata;
+    assert_eq!(m.names[1].times, until("Book 1"));
+    assert_eq!(m.links[0].times, until("book 1"));
+    let past = &m.history[0];
+    assert_eq!(past.until, "Book 1");
+    assert_eq!(past.note.as_deref(), Some("She married Jon Hale."));
+    let fields = past.fields.iter();
+    let fields: Vec<_> = fields.map(|f| (&*f.name, f.value.as_deref())).collect();
+    assert_eq!(
+        fields,
+        [("Age", Some("24")), ("Secret", Some("")), ("Seen", None)]
+    );
+    assert_eq!(m.history[1].fields, [Field::new("Age", "20")]);
+    // One without a moment, and one with two values for a field.
+    for text in [
+        "history:\n  - note: a\n",
+        "history:\n  - until: a\n    fields: {b: 1, b: 2}\n",
+        "history: a\n",
+    ] {
+        assert_eq!(yaml_metadata(text).unusable, [MetadataEntry::History]);
+    }
+}
+
+#[test]
+fn a_history_changes_only_where_it_does() {
+    let set = |field: &'static str, text: Option<&'static str>| {
+        yaml_changed(HISTORY, |m| {
+            assert!(m.set_past(" book 1", field, text));
+        })
+    };
+    let secret = set("Secret", Some("She has a son"));
+    assert_eq!(
+        secret,
+        HISTORY.replace("      Secret:\n", "      Secret: She has a son\n")
+    );
+    let secret = set("Secret", None);
+    assert_eq!(secret, HISTORY.replace("      Secret:\n", ""));
+    let role = set("Role", Some(""));
+    assert_eq!(
+        role,
+        HISTORY.replace("[1, 2]\n", "[1, 2]\n      Role: \"\"\n")
+    );
+    // What is no text cannot be changed.
+    let mut m = yaml_metadata(HISTORY).metadata;
+    assert!(!m.set_past("Book 1", "Seen", Some("a")));
+
+    let note = yaml_changed(HISTORY, |m| m.set_past_note("Before the war", " Peace\n"));
+    assert!(
+        note.contains("    fields: {Age: 20}\n    note: Peace\n"),
+        "{note}"
+    );
+    let none = yaml_changed(HISTORY, |m| m.set_past_note("Book 1", ""));
+    assert_eq!(
+        none,
+        HISTORY.replace("    note: She married Jon Hale.\n", "")
+    );
+    let dropped = yaml_changed(HISTORY, |m| m.drop_past("before the war"));
+    assert_eq!(
+        dropped,
+        HISTORY.replace("  - until: Before the war\n    fields: {Age: 20}\n", "")
+    );
+
+    // A new one, which goes again with its last field.
+    let new = yaml_changed("", |m| {
+        m.set_past("Book 2", "Age", Some("40"));
+    });
+    assert_eq!(
+        new,
+        "history:\n  - until: Book 2\n    fields:\n      Age: 40\n"
+    );
+    let mut m = yaml_metadata(&new).metadata;
+    m.set_past("Book 2", "Age", None);
+    assert_eq!(with_yaml_metadata(&new, &m).as_deref(), Ok(""));
+}
+
+#[test]
+fn a_moment_gets_another_name() {
+    let renamed = yaml_changed(HISTORY, |m| m.rename_moment("BOOK 1", "The first year"));
+    let wanted = HISTORY.replace("until: Book 1", "until: The first year");
+    assert_eq!(
+        renamed,
+        wanted.replace("until: book 1", "until: The first year")
+    );
+    let back = yaml_changed(&renamed, |m| m.rename_moment("The first year", "Book 1"));
+    assert_eq!(back, HISTORY.replace("until: book 1", "until: Book 1"));
+
+    // Another one takes its place. What that has goes first.
+    let plain = HISTORY.replace("      Seen: [1, 2]\n", "");
+    let plain = plain.replace("    since: 1 # by another program\n", "");
+    let into = |m: &mut Metadata, from, to| {
+        m.rename_moment(from, to);
+        let written = with_yaml_metadata(&plain, m).unwrap();
+        *m = yaml_metadata(&written).metadata;
+        assert_eq!(m.history.len(), 1);
+        let fields = m.history[0].fields.iter();
+        let fields = fields.map(|f| format!("{}={}", f.name, f.value.as_deref().unwrap_or("?")));
+        (m.history[0].until.clone(), fields.collect::<Vec<_>>())
+    };
+    let mut m = yaml_metadata(&plain).metadata;
+    m.set_past_note("Before the war", "Peace");
+    let (until, fields) = into(&mut m.clone(), "Book 1", "Before the war");
+    assert_eq!(
+        (&*until, fields.join(",")),
+        ("Before the war", "Age=20,Secret=".into())
+    );
+    let (until, fields) = into(&mut m, "Before the war", "Book 1");
+    assert_eq!(
+        (&*until, fields.join(",")),
+        ("Book 1", "Age=24,Secret=".into())
+    );
+    let note = m.history[0].note.as_deref();
+    assert_eq!(note, Some("She married Jon Hale.; Peace"));
+    assert!(m.has_moment("book 1", false) && !m.has_moment("Before the war", true));
+
+    // What Lexi does not read stays in an item of its own.
+    let written = yaml_changed(HISTORY, |m| m.rename_moment("Book 1", "Before the war"));
+    let history = written.split_once("history:\n").unwrap().1;
+    assert_eq!(
+        history,
+        "  - until: Before the war\n    since: 1 # by another program\n    fields:\n      Seen: [1, 2]\n  \
+         - until: Before the war\n    fields:\n      Age: 20\n      Secret: \"\"\n    note: She married Jon Hale.\n"
+    );
+    // Unless the other one has a field of that name.
+    let both = HISTORY.replace("{Age: 20}", "{Seen: now}");
+    let written = yaml_changed(&both, |m| m.rename_moment("Book 1", "Before the war"));
+    assert!(
+        written.contains("Seen: now") && !written.contains("[1, 2]"),
+        "{written}"
+    );
+}
+
+#[test]
+fn finds_a_moment_that_cannot_be_read() {
+    let unread = |text: &str, name| yaml_unread_moment(text, &yaml_metadata(text), name);
+    let history = "history:\n  - until: Book 1\n  - note: a\n";
+    assert!(unread(history, " book 1"));
+    // Another one, or a part of another name.
+    assert!(!unread(history, "Book 2") && !unread(history, "Boo"));
+    assert!(!unread("tags: [Book 1]\n", "Book 1"));
+    assert!(unread("tags: {a: Book 1}\n", "Book 1") && unread("tags: [Book 1\n", "Book 1"));
+    let file = "---\ntags: {a: Book 1}\n---\nBook 2\n";
+    let header = metadata_of(file);
+    assert!(unread_moment(file, &header, "Book 1") && !unread_moment(file, &header, "Book 2"));
+}
+
+#[test]
+fn a_moment_is_a_tag() {
+    let tags = |tags: &[&str], change: &dyn Fn(&mut Metadata)| {
+        let mut m = Metadata {
+            tags: tags.iter().map(|t| (*t).to_owned()).collect(),
+            ..Metadata::default()
+        };
+        change(&mut m);
+        m.tags.join(",")
+    };
+    let rename = |m: &mut Metadata| m.rename_moment("book 1", "Book 2");
+    assert_eq!(tags(&["a", "Book 1", "b"], &rename), "a,Book 2,b");
+    assert_eq!(
+        tags(&["BOOK 2", "a", "Book 1"], &rename),
+        "Book 2,a".replace("Book 2", "BOOK 2")
+    );
+    let all = ["Book 1".to_owned(), "Book 2".to_owned()];
+    let set = |moment: Option<&'static str>| {
+        let all = all.clone();
+        move |m: &mut Metadata| m.set_moment(moment, &all)
+    };
+    assert_eq!(
+        tags(&["a", "book 1", "b", "Book 2"], &set(Some("Book 2"))),
+        "a,Book 2,b"
+    );
+    assert_eq!(tags(&["a", "Earlier"], &set(None)), "a");
+    assert_eq!(tags(&["a"], &set(Some("Earlier"))), "a,Earlier");
+}
+
+#[test]
+fn a_relationship_can_end() {
+    let text = "links:\n  - to: \"[[Tom]]\"\n    kind: friend of\n    until: Book 1\n  - to: \"[[Tom]]\"\n    kind: friend of\n    after: Book 3\n";
+    let first = Bond {
+        kind: Some("friend of".into()),
+        times: until("Book 1"),
+    };
+    // Each is changed for itself.
+    let noted = yaml_changed(text, |m| m.set_note(&first, "At school", |_| true));
+    assert_eq!(noted.matches("note").count(), 1);
+    let one = yaml_changed(&noted, |m| m.change_links(&first, None, |_| true));
+    assert_eq!(yaml_metadata(&one).metadata.links.len(), 1);
+    let same = Bond {
+        kind: first.kind.clone(),
+        times: Times {
+            after: Some("Book 3".into()),
+            until: None,
+        },
+    };
+    let one = yaml_changed(&noted, |m| m.change_links(&first, Some(&same), |_| true));
+    assert_eq!(
+        one,
+        "links:\n  - to: \"[[Tom]]\"\n    kind: friend of\n    after: Book 3\n    note: At school\n"
     );
 }
 
@@ -665,11 +917,13 @@ fn texts() -> impl Strategy<Value = String> {
 fn metadata() -> impl Strategy<Value = Metadata> {
     let some = || prop::option::of(texts());
     let list = || prop::collection::vec(texts(), 0..3);
-    let names = prop::collection::vec((some(), some(), any::<Option<bool>>()), 0..3);
-    let links = prop::collection::vec((texts(), some(), some()), 0..3);
+    let times = || (some(), some()).prop_map(|(after, until)| Times { after, until });
+    let names = prop::collection::vec((some(), some(), any::<Option<bool>>(), times()), 0..3);
+    let links = prop::collection::vec((texts(), some(), some(), times()), 0..3);
     let fields = || prop::collection::vec((texts(), texts()), 0..3);
     let groups = prop::collection::vec(prop::collection::vec(fields(), 0..3), 0..2);
-    let fields = (fields(), groups);
+    let history = prop::collection::vec((texts(), some(), fields()), 0..3);
+    let fields = (fields(), groups, history);
     (some(), list(), list(), names, links, fields).prop_map(|(summary, tags, keywords, n, l, f)| {
         Metadata {
             summary,
@@ -677,18 +931,20 @@ fn metadata() -> impl Strategy<Value = Metadata> {
             keywords,
             names: n
                 .into_iter()
-                .map(|(name, kind, underline)| Name {
+                .map(|(name, kind, underline, times)| Name {
                     name,
                     kind,
                     underline,
+                    times,
                     ..Name::default()
                 })
                 .collect(),
             links: l
                 .iter()
-                .map(|(to, kind, note)| {
+                .map(|(to, kind, note, times)| {
                     let mut link = Link::new(to, kind.as_deref());
                     link.note.clone_from(note);
+                    link.times.clone_from(times);
                     link
                 })
                 .collect(),
@@ -707,6 +963,16 @@ fn metadata() -> impl Strategy<Value = Metadata> {
                 });
                 texts(&f.0).into_iter().chain(groups).collect()
             },
+            history: (f.2.into_iter())
+                .map(|(until, note, fields)| Past {
+                    until,
+                    note,
+                    fields: (fields.iter())
+                        .map(|(name, value)| Field::new(name, value))
+                        .collect(),
+                    ..Past::default()
+                })
+                .collect(),
         }
     })
 }
@@ -795,16 +1061,18 @@ proptest! {
         for to in [first, second] {
             // Two fields of one name are refused.
             let Ok(written) = with_metadata(&text, &to) else {
-                let twice = |fields: &[Field]| {
-                    let filled = fields.iter().filter(|f| f.value.as_deref() != Some(""));
-                    let mut names: Vec<_> = filled.map(|f| &f.name).collect();
+                let twice = |fields: &[Field], is_past: bool| {
+                    let filled = |f: &&Field| is_past || f.value.as_deref() != Some("");
+                    let mut names: Vec<_> = fields.iter().filter(filled).map(|f| &f.name).collect();
                     let count = names.len();
                     names.sort();
                     names.dedup();
                     names.len() < count
                 };
                 let groups = to.fields.iter().flat_map(|f| &f.groups);
-                let is_refused = twice(&to.fields) || groups.into_iter().any(|g| twice(&g.fields));
+                let is_refused = twice(&to.fields, false)
+                    || groups.into_iter().any(|g| twice(&g.fields, false))
+                    || to.history.iter().any(|p| twice(&p.fields, true));
                 prop_assert!(is_refused, "{:?}", to);
                 return Ok(());
             };

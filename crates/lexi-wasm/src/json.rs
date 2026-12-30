@@ -5,7 +5,7 @@
 use std::fmt::Write;
 
 use lexi_core::markdown::{HeaderMetadata, HeaderProblem, HeaderStyle, RawKind};
-use lexi_core::metadata::Field;
+use lexi_core::metadata::{Field, Times};
 use lexi_core::{
     Block, BlockContent, BlockKind, Coverage, Format, Marks, Metadata, ParagraphSetting,
     SelectionState, Style,
@@ -142,8 +142,9 @@ fn problem_name(problem: Option<&HeaderProblem>) -> &'static str {
 }
 
 /// Appends what a file says about itself as a JSON object:
-/// `{"summary","tags":[texts],"keywords":[texts],"names":[{"name","kind"}],
-/// "links":[{"target","kind"}],"fields":[{"name","value"}],
+/// `{"summary","tags":[texts],"keywords":[texts],"names":[{"name","kind","after","until"}],
+/// "links":[{"target","kind","note","after","until"}],"fields":[{"name","value","groups"}],
+/// "history":[{"until","note","fields"}],
 /// "unusable":[entries],"problem":"invalid"|"notEntries"|null}`. The entries have their names
 /// in the header.
 pub fn metadata(out: &mut String, metadata: &Metadata, header: &HeaderMetadata) {
@@ -157,18 +158,43 @@ pub fn metadata(out: &mut String, metadata: &Metadata, header: &HeaderMetadata) 
     let names = metadata.names.iter();
     pairs(
         out,
-        ["name", "kind"],
-        names.map(|n| [n.name.as_deref(), n.kind.as_deref()]),
+        ["name", "kind", "after", "until"],
+        names.map(|n| {
+            let Times { after, until } = &n.times;
+            let times = [after.as_deref(), until.as_deref()];
+            [n.name.as_deref(), n.kind.as_deref(), times[0], times[1]]
+        }),
     );
     out.push_str(",\"links\":");
     let links = metadata.links.iter();
     pairs(
         out,
-        ["target", "kind", "note"],
-        links.map(|l| [Some(l.target()), l.kind.as_deref(), l.note.as_deref()]),
+        ["target", "kind", "note", "after", "until"],
+        links.map(|l| {
+            let (kind, note) = (l.kind.as_deref(), l.note.as_deref());
+            let Times { after, until } = &l.times;
+            [
+                Some(l.target()),
+                kind,
+                note,
+                after.as_deref(),
+                until.as_deref(),
+            ]
+        }),
     );
     out.push_str(",\"fields\":");
     fields(out, &metadata.fields);
+    out.push_str(",\"history\":[");
+    for (i, past) in metadata.history.iter().enumerate() {
+        out.push_str(if i > 0 { ",{\"until\":" } else { "{\"until\":" });
+        string(out, &past.until);
+        out.push_str(",\"note\":");
+        string_or_null(out, past.note.as_deref());
+        out.push_str(",\"fields\":");
+        fields(out, &past.fields);
+        out.push('}');
+    }
+    out.push(']');
     out.push_str(",\"unusable\":");
     let unusable = header.unusable.iter().map(|e| e.key().to_owned());
     strings(out, &unusable.collect::<Vec<_>>());

@@ -3,6 +3,8 @@
 
 use std::collections::HashMap;
 
+use lexi_core::metadata::{EARLIER, Times, same_moment};
+
 use crate::index::{Index, LinkPlace, Listed, Target};
 use crate::names::{folded, same_name};
 use crate::project::text_stem;
@@ -255,8 +257,24 @@ pub struct LinkedFrom {
     pub kinds: Vec<Option<String>>,
     /// What is noted about each of these.
     pub notes: Vec<Option<String>>,
+    /// When each of these holds.
+    pub times: Vec<Times>,
     /// There is one in its text too.
     pub in_text: bool,
+}
+
+/// A moment, and what has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MomentUse {
+    pub name: String,
+    /// It is in the list of the project, or [`EARLIER`].
+    pub listed: bool,
+    /// The files that take place then, by a tag. Those in a folder with the tag are not here.
+    pub files: Vec<Listed>,
+    /// The entries with history until then, or a name or relationship that ends or begins.
+    pub profiles: Vec<Listed>,
+    /// The period that is described under the same name.
+    pub period: Option<Listed>,
 }
 
 /// An entry that was looked for.
@@ -281,6 +299,7 @@ impl Index {
                     file: file.clone(),
                     kinds: Vec::new(),
                     notes: Vec::new(),
+                    times: Vec::new(),
                     in_text: false,
                 });
             }
@@ -292,6 +311,8 @@ impl Index {
                     let link = links.and_then(|links| links.get(k));
                     last.kinds.push(link.and_then(|l| l.kind.clone()));
                     last.notes.push(link.and_then(|l| l.note.clone()));
+                    last.times
+                        .push(link.map(|l| l.times.clone()).unwrap_or_default());
                 }
             }
         }
@@ -439,6 +460,57 @@ impl Index {
             }
         }
         ranks
+    }
+
+    /// The moments of the project, `moments`, in their order, with what has them. Before them
+    /// comes [`EARLIER`] if it is used, and behind them those that only files name.
+    #[must_use]
+    pub fn moments(&self, moments: &[String]) -> Vec<MomentUse> {
+        let new = |name: &str, listed| MomentUse {
+            name: name.to_owned(),
+            listed,
+            files: Vec::new(),
+            profiles: Vec::new(),
+            period: None,
+        };
+        let listed = [EARLIER].into_iter().chain(moments.iter().map(|m| &**m));
+        let mut all: Vec<MomentUse> = listed.map(|m| new(m, true)).collect();
+        for file in self.files() {
+            let form = self.form_of(&file.path);
+            if form == Some(Form::Other(EntryType::Period)) {
+                let name = file.shown_name();
+                let same = all.iter_mut().find(|m| same_moment(&m.name, name));
+                if let Some(moment) = same {
+                    moment.period.get_or_insert_with(|| file.clone());
+                }
+            }
+            let Some(contents) = self.contents(&file.path) else {
+                continue;
+            };
+            let metadata = &contents.header.metadata;
+            for tag in metadata.tags.iter().filter(|_| form.is_none()) {
+                let moment = all
+                    .iter_mut()
+                    .find(|m| m.listed && same_moment(&m.name, tag));
+                if let Some(moment) = moment.filter(|m| m.files.last() != Some(file)) {
+                    moment.files.push(file.clone());
+                }
+            }
+            for name in metadata.moments() {
+                let at = all.iter().position(|m| same_moment(&m.name, name));
+                let at = at.unwrap_or_else(|| {
+                    all.push(new(name, false));
+                    all.len() - 1
+                });
+                if all[at].profiles.last() != Some(file) {
+                    all[at].profiles.push(file.clone());
+                }
+            }
+        }
+        if all[0].files.is_empty() && all[0].profiles.is_empty() {
+            all.remove(0);
+        }
+        all
     }
 
     /// How many links in the project say a path that begins with this folder. They change if it

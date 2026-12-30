@@ -131,6 +131,8 @@ it("remembers the part of the Information pane", () => {
   expect(loadInformation(s)).toBe("details");
   saveInformation("style", s);
   expect(loadInformation(s)).toBe("style");
+  saveInformation("moments", s);
+  expect(loadInformation(s)).toBe("moments");
   s.setItem("lexi.information", "other");
   expect(loadInformation(s)).toBe("details");
 });

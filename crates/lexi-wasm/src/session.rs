@@ -6,7 +6,7 @@ use std::fmt::Write;
 
 use lexi_core::find::{Finder, Match, Query};
 use lexi_core::markdown::{self, HeaderProblem, Source};
-use lexi_core::metadata::{Field, Link, Name};
+use lexi_core::metadata::{Bond, Field, Link, Name, Times};
 use lexi_core::style::Setting;
 use lexi_core::words::WordCount;
 use lexi_core::{
@@ -88,6 +88,12 @@ impl Session {
     pub fn explains(before: &str, after: &str, old: Vec<String>, new: Vec<String>) -> bool {
         let to: Relink = old.into_iter().zip(new).collect();
         markdown::same_but_title(&markdown::with_links(before, &to).0, after)
+    }
+
+    /// The same for a moment that has got another name.
+    pub fn explains_moment(before: &str, after: &str, from: &str, to: &str) -> bool {
+        let text = markdown::with_moment(before, from, to);
+        text.is_some_and(|text| markdown::same_but_title(&text, after))
     }
 
     /// The same for a file whose links have changed each in its own way, as when undoing takes
@@ -277,21 +283,28 @@ impl Session {
 
     /// Sets the names of an entry, as one step. `from` has the number that each has in the
     /// header now, or -1 for a new one; so what Lexi does not show of it stays. An empty text
-    /// stands for the name of the file, which can only have a kind, and comes first.
+    /// stands for the name of the file, which can only have a kind, and comes first. The last two are the moments after and until which each holds.
     pub fn set_names(
         &mut self,
         from: &[i32],
         names: Vec<String>,
         kinds: Vec<String>,
+        (after, until): (Vec<String>, Vec<String>),
         now: f64,
     ) -> Result<()> {
-        if names.len() != from.len() || kinds.len() != from.len() {
-            return Err("each name needs a number and a kind".to_owned());
+        let counts = [names.len(), kinds.len(), after.len(), until.len()];
+        if counts.iter().any(|count| *count != from.len()) {
+            return Err("each name needs a number, a kind and its times".to_owned());
         }
         let old = self.editor.document().metadata().names.clone();
         let filled = |text: String| Some(text.trim().to_owned()).filter(|t| !t.is_empty());
+        let mut times = (after.into_iter().zip(until)).map(|(a, u)| Times {
+            after: filled(a),
+            until: filled(u),
+        });
         let mut new = Vec::new();
         for ((from, name), kind) in from.iter().zip(names).zip(kinds) {
+            let times = times.next().unwrap_or_default();
             let mut one = match usize::try_from(*from) {
                 Ok(at) => old
                     .get(at)
@@ -299,7 +312,7 @@ impl Session {
                     .ok_or("This name is no longer there.")?,
                 Err(_) => Name::default(),
             };
-            (one.name, one.kind) = (filled(name), filled(kind));
+            (one.name, one.kind, one.times) = (filled(name), filled(kind), times);
             if one.name.is_some() || one.kind.is_some() || one.underline.is_some() {
                 new.push(one);
             }
@@ -341,6 +354,38 @@ impl Session {
     ) -> Result<()> {
         let text = text.trim_end();
         self.change_groups(field, now, |m| m.set_in_group(field, at, name, text))
+    }
+
+    /// Sets what a field was until a moment (ADR-0019); an empty text for nothing yet, and
+    /// `None` to take it out of the history.
+    pub fn set_past(
+        &mut self,
+        until: &str,
+        field: &str,
+        text: Option<&str>,
+        now: f64,
+    ) -> Result<()> {
+        let text = text.map(str::trim_end);
+        self.change_groups(field, now, |m| m.set_past(until, field, text))
+    }
+
+    pub fn set_past_note(&mut self, until: &str, note: &str, now: f64) -> Result<()> {
+        self.change_metadata(now, |m| m.set_past_note(until, note))
+    }
+
+    pub fn drop_past(&mut self, until: &str, now: f64) -> Result<()> {
+        self.change_metadata(now, |m| m.drop_past(until))
+    }
+
+    /// Lets the file take place at a moment, or at none in particular (ADR-0019). `moments` are
+    /// those of the project.
+    pub fn set_moment(&mut self, moment: Option<&str>, moments: &[String], now: f64) -> Result<()> {
+        self.change_metadata(now, |m| m.set_moment(moment, moments))
+    }
+
+    /// Gives a moment another name, as was done in the file on disk; no edit.
+    pub fn follow_moment(&mut self, from: &str, to: &str) {
+        self.editor.follow_moment(from, to);
     }
 
     /// Puts a new group with this field in front of the group `at`, or behind the last one.
@@ -407,8 +452,13 @@ impl Session {
             return Err(format!("There is a field \u{201c}{to}\u{201d} already."));
         }
         self.change_metadata(now, |m| {
-            for field in m.fields.iter_mut().filter(|f| f.name == name) {
-                to.clone_into(&mut field.name);
+            // What it was before goes along.
+            let past = m.history.iter_mut().map(|p| &mut p.fields);
+            for fields in past.chain([&mut m.fields]) {
+                if fields.iter().all(|f| f.name != to) {
+                    let same = fields.iter_mut().filter(|f| f.name == name);
+                    same.for_each(|f| to.clone_into(&mut f.name));
+                }
             }
         })
     }
@@ -418,31 +468,31 @@ impl Session {
         self.change_metadata(now, |m| m.links.push(Link::new(target, kind)))
     }
 
-    /// Gives the links of one kind that say one of `targets` the kind `into`, in one step;
+    /// Lets the links of one bond that say one of `targets` have the bond `into`, in one step;
     /// without it they go.
     /// By what they say and not by number: the header may have changed since it was read.
     pub fn change_links(
         &mut self,
         targets: &[String],
-        kind: Option<&str>,
-        into: Option<&str>,
+        bond: &Bond,
+        into: Option<&Bond>,
         now: f64,
     ) -> Result<()> {
         self.change_metadata(now, |m| {
-            m.change_links(kind, into, |target| targets.iter().any(|t| t == target));
+            m.change_links(bond, into, |target| targets.iter().any(|t| t == target));
         })
     }
 
-    /// Sets the note of the links of one kind that say one of `targets`, in one step.
+    /// Sets the note of the links of one bond that say one of `targets`, in one step.
     pub fn set_note(
         &mut self,
         targets: &[String],
-        kind: Option<&str>,
+        bond: &Bond,
         note: &str,
         now: f64,
     ) -> Result<()> {
         self.change_metadata(now, |m| {
-            m.set_note(kind, note, |target| targets.iter().any(|t| t == target));
+            m.set_note(bond, note, |target| targets.iter().any(|t| t == target));
         })
     }
 
@@ -1078,7 +1128,7 @@ mod tests {
         assert_eq!(
             s.metadata_json(),
             concat!(
-                r#"{"summary":null,"tags":[],"keywords":[],"names":[],"links":[{"target":"A","kind":"member of","note":null}],"fields":[],"#,
+                r#"{"summary":null,"tags":[],"keywords":[],"names":[],"links":[{"target":"A","kind":"member of","note":null,"after":null,"until":null}],"fields":[],"history":[],"#,
                 r#""unusable":[],"problem":null}"#
             )
         );
@@ -1088,14 +1138,14 @@ mod tests {
         s.set_words("tags", words.clone(), 0.0).unwrap();
         s.set_words("keywords", words[1..2].to_vec(), 0.0).unwrap();
         s.add_link("B", None, 0.0).unwrap();
-        s.change_links(&["A".into(), "C".into()], None, None, 0.0)
+        s.change_links(&["A".into(), "C".into()], &Bond::default(), None, 0.0)
             .unwrap();
         assert!(s.set_words("names", Vec::new(), 0.0).is_err());
         let json = s.metadata_json();
         assert!(json.starts_with(
-            r#"{"summary":"One\ntwo","tags":["b","a"],"keywords":["a"],"names":[],"links":[{"target":"A","kind":"member of","note":null},{"target":"B","kind":null,"note":null}]"#
+            r#"{"summary":"One\ntwo","tags":["b","a"],"keywords":["a"],"names":[],"links":[{"target":"A","kind":"member of","note":null,"after":null,"until":null},{"target":"B","kind":null,"note":null,"after":null,"until":null}]"#
         ), "{json}");
-        s.change_links(&["A".into()], Some("member of"), None, 0.0)
+        s.change_links(&["A".into()], &Bond::of(Some("member of")), None, 0.0)
             .unwrap();
         assert!(!s.markdown().contains("member of") && s.markdown().contains("to: \"[[B]]\""));
         // Each is one step. Taking out what is not there is none.
@@ -1120,7 +1170,9 @@ mod tests {
         let mut s = Session::from_markdown(text);
         let json = s.metadata_json();
         assert!(
-            json.contains(r#""names":[{"name":"Red","kind":"nickname"}]"#),
+            json.contains(
+                r#""names":[{"name":"Red","kind":"nickname","after":null,"until":null}]"#
+            ),
             "{json}"
         );
         assert!(
@@ -1130,16 +1182,21 @@ mod tests {
         let words = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
         let names = words(&["Rust", " Mara ", ""]);
         let kinds = words(&["nickname", "", "full name"]);
-        s.set_names(&[0, -1, -1], names, kinds, 0.0).unwrap();
+        let none = |n| (vec![String::new(); n], vec![String::new(); n]);
+        s.set_names(&[0, -1, -1], names, kinds, none(3), 0.0)
+            .unwrap();
         let names = "names:\n  - kind: full name\n  - name: Rust\n    kind: nickname\n    underline: false\n  - name: Mara\n";
         assert!(s.markdown().contains(names), "{}", s.markdown());
-        s.set_names(&[1], words(&["Rust"]), words(&["nickname"]), 0.0)
+        s.set_names(&[1], words(&["Rust"]), words(&["nickname"]), none(1), 0.0)
             .unwrap();
         assert!(!s.markdown().contains("full name") && !s.markdown().contains("Mara"));
         assert!(s.markdown().contains("underline: false"));
         let one = words(&["a"]);
-        assert!(s.set_names(&[5], one.clone(), one.clone(), 0.0).is_err());
-        assert!(s.set_names(&[], one.clone(), one, 0.0).is_err());
+        assert!(
+            s.set_names(&[5], one.clone(), one.clone(), none(1), 0.0)
+                .is_err()
+        );
+        assert!(s.set_names(&[], one.clone(), one, none(1), 0.0).is_err());
 
         s.set_field("Age", "44", 0.0).unwrap();
         s.set_field(" Role ", "Keeper\nof the light \n", 0.0)
@@ -1172,7 +1229,7 @@ mod tests {
         assert!(s.set_in_group("Outfits", 3, "Name", "a", 0.0).is_err());
         s.drop_group("Outfits", 0, 0.0).unwrap();
         assert_eq!(s.markdown(), text);
-        s.set_note(&["Tom".into()], Some("guards"), "at night", 0.0)
+        s.set_note(&["Tom".into()], &Bond::of(Some("guards")), "at night", 0.0)
             .unwrap();
         assert!(s.metadata_json().contains(r#""note":"at night""#));
         while s.undo().unwrap() {}
@@ -1227,5 +1284,52 @@ mod tests {
                 .contains(r#""kind":"heading","level":2,"align":"center""#)
         );
         assert!(s.set_align("middle", 0.0).is_err());
+    }
+
+    #[test]
+    fn a_history_is_changed_in_steps() {
+        let mut s = Session::from_markdown("One\n");
+        s.set_field("Age", "31", 0.0).unwrap();
+        s.set_past("Book 1", "Age", Some("24\n"), 0.0).unwrap();
+        s.set_past_note("book 1", "Married", 0.0).unwrap();
+        s.set_past("Book 2", "Secret", Some(""), 0.0).unwrap();
+        let voss = (vec!["Voss".to_owned()], vec!["family name".to_owned()]);
+        let times = (vec![String::new()], vec!["Book 1".to_owned()]);
+        s.set_names(&[-1], voss.0, voss.1, times, 0.0).unwrap();
+        let json = s.metadata_json();
+        let history = r#""history":[{"until":"Book 1","note":"Married","fields":[{"name":"Age","value":"24","groups":[]}]},{"until":"Book 2","note":null,"fields":[{"name":"Secret","value":"","groups":[]}]}]"#;
+        assert!(json.contains(history), "{json}");
+        let name =
+            r#""names":[{"name":"Voss","kind":"family name","after":null,"until":"Book 1"}]"#;
+        assert!(json.contains(name), "{json}");
+        // The value from before goes along with a field.
+        s.rename_field("Age", "Years", 0.0).unwrap();
+        assert!(!s.markdown().contains("Age"));
+
+        // Another name for the moment is no step, and no undo brings the old one back.
+        let before = s.markdown();
+        s.follow_moment("Book 1", "The storm");
+        assert!(Session::explains_moment(
+            &before,
+            &s.markdown(),
+            "Book 1",
+            "The storm"
+        ));
+        assert!(!Session::explains_moment(
+            &before,
+            "One\n",
+            "Book 1",
+            "The storm"
+        ));
+        s.drop_past("the storm", 0.0).unwrap();
+        s.undo().unwrap();
+        assert!(s.markdown().contains("until: The storm\n    note: Married"));
+        while s.undo().unwrap() {
+            assert!(!s.markdown().contains("Book 1"));
+        }
+        assert_eq!(s.markdown(), "One\n");
+        while s.redo().unwrap() {
+            assert!(!s.markdown().contains("Book 1"));
+        }
     }
 }

@@ -991,6 +991,24 @@ impl Editor {
         self.follow_lengths(&resized);
     }
 
+    /// Gives a moment another name, as was done in the files on disk. That is no edit, as with
+    /// [`follow_links`](Self::follow_links).
+    pub fn follow_moment(&mut self, from: &str, to: &str) {
+        if self.doc.metadata.has_moment(from, true) {
+            self.doc.metadata.rename_moment(from, to);
+            self.changes.metadata = true;
+        }
+        for group in self.undo.iter_mut().chain(&mut self.redo) {
+            group.each_mut(&mut |tx| {
+                for step in &mut tx.steps {
+                    if let Step::SetMetadata { metadata } = step {
+                        metadata.rename_moment(from, to);
+                    }
+                }
+            });
+        }
+    }
+
     /// Lets the links lead where those of `other` lead, which is this document as it is on
     /// disk now, or before something was written in it. That is no edit, as with
     /// [`follow_links`](Self::follow_links), and the undo history stays as it is. Returns

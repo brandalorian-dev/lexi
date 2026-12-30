@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isAssigned, kindGroups, linksOf, otherSide, wordsIn, type FileLinks, type FileGroup, type LinkedFrom, type LinkTarget, type Lookup, type Relationship, type RowGroup } from "./details";
+import { ALWAYS } from "./moments";
 
 const kind = (name: string, other: string | null, ...between: Relationship["between"]): Relationship => ({
   name,
@@ -25,11 +26,12 @@ const lookup = (targets: LinkTarget[], from: Lookup["from"] = []): Lookup => ({
   from,
   relationships: KINDS,
 });
-const link = (target: string, kind: string | null = null, note: string | null = null) => ({ target, kind, note });
+const link = (target: string, kind: string | null = null, note: string | null = null) => ({ target, kind, note, after: null, until: null });
 const linked = (name: string, kinds: LinkedFrom["kinds"], inText = false, group?: FileGroup): LinkedFrom => ({
   file: file(name, group),
   kinds,
   notes: kinds.map(() => null),
+  times: kinds.map(() => ALWAYS),
   inText,
 });
 const show = (groups: readonly RowGroup[]): string[] =>
@@ -99,12 +101,28 @@ describe("linksOf", () => {
     expect(found.relations.map((r) => r.note)).toEqual(["at the harbor", "left early"]);
   });
 
+  it("keeps a relationship apart from the one it was before", () => {
+    const then = { after: null, until: "Book 1" };
+    const links = [link("Mara", "friend of"), { ...link("Mara", "friend of"), ...then }];
+    const from = [{ ...linked("Mara", ["friend of"]), times: [then] }];
+    const found = linksOf("characters/Me.md", links, [], lookup([to("Mara"), to("Mara")], from));
+    expect(found.relations.map((r) => [r.times.until, r.other])).toEqual([[null, null], ["Book 1", "friend of"]]);
+  });
+
+  it("knows when links without a kind hold", () => {
+    const then = { after: null, until: "Book 1" };
+    const from = [{ ...linked("Mara", [null]), times: [then] }, { ...linked("Ada", [null]), times: [then] }];
+    const found = linksOf("research/Me.md", [{ ...link("Mara"), ...then }, link("Mara")], [], lookup([to("Mara"), to("Mara")], from));
+    expect(found.to[0]?.rows[0]).toMatchObject({ times: [then, ALWAYS], otherTimes: [then] });
+    expect(found.from[0]?.rows[0]).toMatchObject({ times: [], otherTimes: [then] });
+  });
+
   it("names those that lead nowhere", () => {
     const targets: LinkTarget[] = [{ leads: "nowhere" }, { leads: "unclear" }, { leads: "here" }, { leads: "nowhere" }];
     const found = linksOf("a.md", [link("Gone"), link("Two"), link("#Here")], ["Gone"], lookup(targets));
     expect(found.lost).toEqual([
-      { target: "Gone", kind: null, unclear: false, own: true },
-      { target: "Two", kind: null, unclear: true, own: true },
+      { target: "Gone", kind: null, times: ALWAYS, unclear: false, own: true },
+      { target: "Two", kind: null, times: ALWAYS, unclear: true, own: true },
     ]);
     expect(found.to).toEqual([]);
   });

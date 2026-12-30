@@ -3,6 +3,7 @@
 // The view with the real engine; needs the package built first (`pnpm wasm`). What
 // depends on a real webview is in app/e2e.
 
+import { bondOf } from "../details";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -88,10 +89,10 @@ describe("what a file says about itself", () => {
     expect(view.changeMetadata((ed, now) => ed.setWords("tags", ["a", "b"], now))).toBeNull();
     for (const name of ["Mara", "Tom", "Mara"]) view.changeMetadata((ed, now) => ed.addLink(name, undefined, now));
     expect(stats.metadata).toMatchObject({ summary: "One\ntwo", tags: ["a", "b"] });
-    expect(doc.changeLinks(["Mara"], "near", { into: null })).toBeNull();
+    expect(doc.changeLinks(["Mara"], bondOf("near"), { into: null })).toBeNull();
     expect(stats.metadata?.links).toHaveLength(3);
-    expect(doc.changeLinks(["Mara"], null, { into: null })).toBeNull();
-    expect(stats.metadata?.links).toEqual([{ target: "Tom", kind: null, note: null }]);
+    expect(doc.changeLinks(["Mara"], bondOf(null), { into: null })).toBeNull();
+    expect(stats.metadata?.links).toEqual([{ target: "Tom", kind: null, note: null, after: null, until: null }]);
     view.undo();
     expect(stats.metadata?.links).toHaveLength(3);
 
@@ -99,12 +100,12 @@ describe("what a file says about itself", () => {
     let changes = 0;
     doc.onChange = () => changes++;
     const { revision } = doc;
-    expect(doc.changeLinks(["Tom"], null, { into: null })).toBeNull();
+    expect(doc.changeLinks(["Tom"], bondOf(null), { into: null })).toBeNull();
     expect([changes, doc.revision > revision]).toEqual([1, true]);
     expect(doc.metadata?.links.map((l) => l.target)).toEqual(["Mara", "Mara"]);
-    expect(doc.changeLinks(["Mara"], null, { note: "kind" })).toBeNull();
+    expect(doc.changeLinks(["Mara"], bondOf(null), { note: "kind" })).toBeNull();
     expect(doc.metadata?.links.map((l) => l.note)).toEqual(["kind", "kind"]);
-    expect(doc.changeLinks(["Mara"], null, { note: "" })).toBeNull();
+    expect(doc.changeLinks(["Mara"], bondOf(null), { note: "" })).toBeNull();
     doc.followLinks([["Mara", "Nora"]]);
     expect(doc.metadata?.links[0]?.target).toBe("Nora");
     view.show(doc);

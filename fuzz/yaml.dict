@@ -71,3 +71,8 @@
 "name_kinds:\x0a  - name: a\x0a    pattern: \"{b}\"\x0a"
 "    use: in front\x0a    for: characters\x0a"
 "compendium: Lore\x0a"
+# Moments and history (ADR-0019).
+"history:\x0a  - until: a\x0a    fields:\x0a      b: c\x0a"
+"    until: a\x0a"
+"    after: a\x0a"
+"moments:\x0a  - a\x0a  - b\x0a"

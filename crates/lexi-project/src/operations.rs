@@ -30,10 +30,12 @@ use crate::settings::Settings;
 mod compendium;
 mod links;
 mod metadata;
+mod moments;
 mod undo;
 
 pub(crate) use links::Links;
 pub use metadata::LinkChange;
+pub use moments::MomentChange;
 pub use undo::Undo;
 
 /// How often a `folder.yaml` that another program changes meanwhile is read again.
@@ -68,6 +70,10 @@ pub enum OperationError {
     Damaged,
     /// The header of the file cannot be read, or not be changed safely.
     Header,
+    /// There is no moment with this name.
+    NoMoment,
+    /// The moment is used, and nothing was given to take its place.
+    InUse,
     /// The system could not put it in the recycle bin.
     NoRecycleBin(String),
     File(FileError),
@@ -85,6 +91,8 @@ impl fmt::Display for OperationError {
             Self::NoOrigin => f.write_str("the folder it came from is not known or is gone"),
             Self::Damaged => f.write_str("the folder's folder.yaml cannot be understood"),
             Self::Header => f.write_str("the header at the top of the file cannot be changed"),
+            Self::NoMoment => f.write_str("there is no moment with this name"),
+            Self::InUse => f.write_str("the moment is in use"),
             Self::NoRecycleBin(e) => write!(f, "it could not be put in the recycle bin: {e}"),
             Self::File(e) => e.fmt(f),
         }
@@ -120,6 +128,8 @@ pub enum Notice {
     Records,
     /// Not all links in this file could follow.
     Links(String),
+    /// This file or folder has kept the old name of a moment.
+    Moments(String),
 }
 
 /// What an operation has done.
@@ -135,6 +145,11 @@ pub struct Done {
     /// What links said, by [`lexi_core::link_name`], and what they say now. Only with
     /// [`Project::following`].
     pub links: Vec<(String, String)>,
+    /// The name that a moment had, and what it is called now or what has taken its place.
+    pub moments: Option<(String, String)>,
+    /// The only files in which it is that name now. The others can have had it before, for
+    /// another moment. `None` if none had.
+    pub moments_in: Option<Vec<String>>,
 }
 
 type Result<T, E = OperationError> = std::result::Result<T, E>;
@@ -1235,5 +1250,7 @@ use tests::before_change;
 
 #[cfg(test)]
 mod links_tests;
+#[cfg(test)]
+mod moments_tests;
 #[cfg(test)]
 mod tests;
