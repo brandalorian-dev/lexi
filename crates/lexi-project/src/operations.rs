@@ -17,20 +17,23 @@ use std::path::{Path, PathBuf};
 use lexi_core::markdown::with_title;
 use lexi_core::yaml::{Record, Value};
 
+use crate::details::Form;
 use crate::file::{self, Expect, FileError, retry};
 use crate::names::{compare, disk_name, same_name};
 use crate::project::{
-    ARCHIVE, FIXED, FOLDER_FILE, Fixed, Folder, FolderProblem, PROJECT_FILE, PUBLICATIONS, Project,
+    ARCHIVE, FOLDER_FILE, Fixed, Folder, FolderProblem, PROJECT_FILE, PUBLICATIONS, Project,
     inside, order_and_title, read_folder, read_title, taken, text_stem, title_for,
 };
 use crate::recycle_bin;
 use crate::settings::Settings;
 
+mod compendium;
 mod links;
 mod metadata;
 mod undo;
 
 pub(crate) use links::Links;
+pub use metadata::LinkChange;
 pub use undo::Undo;
 
 /// How often a `folder.yaml` that another program changes meanwhile is read again.
@@ -51,6 +54,8 @@ pub enum OperationError {
     NotInProject,
     /// One of the project's fixed folders.
     Fixed,
+    /// The Compendium cannot have this name.
+    BadName,
     /// The folder to put something in is a file or a link.
     NotAFolder,
     /// A folder cannot be put into itself.
@@ -73,6 +78,7 @@ impl fmt::Display for OperationError {
         match self {
             Self::NotInProject => f.write_str("it is not in the project"),
             Self::Fixed => f.write_str("it is one of the project's fixed folders"),
+            Self::BadName => f.write_str("this name cannot be used"),
             Self::NotAFolder => f.write_str("it is not a folder"),
             Self::IntoItself => f.write_str("a folder cannot be put into itself"),
             Self::Exists => f.write_str("there is a file or folder with this name already"),
@@ -134,7 +140,8 @@ pub struct Done {
 type Result<T, E = OperationError> = std::result::Result<T, E>;
 
 impl Project {
-    /// Makes an empty Markdown file in `folder` and returns its path. Without a `place`
+    /// Makes a Markdown file in `folder` and returns its path. It is empty, but for an entry of
+    /// the Compendium, which starts with the headings of its type. Without a `place`
     /// it comes last; where names decide the order, the place does not matter.
     ///
     /// # Errors
@@ -143,7 +150,9 @@ impl Project {
         let name = text_stem(name).unwrap_or(name);
         let disk = format!("{}.md", disk_name(name));
         let title = full_name(name, &disk_name(name));
-        let text = with_title("", title).map_err(|_| OperationError::Damaged)?;
+        let form = Form::of(&inside(folder, &disk), self.compendium());
+        let text = form.map(Form::page).unwrap_or_default();
+        let text = with_title(&text, title).map_err(|_| OperationError::Damaged)?;
         self.make(folder, &disk, place, true, |path| {
             file::write(path, &text, &Expect::New)?;
             Ok(())
@@ -635,14 +644,14 @@ impl Project {
     /// The fixed folders in the fixed folder at `path`; `None` for any other path. It
     /// goes by what is on disk, as the tree does: a file can have taken the name of a
     /// fixed folder, or a second folder can differ from it only in case.
-    fn fixed_in(&self, path: &str) -> Option<&'static [Fixed]> {
-        let mut fixed = FIXED;
+    fn fixed_in(&self, path: &str) -> Option<Vec<Fixed<'_>>> {
+        let mut fixed = self.fixed().to_vec();
         if path.is_empty() {
             return Some(fixed);
         }
         let mut disk = self.root().to_owned();
         for name in path.split('/') {
-            let Fixed(usual, within) = fixed.iter().find(|f| same_name(f.0, name))?;
+            let Fixed(usual, within) = *fixed.iter().find(|f| same_name(f.0, name))?;
             let mut there: Vec<String> = fs::read_dir(&disk)
                 .into_iter()
                 .flatten()
@@ -651,7 +660,7 @@ impl Project {
                 .filter(|n| same_name(n, name))
                 .collect();
             there.sort();
-            let chosen = there.iter().find(|n| n == usual).or(there.first());
+            let chosen = there.iter().find(|n| *n == usual).or(there.first());
             if let Some(chosen) = chosen {
                 let is_other = chosen != name && there.iter().any(|n| n == name);
                 if is_other || !disk.join(chosen).is_dir() {
@@ -659,7 +668,7 @@ impl Project {
                 }
             }
             disk.push(chosen.map_or(name, String::as_str));
-            fixed = within;
+            fixed = within.to_vec();
         }
         Some(fixed)
     }
@@ -685,9 +694,9 @@ impl Project {
 
     /// The contents of one folder, without those of the folders in it.
     fn list(&self, path: &str) -> Folder {
-        let fixed = self.fixed_in(path).unwrap_or(&[]);
+        let fixed = self.fixed_in(path).unwrap_or_default();
         let disk = self.root().join(path);
-        read_folder(&disk, path, fixed, self.in_publications(path), false).0
+        read_folder(&disk, path, &fixed, self.in_publications(path), false).0
     }
 
     /// The fixed folders are in front, so behind one of them is first.
@@ -710,7 +719,7 @@ impl Project {
 
     /// Whether a name is taken in a folder, also by a fixed folder that is missing.
     fn is_taken(&self, folder: &str, name: &str) -> Result<bool> {
-        let fixed = self.fixed_in(folder).unwrap_or(&[]);
+        let fixed = self.fixed_in(folder).unwrap_or_default();
         Ok(fixed.iter().any(|f| same_name(f.0, name)) || taken(&self.root().join(folder), name)?)
     }
 

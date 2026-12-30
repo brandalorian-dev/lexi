@@ -7,8 +7,10 @@
 pub mod details;
 pub mod file;
 pub mod index;
+pub mod name_kinds;
 pub mod names;
 pub mod operations;
 pub mod project;
 mod recycle_bin;
+pub mod relationships;
 pub mod settings;

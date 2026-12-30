@@ -1,0 +1,296 @@
+// The names of an entry (docs/profiles/character.md, section 3): what is built from what, how
+// built names follow their parts, and taking a name apart. The first name is that of the file.
+
+/** A kind of name that an entry can have (`NameKindData` in app/src-tauri). */
+export interface NameKind {
+  readonly name: string;
+  /** Under what it stands in the menu; null for one of the project's own. */
+  readonly heading: string | null;
+  readonly usage: "alone" | "within" | "inFront" | "behind" | "built";
+  /** What one that is built can be built from, such as "{given name} {family name}". */
+  readonly patterns: readonly string[];
+}
+
+/** A kind that the user makes for the project. */
+export interface NewNameKind {
+  readonly name: string;
+  readonly usage: "in front" | "behind" | null;
+  /** What it is built from; it has no usage then. */
+  readonly pattern: string | null;
+}
+
+/** A name in the header. One without a text is that of the file. */
+export interface NameEntry {
+  readonly name: string | null;
+  readonly kind: string | null;
+}
+
+/** One as it is to be: `from` is its number in the header now, or -1 if it is new. */
+export interface NameRow extends NameEntry {
+  readonly from: number;
+}
+
+export const GIVEN = "given name";
+export const FAMILY = "family name";
+export const FULL = "full name";
+/** What the form of a character always shows. */
+export const MAIN_NAMES: readonly string[] = [GIVEN, FAMILY, FULL];
+
+const isSame = (a: string | null, b: string): boolean => a?.toLowerCase() === b.toLowerCase();
+
+/** What the names of an entry depend on. */
+export interface NameContext {
+  /** The name of the file. */
+  readonly file: string;
+  readonly isCharacter: boolean;
+  readonly kinds: readonly NameKind[];
+  /** Most characters of the project have their family name in front. */
+  readonly familyFirst: boolean;
+}
+
+export function rowsOf(names: readonly NameEntry[]): NameRow[] {
+  return names.map(({ name, kind }, from) => ({ name, kind, from }));
+}
+
+/** The first name of each kind, by the kind in lower case. */
+function partsOf(rows: readonly NameEntry[], { file, isCharacter }: NameContext): Map<string, string> {
+  const parts = new Map<string, string>();
+  for (const { name, kind } of rows) {
+    const key = kind?.toLowerCase();
+    if (key && !parts.has(key)) parts.set(key, name ?? file);
+  }
+  // A character called by one word has that as the given name, until it is said to be another.
+  if (isCharacter && !parts.has(GIVEN) && !fileKind(rows) && !/\s/.test(file)) parts.set(GIVEN, file);
+  parts.set("name", file);
+  return parts;
+}
+
+const fileKind = (rows: readonly NameEntry[]): string | null => rows.find((r) => r.name === null)?.kind ?? null;
+
+/** The text of the first name of a kind; empty if there is none. */
+export function nameOf(rows: readonly NameEntry[], kind: string, context: NameContext): string {
+  return partsOf(rows, context).get(kind.toLowerCase()) ?? "";
+}
+
+/** Fills a pattern in. Parts that are missing are left out with their space. */
+export function build(pattern: string, part: (kind: string) => string | undefined): string {
+  let text = "";
+  for (const piece of pattern.split(/(\{[^{}]*\})/)) {
+    const [, wanted] = /^\{([^{}]*)\}$/.exec(piece) ?? [];
+    if (wanted === undefined) {
+      text += piece;
+      continue;
+    }
+    const [kind = "", form] = wanted.split(":").map((w) => w.trim());
+    const found = part(kind.toLowerCase()) ?? "";
+    const value = form === "initial" ? (Array.from(found)[0] ?? "").toUpperCase() : found;
+    // Mara-san; Mara Voss, PhD.
+    if (value.startsWith("-")) text = text.trimEnd();
+    else if (isSame("professional qualifications", kind) && value && text.trim()) text = `${text.trimEnd()}, `;
+    text += value;
+  }
+  return text
+    .replace(/“”|""/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * What a kind of name can be built to, each once. Not what only repeats one of the parts, or
+ * lacks all of them.
+ */
+export function variants(kind: NameKind | undefined, rows: readonly NameEntry[], context: NameContext): string[] {
+  const parts = partsOf(rows, context);
+  const found: string[] = [];
+  for (const pattern of kind?.patterns ?? []) {
+    const wanted = Array.from(pattern.matchAll(/\{([^{}:]*)/g), ([, name = ""]) => name.trim().toLowerCase());
+    if (!wanted.some((name) => parts.has(name))) continue;
+    const text = build(pattern, (name) => parts.get(name));
+    const isPart = wanted.some((name) => parts.get(name) === text);
+    if (text !== "" && !isPart && !found.includes(text)) found.push(text);
+  }
+  return found;
+}
+
+const kindOf = (kinds: readonly NameKind[], name: string | null): NameKind | undefined =>
+  kinds.find((k) => isSame(name, k.name));
+
+/** What Lexi would build for a kind first: names go in the order that the project mostly has. */
+export function firstVariant(kind: NameKind | undefined, rows: readonly NameEntry[], context: NameContext): string | null {
+  const all = variants(kind, rows, context);
+  return (isSame(FULL, kind?.name ?? "") && context.familyFirst ? all[1] : undefined) ?? all[0] ?? null;
+}
+
+/** The names after a change of some: built ones follow their parts. */
+function settled(before: readonly NameRow[], after: readonly NameRow[], context: NameContext): NameRow[] {
+  const { file, kinds, isCharacter } = context;
+  let rows: NameRow[] = [];
+  for (const row of after) {
+    const kind = kindOf(kinds, row.kind);
+    const text = row.name ?? file;
+    const was = variants(kind, before, context).indexOf(text);
+    // It was typed, now or before, and stays so.
+    const isKept = before.some((b) => b.from === row.from && b.name === row.name && b.kind === row.kind);
+    if (was < 0 || !isKept) {
+      rows.push(row);
+      continue;
+    }
+    const all = variants(kind, after, context);
+    const now = all[was] ?? all[0];
+    if (now === text) rows.push(row);
+    else if (row.name !== null) rows.push(...(now === undefined ? [] : [{ ...row, name: now }]));
+    // The file keeps its name until the user renames it.
+    else rows.push({ ...row, kind: null }, ...(now === undefined ? [] : [{ from: -1, name: now, kind: row.kind }]));
+  }
+  if (isCharacter) {
+    const has = (kind: string): boolean => rows.some((r) => isSame(r.kind, kind));
+    const isImplied = !has(GIVEN) && nameOf(rows, GIVEN, context) !== "";
+    if (isImplied && has(FAMILY)) rows = withFileKind(rows, GIVEN);
+    if (!has(FULL) && has(GIVEN) && has(FAMILY)) {
+      const full = firstVariant(kindOf(kinds, FULL), rows, context);
+      if (full !== null) rows.push({ from: -1, name: full, kind: FULL });
+    }
+    // The file has that name already.
+    const same = rows.find((r) => r.name === file && isSame(r.kind, FULL));
+    if (same) rows = withFileKind(rows.filter((r) => r !== same), FULL);
+  }
+  return rows.filter((r) => r.name !== null || r.kind !== null || r.from >= 0);
+}
+
+/** Says of what kind the name of the file is. */
+export function withFileKind(rows: readonly NameRow[], kind: string | null): NameRow[] {
+  const at = rows.findIndex((r) => r.name === null);
+  const row = { from: rows[at]?.from ?? -1, name: null, kind };
+  return at < 0 ? [row, ...rows] : rows.map((r, i) => (i === at ? row : r));
+}
+
+/** Sets the first name of a kind, or takes it away if the text is empty. */
+export function withName(rows: readonly NameRow[], kind: string, typed: string, context: NameContext): NameRow[] {
+  const text = typed.trim();
+  if (text === nameOf(rows, kind, context)) return [...rows];
+  const at = rows.findIndex((r) => isSame(r.kind, kind));
+  let next: NameRow[] = [...rows];
+  const row = next[at];
+  if (row && row.name !== null) {
+    if (text === "") next.splice(at, 1);
+    else next[at] = { ...row, name: text };
+  } else {
+    // The file is called by it now, or by one word that counted as the given name.
+    if (row) next = withFileKind(next, null);
+    if (text !== "") next.push({ from: -1, name: text, kind });
+  }
+  return settled(rows, next, context);
+}
+
+/** Changes, adds (`at` is the number of names) or takes away one of the names. */
+export function withRow(rows: readonly NameRow[], at: number, row: NameEntry | null, context: NameContext): NameRow[] {
+  const next = [...rows];
+  if (row === null) next.splice(at, 1);
+  else next[at] = { ...row, from: rows[at]?.from ?? -1 };
+  return settled(rows, next, context);
+}
+
+/** Adds what a name was taken apart to. */
+export function withParts(rows: readonly NameRow[], parts: readonly NameEntry[], context: NameContext): NameRow[] {
+  return settled(rows, [...rows, ...parts.map((p) => ({ ...p, from: -1 }))], context);
+}
+
+/**
+ * What the file of a character is to be called: by the full name, or the given name if there
+ * is no other. Null if it is called so already, or nothing says how.
+ */
+export function fileNameFor(rows: readonly NameEntry[], { file, isCharacter }: NameContext): string | null {
+  if (!isCharacter) return null;
+  const named = (kind: string): string | null | undefined => rows.find((r) => isSame(r.kind, kind))?.name;
+  const full = named(FULL);
+  // Null: it is the name of the file.
+  const wanted = full === undefined ? named(GIVEN) : full;
+  return wanted === undefined || wanted === null || wanted === file ? null : wanted;
+}
+
+/** The names once the file is no longer called `old`, but by the full or given name. */
+export function afterRename(rows: readonly NameRow[], old: string, now: string): NameRow[] {
+  const at = rows.findIndex((r) => r.name === now && (isSame(r.kind, FULL) || isSame(r.kind, GIVEN)));
+  const next: NameRow[] = [];
+  for (const [i, row] of rows.entries()) {
+    if (i === at) next.unshift({ ...row, name: null });
+    // What it was called stays only if that was a name of some kind.
+    else if (row.name !== null) next.push(row);
+    else if (row.kind !== null) next.push({ ...row, name: old });
+  }
+  return next;
+}
+
+/** Words that belong to the family name after them. */
+const SMALL = new Set("van von der den de del della di da do dos du la le al el bin ibn ben bint ten ter zu zum zur af av of".split(" "));
+const GENERATION = /^(sr\.?|jr\.?|ii|iii|iv|v)$/i;
+
+/**
+ * The parts of a name such as "Captain Mara Anne Voss": what each could be. `titleKind` says
+ * of what kind a title is, if it is one. Empty if there is nothing to take apart.
+ */
+export function takeApart(name: string, titleKind: (title: string) => string | null, familyFirst = false): NameEntry[] {
+  const parts: NameEntry[] = [];
+  const [main = "", ...after] = name.split(",").map((part) => part.trim());
+  let words = main.split(/\s+/).filter((word) => word !== "");
+  if (words.length < 2) return [];
+  const suffixes: NameEntry[] = [];
+  for (const part of after.filter((p) => p !== "")) {
+    suffixes.push({ name: part, kind: GENERATION.test(part) ? "generational suffix" : "professional qualifications" });
+  }
+  // Titles in front, the longest first: Vice President.
+  for (let found = true; found && words.length > 1; ) {
+    found = false;
+    for (let count = Math.min(3, words.length - 1); count > 0 && !found; count--) {
+      const title = words.slice(0, count).join(" ");
+      const kind = titleKind(title);
+      if (kind === null) continue;
+      parts.push({ name: title, kind });
+      words = words.slice(count);
+      found = true;
+    }
+  }
+  if (words.length > 1 && GENERATION.test(words.at(-1) ?? "")) {
+    suffixes.unshift({ name: words.pop() ?? "", kind: "generational suffix" });
+  }
+  const [, stem, honorific] = /^(.+)(-(?:san|sama|kun|chan|sensei|senpai|dono))$/i.exec(words.at(-1) ?? "") ?? [];
+  if (stem !== undefined && honorific !== undefined) {
+    words[words.length - 1] = stem;
+    suffixes.push({ name: honorific, kind: "honorific suffix" });
+  }
+  const quoted = words.findIndex((word) => /^["“”'‘].+["“”'’]$/.test(word));
+  const nickname = quoted > 0 ? words.splice(quoted, 1)[0]?.slice(1, -1) : undefined;
+
+  if (words.length === 1) {
+    // Captain Voss, but Dr. Mara and her nickname tell nothing more.
+    parts.push({ name: words[0] ?? "", kind: parts.length > 0 ? FAMILY : GIVEN });
+  } else if (familyFirst) {
+    parts.push({ name: words.slice(1).join(" "), kind: GIVEN }, { name: words[0] ?? "", kind: FAMILY });
+  } else {
+    const small = words.findIndex((word, i) => i > 0 && i < words.length - 1 && SMALL.has(word.toLowerCase()));
+    const family = small > 0 ? small : words.length - 1;
+    parts.push({ name: words[0] ?? "", kind: GIVEN });
+    if (family > 1) parts.push({ name: words.slice(1, family).join(" "), kind: "middle name" });
+    parts.push({ name: words.slice(family).join(" "), kind: FAMILY });
+  }
+  if (nickname !== undefined) parts.push({ name: nickname, kind: "nickname" });
+  return [...parts, ...suffixes];
+}
+
+/** The kinds as they stand in a menu, under their headings; those of the project last. */
+export function kindGroups(kinds: readonly NameKind[]): Array<{ heading: string; kinds: NameKind[] }> {
+  const groups: Array<{ heading: string; kinds: NameKind[] }> = [];
+  for (const kind of kinds) {
+    const heading = kind.heading ?? "Own";
+    const group = groups.find((g) => g.heading === heading);
+    if (group) group.kinds.push(kind);
+    else groups.push({ heading, kinds: [kind] });
+  }
+  return groups;
+}
+
+/** A pattern with the names of its parts as they are now, to show what comes out. */
+export function example(pattern: string, rows: readonly NameEntry[], context: NameContext): string {
+  const parts = partsOf(rows, context);
+  return build(pattern, (kind) => parts.get(kind) ?? `[${kind}]`);
+}

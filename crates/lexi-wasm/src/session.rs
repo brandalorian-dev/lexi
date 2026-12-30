@@ -6,7 +6,7 @@ use std::fmt::Write;
 
 use lexi_core::find::{Finder, Match, Query};
 use lexi_core::markdown::{self, HeaderProblem, Source};
-use lexi_core::metadata::Link;
+use lexi_core::metadata::{Field, Link, Name};
 use lexi_core::style::Setting;
 use lexi_core::words::WordCount;
 use lexi_core::{
@@ -275,18 +275,174 @@ impl Session {
         }
     }
 
-    /// Adds a link to the header. `target` is as in `[[…]]`.
-    pub fn add_link(&mut self, target: &str, now: f64) -> Result<()> {
-        self.change_metadata(now, |m| m.links.push(Link::new(target, None)))
+    /// Sets the names of an entry, as one step. `from` has the number that each has in the
+    /// header now, or -1 for a new one; so what Lexi does not show of it stays. An empty text
+    /// stands for the name of the file, which can only have a kind, and comes first.
+    pub fn set_names(
+        &mut self,
+        from: &[i32],
+        names: Vec<String>,
+        kinds: Vec<String>,
+        now: f64,
+    ) -> Result<()> {
+        if names.len() != from.len() || kinds.len() != from.len() {
+            return Err("each name needs a number and a kind".to_owned());
+        }
+        let old = self.editor.document().metadata().names.clone();
+        let filled = |text: String| Some(text.trim().to_owned()).filter(|t| !t.is_empty());
+        let mut new = Vec::new();
+        for ((from, name), kind) in from.iter().zip(names).zip(kinds) {
+            let mut one = match usize::try_from(*from) {
+                Ok(at) => old
+                    .get(at)
+                    .cloned()
+                    .ok_or("This name is no longer there.")?,
+                Err(_) => Name::default(),
+            };
+            (one.name, one.kind) = (filled(name), filled(kind));
+            if one.name.is_some() || one.kind.is_some() || one.underline.is_some() {
+                new.push(one);
+            }
+        }
+        new.sort_by_key(|n| n.name.is_some());
+        self.change_metadata(now, |m| m.names = new)
     }
 
-    /// Takes the links of one kind that say one of `targets` out of the header, in one step.
-    /// By what they say and not by number: the header may have changed since it was read.
-    pub fn remove_links(&mut self, targets: &[String], kind: Option<&str>, now: f64) -> Result<()> {
+    /// Fills in a field of an entry; one without text goes.
+    pub fn set_field(&mut self, name: &str, text: &str, now: f64) -> Result<()> {
+        let (name, text) = (name.trim(), text.trim_end());
+        let fields = &self.editor.document().metadata().fields;
+        if (fields.iter()).any(|f| f.name == name && f.value.is_none()) {
+            return Err(format!("Lexi cannot change \u{201c}{name}\u{201d}."));
+        }
+        if name.is_empty() {
+            return Err("A field needs a name.".to_owned());
+        }
         self.change_metadata(now, |m| {
-            let is_one =
-                |l: &Link| l.kind.as_deref() == kind && targets.iter().any(|t| t == l.target());
-            m.links.retain(|l| !is_one(l));
+            if text.is_empty() {
+                m.fields.retain(|f| f.name != name);
+            } else if let Some(field) = m.fields.iter_mut().find(|f| f.name == name) {
+                field.value = Some(text.to_owned());
+            } else {
+                m.fields.push(Field::new(name, text));
+            }
+        })
+    }
+
+    /// Fills in a field of a group, such as one of the outfits; one without text goes, and with
+    /// its last one the group. A number behind the last group makes a new one.
+    pub fn set_in_group(
+        &mut self,
+        field: &str,
+        at: usize,
+        name: &str,
+        text: &str,
+        now: f64,
+    ) -> Result<()> {
+        let text = text.trim_end();
+        self.change_groups(field, now, |m| m.set_in_group(field, at, name, text))
+    }
+
+    /// Puts a new group with this field in front of the group `at`, or behind the last one.
+    pub fn insert_group(
+        &mut self,
+        field: &str,
+        at: usize,
+        name: &str,
+        text: &str,
+        now: f64,
+    ) -> Result<()> {
+        let text = text.trim_end();
+        self.change_groups(field, now, |m| m.insert_group(field, at, name, text))
+    }
+
+    fn change_groups(
+        &mut self,
+        field: &str,
+        now: f64,
+        change: impl Fn(&mut Metadata) -> bool,
+    ) -> Result<()> {
+        let mut is_possible = true;
+        self.change_metadata(now, |m| {
+            let mut changed = m.clone();
+            is_possible = change(&mut changed);
+            if is_possible {
+                *m = changed;
+            }
+        })?;
+        if is_possible {
+            Ok(())
+        } else {
+            Err(format!("Lexi cannot change \u{201c}{field}\u{201d}."))
+        }
+    }
+
+    pub fn drop_group(&mut self, field: &str, at: usize, now: f64) -> Result<()> {
+        self.change_metadata(now, |m| m.drop_group(field, at))
+    }
+
+    /// Whether the page lacks one of these headings.
+    pub fn lacks_headings(&self, levels: &[u8], texts: &[String]) -> bool {
+        !(self.editor)
+            .missing_headings(&headings(levels, texts))
+            .is_empty()
+    }
+
+    /// Adds those that it lacks at its end, as one step.
+    pub fn add_headings(&mut self, levels: &[u8], texts: &[String], now: f64) -> Result<()> {
+        let added = self
+            .editor
+            .add_missing_headings(&headings(levels, texts), now);
+        added.map_err(|e| e.to_string())
+    }
+
+    /// Gives a field another name.
+    pub fn rename_field(&mut self, name: &str, to: &str, now: f64) -> Result<()> {
+        let to = to.trim();
+        let fields = &self.editor.document().metadata().fields;
+        if to.is_empty() || to == name {
+            return Ok(());
+        }
+        if fields.iter().any(|f| f.name == to) {
+            return Err(format!("There is a field \u{201c}{to}\u{201d} already."));
+        }
+        self.change_metadata(now, |m| {
+            for field in m.fields.iter_mut().filter(|f| f.name == name) {
+                to.clone_into(&mut field.name);
+            }
+        })
+    }
+
+    /// Adds a link to the header, with a kind for a relationship. `target` is as in `[[…]]`.
+    pub fn add_link(&mut self, target: &str, kind: Option<&str>, now: f64) -> Result<()> {
+        self.change_metadata(now, |m| m.links.push(Link::new(target, kind)))
+    }
+
+    /// Gives the links of one kind that say one of `targets` the kind `into`, in one step;
+    /// without it they go.
+    /// By what they say and not by number: the header may have changed since it was read.
+    pub fn change_links(
+        &mut self,
+        targets: &[String],
+        kind: Option<&str>,
+        into: Option<&str>,
+        now: f64,
+    ) -> Result<()> {
+        self.change_metadata(now, |m| {
+            m.change_links(kind, into, |target| targets.iter().any(|t| t == target));
+        })
+    }
+
+    /// Sets the note of the links of one kind that say one of `targets`, in one step.
+    pub fn set_note(
+        &mut self,
+        targets: &[String],
+        kind: Option<&str>,
+        note: &str,
+        now: f64,
+    ) -> Result<()> {
+        self.change_metadata(now, |m| {
+            m.set_note(kind, note, |target| targets.iter().any(|t| t == target));
         })
     }
 
@@ -634,6 +790,11 @@ fn push_ids(out: &mut String, ids: impl Iterator<Item = BlockId>) {
     }
 }
 
+fn headings<'a>(levels: &[u8], texts: &'a [String]) -> Vec<(u8, &'a str)> {
+    let texts = texts.iter().map(String::as_str);
+    levels.iter().copied().zip(texts).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -917,7 +1078,7 @@ mod tests {
         assert_eq!(
             s.metadata_json(),
             concat!(
-                r#"{"summary":null,"tags":[],"keywords":[],"links":[{"target":"A","kind":"member of"}],"#,
+                r#"{"summary":null,"tags":[],"keywords":[],"names":[],"links":[{"target":"A","kind":"member of","note":null}],"fields":[],"#,
                 r#""unusable":[],"problem":null}"#
             )
         );
@@ -926,15 +1087,15 @@ mod tests {
         let words = ["b", " a ", "B", ""].map(str::to_owned).to_vec();
         s.set_words("tags", words.clone(), 0.0).unwrap();
         s.set_words("keywords", words[1..2].to_vec(), 0.0).unwrap();
-        s.add_link("B", 0.0).unwrap();
-        s.remove_links(&["A".into(), "C".into()], None, 0.0)
+        s.add_link("B", None, 0.0).unwrap();
+        s.change_links(&["A".into(), "C".into()], None, None, 0.0)
             .unwrap();
         assert!(s.set_words("names", Vec::new(), 0.0).is_err());
         let json = s.metadata_json();
         assert!(json.starts_with(
-            r#"{"summary":"One\ntwo","tags":["b","a"],"keywords":["a"],"links":[{"target":"A","kind":"member of"},{"target":"B","kind":null}]"#
+            r#"{"summary":"One\ntwo","tags":["b","a"],"keywords":["a"],"names":[],"links":[{"target":"A","kind":"member of","note":null},{"target":"B","kind":null,"note":null}]"#
         ), "{json}");
-        s.remove_links(&["A".into()], Some("member of"), 0.0)
+        s.change_links(&["A".into()], Some("member of"), None, 0.0)
             .unwrap();
         assert!(!s.markdown().contains("member of") && s.markdown().contains("to: \"[[B]]\""));
         // Each is one step. Taking out what is not there is none.
@@ -951,6 +1112,92 @@ mod tests {
         assert!(other.metadata_json().contains(r#""unusable":["tags"]"#));
         assert!(other.set_words("tags", vec!["a".into()], 0.0).is_err());
         other.set_summary("a", 0.0).unwrap();
+    }
+
+    #[test]
+    fn fills_in_the_form_of_an_entry() {
+        let text = "---\nnames:\n  - name: Red\n    kind: nickname\n    underline: false\nfields:\n  Age: 43\n  Pets:\n    - cat\n---\n\nText\n";
+        let mut s = Session::from_markdown(text);
+        let json = s.metadata_json();
+        assert!(
+            json.contains(r#""names":[{"name":"Red","kind":"nickname"}]"#),
+            "{json}"
+        );
+        assert!(
+            json.contains(r#""fields":[{"name":"Age","value":"43","groups":[]},{"name":"Pets","value":null,"groups":[]}]"#)
+        );
+        // The first name has only a kind, and stands before the others.
+        let words = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
+        let names = words(&["Rust", " Mara ", ""]);
+        let kinds = words(&["nickname", "", "full name"]);
+        s.set_names(&[0, -1, -1], names, kinds, 0.0).unwrap();
+        let names = "names:\n  - kind: full name\n  - name: Rust\n    kind: nickname\n    underline: false\n  - name: Mara\n";
+        assert!(s.markdown().contains(names), "{}", s.markdown());
+        s.set_names(&[1], words(&["Rust"]), words(&["nickname"]), 0.0)
+            .unwrap();
+        assert!(!s.markdown().contains("full name") && !s.markdown().contains("Mara"));
+        assert!(s.markdown().contains("underline: false"));
+        let one = words(&["a"]);
+        assert!(s.set_names(&[5], one.clone(), one.clone(), 0.0).is_err());
+        assert!(s.set_names(&[], one.clone(), one, 0.0).is_err());
+
+        s.set_field("Age", "44", 0.0).unwrap();
+        s.set_field(" Role ", "Keeper\nof the light \n", 0.0)
+            .unwrap();
+        assert!(s.set_field("Pets", "dog", 0.0).is_err() && s.set_field(" ", "a", 0.0).is_err());
+        assert!(s.rename_field("Age", "Role", 0.0).is_err());
+        s.rename_field("Age", "Years", 0.0).unwrap();
+        // Neither can one that Lexi cannot read get another name.
+        assert!(s.rename_field("Pets", "Animals", 0.0).is_err());
+        let fields =
+            "fields:\n  Years: 44\n  Pets:\n    - cat\n  Role: |-\n    Keeper\n    of the light\n";
+        assert!(s.markdown().contains(fields), "{}", s.markdown());
+        s.set_field("Role", " ", 0.0).unwrap();
+        assert!(!s.markdown().contains("Role"));
+        while s.undo().unwrap() {}
+        assert_eq!(s.markdown(), text);
+    }
+
+    #[test]
+    fn has_groups_and_notes() {
+        let text =
+            "---\nlinks:\n  - to: '[[Tom]]'\n    kind: guards\nfields:\n  Age: 43\n---\n\nText\n";
+        let mut s = Session::from_markdown(text);
+        s.set_in_group("Outfits", 0, "Name", "Oilskins ", 0.0)
+            .unwrap();
+        s.set_in_group("Outfits", 0, "Head", "Hood", 0.0).unwrap();
+        let outfits = r#"{"name":"Outfits","value":null,"groups":[[{"name":"Name","value":"Oilskins","groups":[]},{"name":"Head","value":"Hood","groups":[]}]]}"#;
+        assert!(s.metadata_json().contains(outfits), "{}", s.metadata_json());
+        assert!(s.set_in_group("Age", 0, "Name", "a", 0.0).is_err());
+        assert!(s.set_in_group("Outfits", 3, "Name", "a", 0.0).is_err());
+        s.drop_group("Outfits", 0, 0.0).unwrap();
+        assert_eq!(s.markdown(), text);
+        s.set_note(&["Tom".into()], Some("guards"), "at night", 0.0)
+            .unwrap();
+        assert!(s.metadata_json().contains(r#""note":"at night""#));
+        while s.undo().unwrap() {}
+        assert_eq!(s.markdown(), text);
+    }
+
+    #[test]
+    fn adds_the_headings_that_are_missing() {
+        let texts = ["Background", "Traits"].map(str::to_owned);
+        let mut s = Session::from_markdown("One\n\n### traits\n\nText\n");
+        assert!(s.lacks_headings(&[1, 2], &texts));
+        s.add_headings(&[1, 2], &texts, 0.0).unwrap();
+        let after = "One\n\n### traits\n\nText\n\n# Background\n";
+        assert_eq!(s.markdown(), after);
+        assert!(!s.lacks_headings(&[1, 2], &texts));
+        s.add_headings(&[1, 2], &texts, 0.0).unwrap();
+        assert!(s.undo().unwrap() && !s.can_undo());
+        // An empty page has no empty paragraph in front of them.
+        let mut s = Session::from_markdown("");
+        s.add_headings(&[1, 2], &texts, 0.0).unwrap();
+        assert_eq!(s.markdown(), "# Background\n\n## Traits\n");
+        s.insert_text("x", 0.0).unwrap();
+        assert_eq!(s.markdown(), "# xBackground\n\n## Traits\n");
+        while s.undo().unwrap() {}
+        assert_eq!(s.markdown(), "");
     }
 
     #[test]

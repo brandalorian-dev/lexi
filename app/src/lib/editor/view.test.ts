@@ -86,12 +86,12 @@ describe("what a file says about itself", () => {
     view.undo();
     expect(view.changeMetadata((ed, now) => ed.setSummary("One\ntwo", now))).toBeNull();
     expect(view.changeMetadata((ed, now) => ed.setWords("tags", ["a", "b"], now))).toBeNull();
-    for (const name of ["Mara", "Tom", "Mara"]) view.changeMetadata((ed, now) => ed.addLink(name, now));
+    for (const name of ["Mara", "Tom", "Mara"]) view.changeMetadata((ed, now) => ed.addLink(name, undefined, now));
     expect(stats.metadata).toMatchObject({ summary: "One\ntwo", tags: ["a", "b"] });
-    expect(doc.removeLinks(["Mara"], "near")).toBeNull();
+    expect(doc.changeLinks(["Mara"], "near", { into: null })).toBeNull();
     expect(stats.metadata?.links).toHaveLength(3);
-    expect(doc.removeLinks(["Mara"], null)).toBeNull();
-    expect(stats.metadata?.links).toEqual([{ target: "Tom", kind: null }]);
+    expect(doc.changeLinks(["Mara"], null, { into: null })).toBeNull();
+    expect(stats.metadata?.links).toEqual([{ target: "Tom", kind: null, note: null }]);
     view.undo();
     expect(stats.metadata?.links).toHaveLength(3);
 
@@ -99,13 +99,16 @@ describe("what a file says about itself", () => {
     let changes = 0;
     doc.onChange = () => changes++;
     const { revision } = doc;
-    expect(doc.removeLinks(["Tom"], null)).toBeNull();
+    expect(doc.changeLinks(["Tom"], null, { into: null })).toBeNull();
     expect([changes, doc.revision > revision]).toEqual([1, true]);
-    expect(doc.metadata?.links).toEqual([{ target: "Mara", kind: null }, { target: "Mara", kind: null }]);
+    expect(doc.metadata?.links.map((l) => l.target)).toEqual(["Mara", "Mara"]);
+    expect(doc.changeLinks(["Mara"], null, { note: "kind" })).toBeNull();
+    expect(doc.metadata?.links.map((l) => l.note)).toEqual(["kind", "kind"]);
+    expect(doc.changeLinks(["Mara"], null, { note: "" })).toBeNull();
     doc.followLinks([["Mara", "Nora"]]);
     expect(doc.metadata?.links[0]?.target).toBe("Nora");
     view.show(doc);
-    for (let i = 0; i < 6; i++) view.undo();
+    for (let i = 0; i < 8; i++) view.undo();
     expect(view.markdown()).toBe(text.replaceAll("[[Mara]]", "[[Nora|Mara]]"));
   });
 

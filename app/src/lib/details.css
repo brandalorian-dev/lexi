@@ -1,0 +1,134 @@
+/* What the parts of the Information pane have in common (DetailsPanel.svelte). Each rule
+   counts less than those of a component of its own. */
+
+:where(.details) .part {
+  margin-bottom: 0.9rem;
+}
+
+:where(.details) :is(label, h3) {
+  display: block;
+  font-size: 0.9rem;
+  font-weight: 600;
+  margin: 0 0 0.3rem;
+}
+
+:where(.details) h4 {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 0.6rem 0 0.2rem;
+}
+
+:where(.details) :is(input, select) {
+  font: inherit;
+  font-size: 0.85rem;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 0.25rem 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--text);
+}
+
+:where(.details) ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.85rem;
+}
+
+:where(.details) button {
+  font: inherit;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+:where(.details) .name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+:where(.details) .note {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+:where(.details) button.more {
+  font-size: 0.8rem;
+  color: var(--muted);
+  text-align: left;
+}
+
+:where(.details) :is(button.name, button.more):hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+:where(.details) button.drop,
+:where(.details) span.drop {
+  flex: none;
+  width: 1.4rem;
+  color: var(--muted);
+}
+
+:where(.details) button.drop:hover:not(:disabled) {
+  color: var(--text);
+}
+
+:where(.details) button.button {
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--chrome);
+  font-size: 0.85rem;
+}
+
+:where(.details) .rows li,
+:where(.details) .line {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.35rem;
+}
+
+:where(.details) .rows :is(input, select) {
+  flex: 1;
+  width: auto;
+}
+
+:where(.details) .none {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+/* Fields to make something new, such as a kind of relationship. */
+:where(.details) .make {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+:where(.details) :disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Only for screen readers. */
+:where(.details) .unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

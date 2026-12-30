@@ -117,6 +117,7 @@ export interface CommandContext {
   focusToolbar(): void;
   toggleDebugPanel(): void;
   showAbout(): void;
+  showSettings(): void;
 }
 
 export interface Command {
@@ -545,6 +546,16 @@ export const SELECT_ALL: Command = {
   isAvailable: ({ view }) => view !== undefined,
 };
 
+export const SETTINGS: Command = {
+  name: "settings",
+  label: "Settings…",
+  keys: ["Ctrl+,"],
+  scope: "window",
+  movesFocus: true,
+  once: true,
+  run: (context) => context.showSettings(),
+};
+
 export const ABOUT: Command = {
   name: "about",
   label: "About Lexi",
@@ -573,6 +584,7 @@ export const COMMANDS: readonly Command[] = [
   UPDATE_LINKS,
   LEAVE_LINKS,
   ABOUT,
+  SETTINGS,
   ...FILE_COMMANDS,
   ...TAB_COMMANDS,
   ...HISTORY_COMMANDS,

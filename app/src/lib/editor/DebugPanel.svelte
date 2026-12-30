@@ -1,6 +1,6 @@
 <script lang="ts">
   // The debug panel: sample documents, the Markdown output, the input event log and
-  // the timing harness. The input tests and docs/plans/M1_GATE.md use it. It is
+  // the timing harness. The input tests and docs/gates/M1_GATE.md use it. It is
   // hidden until Ctrl+Shift+D, or shown from the start with LEXI_DEBUG=1.
   import { onDestroy, untrack } from "svelte";
   import type { FileState } from "../files";

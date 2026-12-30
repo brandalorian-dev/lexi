@@ -27,6 +27,8 @@ export interface ProjectData {
   readonly name: string;
   /** `lexi.yaml` could be understood. */
   readonly readable: boolean;
+  /** What the Compendium is called, and its folder. */
+  readonly compendium: string;
   readonly style: ProjectStyle;
   readonly items: readonly ProjectItem[];
   readonly problems: readonly Problem[];
@@ -39,6 +41,13 @@ export interface ProjectStyle {
   readonly unusable: readonly StyleSetting[];
   /** Why the style can be neither read nor changed, if so. */
   readonly problem: "invalid" | "notEntries" | null;
+}
+
+/** What another name for the Compendium means (`CompendiumData` in app/src-tauri). */
+export interface CompendiumChange {
+  readonly possible: boolean;
+  /** So many links name its folder, and are changed with it. */
+  readonly links: number;
 }
 
 /** Changes of settings; null takes one out. */

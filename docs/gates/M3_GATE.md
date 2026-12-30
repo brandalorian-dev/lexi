@@ -1,6 +1,6 @@
 # M3 gate: how to run it
 
-How to run the acceptance checks of M3 ([M3_PLAN.md](M3_PLAN.md) section 5, step 12). When they pass, version 0.1 is published for Linux.
+How to run the acceptance checks of M3 ([M3_PLAN.md](../plans/M3_PLAN.md) section 5, step 12). When they pass, version 0.1 is published for Linux.
 
 | Part | Where | What |
 |---|---|---|
@@ -13,7 +13,7 @@ How to run the acceptance checks of M3 ([M3_PLAN.md](M3_PLAN.md) section 5, step
 
 Parts A to C can be done in any order. Part D waits until step 13 is merged, and checks in other languages until M5 (owner's decisions, 2026-12-24 and 2026-12-27).
 
-Parts A to C passed for version 0.1 on 2026-12-27; the results are in [M3_PLAN.md](M3_PLAN.md) section 5.2. If a step of the setup fails, stop there and send the message.
+Parts A to C passed for version 0.1 on 2026-12-27; the results are in [M3_PLAN.md](../plans/M3_PLAN.md) section 5.2. If a step of the setup fails, stop there and send the message.
 
 ## A. The Ubuntu desktop
 
@@ -130,7 +130,7 @@ Step 14, after version 0.1 and step 13. It shows the real Windows app on your co
 **Everything in the Sandbox is deleted when you close it,** Lexi's list of projects included. The parts below need nothing from each other, so each can have a day of its own. Copy the project's folder to your PC first if you want to go on with it another time.
 
 1. Switch the Sandbox on, prepare the folder and start Lexi: [M2_GATE.md](M2_GATE.md) part C, sections C1 to C3. Done on 2026-12-28.
-2. Do the rows W1 to W10 here. Keep the project in the Sandbox's **Documents**. They passed on 2026-12-28, except for one point in P2, which is mended since ([M3_PLAN.md](M3_PLAN.md) 5.2).
+2. Do the rows W1 to W10 here. Keep the project in the Sandbox's **Documents**. They passed on 2026-12-28, except for one point in P2, which is mended since ([M3_PLAN.md](../plans/M3_PLAN.md) 5.2).
 3. Do the checks of M1 and M2, and the budgets: [M2_GATE.md](M2_GATE.md) section C4.
 
 | # | Steps | Passes when |

@@ -8,7 +8,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::index::{Index, listed};
-use crate::project::Content;
+use crate::project::{Content, ProjectError};
 
 thread_local! {
     /// How many more changes to the disk are let through.
@@ -814,6 +814,203 @@ fn undoes_the_last_operation() {
 }
 
 #[test]
+fn a_project_has_kinds_of_relationships() {
+    let temp = Temp::new();
+    let project = temp.project(&[]);
+    let before = text(&project, "lexi.yaml");
+    let ready_made = project.relationships().len();
+    project
+        .add_relationship(" guards ", Some("guarded by"))
+        .unwrap();
+    project
+        .add_relationship("watches over", Some("Watches over"))
+        .unwrap();
+    let kinds = project.relationships();
+    let shown = kinds
+        .iter()
+        .filter(|k| k.heading.is_none() && k.between.is_empty());
+    let shown = shown.filter(|k| k.name != "related to");
+    let shown: Vec<_> = shown.map(|k| (&*k.name, k.other.as_deref())).collect();
+    assert_eq!(
+        shown,
+        [("guards", Some("guarded by")), ("watches over", None)]
+    );
+    assert!(text(&project, "lexi.yaml").starts_with(&before));
+    let exists = |name, other| {
+        let added = project.add_relationship(name, other);
+        matches!(added, Err(ProjectError::Exists))
+    };
+    assert!(
+        exists("Child of", None) && exists("Guarded by", None) && exists("watches", Some("guards"))
+    );
+    assert!(project.add_relationship(" ", None).is_err());
+    put_file(&project, "lexi.yaml", "relationships: a\n");
+    let added = project.add_relationship("watches", None);
+    assert!(matches!(added, Err(ProjectError::Damaged)));
+    assert_eq!(project.relationships().len(), ready_made);
+}
+
+#[test]
+fn knows_what_entries_use() {
+    let temp = Temp::new();
+    let files = ["Characters/a", "Characters/b", "Settings/c"];
+    let files = files.map(|f| format!("Compendium/{f}.md"));
+    let project = temp.project(&files.each_ref().map(|f| &**f));
+    let header = |names: &str, fields: &str| format!("---\nnames:\n{names}fields:\n{fields}---\n");
+    let name = |kind: &str| format!("  - name: x\n    kind: {kind}\n");
+    put_file(
+        &project,
+        &files[0],
+        &header(&name("alias"), "  Age: 1\n  Role: a\n"),
+    );
+    put_file(&project, &files[1], &header(&name("title"), "  Role: b\n"));
+    put_file(&project, &files[2], &header(&name("title"), "  Mood: b\n"));
+    let mut index = Index::new(project.root());
+    index.update(listed(&project.tree()));
+    let used = index.used_for("Compendium/Characters/Minor/new.md");
+    assert_eq!(used.name_kinds, ["title", "alias"]);
+    assert_eq!(used.fields, ["Role", "Age"]);
+    let values = |name: &str| used.values.iter().find(|(n, _)| n == name).unwrap();
+    assert_eq!(values("Role").1, ["a", "b"]);
+    assert_eq!(values("Age").1, ["1"]);
+    assert!(!used.family_first);
+    // Its own do not count.
+    assert_eq!(index.used_for(&files[0]).fields, ["Role"]);
+}
+
+#[test]
+fn a_new_entry_has_headings() {
+    let temp = Temp::new();
+    let project = temp.project(&[]);
+    let made = |folder: &str, name: &str| {
+        let done = project.create_file(folder, name, None).unwrap();
+        text(&project, &new_paths(done)[0])
+    };
+    let major = "# Personality\n\n## Traits\n\n## Cognition\n\n# Background\n\n# Knowledge, skills, and abilities\n";
+    assert_eq!(made("Compendium/Characters/Major", "Mara"), major);
+    let named = made("Compendium/Characters/Major", "Who?");
+    assert_eq!(named, format!("---\ntitle: \"Who?\"\n---\n\n{major}"));
+    assert_eq!(made("Compendium/Characters/Minor", "Tom"), "");
+    assert!(made("Compendium/Settings/Periods", "War").starts_with("# Overview\n"));
+    assert!(made("Compendium/Settings", "Harbor").starts_with("# Description\n"));
+    assert_eq!(made("Research", "a"), "");
+}
+
+#[test]
+fn a_project_has_kinds_of_names() {
+    use crate::details::Group;
+    use crate::name_kinds::Usage;
+
+    let temp = Temp::new();
+    let project = temp.project(&[]);
+    let add = |name: &str, usage: Option<&str>, pattern: Option<&str>| {
+        project.add_name_kind(Group::Characters, name, usage, pattern)
+    };
+    add("guild rank", Some("in front"), None).unwrap();
+    let house = "{given name} of House {family name}";
+    add("house name", None, Some(house)).unwrap();
+    add("street name", None, None).unwrap();
+    let own = |group| {
+        let kinds = project.name_kinds(group).into_iter();
+        let own = kinds.filter(|k| k.heading.is_none());
+        own.map(|k| (k.name, k.usage, k.patterns))
+            .collect::<Vec<_>>()
+    };
+    let expected = [
+        ("guild rank".to_owned(), Usage::InFront, vec![]),
+        (
+            "house name".to_owned(),
+            Usage::Built,
+            vec![house.to_owned()],
+        ),
+        ("street name".to_owned(), Usage::Alone, vec![]),
+    ];
+    assert_eq!(own(Group::Characters), expected);
+    assert_eq!(own(Group::Systems), []);
+    for taken in ["Given Name", "GUILD rank"] {
+        assert!(matches!(add(taken, None, None), Err(ProjectError::Exists)));
+    }
+    // A built one within another could go round in a circle.
+    for pattern in [
+        "{full name} II",
+        "{house name}",
+        "plain",
+        "{given name",
+        "{nobody}",
+        "a}{b",
+    ] {
+        let added = add("x", None, Some(pattern));
+        assert!(matches!(added, Err(ProjectError::BadValue)), "{pattern}");
+    }
+    assert!(add("x", Some("above"), None).is_err() && add(" ", None, None).is_err());
+    let kingdom = Some("Kingdom of {name}");
+    project
+        .add_name_kind(Group::Settings, "kingdom", None, kingdom)
+        .unwrap();
+    assert_eq!(own(Group::Settings).len(), 1);
+    // What entries have is offered for all types only if no type has it.
+    let used = ["title", "Given name", "house name", "local name", "epithet"];
+    let used = used.map(str::to_owned).to_vec();
+    let unlisted = |p: &Project| p.unlisted_name_kinds(used.clone());
+    assert_eq!(unlisted(&project), ["title", "epithet"]);
+
+    // The ready-made ones are there even if the settings cannot be read.
+    fs::remove_file(project.root().join("lexi.yaml")).unwrap();
+    assert!(Project::open(project.root()).is_err());
+    let unread = Project::unread(project.root(), "Lore");
+    assert_eq!(unread.compendium(), "Lore");
+    assert!(!unread.name_kinds(Group::Characters).is_empty());
+    assert!(!unread.relationships().is_empty());
+    assert_eq!(unlisted(&unread), ["title", "house name", "epithet"]);
+}
+
+#[test]
+fn a_character_gets_the_ranks_of_its_organizations() {
+    let temp = Temp::new();
+    let project = temp.project(&[]);
+    let at = |name: &str| format!("Compendium/{name}.md");
+    let ranks = |name: &str| {
+        format!(
+            "fields:\n  Ranks and positions:\n    - Name: {name}\n      Abbreviation: X\n    - Duties: none\n"
+        )
+    };
+    let put = |name: &str, links: &str, rest: &str| {
+        let text = format!("---\nlinks:\n{links}{rest}---\n");
+        put_file(&project, &at(name), &text);
+    };
+    let link = |to: &str, kind: &str| format!("  - to: '[[{to}]]'\n    kind: {kind}\n");
+    put("Characters/Mara", &link("Watch", "member of"), "");
+    // From the other side, and round in a circle.
+    put(
+        "Organizations/Guard",
+        &(link("Watch", "has part") + &link("Watch", "part of")),
+        &ranks("Lantern Captain"),
+    );
+    put(
+        "Organizations/Watch",
+        "  - to: '[[Tom]]'\n    kind: Has member\n",
+        &ranks("Warden"),
+    );
+    put(
+        "Organizations/Other",
+        &link("Mara", "enemy of"),
+        &ranks("Boss"),
+    );
+    put("Characters/Tom", &link("Mara", "friend of"), "");
+    let mut index = Index::new(project.root());
+    index.update(listed(&project.tree()));
+    for name in ["Characters/Mara", "Characters/Tom"] {
+        let ranks = index.ranks_for(&at(name));
+        let ranks: Vec<_> = ranks.iter().map(|r| (&*r.name, &*r.organization)).collect();
+        assert_eq!(
+            ranks,
+            [("Warden", "Watch"), ("Lantern Captain", "Guard")],
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn changes_the_header_of_a_file() {
     let temp = Temp::new();
     let project = temp.project(&["Research/a.md", "Research/b.md", "Research/c.png"]);
@@ -823,7 +1020,15 @@ fn changes_the_header_of_a_file() {
     index.update(listed(&project.tree()));
 
     // Stopped before the write, nothing has changed.
-    let remove = || project.remove_links(&index, "Research/a.md", "Research/b.md", None);
+    let remove = || {
+        project.change_header_links(
+            &index,
+            "Research/a.md",
+            "Research/b.md",
+            None,
+            LinkChange::Kind(None),
+        )
+    };
     assert!(stopped(Some(0), remove).is_none());
     assert_eq!(text(&project, "Research/a.md"), before);
     let done = remove().unwrap();
@@ -837,6 +1042,19 @@ fn changes_the_header_of_a_file() {
     let undo = done.undo.unwrap();
     assert!(project.undo(&undo).unwrap().failed.is_none());
     assert_eq!(text(&project, "Research/a.md"), before);
+    let near = Some("near");
+    let change = project.change_header_links(
+        &index,
+        "Research/a.md",
+        "Research/b.md",
+        near,
+        LinkChange::Kind(Some("far")),
+    );
+    assert_eq!(
+        text(&project, "Research/a.md"),
+        before.replace("near", "far")
+    );
+    project.undo(&change.unwrap().undo.unwrap()).unwrap();
     // Only while nobody else has changed the file.
     let undo = remove().unwrap().undo.unwrap();
     put_file(&project, "Research/a.md", "other");

@@ -3,7 +3,11 @@
 use std::path::Path;
 
 use lexi_core::Style;
-use lexi_core::markdown::{HeaderStyle, with_yaml_style, yaml_style};
+use lexi_core::markdown::{
+    HeaderProblem, HeaderStyle, with_yaml_name_kinds, with_yaml_relationships, with_yaml_style,
+    yaml_name_kinds, yaml_relationships, yaml_style,
+};
+use lexi_core::metadata::{NameKind, Relationship};
 use lexi_core::yaml::{self, Value, YamlProblem};
 
 use crate::file::{self, Expect, FileError, Version};
@@ -80,6 +84,40 @@ impl Settings {
     /// The file cannot be changed safely; it stays as it was.
     pub fn set_style(&mut self, style: &Style) -> Result<(), YamlProblem> {
         self.text = with_yaml_style(&self.text, &self.style(), style)?;
+        Ok(())
+    }
+
+    /// The project's own kinds of relationships (ADR-0018).
+    ///
+    /// # Errors
+    /// The file or the entry cannot be read.
+    pub fn relationships(&self) -> Result<Vec<Relationship>, HeaderProblem> {
+        yaml_relationships(&self.text)
+    }
+
+    /// Changes them, and leaves the rest as it is.
+    ///
+    /// # Errors
+    /// The file cannot be changed safely; it stays as it was.
+    pub fn set_relationships(&mut self, kinds: &[Relationship]) -> Result<(), HeaderProblem> {
+        self.text = with_yaml_relationships(&self.text, kinds)?;
+        Ok(())
+    }
+
+    /// The project's own kinds of names (ADR-0019).
+    ///
+    /// # Errors
+    /// The file or the entry cannot be read.
+    pub fn name_kinds(&self) -> Result<Vec<NameKind>, HeaderProblem> {
+        yaml_name_kinds(&self.text)
+    }
+
+    /// Changes them, and leaves the rest as it is.
+    ///
+    /// # Errors
+    /// The file cannot be changed safely; it stays as it was.
+    pub fn set_name_kinds(&mut self, kinds: &[NameKind]) -> Result<(), HeaderProblem> {
+        self.text = with_yaml_name_kinds(&self.text, kinds)?;
         Ok(())
     }
 

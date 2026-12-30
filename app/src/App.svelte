@@ -8,6 +8,7 @@
   import { readClipboard } from "./lib/clipboardBackend";
   import {
     ABOUT,
+    SETTINGS,
     COMMANDS,
     FILE_COMMANDS,
     isAvailable,
@@ -45,6 +46,7 @@
   import RecoveryDialog from "./lib/RecoveryDialog.svelte";
   import { paneWidth, SPLIT_LIMITS, widestPane, type InformationPart, type PaneName } from "./lib/settings";
   import { settings } from "./lib/settingsState.svelte";
+  import SettingsDialog from "./lib/SettingsDialog.svelte";
   import StartScreen from "./lib/StartScreen.svelte";
   import type { Lookup } from "./lib/details";
   import DetailsPanel from "./lib/DetailsPanel.svelte";
@@ -112,6 +114,7 @@
   let moveDialog: MoveDialog;
   let recoveryDialog: RecoveryDialog;
   let aboutDialog: AboutDialog;
+  let settingsDialog: SettingsDialog;
   let undoButton: HTMLButtonElement | undefined = $state();
   let dismissButton: HTMLButtonElement | undefined = $state();
   let linksButton: HTMLButtonElement | undefined = $state();
@@ -226,6 +229,7 @@
     focusToolbar: () => toolbar.focus(),
     toggleDebugPanel: () => (debugShown = !debugShown),
     showAbout: () => aboutDialog.open(),
+    showSettings: () => settingsDialog.open(),
   };
 
   // The layout (M3_PLAN section 3.8)
@@ -761,9 +765,12 @@
             path={shownPlace}
             {indexed}
             lookUp={lookUpLinks}
-            findEntries={async (query) => (await projects?.findEntries(query)) ?? []}
+            findEntries={async (query, types) => (await projects?.findEntries(query, types)) ?? []}
             onopen={(path, across) => void projects?.openAt(path, across)}
-            onremove={(from, to, kind) => void projects?.removeLinks(from, to, kind)}
+            onlinks={(from, to, kind, change) => void projects?.changeLinks(from, to, kind, change)}
+            onkind={async (name, other) => (await projects?.addRelationship(name, other)) ?? null}
+            onnamekind={async (path, kind) => (await projects?.addNameKind(path, kind)) ?? null}
+            onrename={async (path, name) => (projects ? projects.renameEntry(path, name) : false)}
           />
         {/key}
       {:else}
@@ -817,6 +824,13 @@
     {#if stats.words}<span class="words">{wordsText(stats.words)}</span>{/if}
     <button
       type="button"
+      class="about settings"
+      title={`${SETTINGS.label} (${SETTINGS.keys[0]})`}
+      onmousedown={(e) => e.preventDefault()}
+      onclick={() => SETTINGS.run(commandContext)}>Settings</button
+    >
+    <button
+      type="button"
       class="about"
       title={ABOUT.label}
       onmousedown={(e) => e.preventDefault()}
@@ -865,6 +879,7 @@
   onclosed={() => shownFile && view?.focus()}
 />
 <AboutDialog bind:this={aboutDialog} version={engine} onclosed={() => shownFile && view?.focus()} />
+<SettingsDialog bind:this={settingsDialog} {projects} project={projectsState.project} onclosed={() => shownFile && view?.focus()} />
 <ContextMenu bind:this={contextMenu} context={commandContext} />
 {#if tabsState.picking || projectsState.picking}
   <PickingNotice />

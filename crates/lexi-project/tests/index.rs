@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
+use lexi_project::details::EntryType;
 use lexi_project::index::{Index, LinkPlace, Listed, Target, listed};
 use lexi_project::project::Project;
 use proptest::prelude::*;
@@ -87,7 +88,7 @@ fn says_what_links_to_a_file_and_finds_entries() {
     assert!(index.linked_from("Research/none.md").is_empty());
 
     let find = |query: &str, limit| -> Vec<String> {
-        let found = index.find_entries(query, limit).into_iter();
+        let found = index.find_entries(query, limit, |_| true).into_iter();
         let shown = found.map(|f| match f.by {
             Some(by) => format!("{} ({by})", f.file.shown_name()),
             None => f.file.shown_name().to_owned(),
@@ -100,6 +101,9 @@ fn says_what_links_to_a_file_and_finds_entries() {
     assert_eq!(find("keeper", 9), ["Mara Voss (the keeper)"]);
     assert_eq!(find("red", 9), ["Mara Voss (Red Sparrow)"]);
     assert!(find("  ", 9).is_empty() && find("notes", 9).is_empty());
+    // The limit counts only those that are wanted.
+    let places = index.find_entries("mar", 1, |t| t == EntryType::Place);
+    assert_eq!(places[0].file.shown_name(), "Old mara");
 }
 
 fn is_text(path: &str) -> bool {

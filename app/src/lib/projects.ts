@@ -32,6 +32,7 @@ import {
   unfinishedNotice,
   selectionIn,
   stepTo,
+  type CompendiumChange,
   type Destination,
   type Done,
   type LinksLeft,
@@ -46,8 +47,9 @@ import {
   type Selection,
   type StyleChanges,
 } from "./project";
-import type { FoundEntry, Lookup } from "./details";
+import type { EntryType, FoundEntry, LinkChange, Lookup } from "./details";
 import type { HeaderLink } from "./engine";
+import type { NewNameKind } from "./names";
 import { readSession, storedSession, type Session, type StoredSession, type TabRecords } from "./session";
 import type { Relocated, TabsState } from "./tabs";
 
@@ -89,9 +91,19 @@ export interface ProjectBackend {
    */
   lookUp(root: string, path: string, targets: readonly string[]): Promise<Lookup | null>;
   /** The entries of the Compendium that fit what was typed, the best first. */
-  findEntries(root: string, query: string): Promise<FoundEntry[]>;
-  /** Takes the links of one kind to the file `to` out of the header of a file that is not open. */
-  removeLinks(root: string, path: string, to: string, kind: string | null): Promise<Done>;
+  /** Those of these types, or of all if there are none. */
+  findEntries(root: string, query: string, types: readonly EntryType[]): Promise<FoundEntry[]>;
+  /**
+   * Changes the links of one kind to the file `to`, in the header of a file that is not open.
+   */
+  changeLinks(root: string, path: string, to: string, kind: string | null, change: LinkChange): Promise<Done>;
+  /** Adds a kind of name for entries of the type of the one at `path`. */
+  addNameKind(root: string, path: string, kind: NewNameKind): Promise<void>;
+  lookAtCompendiumName(root: string, name: string): Promise<CompendiumChange>;
+  /** Gives the Compendium of the project another name, and its folder too. */
+  renameCompendium(root: string, name: string, names: readonly string[]): Promise<Done>;
+  /** Adds a kind of relationship to those of the project, with its name for the other side. */
+  addRelationship(root: string, name: string, other: string | null): Promise<void>;
   /** Puts them in the system's recycle bin. */
   remove(root: string, paths: readonly string[]): Promise<Done>;
   /** The projects opened before, the last one first. */
@@ -108,8 +120,11 @@ export interface ProjectBackend {
 /** What is needed from an open document to change its links. */
 export interface LinkedDocument {
   readonly metadata: { readonly links: readonly HeaderLink[] } | null;
-  /** Those of one kind that say one of `targets`. Returns why that was not possible, if so. */
-  removeLinks(targets: readonly string[], kind: string | null): string | null;
+  /**
+   * Changes those of one kind that say one of `targets`. Returns why that was not possible,
+   * if so.
+   */
+  changeLinks(targets: readonly string[], kind: string | null, change: LinkChange): string | null;
 }
 
 /** What is needed from the tabs. */
@@ -243,8 +258,9 @@ function movedOf(items: readonly ProjectItem[], { moved }: Done): ProjectItem[] 
 
 export class Projects {
   private state = NO_PROJECTS;
-  /** A command is running. Others are ignored. */
+  /** A command is running. Others are ignored, or wait for `free`. */
   private busy = false;
+  private free: Promise<void> = Promise.resolve();
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** What the tabs were when they were looked at last. */
   private shownPath: string | null = null;
@@ -931,39 +947,129 @@ export class Projects {
     return project && this.backend.lookUp(project.root, path, targets);
   }
 
-  async findEntries(query: string): Promise<FoundEntry[]> {
+  async findEntries(query: string, types: readonly EntryType[]): Promise<FoundEntry[]> {
     const { project } = this.state;
-    return project ? this.backend.findEntries(project.root, query) : [];
+    return project ? this.backend.findEntries(project.root, query, types) : [];
   }
 
   /**
-   * Takes the links of one kind to the file `to` out of the header of another file: of its
+   * Changes the links of one kind to the file `to`, in the header of another file: in its
    * document if it is open, where that is one undo step, otherwise on disk, which the status
-   * bar can undo.
+   * bar can undo. If something else is running, it waits for that: leaving a field can make
+   * one change, and the click that left it the next.
    */
-  removeLinks(path: string, to: string, kind: string | null): Promise<void> {
-    return this.command(async () => {
+  async changeLinks(path: string, to: string, kind: string | null, change: LinkChange): Promise<void> {
+    const root = this.state.project?.root;
+    while (this.busy) await this.free;
+    if (this.state.project?.root !== root) return;
+    await this.command(async () => {
       const { project } = this.state;
       if (!project) return;
       const name = (place: string): string => findItem(project.items, place)?.name ?? fileName(place);
+      const isRemoval = "into" in change && change.into === null;
+      const missing = new FileError("other", "it is no longer there");
       try {
         const error = await this.tabs.changeDocument(fullPath(project.root, path), async (document) => {
           const targets = (document.metadata?.links ?? []).filter((l) => l.kind === kind).map((l) => l.target);
           const found = await this.lookUp(path, targets);
           const leads = targets.filter((_, i) => found?.targets[i]?.file?.path === to);
-          return leads.length > 0 ? document.removeLinks(leads, kind) : null;
+          if (leads.length === 0) return isRemoval ? null : missing.message;
+          return document.changeLinks(leads, kind, change);
         });
         if (error === false) {
-          await this.change(
+          const done = await this.change(
             [path],
-            (root, [at = path]) => this.backend.removeLinks(root, at, to, kind),
-            () => `Removed the link to ${name(to)} from ${name(path)}`,
+            (root, [at = path]) => this.backend.changeLinks(root, at, to, kind, change),
+            () =>
+              isRemoval
+                ? `Removed the link to ${name(to)} from ${name(path)}`
+                : `Changed the relationship of ${name(path)} to ${name(to)}`,
           );
+          if (done?.moved.length === 0 && !isRemoval) throw missing;
         } else if (error !== null) throw new FileError("other", error);
       } catch (error) {
-        this.set({ message: because(`The link in ${name(path)} could not be removed`, error) });
+        this.set({ message: because(`The link in ${name(path)} could not be ${isRemoval ? "removed" : "changed"}`, error) });
       }
     });
+  }
+
+  /** Adds a kind of relationship to those of the project. Returns why it could not, if so. */
+  async addRelationship(name: string, other: string | null): Promise<string | null> {
+    const { project } = this.state;
+    if (!project) return null;
+    try {
+      await this.backend.addRelationship(project.root, name, other);
+      return null;
+    } catch (error) {
+      const exists = error instanceof FileError && error.kind === "exists";
+      return exists ? "There is a relationship with this name already." : because("The relationship could not be added", error);
+    }
+  }
+
+  /** Adds a kind of name for entries like the one at `path`. Returns why it could not, if so. */
+  async addNameKind(path: string, kind: NewNameKind): Promise<string | null> {
+    const { project } = this.state;
+    if (!project) return null;
+    try {
+      await this.backend.addNameKind(project.root, path, kind);
+      return null;
+    } catch (error) {
+      const exists = error instanceof FileError && error.kind === "exists";
+      return exists ? "There is a kind of name with this name already." : because("The kind of name could not be added", error);
+    }
+  }
+
+  /**
+   * Gives an entry another name from its form, and with it its file. Returns why it could
+   * not, if so, or false if the user cancelled.
+   */
+  async renameEntry(path: string, name: string): Promise<string | false | null> {
+    let result: string | false | null = false;
+    await this.command(async () => {
+      const item = findItem(this.state.project?.items ?? [], path);
+      if (!item) return;
+      try {
+        const done = await this.change(
+          [path],
+          (root, [at = path], names) => this.backend.rename(root, at, name, names),
+          () => `Renamed ${item.name} to ${name}`,
+        );
+        if (done) result = null;
+      } catch (error) {
+        const exists = error instanceof FileError && error.kind === "exists";
+        result = exists ? `There is something with the name ${name} already.` : because(`${item.name} could not be renamed`, error);
+      }
+    });
+    return result;
+  }
+
+  async lookAtCompendiumName(name: string): Promise<CompendiumChange | null> {
+    const { project } = this.state;
+    return project && this.backend.lookAtCompendiumName(project.root, name);
+  }
+
+  /** Gives the Compendium another name. Returns why it could not, if so. */
+  async renameCompendium(name: string): Promise<string | null> {
+    let result: string | null = "Lexi is still busy with something else.";
+    await this.command(async () => {
+      const { project } = this.state;
+      result = null;
+      if (!project) return;
+      const old = project.compendium;
+      try {
+        await this.change(
+          [old],
+          (root, _, names) => this.backend.renameCompendium(root, name, names),
+          (_, now) => `Renamed ${old} to ${now.compendium}`,
+        );
+      } catch (error) {
+        const kind = error instanceof FileError ? error.kind : null;
+        if (kind === "exists") result = `The project has something with the name ${name} already.`;
+        else if (kind === "badName") result = "A folder cannot have this name.";
+        else result = because(`${old} could not be renamed`, error);
+      }
+    });
+    return result;
   }
 
   /** Opens a file of the project from outside the tree. `across`: in the half that is not used now. */
@@ -1215,6 +1321,8 @@ export class Projects {
   private async command(run: () => Promise<void>): Promise<void> {
     if (this.busy) return;
     this.busy = true;
+    let end = (): void => {};
+    this.free = new Promise((resolve) => (end = resolve));
     try {
       this.set({ message: null });
       await run();
@@ -1222,6 +1330,7 @@ export class Projects {
       this.set({ message: reason(error) });
     } finally {
       this.busy = false;
+      end();
     }
   }
 

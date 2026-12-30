@@ -2,10 +2,12 @@
 
 use lexi_core::Editor;
 use lexi_core::markdown::{
-    HeaderProblem, metadata_of, read, with_metadata, with_yaml_metadata, with_yaml_relationships,
-    write, yaml_metadata, yaml_relationships,
+    HeaderProblem, metadata_of, read, with_metadata, with_yaml_metadata, with_yaml_name_kinds,
+    with_yaml_relationships, write, yaml_metadata, yaml_name_kinds, yaml_relationships,
 };
-use lexi_core::metadata::{Field, Link, Metadata, MetadataEntry, Name, Relationship};
+use lexi_core::metadata::{
+    Field, Group, Link, Metadata, MetadataEntry, Name, NameKind, Relationship,
+};
 use proptest::prelude::*;
 
 const MARA: &str = "\
@@ -462,6 +464,195 @@ fn kinds_of_relationships() {
     assert!(yaml_relationships("relationships: a\n").is_err());
 }
 
+const OUTFITS: &str = "\
+fields:
+  Role: Keeper
+  Outfits: # of the first book
+    - Name: Dress uniform
+      Head: Cap # with a badge
+      Torso: |-
+        Blue coat,
+        one button missing
+      Seen: [1, 2]
+    # c
+    - Name: Oilskins
+  Age: 43
+";
+
+#[test]
+fn groups_are_read_and_changed() {
+    let read = yaml_metadata(OUTFITS);
+    assert!(read.unusable.is_empty());
+    let groups = &read.metadata.fields[1].groups;
+    let shown: Vec<_> = groups
+        .iter()
+        .map(|g| {
+            let fields = g.fields.iter();
+            fields
+                .map(|f| (&*f.name, f.value.as_deref()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let coat = "Blue coat,\none button missing";
+    assert_eq!(
+        shown,
+        [
+            vec![
+                ("Name", Some("Dress uniform")),
+                ("Head", Some("Cap")),
+                ("Torso", Some(coat)),
+                ("Seen", None)
+            ],
+            vec![("Name", Some("Oilskins"))],
+        ]
+    );
+    let set = |text: &str, at, name: &str, to: &str| {
+        let mut metadata = yaml_metadata(text).metadata;
+        assert!(metadata.set_in_group("Outfits", at, name, to));
+        let written = with_yaml_metadata(text, &metadata).unwrap();
+        assert_eq!(yaml_metadata(&written).metadata, metadata, "{written}");
+        written
+    };
+    // All else stays as it is written; only a comment between the groups goes.
+    let plain = OUTFITS.replace("    # c\n", "");
+    assert_eq!(
+        set(OUTFITS, 0, "Head", "Hat"),
+        plain.replace("Cap # with a badge", "Hat")
+    );
+    assert_eq!(
+        set(OUTFITS, 1, "Feet", "a: b\nc"),
+        plain.replace(
+            "Oilskins\n",
+            "Oilskins\n      Feet: |-\n        a: b\n        c\n"
+        )
+    );
+    assert_eq!(
+        set(OUTFITS, 2, "Name", "Rags"),
+        plain.replace("Oilskins\n", "Oilskins\n    - Name: Rags\n")
+    );
+    assert_eq!(
+        set(OUTFITS, 0, "Torso", ""),
+        plain.replace(
+            "      Torso: |-\n        Blue coat,\n        one button missing\n",
+            ""
+        )
+    );
+    assert_eq!(
+        set(OUTFITS, 1, "Name", ""),
+        plain.replace("    - Name: Oilskins\n", "")
+    );
+    // A new one can stand anywhere among them.
+    for (at, before) in [(0, "Dress uniform"), (1, "Oilskins")] {
+        let mut metadata = read.metadata.clone();
+        assert!(metadata.insert_group("Outfits", at, "Head", ""));
+        assert_eq!(metadata, read.metadata);
+        assert!(metadata.insert_group("Outfits", at, "Head", "Hood"));
+        let before = format!("    - Name: {before}\n");
+        assert_eq!(
+            with_yaml_metadata(OUTFITS, &metadata).unwrap(),
+            plain.replace(&before, &format!("    - Head: Hood\n{before}"))
+        );
+        assert!(!metadata.insert_group("Outfits", 4, "Head", "Hood"));
+    }
+    // Another field leaves them alone.
+    let mut to = read.metadata.clone();
+    to.fields[2].value = Some("44".into());
+    assert_eq!(
+        with_yaml_metadata(OUTFITS, &to),
+        Ok(OUTFITS.replace("43", "44"))
+    );
+    // They go one by one, and the field with the last.
+    to = read.metadata;
+    to.drop_group("Outfits", 0);
+    let one = with_yaml_metadata(OUTFITS, &to).unwrap();
+    assert!(
+        one.contains("  Outfits: # of the first book\n    - Name: Oilskins\n  Age"),
+        "{one}"
+    );
+    to = yaml_metadata(&one).metadata;
+    to.drop_group("Outfits", 0);
+    assert_eq!(
+        with_yaml_metadata(&one, &to).as_deref(),
+        Ok("fields:\n  Role: Keeper\n  Age: 43\n")
+    );
+}
+
+#[test]
+fn groups_come_into_a_file_without_any() {
+    let mut to = Metadata::default();
+    assert!(to.set_in_group("a: b", 0, "Name", "x"));
+    assert!(!to.set_in_group("a: b", 2, "Name", "x"));
+    assert_eq!(
+        with_yaml_metadata("", &to).as_deref(),
+        Ok("fields:\n  \"a: b\":\n    - Name: x\n")
+    );
+    // Where nothing is written yet there is room for them.
+    for empty in ["", " ~", " \"\""] {
+        let text = format!("fields:\n  A:{empty}\n  B: c\n");
+        let mut to = yaml_metadata(&text).metadata;
+        assert!(to.set_in_group("A", 0, "Name", ""));
+        assert_eq!(to, yaml_metadata(&text).metadata);
+        assert!(to.set_in_group("A", 0, "Name", "x"));
+        assert_eq!(
+            with_yaml_metadata(&text, &to).as_deref(),
+            Ok("fields:\n  A:\n    - Name: x\n  B: c\n")
+        );
+    }
+    // Another list, or a text, is not taken for groups.
+    for text in [
+        "fields:\n  A: [b]\n",
+        "fields:\n  A: b\n",
+        "fields:\n  A: [{b: 1}, c]\n",
+        "fields:\n  A: [{b: 1, b: 2}]\n",
+    ] {
+        let read = yaml_metadata(text);
+        assert!(read.unusable.is_empty(), "{text}");
+        let mut to = read.metadata.clone();
+        assert!(!to.set_in_group("A", 0, "b", "x"), "{text}");
+        to.drop_group("A", 0);
+        assert_eq!(to, read.metadata);
+    }
+}
+
+#[test]
+fn a_relationship_can_have_a_note() {
+    let text = "links:\n  - to: \"[[Tomas]]\"\n    kind: sibling of\n";
+    let mut to = yaml_metadata(text).metadata;
+    to.set_note(Some("sibling of"), " Has not written \n", |t| t == "Tomas");
+    let written = with_yaml_metadata(text, &to).unwrap();
+    assert_eq!(written, format!("{text}    note: Has not written\n"));
+    let mut to = yaml_metadata(&written).metadata;
+    assert_eq!(to.links[0].note.as_deref(), Some("Has not written"));
+    // Another target leaves it alone.
+    to.links[0].set_target("Tom");
+    let other = with_yaml_metadata(&written, &to).unwrap();
+    assert_eq!(other, written.replace("Tomas", "Tom"));
+    to.set_note(Some("sibling of"), "", |_| true);
+    assert_eq!(
+        with_yaml_metadata(&other, &to),
+        Ok(text.replace("Tomas", "Tom"))
+    );
+}
+
+#[test]
+fn kinds_of_names() {
+    let text = "name_kinds:\n  - name: guild rank\n    use: in front\n    for: characters\n  - name: house name\n    pattern: \"{given name} of House {family name}\"\n    since: 1\n";
+    let mut kinds = yaml_name_kinds(text).unwrap();
+    assert_eq!(kinds[0].usage.as_deref(), Some("in front"));
+    assert_eq!(kinds[0].entries.as_deref(), Some("characters"));
+    assert_eq!(
+        kinds[1].pattern.as_deref(),
+        Some("{given name} of House {family name}")
+    );
+    kinds.push(NameKind {
+        name: "street name".into(),
+        ..NameKind::default()
+    });
+    let written = with_yaml_name_kinds(text, &kinds).unwrap();
+    assert_eq!(written, format!("{text}  - name: street name\n"));
+    assert!(yaml_name_kinds("name_kinds: a\n").is_err());
+}
+
 fn texts() -> impl Strategy<Value = String> {
     prop_oneof![
         "[a-z]{0,4}",
@@ -475,8 +666,10 @@ fn metadata() -> impl Strategy<Value = Metadata> {
     let some = || prop::option::of(texts());
     let list = || prop::collection::vec(texts(), 0..3);
     let names = prop::collection::vec((some(), some(), any::<Option<bool>>()), 0..3);
-    let links = prop::collection::vec((texts(), some()), 0..3);
-    let fields = prop::collection::vec((texts(), texts()), 0..3);
+    let links = prop::collection::vec((texts(), some(), some()), 0..3);
+    let fields = || prop::collection::vec((texts(), texts()), 0..3);
+    let groups = prop::collection::vec(prop::collection::vec(fields(), 0..3), 0..2);
+    let fields = (fields(), groups);
     (some(), list(), list(), names, links, fields).prop_map(|(summary, tags, keywords, n, l, f)| {
         Metadata {
             summary,
@@ -493,12 +686,27 @@ fn metadata() -> impl Strategy<Value = Metadata> {
                 .collect(),
             links: l
                 .iter()
-                .map(|(to, kind)| Link::new(to, kind.as_deref()))
+                .map(|(to, kind, note)| {
+                    let mut link = Link::new(to, kind.as_deref());
+                    link.note.clone_from(note);
+                    link
+                })
                 .collect(),
-            fields: f
-                .iter()
-                .map(|(name, value)| Field::new(name, value))
-                .collect(),
+            fields: {
+                let texts = |f: &[(String, String)]| -> Vec<Field> {
+                    f.iter()
+                        .map(|(name, value)| Field::new(name, value))
+                        .collect()
+                };
+                let group = |f: &Vec<_>| Group {
+                    fields: texts(f),
+                    ..Group::default()
+                };
+                let groups = f.1.iter().enumerate().map(|(i, groups)| {
+                    Field::of_groups(&format!("g{i}: #"), groups.iter().map(group).collect())
+                });
+                texts(&f.0).into_iter().chain(groups).collect()
+            },
         }
     })
 }
@@ -587,11 +795,17 @@ proptest! {
         for to in [first, second] {
             // Two fields of one name are refused.
             let Ok(written) = with_metadata(&text, &to) else {
-                let mut names: Vec<_> = to.fields.iter().filter(|f| f.value.as_deref() != Some("")).map(|f| &f.name).collect();
-                let count = names.len();
-                names.sort();
-                names.dedup();
-                prop_assert!(names.len() < count, "{:?}", to);
+                let twice = |fields: &[Field]| {
+                    let filled = fields.iter().filter(|f| f.value.as_deref() != Some(""));
+                    let mut names: Vec<_> = filled.map(|f| &f.name).collect();
+                    let count = names.len();
+                    names.sort();
+                    names.dedup();
+                    names.len() < count
+                };
+                let groups = to.fields.iter().flat_map(|f| &f.groups);
+                let is_refused = twice(&to.fields) || groups.into_iter().any(|g| twice(&g.fields));
+                prop_assert!(is_refused, "{:?}", to);
                 return Ok(());
             };
             let read = metadata_of(&written);

@@ -23,6 +23,8 @@ export type FileErrorKind =
   | "notAProject"
   | "newer"
   | "inUse"
+  // About a name for the Compendium.
+  | "badName"
   // About an item to delete.
   | "noRecycleBin"
   | "other";
