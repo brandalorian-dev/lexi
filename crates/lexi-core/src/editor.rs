@@ -128,6 +128,16 @@ pub struct ParagraphState {
     pub starts_flush: bool,
 }
 
+/// A link in the text of a block, over all the formatting in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkAt {
+    pub block: BlockId,
+    pub start: usize,
+    pub end: usize,
+    /// Only where it leads.
+    pub to: Marks,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EditKind {
     Typing,
@@ -329,7 +339,7 @@ impl Editor {
 
     /// The marks that text typed now would get. Over a selection they are those of
     /// the first character it replaces, as in Word; at a caret, those of the text
-    /// before it. Links do not carry over.
+    /// before it. A link does not carry over, unless it goes on at both sides.
     pub fn typing_marks(&self) -> Marks {
         if let Some(marks) = &self.stored_marks {
             return marks.clone();
@@ -339,10 +349,11 @@ impl Editor {
             .and_then(|segments| segments.first().copied());
         if let Some((id, start, _)) = replaced {
             let marks = self.doc.block(id).map(|b| b.marks_at(start));
-            return Marks {
-                link: None,
-                ..marks.unwrap_or_default()
+            let around = match self.doc.selection_range(self.selection) {
+                Ok((from, to)) => link_around(&self.doc, from, to),
+                Err(_) => Marks::none(),
             };
+            return marks.unwrap_or_default().with_link_of(&around);
         }
         // No text is replaced. The new text goes to the selection's start; if there is
         // none before it there (an empty or atomic block), it joins the end block.
@@ -860,6 +871,81 @@ impl Editor {
             toggle_mark(d, sel, mark)?;
             Ok(sel)
         })
+    }
+
+    /// The link at a place, or the one that ends there if none goes on.
+    pub fn link_at(&self, at: Position) -> Option<LinkAt> {
+        let block = self.doc.block(at.block)?;
+        let links = link_ranges(block.runs());
+        let found = links.iter().find(|l| l.contains(&at.offset));
+        let link = found.or_else(|| links.iter().find(|l| l.end == at.offset))?;
+        Some(LinkAt {
+            block: at.block,
+            start: link.start,
+            end: link.end,
+            to: Marks::none().with_link_of(&block.marks_at(link.start)),
+        })
+    }
+
+    /// Puts words with the link of `to` in the place of `over`, with the other formatting that
+    /// text there has. The caret comes after them. Undo gives back what was there.
+    pub fn insert_link(
+        &mut self,
+        over: Selection,
+        to: &Marks,
+        words: &str,
+        now: f64,
+    ) -> Result<(), ModelError> {
+        let words = clean_text(words).replace('\n', " ");
+        self.edit(EditKind::Other, now, |d, _| {
+            let (from, _) = d.doc.selection_range(over)?;
+            let block = d.doc.block(from.block);
+            let len = block.map_or(0, |b| b.text().len());
+            let marks = if from.offset < len {
+                block.map_or_else(Marks::none, |b| b.marks_at(from.offset))
+            } else {
+                inherited_marks(d.doc, from)
+            };
+            insert(d, over, &words, marks.with_link_of(to))
+        })
+    }
+
+    /// Lets the selected text have the link of `to`, instead of links that it has now.
+    pub fn link_selection(&mut self, to: &Marks, now: f64) -> Result<(), ModelError> {
+        self.edit(EditKind::Other, now, |d, sel| {
+            for (id, start, end) in text_segments(d.doc, sel)? {
+                set_link(d, id, start..end, to)?;
+            }
+            Ok(sel)
+        })
+    }
+
+    /// Takes away the links that the selection touches, or the one at the caret. The words
+    /// stay.
+    pub fn remove_links(&mut self, now: f64) -> Result<(), ModelError> {
+        let links = self.links_at_selection();
+        self.edit(EditKind::Other, now, |d, sel| {
+            for link in links {
+                set_link(d, link.block, link.start..link.end, &Marks::none())?;
+            }
+            Ok(sel)
+        })
+    }
+
+    /// The links that the selection touches, or the one at the caret.
+    pub fn links_at_selection(&self) -> Vec<LinkAt> {
+        if self.selection.is_collapsed() {
+            return self.link_at(self.selection.head).into_iter().collect();
+        }
+        let segments = text_segments(&self.doc, self.selection).unwrap_or_default();
+        let links = segments.into_iter().flat_map(|(id, start, end)| {
+            let runs = self.doc.block(id).map_or(&[][..], |b| b.runs());
+            let links = link_ranges(runs).into_iter();
+            links
+                .filter(move |l| l.start < end && l.end > start)
+                .filter_map(move |l| self.link_at(Position::new(id, l.start)))
+        });
+        links.collect()
     }
 
     /// Changes every text block the selection touches into `kind`. Line breaks
@@ -1468,8 +1554,8 @@ impl Replacement {
                     .unwrap_or_default()
             };
             let mut marks = marks_at(m.start);
-            if marks.link != marks_at(m.end.saturating_sub(1)).link {
-                marks.link = None;
+            if !marks.same_link(&marks_at(m.end.saturating_sub(1))) {
+                marks = marks.without_link();
             }
             text.push_str(new);
             runs.push(Run::new(place.start, place.end, marks));
@@ -2169,7 +2255,8 @@ fn blocks_in(doc: &Document, sel: Selection) -> Result<&[Block], ModelError> {
 }
 
 /// The marks typed text gets at `pos`: those of the character before it, or at the
-/// start of a block those of the first character. Links do not carry over.
+/// start of a block those of the first character. A link does not carry over, unless it goes
+/// on after `pos`.
 fn inherited_marks(doc: &Document, pos: Position) -> Marks {
     let Some(block) = doc.block(pos.block) else {
         return Marks::none();
@@ -2179,9 +2266,51 @@ fn inherited_marks(doc: &Document, pos: Position) -> Marks {
         .char_indices()
         .next_back()
         .map_or(0, |(i, _)| i);
-    let mut marks = block.marks_at(at);
-    marks.link = None;
-    marks
+    block.marks_at(at).with_link_of(&link_around(doc, pos, pos))
+}
+
+/// Where each link in some runs is. One can go on with other formatting.
+fn link_ranges(runs: &[Run]) -> Vec<Range<usize>> {
+    runs.chunk_by(|a, b| a.end == b.start && a.marks.same_link(&b.marks))
+        .filter(|link| link[0].marks.is_link())
+        .map(|link| link[0].start..link[link.len() - 1].end)
+        .collect()
+}
+
+/// The link that goes on at both sides of `from..to`, if there is one.
+fn link_around(doc: &Document, from: Position, to: Position) -> Marks {
+    let block = doc.block(from.block).filter(|_| from.block == to.block);
+    let Some(block) = block else {
+        return Marks::none();
+    };
+    let links = link_ranges(block.runs());
+    let around = links
+        .iter()
+        .find(|l| l.start < from.offset && to.offset < l.end);
+    around.map_or_else(Marks::none, |l| block.marks_at(l.start))
+}
+
+/// Lets the text in a range of a block have the link of `to`, or none.
+fn set_link(
+    d: &mut Draft<'_>,
+    block: BlockId,
+    range: Range<usize>,
+    to: &Marks,
+) -> Result<(), ModelError> {
+    let content = d.doc.block(block).ok_or(ModelError::UnknownBlock(block))?;
+    let mut runs = full_cover(content.runs(), range.start, range.end);
+    if runs.iter().all(|run| run.marks.same_link(to)) {
+        return Ok(());
+    }
+    for run in &mut runs {
+        run.marks = std::mem::take(&mut run.marks).with_link_of(to);
+    }
+    d.apply(Step::SetRuns {
+        block,
+        start: range.start,
+        end: range.end,
+        runs,
+    })
 }
 
 /// Text from outside, such as the clipboard, as the model takes it: every kind of line

@@ -46,6 +46,9 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
     setAlign: vi.fn(),
     insertSceneBreak: vi.fn(),
     selectAll: vi.fn(),
+    followLink: vi.fn(),
+    showLink: vi.fn(),
+    removeLinks: vi.fn(),
     copy: vi.fn(),
     cut: vi.fn(),
   };
@@ -74,7 +77,7 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
   };
   const context: CommandContext = {
     layout,
-    view: { composing: false, finishComposition: vi.fn(), focus: vi.fn(), canCopy: false, element: document.createElement("div"), ...calls, ...view },
+    view: { composing: false, finishComposition: vi.fn(), focus: vi.fn(), canCopy: false, isInLink: false, element: document.createElement("div"), ...calls, ...view },
     file,
     projects: { isOpen: true, create: vi.fn(), pick: vi.fn(), close: vi.fn() },
     explorer: undefined,
@@ -82,6 +85,7 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
     focusToolbar,
     paste,
     zoom,
+    linkTo: vi.fn(),
     find: vi.fn(),
     findNext: vi.fn(),
     typingAids: false,
@@ -273,7 +277,20 @@ describe("the command table", () => {
     const off = COMMANDS.filter((c) => !["window", "explorer"].includes(c.scope) && !isAvailable(c, context)).map((c) => c.name);
     const headings = [1, 2, 3, 4, 5, 6].map((n) => `heading${n}`);
     const aligns = ["alignLeft", "alignCenter", "alignRight", "justify"];
-    expect(off).toEqual(["undo", "redo", "paragraph", ...headings, "quote", ...aligns, "cut", "copy"]);
+    const links = ["linkTo", "followLink", "showLink", "removeLinks"];
+    expect(off).toEqual(["undo", "redo", "paragraph", ...headings, "quote", ...aligns, ...links, "cut", "copy"]);
+  });
+
+  it("is about a link only in one", () => {
+    const outside = setup();
+    expect(outside.send(press("Alt+Enter"))).toBe(true);
+    expect(outside.followLink).not.toHaveBeenCalled();
+    const { send, followLink, showLink, context } = setup({ isInLink: true });
+    send(press("Alt+Enter"));
+    send(press("Ctrl+Shift+K"));
+    expect([followLink, showLink].map((f) => f.mock.calls.length)).toEqual([1, 1]);
+    send(press("Ctrl+k"));
+    expect(context.linkTo).toHaveBeenCalledOnce();
   });
 });
 

@@ -7,7 +7,7 @@ use super::{Group, Source, read, saved_form, with_title};
 use crate::block::{Block, BlockContent, BlockKind};
 use crate::document::{Document, empty_paragraph};
 use crate::format::Format;
-use crate::marks::{Marks, Run};
+use crate::marks::{Marks, Run, Web};
 
 /// What was written last, to know whether the blank text read before the next
 /// group still applies.
@@ -341,11 +341,11 @@ fn unchanged(group: &Group, blocks: &[Block]) -> bool {
 /// back as itself.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Style {
-    /// `**`, `*`, `<u>`, `~~` and wikilinks.
+    /// `**`, `*`, `<u>`, `~~` and links.
     Markdown,
-    /// `<b>`, `<i>`, `<u>`, `<s>` and wikilinks.
+    /// `<b>`, `<i>`, `<u>`, `<s>` and links.
     Html,
-    /// HTML marks, without links.
+    /// HTML marks, without wikilinks. Whatever is in a web address can be escaped.
     HtmlNoLinks,
     /// The text alone.
     Plain,
@@ -518,29 +518,33 @@ fn inline(content: &BlockContent, style: Style, heading: bool) -> String {
     let mut out = String::new();
     let mut i = 0;
     while i < pieces.len() {
-        let target = pieces[i].1.link.clone();
+        let of = pieces[i].1.clone();
         let mut j = i + 1;
-        while j < pieces.len() && pieces[j].1.link == target {
+        while j < pieces.len() && pieces[j].1.same_link(&of) {
             j += 1;
         }
         let group = &pieces[i..j];
-        match target {
-            None => write_marked(&mut out, text, group, &escape, style, ends_risky),
-            Some(target) => {
-                let start = group[0].0.start;
-                let end = group[group.len() - 1].0.end;
-                let plain = group.iter().all(|(_, m)| {
-                    Marks {
-                        link: None,
-                        ..m.clone()
-                    }
-                    .is_empty()
+        let start = group[0].0.start;
+        if of.is_link() && out.ends_with('!') {
+            // "![" would be an image, and "![[" an embed.
+            out.pop();
+            out.push_str("\\!");
+        }
+        match (of.link, of.web) {
+            (None, None) => write_marked(&mut out, text, group, &escape, style, ends_risky),
+            (None, Some(web)) => {
+                out.push('[');
+                // "[^" would be a footnote.
+                write_marked(&mut out, text, group, &escape, style, |at| {
+                    (at == start && text[at..].starts_with('^')) || ends_risky(at)
                 });
-                // "![[" would be an embed.
-                if out.ends_with('!') {
-                    out.pop();
-                    out.push_str("\\!");
-                }
+                out.push(']');
+                write_destination(&mut out, &web);
+            }
+            (Some(target), _) => {
+                let end = group[group.len() - 1].0.end;
+                let is_plain = |(_, m): &(_, Marks)| m.clone().without_link().is_empty();
+                let plain = group.iter().all(is_plain);
                 out.push_str("[[");
                 out.push_str(&target);
                 if !(plain && text[start..end] == target) {
@@ -557,6 +561,38 @@ fn inline(content: &BlockContent, style: Style, heading: bool) -> String {
         i = j;
     }
     out
+}
+
+/// Writes where a link to the web leads: `(address "title")`.
+fn write_destination(out: &mut String, web: &Web) {
+    let is_space = |c: char| c.is_whitespace() || c.is_control();
+    let mut depth = 0i32;
+    let balanced = web.address.chars().all(|c| {
+        depth += i32::from(c == '(') - i32::from(c == ')');
+        depth >= 0
+    }) && depth == 0;
+    let bare = balanced && !web.address.contains(is_space);
+    out.push_str(if bare { "(" } else { "(<" });
+    write_escaped(out, &web.address);
+    out.push_str(if bare { "" } else { ">" });
+    if !web.title.is_empty() {
+        out.push_str(" \"");
+        write_escaped(out, &web.title);
+        out.push('"');
+    }
+    out.push(')');
+}
+
+/// Text in the destination of a link, whose own characters end nothing there.
+fn write_escaped(out: &mut String, text: &str) {
+    for (i, c) in text.char_indices() {
+        match c {
+            '\\' | '<' | '>' | '"' | '`' => out.extend(['\\', c]),
+            '&' if looks_like_entity(&text[i + 1..]) => out.push_str("&amp;"),
+            c if c.is_control() => out.push_str(&format!("&#{};", u32::from(c))),
+            c => out.push(c),
+        }
+    }
 }
 
 /// A link to `target` that shows `words`, which are plain text.

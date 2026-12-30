@@ -1,0 +1,358 @@
+<script lang="ts">
+  // What the interface does about the links in the two pages (M4_PLAN section 3.7): the list
+  // for a new one, the card over one, following one, and showing which lead nowhere. The pages
+  // tell what happens in them through `PageLinks` (editor/linking.ts).
+  import { untrack } from "svelte";
+  import { cardFor, type Card } from "./card";
+  import { isShowable, type FoundEntry } from "./details";
+  import { partsOf, type Box, type LinkQuery, type LinkSpot, type PageLinks } from "./editor/linking";
+  import { NO_TROUBLES, type LinkTrouble } from "./editor/render";
+  import type { EditorView, ViewStats } from "./editor/view";
+  import type { TextLink } from "./engine";
+  import type { Ask } from "./files";
+  import LinkCard from "./LinkCard.svelte";
+  import LinkList from "./LinkList.svelte";
+  import { folderToMake, foldersForNew, nameToMake, offersFor, placeIn, type LinkOffer } from "./links";
+  import { momentOf } from "./moments";
+  import { placeIn as placeInProject, type FolderQuestion, type ProjectData } from "./project";
+  import type { Projects } from "./projects";
+  import type { Half, TabsState } from "./tabs";
+
+  interface Props {
+    views: readonly [EditorView, EditorView] | undefined;
+    stats: readonly [ViewStats, ViewStats];
+    tabs: TabsState;
+    project: ProjectData | null;
+    projects: Projects | undefined;
+    /** Goes up when something in the index has changed. */
+    indexed: number;
+    ask: Ask;
+    askFolder: (asked: FolderQuestion) => void;
+    /** Another file is about to show next to the page. */
+    onfollow: () => void;
+  }
+
+  let { views, stats, tabs, project, projects, indexed, ask, askFolder, onfollow }: Props = $props();
+
+  const HALVES = [0, 1] as const;
+  const LIST = "link-list";
+  /** How long after a change the links in the text are looked at. */
+  const LINKS_MS = 300;
+
+  /** Where the file in a half is in the project, or null if it is not in it. */
+  function pathIn(half: Half): string | null {
+    const path = tabs.halves[half].active?.file.path ?? null;
+    return project && path !== null ? placeInProject(project.root, path) : null;
+  }
+
+  // The list
+
+  /** The list that shows, for the page of a half. */
+  let list = $state.raw<{ readonly half: Half; readonly box: Box; readonly typed: string | null } | null>(null);
+  let query: Pick<LinkQuery, "name" | "place" | "words"> = $state.raw({ name: "", place: "", words: null });
+  /** What was found last, and for what. */
+  let found = $state.raw<{ readonly name: string; readonly entries: readonly FoundEntry[] } | null>(null);
+  let current = $state(0);
+  let searches = 0;
+  /** The user has chosen what comes first before it was found. */
+  let picksFirst = false;
+  const offers = $derived(list ? offersFor(query, found?.entries ?? [], pathIn(list.half)) : []);
+  const settled = $derived(found?.name === query.name);
+
+  function show(half: Half, box: Box, typed: string | null, next: typeof query): void {
+    const isNew = !list || list.half !== half || (list.typed === null) !== (typed === null);
+    if (isNew) found = null;
+    const isSame = !isNew && query.name === next.name;
+    list = { half, box, typed };
+    query = next;
+    hideCard();
+    if (!isSame) void search(next.name);
+  }
+
+  async function search(name: string): Promise<void> {
+    const turn = ++searches;
+    picksFirst = false;
+    current = 0;
+    const entries = await (projects?.findFiles(name) ?? Promise.resolve([])).catch((error: unknown) => {
+      console.error("lexi: the files could not be searched", error);
+      return [];
+    });
+    if (turn !== searches) return;
+    found = { name, entries };
+    current = 0;
+    const [first] = offers;
+    if (picksFirst && first) pick(first);
+    picksFirst = false;
+  }
+
+  function closeList(): void {
+    searches++;
+    list = null;
+    found = null;
+  }
+
+  function onKey(key: string): boolean {
+    if (!list) return false;
+    if (key === "Escape") {
+      const { half, typed } = list;
+      closeList();
+      if (typed !== null) views?.[half].focus();
+      return true;
+    }
+    if (key === "Enter" || key === "Tab") {
+      const offer = offers[current];
+      // What was found for other words is not what the user means.
+      if (!settled) picksFirst = true;
+      else if (offer) pick(offer);
+      else return list.typed !== null;
+      return true;
+    }
+    if (offers.length === 0 || (key !== "ArrowDown" && key !== "ArrowUp")) return false;
+    current = (current + (key === "ArrowDown" ? 1 : offers.length - 1)) % offers.length;
+    return true;
+  }
+
+  function pick(offer: LinkOffer): void {
+    const view = list && views?.[list.half];
+    if (!list || !view) return;
+    const isTyped = list.typed === null;
+    const { place, words } = query;
+    // It is gone once a dialog has the focus.
+    const spot: LinkSpot | null = isTyped ? view.linkSpot : null;
+    const put = (to: string, shown: string): void => {
+      if (!isTyped) view.linkTo(to, words || shown);
+      else if (spot) view.putLink(spot, to, words || shown);
+    };
+    closeList();
+    if (offer.what === "new") {
+      const { name } = offer;
+      askFolder({
+        title: `New entry “${name}” in…`,
+        button: "Create",
+        folders: foldersForNew(project?.items ?? [], project?.compendium ?? "", false),
+        run: async (folder) => {
+          const made = await makeFile(folder, name);
+          if (typeof made === "string") return made;
+          put(made.target + place, name);
+          return null;
+        },
+        onclosed: () => view.focus(),
+      });
+      return;
+    }
+    if (!isTyped) view.focus();
+    if (offer.what === "web") put(offer.address, offer.address);
+    else put(offer.to + place, offer.words);
+  }
+
+  async function makeFile(folder: string, name: string): Promise<{ path: string; target: string } | string> {
+    const made = (await projects?.makeFile(folder, name)) ?? "No project is open.";
+    if (typeof made === "string") return made;
+    const { path, target } = made;
+    return target === null ? "The file was made, but its name has a character that links cannot have." : { path, target };
+  }
+
+  /** "Link to…" in the half that is used. */
+  export function linkTo(): void {
+    const { half } = tabs;
+    const view = views?.[half];
+    if (!view) return;
+    const name = view.selectedName;
+    show(half, view.selectionBox, name, { name, place: "", words: null });
+  }
+
+  $effect(() => {
+    // The page has the focus, so it must say what is chosen in the list.
+    const page = list && list.typed === null && offers.length > 0 ? views?.[list.half].element : undefined;
+    page?.setAttribute("aria-controls", LIST);
+    page?.setAttribute("aria-activedescendant", `${LIST}-${current}`);
+    return () => {
+      page?.removeAttribute("aria-controls");
+      page?.removeAttribute("aria-activedescendant");
+    };
+  });
+
+  // The card
+
+  let card = $state.raw<{ readonly card: Card; readonly box: Box } | null>(null);
+  let cards = 0;
+
+  function hideCard(): void {
+    cards++;
+    card = null;
+  }
+
+  async function showCard(half: Half, link: TextLink, box: Box): Promise<void> {
+    if (list) return;
+    const turn = ++cards;
+    const path = pathIn(half);
+    try {
+      const look = link.link !== null && path !== null ? ((await projects?.lookAtLink(link.link)) ?? null) : null;
+      if (turn !== cards) return;
+      const moments = project?.moments ?? [];
+      const tags = stats[half].metadata?.tags ?? [];
+      const at = path === null ? null : momentOf(path, tags, project?.items ?? [], moments);
+      card = { card: cardFor(link, look, at, moments), box };
+    } catch (error) {
+      console.error("lexi: the link could not be looked up", error);
+    }
+  }
+
+  // Following
+
+  async function follow(half: Half, link: TextLink, box: Box): Promise<void> {
+    const view = views?.[half];
+    const from = pathIn(half);
+    if (link.link === null || from === null || !view || !projects) return showCard(half, link, box);
+    const { link: target } = link;
+    const place = placeIn(target);
+    const look = await projects.lookAtLink(target);
+    if (!look) return;
+    const { leads, file } = look.target;
+    if (leads === "to") {
+      if (isShowable(file)) await open(file.path, place, from, view);
+      else await showCard(half, link, box);
+    } else if (leads === "here") {
+      hideCard();
+      view.showHeading(place);
+    } else if (leads === "unclear") {
+      hideCard();
+      const path = await ask({
+        title: `Which file is meant by “${target}”?`,
+        text: "Several files fit. The link will lead to the one you choose.",
+        choices: look.fits.map((f) => ({ id: f.path, label: f.path.replace(/\.md$/i, "") })),
+      });
+      const to = path === null ? null : await projects.linkTargetFor(path);
+      if (path === null) return view.focus();
+      if (to !== null) view.setLinkTarget(link, to + place);
+      if (/\.(md|markdown|txt)$/i.test(path)) await open(path, place, from, view);
+    } else makeFor(link, target, place, view);
+  }
+
+  /** For a link that leads nowhere: asks where to make the file. */
+  function makeFor(link: TextLink, target: string, place: string, view: EditorView): void {
+    hideCard();
+    const name = nameToMake(target);
+    const folders = foldersForNew(project?.items ?? [], project?.compendium ?? "", true);
+    let made: { path: string; target: string } | null = null;
+    askFolder({
+      title: `There is no file “${name}”. Make it in…`,
+      button: "Create",
+      folders,
+      chosen: folderToMake(target, folders),
+      run: async (folder) => {
+        const result = await makeFile(folder, name);
+        if (typeof result === "string") return result;
+        made = result;
+        const leads = await projects?.whereLinksLead([target]);
+        if (leads?.[0]?.file?.path !== result.path) view.setLinkTarget(link, result.target + place);
+        return null;
+      },
+      onclosed: () => {
+        view.focus();
+        if (!made) return;
+        onfollow();
+        void projects?.openAt(made.path, true);
+      },
+    });
+  }
+
+  async function open(path: string, place: string, from: string, view: EditorView): Promise<void> {
+    hideCard();
+    if (path === from) {
+      view.showHeading(place);
+      return;
+    }
+    onfollow();
+    await projects?.openBeside(path);
+    if (place === "") return;
+    for (const half of HALVES) if (pathIn(half) === path) views?.[half].showHeading(place);
+  }
+
+  // The pages
+
+  function linksOf(half: Half): PageLinks {
+    return {
+      get hasFiles() {
+        return pathIn(half) !== null;
+      },
+      queried(next) {
+        if (next) show(half, next.box, null, next);
+        else if (list?.half === half && list.typed === null) closeList();
+      },
+      key: (key) => list?.half === half && list.typed === null && onKey(key),
+      follow: (link, box) =>
+        void follow(half, link, box).catch((error: unknown) => console.error("lexi: the link could not be followed", error)),
+      hovered: (link, box) => void showCard(half, link, box),
+      left: hideCard,
+    };
+  }
+
+  $effect(() => {
+    const all = views;
+    untrack(() => HALVES.forEach((half) => all && (all[half].links = linksOf(half))));
+  });
+
+  /** What the links said when they were looked at last. */
+  const asked: [string, string] = ["", ""];
+
+  async function lookAtLinks(half: Half, again: boolean): Promise<void> {
+    const view = views?.[half];
+    if (!view) return;
+    const targets = pathIn(half) === null ? [] : view.linkTargets();
+    const key = JSON.stringify(targets);
+    if (!again && key === asked[half]) return;
+    asked[half] = key;
+    const { opened } = view;
+    const leads = targets.length === 0 ? [] : await projects?.whereLinksLead(targets);
+    // Changed or another file meanwhile: that has been asked for on its own.
+    if (!leads || view.opened !== opened || key !== asked[half]) return;
+    const troubles = targets.flatMap((target, i): Array<[string, LinkTrouble]> => {
+      const { leads: to } = leads[i] ?? {};
+      return to === "nowhere" || to === "unclear" ? [[target, to]] : [];
+    });
+    view.setLinkTroubles(troubles.length === 0 ? NO_TROUBLES : new Map(troubles));
+  }
+
+  const look = (half: Half, again: boolean): void =>
+    void lookAtLinks(half, again).catch((error: unknown) => console.error("lexi: the links could not be looked up", error));
+
+  const revisions = [() => stats[0].revision, () => stats[1].revision] as const;
+  for (const half of HALVES) {
+    const id = $derived(tabs.halves[half].active?.id);
+    const path = $derived(pathIn(half));
+    const revision = $derived(revisions[half]());
+    $effect(() => {
+      void [id, path, indexed, views];
+      untrack(() => look(half, true));
+    });
+    $effect(() => {
+      void revision;
+      const timer = setTimeout(() => look(half, false), LINKS_MS);
+      return () => clearTimeout(timer);
+    });
+  }
+</script>
+
+<!-- A key pressed elsewhere can write in the page too, which then does not hear of it. -->
+<svelte:window onkeydowncapture={hideCard} />
+
+{#if list}
+  <LinkList
+    id={LIST}
+    box={list.box}
+    typed={list.typed}
+    {offers}
+    {current}
+    {settled}
+    onquery={(text) => {
+      if (list) show(list.half, list.box, list.typed, partsOf(text));
+    }}
+    onkey={onKey}
+    onpick={pick}
+    onleave={closeList}
+  />
+{/if}
+<div role="status">
+  {#if card}<LinkCard card={card.card} box={card.box} />{/if}
+</div>

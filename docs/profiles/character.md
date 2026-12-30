@@ -88,7 +88,7 @@ The owner asked on 2026-12-29 how a profile can keep its history and still show 
 
 - **D16. A project has a list of its moments,** in the order of the story: Before the war, Book 1, Book 2. A tag alone has no order, and Lexi needs one to know what held when. All profiles share the list, and a new moment can be added while filling in a profile.
 - **D17. A tag with the name of a moment** says when a scene takes place. A folder's tag holds for everything in it, so one tag on the folder of the first novel is enough. A scene's own goes before that of its folder, for example in a flashback. Without one, it is now. All other tags stay plain tags.
-- **D18. A scene shows its characters as of its moment:** in Book 1, the card and Details say that Mara is 24 and keeps the lighthouse. The history comes in part 5b, this with the card in step 6.
+- **D18. A scene shows its characters as of its moment:** in Book 1, the card and Details say that Mara is 24 and keeps the lighthouse. The history came in part 5b, this with the card in step 6.
 - **D19. Renaming a moment** renames it in the list, in all profiles and in all tags, as one operation that can be undone. One that is in use cannot be removed without saying what takes its place. The list is managed in a tab of its own in the Information pane (owner's decision, 2026-12-30; [M4_PLAN](../plans/M4_PLAN.md) 3.6). "Earlier" is always there, before all others, for changes that need no exact moment.
 
 In `lexi.yaml`:

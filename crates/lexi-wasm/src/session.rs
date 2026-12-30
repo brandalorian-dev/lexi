@@ -10,8 +10,8 @@ use lexi_core::metadata::{Bond, Field, Link, Name, Times};
 use lexi_core::style::Setting;
 use lexi_core::words::WordCount;
 use lexi_core::{
-    Align, BlockContent, BlockId, BlockKind, Document, Editor, Format, MarkKind, Metadata,
-    ParagraphSetting, Position, Relink, Rework, Selection, Style,
+    Align, BlockContent, BlockId, BlockKind, Document, Editor, Format, LinkAt, MarkKind, Marks,
+    Metadata, ParagraphSetting, Position, Relink, Rework, Selection, Style,
 };
 
 use crate::convert::{from_utf16, to_utf16};
@@ -705,6 +705,51 @@ impl Session {
             .map_err(|e| e.to_string())
     }
 
+    /// The link at a place, as JSON (see `json::link`).
+    pub fn link_at_json(&self, block: f64, offset16: f64) -> Result<String> {
+        let link = self.editor.link_at(self.position_from_js(block, offset16)?);
+        Ok(self.link_json(link.as_ref()))
+    }
+
+    /// The first of the links that the selection touches, or the one at the caret, as JSON.
+    pub fn selected_link_json(&self) -> String {
+        self.link_json(self.editor.links_at_selection().first())
+    }
+
+    fn link_json(&self, link: Option<&LinkAt>) -> String {
+        let mut out = String::new();
+        let block = link.and_then(|l| self.editor.document().block(l.block));
+        json::link(&mut out, link, block.map_or("", |b| b.text()));
+        out
+    }
+
+    /// Puts a link that shows `words` in the place of the text between two offsets of a block.
+    pub fn insert_link(
+        &mut self,
+        block: f64,
+        (start, end): (f64, f64),
+        to: &Marks,
+        words: &str,
+        now: f64,
+    ) -> Result<()> {
+        let from = self.position_from_js(block, start)?;
+        let over = Selection::new(from, self.position_from_js(block, end)?);
+        self.editor
+            .insert_link(over, to, words, now)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Lets the selected text be a link.
+    pub fn link_selection(&mut self, to: &Marks, now: f64) -> Result<()> {
+        self.editor
+            .link_selection(to, now)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn remove_links(&mut self, now: f64) -> Result<()> {
+        self.editor.remove_links(now).map_err(|e| e.to_string())
+    }
+
     /// `kind`: "paragraph", "quote" or "heading" (with `level` 1–6).
     pub fn set_block_kind(&mut self, kind: &str, level: u8, now: f64) -> Result<()> {
         let kind = match kind {
@@ -888,6 +933,43 @@ fn headings<'a>(levels: &[u8], texts: &'a [String]) -> Vec<(u8, &'a str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lexi_core::Web;
+
+    #[test]
+    fn puts_links_in_the_text() {
+        let mut s = Session::from_markdown("é see [[ma now");
+        let to = |target: &str| Marks {
+            link: Some(target.to_owned()),
+            ..Marks::none()
+        };
+        s.insert_link(1.0, (6.0, 10.0), &to("Mara Hale"), "Mara", 0.0)
+            .unwrap();
+        assert_eq!(s.markdown(), "é see [[Mara Hale|Mara]] now");
+        assert_eq!(s.selection(), [1.0, 10.0, 1.0, 10.0]);
+        let link = concat!(
+            r#"{"block":1,"start":6,"end":10,"bold":false,"italic":false,"underline":false,"#,
+            r#""strikethrough":false,"link":"Mara Hale","web":null}"#
+        );
+        assert_eq!(s.link_at_json(1.0, 6.0).unwrap(), link);
+        assert_eq!(s.selected_link_json(), link);
+        assert_eq!(s.link_at_json(1.0, 5.0).unwrap(), "null");
+        assert!(s.link_at_json(1.0, 99.0).is_err());
+        s.remove_links(0.0).unwrap();
+        assert_eq!(s.markdown(), "é see Mara now");
+        s.set_selection(1.0, 0.0, 1.0, 1.0).unwrap();
+        let web = Web {
+            address: "https://a".into(),
+            title: "\"b\"".into(),
+        };
+        let web = Marks {
+            web: Some(web),
+            ..Marks::none()
+        };
+        s.link_selection(&web, 0.0).unwrap();
+        assert_eq!(s.markdown(), "[é](https://a \"\\\"b\\\"\") see Mara now");
+        let json = s.selected_link_json();
+        assert!(json.ends_with(r#""link":null,"web":{"address":"https://a","title":"\"b\""}}"#));
+    }
 
     #[test]
     fn loads_text_as_paragraphs() {
@@ -1066,7 +1148,7 @@ mod tests {
             concat!(
                 r#"[{"kind":"heading","level":1,"align":"left","text":"Title","runs":["#,
                 r#"{"start":0,"end":2,"bold":true,"italic":false,"underline":false,"#,
-                r#""strikethrough":false,"link":null}]},"#,
+                r#""strikethrough":false,"link":null,"web":null}]},"#,
                 r#"{"kind":"raw","level":0,"align":"left","text":"- a","runs":[],"raw":"list"}]"#
             )
         );

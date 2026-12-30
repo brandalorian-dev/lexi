@@ -14,7 +14,7 @@ mod json;
 mod session;
 
 use lexi_core::metadata::{Bond, Times};
-use lexi_core::{LinkWords, Marks, Rework};
+use lexi_core::{LinkWords, Marks, Rework, Web};
 use wasm_bindgen::prelude::{JsError, wasm_bindgen};
 
 use crate::session::Session;
@@ -90,8 +90,15 @@ impl Fragment {
             underline,
             strikethrough,
             link,
+            web: None,
         };
         js(self.fragment.add_text(text, marks))
+    }
+
+    /// The text added next leads to a web address, with a title if it is not empty.
+    #[wasm_bindgen(js_name = leadToWeb)]
+    pub fn lead_to_web(&mut self, address: &str, title: &str) {
+        self.fragment.lead_to_web(address, title);
     }
 
     /// Adds a raw block by its Markdown source.
@@ -121,6 +128,21 @@ fn bond_of(texts: Vec<String>) -> Bond {
     Bond {
         kind,
         times: Times { after, until },
+    }
+}
+
+/// The marks of a link to a file, or to a web address if it is one.
+fn leading_to(to: String) -> Marks {
+    let is_web = Web::is_address(&to);
+    let (link, web) = if is_web {
+        (None, Some(fragment::web(&to, "")))
+    } else {
+        (Some(to), None)
+    };
+    Marks {
+        link,
+        web,
+        ..Marks::none()
     }
 }
 
@@ -564,6 +586,52 @@ impl Editor {
     #[wasm_bindgen(js_name = toggleMark)]
     pub fn toggle_mark(&mut self, mark: &str, now: f64) -> Result<(), JsError> {
         js(self.session.toggle_mark(mark, now))
+    }
+
+    /// The link at a place in the text, or the one that ends there, as JSON (see
+    /// `json::link`).
+    #[wasm_bindgen(js_name = linkAt)]
+    pub fn link_at(&self, block: f64, offset: f64) -> Result<String, JsError> {
+        self.session
+            .link_at_json(block, offset)
+            .map_err(|e| JsError::new(&e))
+    }
+
+    /// The first link that the selection touches, or the one at the caret.
+    #[wasm_bindgen(js_name = selectedLink)]
+    pub fn selected_link(&self) -> String {
+        self.session.selected_link_json()
+    }
+
+    /// Puts a link to a file, or to a web address, that shows `words` in the place of the text
+    /// between two offsets of a block. `to` is the target or the address.
+    #[wasm_bindgen(js_name = insertLink)]
+    pub fn insert_link(
+        &mut self,
+        block: f64,
+        start: f64,
+        end: f64,
+        to: String,
+        words: &str,
+        now: f64,
+    ) -> Result<(), JsError> {
+        let to = leading_to(to);
+        js(self
+            .session
+            .insert_link(block, (start, end), &to, words, now))
+    }
+
+    /// Lets the selected text be a link to a file, or to a web address.
+    #[wasm_bindgen(js_name = linkSelection)]
+    pub fn link_selection(&mut self, to: String, now: f64) -> Result<(), JsError> {
+        js(self.session.link_selection(&leading_to(to), now))
+    }
+
+    /// Takes away the links that the selection touches, or the one at the caret. Their words
+    /// stay.
+    #[wasm_bindgen(js_name = removeLinks)]
+    pub fn remove_links(&mut self, now: f64) -> Result<(), JsError> {
+        js(self.session.remove_links(now))
     }
 
     /// `kind`: "paragraph", "quote" or "heading" (with `level` 1–6).

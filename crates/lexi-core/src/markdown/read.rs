@@ -7,12 +7,12 @@ use pulldown_cmark::{Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd
 
 use super::header::{read_style, split};
 use super::metadata::yaml_metadata;
-use super::saved::is_blank;
+use super::saved::{is_blank, is_wordless};
 use super::{Group, MarkdownFile, Source};
 use crate::block::{BlockContent, BlockKind};
 use crate::document::Document;
 use crate::format::Format;
-use crate::marks::{Marks, Run};
+use crate::marks::{Marks, Run, Web};
 
 /// The parser's extensions: those whose constructs must be recognised (and kept
 /// as raw blocks) rather than read as text, plus strikethrough and wikilinks.
@@ -334,6 +334,8 @@ fn inline(events: &[(Event<'_>, Range<usize>)], kind: BlockKind) -> Option<Block
     let mut runs: Vec<Run> = Vec::new();
     let (mut bold, mut italic, mut underline, mut strike) = (0u32, 0u32, 0u32, 0u32);
     let mut link: Option<String> = None;
+    // With where its words start.
+    let mut web: Option<(Web, usize)> = None;
 
     for (event, _) in events {
         let piece: Cow<'_, str> = match event {
@@ -368,12 +370,33 @@ fn inline(events: &[(Event<'_>, Range<usize>)], kind: BlockKind) -> Option<Block
                 link_type: LinkType::WikiLink { .. },
                 dest_url,
                 ..
-            }) if link.is_none() => {
+            }) if link.is_none() && web.is_none() => {
                 link = Some(dest_url.to_string());
+                continue;
+            }
+            Event::Start(Tag::Link {
+                link_type: LinkType::Inline,
+                dest_url,
+                title,
+                ..
+            }) if link.is_none() && web.is_none() && Web::is_address(dest_url) => {
+                let to = Web {
+                    address: dest_url.to_string(),
+                    title: title.to_string(),
+                };
+                web = Some((to, text.len()));
                 continue;
             }
             Event::End(TagEnd::Link) if link.is_some() => {
                 link = None;
+                continue;
+            }
+            Event::End(TagEnd::Link) if web.is_some() => {
+                let (_, start) = web.take()?;
+                // Without words the address would be lost.
+                if is_wordless(&text[start..]) {
+                    return None;
+                }
                 continue;
             }
             Event::InlineHtml(html) => {
@@ -401,10 +424,11 @@ fn inline(events: &[(Event<'_>, Range<usize>)], kind: BlockKind) -> Option<Block
             underline: underline > 0,
             strikethrough: strike > 0,
             link: link.clone(),
+            web: web.as_ref().map(|(to, _)| to.clone()),
         };
         runs.push(Run::new(start, text.len(), marks));
     }
-    if bold + italic + underline + strike > 0 || link.is_some() {
+    if bold + italic + underline + strike > 0 || link.is_some() || web.is_some() {
         return None;
     }
     // A paragraph with no text (`<b></b>`, say) is kept as written. An empty heading is a

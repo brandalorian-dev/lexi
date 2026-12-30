@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use lexi_core::metadata::{Bond, Times};
+use lexi_core::metadata::{Bond, Field, Times};
 use lexi_project::details::{EntryType, Form, Group, Rank, Used};
 use lexi_project::index::{Index, Listed, Target};
 use lexi_project::name_kinds::Kind as NameKind;
@@ -12,6 +12,7 @@ use lexi_project::relationships::Kind as Relationship;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use crate::entries::NameData;
 use crate::files::CommandError;
 use crate::index::Indexes;
 use crate::projects::DoneData;
@@ -287,6 +288,153 @@ pub fn find_entries(
         data.collect()
     });
     found.unwrap_or_default()
+}
+
+/// The files that fit what the user types for a link in the text, entries of the Compendium
+/// first.
+#[tauri::command(async)]
+pub fn find_files(indexes: State<'_, Indexes>, root: &Path, query: &str) -> Vec<FoundData> {
+    let found = indexes.ask(root, |index| {
+        let found = index.find_files(query, OFFERED).into_iter();
+        let data = found.map(|f| FoundData {
+            file: FileData::new(index, &f.file),
+            by: f.by,
+            target: index.target_for(&f.file.path),
+        });
+        data.collect()
+    });
+    found.unwrap_or_default()
+}
+
+/// Where links with these targets lead. `None` if the project is not open.
+#[tauri::command(async)]
+pub fn where_links_lead(
+    indexes: State<'_, Indexes>,
+    root: &Path,
+    targets: Vec<String>,
+) -> Option<Vec<TargetData>> {
+    indexes.ask(root, |index| {
+        let targets = targets.iter();
+        targets.map(|t| TargetData::of(index, t)).collect()
+    })
+}
+
+/// `CardData` in `card.ts`: what a file says about itself, for the card over a link to it.
+#[derive(Debug, Serialize)]
+pub struct CardData {
+    file: FileData,
+    /// Its form, if it is an entry.
+    form: Option<&'static str>,
+    summary: Option<String>,
+    names: Vec<NameData>,
+    fields: Vec<FieldData>,
+    history: Vec<PastData>,
+}
+
+/// `FieldData` in `engine`, without what is in groups.
+#[derive(Debug, Serialize)]
+pub struct FieldData {
+    name: String,
+    value: Option<String>,
+    groups: [(); 0],
+}
+
+/// `PastData` in `engine`.
+#[derive(Debug, Serialize)]
+pub struct PastData {
+    until: String,
+    note: Option<String>,
+    fields: Vec<FieldData>,
+}
+
+fn fields_of(fields: &[Field]) -> Vec<FieldData> {
+    let fields = fields.iter().map(|f| FieldData {
+        name: f.name.clone(),
+        value: f.value.clone(),
+        groups: [],
+    });
+    fields.collect()
+}
+
+impl CardData {
+    fn of(index: &Index, path: &str) -> Option<Self> {
+        let file = FileData::new(index, index.file(path)?);
+        let form = index.form_of(path).map(Form::key);
+        let metadata = index.contents(path).map(|c| &c.header.metadata);
+        let Some(metadata) = metadata else {
+            return Some(Self {
+                file,
+                form,
+                summary: None,
+                names: Vec::new(),
+                fields: Vec::new(),
+                history: Vec::new(),
+            });
+        };
+        Some(Self {
+            file,
+            form,
+            summary: metadata.summary.clone(),
+            names: metadata.names.iter().cloned().map(NameData::from).collect(),
+            fields: fields_of(&metadata.fields),
+            history: (metadata.history.iter())
+                .map(|past| PastData {
+                    until: past.until.clone(),
+                    note: past.note.clone(),
+                    fields: fields_of(&past.fields),
+                })
+                .collect(),
+        })
+    }
+}
+
+/// `LinkLook` in `card.ts`.
+#[derive(Debug, Serialize)]
+pub struct LinkLook {
+    target: TargetData,
+    /// The files that fit, if there are several.
+    fits: Vec<FileData>,
+    card: Option<CardData>,
+}
+
+/// Where one link leads, with what the file there says about itself. `None` if the project is
+/// not open.
+#[tauri::command(async)]
+pub fn look_at_link(indexes: State<'_, Indexes>, root: &Path, target: &str) -> Option<LinkLook> {
+    indexes.ask(root, |index| {
+        let (mut fits, mut card) = (Vec::new(), None);
+        match index.resolve(target) {
+            Target::File(path) => card = CardData::of(index, &path),
+            Target::Unclear(paths) => {
+                let files = paths.iter().filter_map(|p| index.file(p));
+                fits = files.map(|f| FileData::new(index, f)).collect();
+            }
+            Target::Here | Target::Nothing => {}
+        }
+        LinkLook {
+            target: TargetData::of(index, target),
+            fits,
+            card,
+        }
+    })
+}
+
+/// What these files say about themselves. Those that are not there are left out.
+#[tauri::command(async)]
+pub fn read_cards(indexes: State<'_, Indexes>, root: &Path, paths: Vec<String>) -> Vec<CardData> {
+    let cards = indexes.ask(root, |index| {
+        let cards = paths.iter().filter_map(|p| CardData::of(index, p));
+        cards.collect()
+    });
+    cards.unwrap_or_default()
+}
+
+/// What to write in a link so that it leads to the file at `path`, or `None` if no link can.
+#[tauri::command(async)]
+pub fn link_target_for(indexes: State<'_, Indexes>, root: &Path, path: &str) -> Option<String> {
+    // The file can have been made just now.
+    indexes.catch_up(root);
+    indexes.ask(root, |index| index.target_for(path))?
 }
 
 /// `Bond` in `details.ts`: what links in a header say besides their target.

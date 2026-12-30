@@ -217,6 +217,24 @@ export class Tabs<D extends TabDocument> {
   }
 
   /**
+   * Shows a file next to the text, for a link in it: in the temporary tab of the other half,
+   * or where it is open already. The user stays in the text.
+   */
+  openBeside(path: string): Promise<void> {
+    const open = async (): Promise<void> => {
+      const from = this.half;
+      this.leavesFocus = true;
+      try {
+        await this.openPath(path, true, "ifNew");
+      } finally {
+        this.leavesFocus = false;
+      }
+      this.use(from);
+    };
+    return this.command(open, { focuses: false, isBrief: true });
+  }
+
+  /**
    * Opens the tabs of a project as they were left. Only the file that shows is read; the
    * others are when they show.
    */
@@ -635,13 +653,14 @@ export class Tabs<D extends TabDocument> {
     return free;
   }
 
-  private async openPath(path: string, temporary: boolean, across = false): Promise<void> {
+  /** `across`: in the half that is not used now; `ifNew`: unless it is open in this one. */
+  private async openPath(path: string, temporary: boolean, across: boolean | "ifNew" = false): Promise<void> {
     const half = across && this.tabs.length > 0 ? otherThan(this.half) : this.half;
     const identity = await this.backend.identity(path);
     const open = this.tabs.find((t) => t.file.has(identity));
     if (open) {
       if (!temporary) this.keep(open.id);
-      if (across && open.half !== half && this.canMoveAcross(open.id)) await this.moveNow(open);
+      if (across === true && open.half !== half && this.canMoveAcross(open.id)) await this.moveNow(open);
       else await this.activate(open);
       return;
     }

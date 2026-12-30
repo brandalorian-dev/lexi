@@ -14,9 +14,68 @@ pub struct Marks {
     pub strikethrough: bool,
     /// The target of an explicit link, as written in the file (for example a file name).
     pub link: Option<String>,
+    /// A link to a web address. No text has both.
+    pub web: Option<Web>,
+}
+
+/// Where a link such as `[words](https://example.org "title")` leads.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Web {
+    pub address: String,
+    /// Empty if there is none.
+    pub title: String,
+}
+
+impl Web {
+    /// Whether a link with this address can be edited; others stay as they are in the file
+    /// (ADR-0018).
+    pub fn is_address(text: &str) -> bool {
+        ["http:", "https:", "mailto:"].iter().any(|scheme| {
+            let start = text.get(..scheme.len());
+            start.is_some_and(|s| s.eq_ignore_ascii_case(scheme)) && text.len() > scheme.len()
+        })
+    }
+
+    /// Whether Markdown can say it: everything in it can be escaped but a NUL.
+    pub fn is_writable(&self) -> bool {
+        Self::is_address(&self.address)
+            && ![&self.address, &self.title]
+                .iter()
+                .any(|t| t.contains('\0'))
+    }
 }
 
 impl Marks {
+    /// The text is in a link.
+    pub fn is_link(&self) -> bool {
+        self.link.is_some() || self.web.is_some()
+    }
+
+    /// Whether both lead to the same place, or neither is a link.
+    pub fn same_link(&self, other: &Self) -> bool {
+        self.link == other.link && self.web == other.web
+    }
+
+    /// With the link of `other`, or none if it has none.
+    #[must_use]
+    pub fn with_link_of(self, other: &Self) -> Self {
+        Self {
+            link: other.link.clone(),
+            web: other.web.clone(),
+            ..self
+        }
+    }
+
+    /// The other formatting.
+    #[must_use]
+    pub fn without_link(self) -> Self {
+        Self {
+            link: None,
+            web: None,
+            ..self
+        }
+    }
+
     /// No formatting at all.
     pub fn none() -> Self {
         Self::default()
@@ -154,6 +213,24 @@ mod tests {
             normalize_runs(past_end, 4),
             Err(ModelError::RunOutOfRange { .. })
         ));
+    }
+
+    #[test]
+    fn knows_web_addresses() {
+        for address in ["http://a", "HTTPS://a.org/b c", "mailto:mara@example.org"] {
+            assert!(Web::is_address(address), "{address}");
+        }
+        for other in [
+            "",
+            "http:",
+            "ftp://a",
+            "a.md",
+            "javascript:alert(1)",
+            "/http:",
+            "httpé:a",
+        ] {
+            assert!(!Web::is_address(other), "{other}");
+        }
     }
 
     #[test]

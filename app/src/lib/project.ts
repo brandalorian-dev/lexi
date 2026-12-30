@@ -518,6 +518,19 @@ export interface Destination {
   readonly isHere: boolean;
 }
 
+/** A question for a folder of the project (MoveDialog.svelte). */
+export interface FolderQuestion {
+  readonly title: string;
+  /** What the button says that does it. */
+  readonly button: string;
+  readonly folders: readonly Destination[];
+  /** The folder that is chosen at first. */
+  readonly chosen?: string | null;
+  /** Gets the folder that the user chose. The dialog stays open if it returns what went wrong. */
+  run(folder: string): Promise<string | null> | null;
+  onclosed?(): void;
+}
+
 /** The folders for "Move to…". The Archive has a command of its own. */
 export function destinations(items: readonly ProjectItem[], chosen: readonly ProjectItem[]): Destination[] {
   const archive = fixedFolder(items, "Archive");

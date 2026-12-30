@@ -106,6 +106,37 @@ fn says_what_links_to_a_file_and_finds_entries() {
     assert_eq!(places[0].file.shown_name(), "Old mara");
 }
 
+#[test]
+fn finds_files_for_a_link_in_the_text() {
+    let (_temp, project) = Temp::project();
+    for name in ["Ada", "Adam", "Adele", "Adrian", "Bad"] {
+        put(
+            &project,
+            &format!("Compendium/Characters/Major/{name}.md"),
+            "",
+        );
+    }
+    let guest = "---\nkeywords: [the guest]\n---\n";
+    put(&project, "Publications/Who’s Ada.md", guest);
+    put(&project, "Research/Ad.md", "");
+    put(&project, "Research/Ad.png", "");
+    put(&project, "Archive/Ad old.md", "");
+    let index = index(&project);
+    let find = |query: &str, limit| -> Vec<String> {
+        let found = index.find_files(query, limit).into_iter();
+        found.map(|f| f.file.shown_name().to_owned()).collect()
+    };
+    let entries = ["Ada", "Adam", "Adele", "Adrian", "Bad"];
+    assert_eq!(find("ad", 9), [&entries[..], &["Ad", "Who’s Ada"]].concat());
+    // Entries leave some room for the others.
+    assert_eq!(find("ad", 4), ["Ada", "Adam", "Ad", "Who’s Ada"]);
+    assert_eq!(find("ad", 1), ["Ad"]);
+    assert_eq!(find("who's", 9), ["Who’s Ada"]);
+    assert_eq!(find("guest", 9), ["Who’s Ada"]);
+    assert_eq!(find("", 99).len(), 7);
+    assert!(find("old", 9).is_empty());
+}
+
 fn is_text(path: &str) -> bool {
     let path = path.to_lowercase();
     path.ends_with(".md") || path.ends_with(".markdown")

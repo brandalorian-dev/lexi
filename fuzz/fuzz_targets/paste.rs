@@ -3,7 +3,7 @@
 #![no_main]
 
 use lexi_core::markdown::{read, write};
-use lexi_core::{Document, Editor, Marks, ParagraphSetting, Position, Selection};
+use lexi_core::{Document, Editor, Marks, ParagraphSetting, Position, Selection, Web};
 use lexi_fuzz::assert_reads_back;
 use lexi_wasm::fragment::Fragment;
 use libfuzzer_sys::arbitrary::{self, Arbitrary};
@@ -32,6 +32,7 @@ enum Piece<'a> {
         underline: bool,
         strikethrough: bool,
         link: Option<&'a str>,
+        web: Option<(&'a str, &'a str)>,
     },
     Raw(&'a str),
 }
@@ -72,14 +73,21 @@ fuzz_target!(|input: Input| {
                 underline,
                 strikethrough,
                 link,
+                web,
             } => {
                 let link = link.map(str::to_owned);
+                let web = web.filter(|_| link.is_none());
+                let web = web.map(|(address, title)| Web {
+                    address: format!("https:{address}"),
+                    title: title.to_owned(),
+                });
                 let marks = Marks {
                     bold,
                     italic,
                     underline,
                     strikethrough,
                     link,
+                    web,
                 };
                 let _ = fragment.add_text(text, marks);
             }

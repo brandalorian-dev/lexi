@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FieldData, PastData } from "./engine";
-import { ALWAYS, EARLIER, fieldsAt, findScenes, foldersAt, hasPast, historyOf, holdsAt, pastText, timesText, usedText } from "./moments";
+import { ALWAYS, EARLIER, fieldsAt, findScenes, foldersAt, hasPast, historyOf, holdsAt, momentOf, pastText, timesText, usedText } from "./moments";
 import { afterRename, fileKind, NOTHING_REPLACED, replacedBy, rowsOf, withFileKind, withKept, withName, withRow, type NameContext } from "./names";
 import { folder, text } from "./project.fakes";
 import { rankChanges } from "./titles";
@@ -15,6 +15,19 @@ const past = (until: string, fields: Record<string, string>, note: string | null
 const NOW = [field("Age", "40"), field("Home", "Harbor")];
 // Not in the order of the story, as another program can write it.
 const HISTORY = [past("book 3", { Age: "35" }), past("Gone", { Home: "?" }), past("Book 1", { Age: "20", Rank: "Cadet" })];
+
+describe("when a scene takes place", () => {
+  it("is what its own tag says, or the nearest folder", () => {
+    const tagged = (path: string, tags: string[], items = [text(`${path}/a.md`)]) => ({ ...folder(path, items), tags });
+    const items = [folder("P", [tagged("P/One", ["draft", "book 1"], [tagged("P/One/Part", ["Book 2"]), folder("P/One/Rest", [text("P/One/Rest/a.md")])])])];
+    const at = (path: string, tags: string[] = []): string | null => momentOf(path, tags, items, MOMENTS);
+    expect(at("P/One/Part/a.md")).toBe("Book 2");
+    expect(at("P/One/Rest/a.md")).toBe("Book 1");
+    expect(at("P/One/Part/a.md", ["storm", "BOOK 3"])).toBe("Book 3");
+    expect(at("P/One/Part/a.md", ["earlier"])).toBe(EARLIER);
+    expect([at("P/a.md"), at("P/a.md", ["Book 9"]), at("P/Onely/a.md")]).toEqual([null, null, null]);
+  });
+});
 
 describe("the history of an entry", () => {
   it("shows the fields as they were", () => {

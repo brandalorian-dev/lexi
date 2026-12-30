@@ -4,8 +4,8 @@ use lexi_core::find::{Finder, Query};
 use lexi_core::style::Setting;
 use lexi_core::words::{WordCount, count_words};
 use lexi_core::{
-    Align, BlockContent, BlockKind, Coverage, Document, Editor, Format, GROUP_PAUSE_MS, MarkKind,
-    Marks, ParagraphSetting, Position, Run, Selection, SelectionState,
+    Align, BlockContent, BlockKind, Coverage, Document, Editor, Format, GROUP_PAUSE_MS, LinkAt,
+    MarkKind, Marks, ParagraphSetting, Position, Run, Selection, SelectionState,
 };
 use proptest::prelude::*;
 
@@ -1291,6 +1291,97 @@ fn typing_continues_the_formatting_before_the_caret_but_not_links() {
     caret_at(&mut ed, 0, 4);
     ed.insert_text("s", 0.0).unwrap();
     assert_eq!(ed.document().blocks()[0].marks_at(4), Marks::bold());
+}
+
+fn to_file(target: &str) -> Marks {
+    Marks {
+        link: Some(target.into()),
+        ..Marks::none()
+    }
+}
+
+#[test]
+fn typing_inside_a_link_belongs_to_it() {
+    let link = to_file("Mira");
+    let runs = vec![Run::new(1, 5, link.clone())];
+    let mut ed = editor(vec![para("aMira").with_runs(runs).unwrap()]);
+    for (at, text) in [(1, "x"), (4, "y"), (7, "z")] {
+        caret_at(&mut ed, 0, at);
+        ed.insert_text(text, 0.0).unwrap();
+    }
+    assert_eq!(texts(&ed), ["axMiyraz"]);
+    assert_eq!(
+        ed.document().blocks()[0].runs(),
+        [Run::new(2, 7, link.clone())]
+    );
+    // Also over a part of it, but not over all of it.
+    select(&mut ed, (0, 3), (0, 6));
+    ed.insert_text("o", 0.0).unwrap();
+    assert_eq!(ed.document().blocks()[0].runs(), [Run::new(2, 5, link)]);
+    select(&mut ed, (0, 2), (0, 5));
+    ed.insert_text("o", 0.0).unwrap();
+    assert_eq!(texts(&ed), ["axoz"]);
+    assert!(ed.document().blocks()[0].runs().is_empty());
+}
+
+#[test]
+fn links_are_put_in_and_taken_out() {
+    let bold = Marks::bold();
+    let runs = vec![Run::new(4, 12, bold.clone())];
+    let mut ed = editor(vec![
+        para("see [[mi now").with_runs(runs).unwrap(),
+        para("two"),
+    ]);
+    caret_at(&mut ed, 0, 8);
+    let over = Selection::new(pos(&ed, 0, 4), pos(&ed, 0, 8));
+    ed.insert_link(over, &to_file("Mira Vell"), "Mira\nVell", 0.0)
+        .unwrap();
+    assert_eq!(texts(&ed), ["see Mira Vell now", "two"]);
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 0, 13)));
+    let linked = bold.clone().with_link_of(&to_file("Mira Vell"));
+    let link = LinkAt {
+        block: ed.document().blocks()[0].id(),
+        start: 4,
+        end: 13,
+        to: to_file("Mira Vell"),
+    };
+    assert_eq!(
+        ed.document().blocks()[0].runs(),
+        [Run::new(4, 13, linked), Run::new(13, 17, bold)]
+    );
+    for at in [4, 9, 13] {
+        assert_eq!(ed.link_at(pos(&ed, 0, at)), Some(link.clone()));
+    }
+    assert_eq!(ed.link_at(pos(&ed, 0, 3)), None);
+    ed.undo().unwrap();
+    assert_eq!(texts(&ed)[0], "see [[mi now");
+    assert_eq!(ed.selection(), Selection::caret(pos(&ed, 0, 8)));
+    ed.redo().unwrap();
+
+    // Over the end of the link and into the next paragraph.
+    select(&mut ed, (0, 9), (1, 1));
+    ed.link_selection(&to_file("Tomas"), 0.0).unwrap();
+    let targets = |ed: &Editor| -> Vec<(usize, usize, Option<String>)> {
+        let links = ed.links_at_selection().into_iter();
+        links.map(|l| (l.start, l.end, l.to.link)).collect()
+    };
+    let tomas = Some("Tomas".to_owned());
+    assert_eq!(targets(&ed), [(9, 17, tomas.clone()), (0, 1, tomas)]);
+    select(&mut ed, (0, 8), (0, 10));
+    assert_eq!(targets(&ed).len(), 2);
+    ed.remove_links(0.0).unwrap();
+    assert_eq!(targets(&ed), []);
+    assert_eq!(
+        ed.document().blocks()[0].runs(),
+        [Run::new(4, 17, Marks::bold())]
+    );
+    caret_at(&mut ed, 1, 1);
+    ed.remove_links(0.0).unwrap();
+    assert!(ed.document().blocks()[1].runs().is_empty());
+    // With nothing to do there is nothing to undo.
+    let undone = |ed: &mut Editor| std::iter::from_fn(|| ed.undo().unwrap().then_some(())).count();
+    ed.remove_links(0.0).unwrap();
+    assert_eq!(undone(&mut ed), 4);
 }
 
 // Block kind, alignment and settings

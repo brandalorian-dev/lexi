@@ -192,6 +192,11 @@ function setup() {
       return { name: "", isText: true, form: null, compendium: "Compendium", targets: leads, from: [], relationships: [] };
     },
     findEntries: async () => [],
+    findFiles: async () => [],
+    whereLinksLead: async (root, targets) => (await backend.lookUp(root, "", targets))?.targets.slice() ?? null,
+    lookAtLink: async () => null,
+    readCards: async () => [],
+    linkTargetFor: async (root, path) => (disk.files.has(`${root}/${path}`) ? path.replace(/^.*\/|\.md$/g, "") : null),
     addRelationship: async (_root, name) => {
       if (name === "friend of") throw new FileError("exists", "exists");
     },
@@ -441,6 +446,22 @@ describe("links in the header of another file", () => {
     await t.tabs.openNamed(`/Saga/${START}`);
     expect(await t.p.setMoment(END, "Book 1")).toBeNull();
     expect(t.disk.files.get(`/Saga/${END}`)).toContain("@Book 1;");
+  });
+
+  it("make a file for a link without opening it, and show one next to the text", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    await t.tabs.openNamed(`/Saga/${START}`);
+    const folder = parentOf(START);
+    expect(await t.p.makeFile(folder, "Ada")).toEqual({ path: `${folder}/Ada.md`, target: "Ada" });
+    expect(t.row()).toBe("[Start.md]");
+    expect(await t.p.makeFile(folder, "Ada")).toBe("There is something with this name in that folder already.");
+    await t.p.openBeside(`${folder}/Ada.md`);
+    // The user stays in the text, and the tree shows that.
+    expect(t.row()).toBe("[Start.md] ~Ada.md");
+    expect(t.selected()).toEqual([START]);
+    await t.p.openBeside("Publications/One/Gone.md");
+    expect(t.row()).toBe("[Start.md] ~Ada.md");
   });
 
   it("leave a document alone that had the other moment, when one that took a place is undone", async () => {

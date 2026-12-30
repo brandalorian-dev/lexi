@@ -3,7 +3,7 @@
 use lexi_core::markdown::{Source, read, saved_form, write};
 use lexi_core::{
     Align, BlockContent, BlockKind, Document, Editor, Format, Marks, ParagraphSetting, Position,
-    Run, Selection, Step,
+    Run, Selection, Step, Web,
 };
 use proptest::prelude::*;
 
@@ -60,8 +60,7 @@ fn names_the_raw_blocks_of_a_note_and_keeps_them_around_edits() {
     assert_eq!(
         kinds,
         [
-            List, Table, Code, Code, Other, Other, Other, Other, Image, Other, Other, Other, Other,
-            Other
+            List, Table, Code, Code, Other, Other, Other, Image, Other, Other, Other, Other, Other
         ]
     );
 
@@ -186,7 +185,6 @@ fn keeps_what_it_cannot_edit_as_raw_blocks() {
             "> [!note] Callout\n> Body of the callout.",
             "> Outer\n> > nested quote",
             "A paragraph with `code` in it.",
-            "An [ordinary link](https://example.com) here.",
             "![[map.png]]",
             "Text with a footnote[^1].",
             "[^1]: The footnote.",
@@ -206,6 +204,7 @@ fn keeps_what_it_cannot_edit_as_raw_blocks() {
         text,
         [
             (BlockKind::Heading(1), "Research: lighthouses"),
+            (BlockKind::Paragraph, "An ordinary link here."),
             (
                 BlockKind::Paragraph,
                 "Not aligned: a blank line comes between."
@@ -283,6 +282,84 @@ fn a_link_text_starting_with_markup_is_written_with_an_entity() {
     assert_eq!(fresh(&d), "[[Mira|&#42;x]]\n");
     let d = doc(vec![marked("!é", vec![Run::new(1, 3, link("Mira"))])]);
     assert_eq!(fresh(&d), "\\![[Mira|é]]\n");
+}
+
+fn web(address: &str, title: &str) -> Marks {
+    Marks {
+        web: Some(Web {
+            address: address.into(),
+            title: title.into(),
+        }),
+        ..Marks::default()
+    }
+}
+
+#[test]
+fn links_to_web_addresses_can_be_edited() {
+    let cases = [
+        // What is read, where it leads, and how it is written.
+        (
+            "[a](https://b.org)",
+            ("https://b.org", ""),
+            "[a](https://b.org)",
+        ),
+        (
+            "[a](HTTP://b 'c')",
+            ("HTTP://b", "c"),
+            "[a](HTTP://b \"c\")",
+        ),
+        (
+            "[a]( <mailto:x y>  (c \"d\") )",
+            ("mailto:x y", "c \"d\""),
+            "[a](<mailto:x y> \"c \\\"d\\\"\")",
+        ),
+        (
+            "[a](https://b.org/c_(d)?e=1&f=2&amp;lt;)",
+            ("https://b.org/c_(d)?e=1&f=2&lt;", ""),
+            "[a](https://b.org/c_(d)?e=1&f=2&amp;lt;)",
+        ),
+        ("[a](https:b\\))", ("https:b)", ""), "[a](<https:b)>)"),
+    ];
+    for (text, (address, title), written) in cases {
+        let content = vec![marked("a", vec![Run::new(0, 1, web(address, title))])];
+        assert_eq!(read(text).document.contents(), content, "{text}");
+        assert_eq!(fresh(&doc(content)), format!("{written}\n"));
+        // As it was as long as nothing in the paragraph changes.
+        let file = read(text);
+        assert_eq!(write(&file.document, &file.source), text);
+    }
+    let runs = |from: usize| {
+        let bold = Marks {
+            bold: true,
+            ..web("https://b", "")
+        };
+        vec![
+            Run::new(from, from + 2, web("https://b", "")),
+            Run::new(from + 2, from + 3, bold),
+        ]
+    };
+    let d = doc(vec![marked("x!^ [ y", runs(2))]);
+    assert_eq!(fresh(&d), "x\\![&#94; **\\[**](https://b) y\n");
+}
+
+#[test]
+fn other_links_stay_as_they_are() {
+    for text in [
+        "a [b](c.md) d",
+        "a [b](ftp://c)",
+        "a [b](javascript:c)",
+        "a [](https://c)",
+        "a [&nbsp; ](https://c)",
+        "a <https://c>",
+        "a [b](https:)",
+        "a [![b](c.png)](https://d)",
+        "a [[[b]]](https://c) `d`",
+    ] {
+        let raw = (BlockKind::Raw, Align::Left, text.to_owned());
+        assert_eq!(shape(text), [raw], "{text}");
+    }
+    let text = "a [b][c]\n\n[c]: https://d";
+    assert_eq!(shape(text)[0].0, BlockKind::Raw);
 }
 
 #[test]
@@ -896,6 +973,14 @@ fn mark_options() -> Vec<Marks> {
         underline,
         strikethrough,
         link: link.map(str::to_owned),
+        web: None,
+    };
+    let web = |address: &str, title: &str| Marks {
+        web: Some(Web {
+            address: address.into(),
+            title: title.into(),
+        }),
+        ..Marks::none()
     };
     vec![
         Marks::none(),
@@ -910,6 +995,12 @@ fn mark_options() -> Vec<Marks> {
         m(true, false, false, false, Some("Mira")),
         m(false, false, false, false, Some("Tomas Vell")),
         m(false, true, true, false, Some("Notes#Part")),
+        web("https://example.org/a_(b)?c=1&amp;d=*", ""),
+        Marks {
+            bold: true,
+            ..web("https://example.org/a_(b)?c=1&amp;d=*", "")
+        },
+        web("mailto:<a) \\b`", "The \"best\" \\ of `them` <b>"),
     ]
 }
 
