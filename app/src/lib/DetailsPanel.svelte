@@ -8,10 +8,12 @@
     GROUP_NAMES,
     isAssigned,
     isInputMethodKey,
+    isRepeated,
     isShowable,
     linksOf,
     otherSide,
     wordsIn,
+    type EntryType,
     type FileLinks,
     type FoundEntry,
     type LinkChange,
@@ -42,7 +44,8 @@
     /** Goes up when something in the index has changed. */
     indexed: number;
     lookUp: (path: string, targets: readonly string[]) => Promise<Lookup | null>;
-    findEntries: (query: string) => Promise<FoundEntry[]>;
+    /** Finds entries of these types, or of all if there are none. */
+    findEntries: (query: string, types: readonly EntryType[]) => Promise<FoundEntry[]>;
     onopen: (path: string, across: boolean) => void;
     /**
      * Changes the links of one kind to the file at `to`, in the header of the file at `from`.
@@ -332,6 +335,9 @@
   oncompositionupdate={() => (composing = true)}
   oncompositionend={() => (composing = false)}
   onfocusout={() => (composing = false)}
+  onchangecapture={(e) => {
+    if (isRepeated(e)) e.stopPropagation();
+  }}
 >
   <!-- Always there, so that screen readers notice when something comes in. -->
   <div class="messages" role="status">
@@ -364,8 +370,12 @@
       disabled={!isUsable("fields")}
       onset={(name, text) => change(() => view.changeMetadata((ed, now) => ed.setField(name, text, now)))}
       onrename={(name, to) => change(() => view.changeMetadata((ed, now) => ed.renameField(name, to, now)))}
-      ongroup={(field, at, name, text) =>
-        change(() => view.changeMetadata((ed, now) => ed.setInGroup(field, at, name, text, now)))}
+      ongroup={(field, at, isNew, name, text) =>
+        change(() =>
+          view.changeMetadata((ed, now) =>
+            isNew ? ed.insertGroup(field, at, name, text, now) : ed.setInGroup(field, at, name, text, now),
+          ),
+        )}
       ondropgroup={(field, at) => change(() => view.changeMetadata((ed, now) => ed.dropGroup(field, at, now)))}
       onmessage={(text) => (message = text)}
     />
@@ -417,7 +427,7 @@
         hint="Add a character, place or other entry"
         disabled={!isUsable("links")}
         {path}
-        find={findEntries}
+        find={(query) => findEntries(query, [])}
         note={(entry) => (assigned.has(entry.file.path) ? " · linked" : "")}
         onpick={(entry) => void link(entry, null)}
       />

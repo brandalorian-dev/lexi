@@ -1,6 +1,8 @@
 //! The kinds of names that entries can have (`docs/profiles`, ADR-0019): the ready-made ones,
 //! and a project's own in its `lexi.yaml`.
 
+use std::collections::HashSet;
+
 use lexi_core::metadata::NameKind;
 
 use crate::details::Group;
@@ -242,6 +244,26 @@ impl Project {
             });
         }
         all
+    }
+
+    /// Those of these kinds that neither Lexi nor the project has for any type of entry: other
+    /// entries use them, so they can be offered for each. The others belong to their types.
+    #[must_use]
+    pub fn unlisted_name_kinds(&self, used: Vec<String>) -> Vec<String> {
+        let groups = [
+            Group::Characters,
+            Group::Settings,
+            Group::Organizations,
+            Group::Systems,
+            Group::Themes,
+        ];
+        let own = self.settings().ok().and_then(|s| s.name_kinds().ok());
+        let own = own.unwrap_or_default().into_iter().map(|k| k.name);
+        let ready = groups.into_iter().flat_map(ready_made).map(|k| k.name);
+        let listed: HashSet<String> = own.chain(ready).map(|name| folded(&name)).collect();
+        let used = used.into_iter();
+        used.filter(|name| !listed.contains(&folded(name)))
+            .collect()
     }
 
     /// Adds a kind of name for entries of a type to those of the project. `usage` is

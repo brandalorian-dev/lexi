@@ -765,7 +765,7 @@
             path={shownPlace}
             {indexed}
             lookUp={lookUpLinks}
-            findEntries={async (query) => (await projects?.findEntries(query)) ?? []}
+            findEntries={async (query, types) => (await projects?.findEntries(query, types)) ?? []}
             onopen={(path, across) => void projects?.openAt(path, across)}
             onlinks={(from, to, kind, change) => void projects?.changeLinks(from, to, kind, change)}
             onkind={async (name, other) => (await projects?.addRelationship(name, other)) ?? null}

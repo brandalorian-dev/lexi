@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { groupsCalled, hintFor, moreFields, names, sectionsOf, type FormKey } from "./forms";
+import { groupPlaces, groupsCalled, hintFor, moreFields, names, sectionsOf, type FormKey } from "./forms";
 import { loadFolded, saveFolded } from "./settings";
 
 const KEYS: FormKey[] = ["major", "minor", "place", "period", "organization", "system", "theme"];
@@ -28,6 +28,15 @@ it("a minor character can take what a major one has", () => {
   expect([hintFor("minor", "Occupation"), hintFor("place", "Occupation")]).toEqual(["Lighthouse keeper", ""]);
   expect(groupsCalled("Outfits")?.one).toBe("Outfit");
   expect(groupsCalled("Role")).toBeNull();
+});
+
+it("empty groups stay where they are", () => {
+  expect(groupPlaces(2, [])).toEqual([0, 1]);
+  expect(groupPlaces(1, [0])).toEqual([null, 0]);
+  expect(groupPlaces(2, [1, 3])).toEqual([0, null, 1, null]);
+  expect(groupPlaces(0, [0])).toEqual([null]);
+  // Another program has taken some away.
+  expect(groupPlaces(1, [2, 4])).toEqual([0, null, null]);
 });
 
 it("remembers what is folded", () => {

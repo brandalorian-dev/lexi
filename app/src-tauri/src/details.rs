@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use lexi_project::details::{Form, Group, Rank, Used};
+use lexi_project::details::{EntryType, Form, Group, Rank, Used};
 use lexi_project::index::{Index, Listed, Target};
 use lexi_project::name_kinds::Kind as NameKind;
 use lexi_project::operations::LinkChange;
@@ -113,7 +113,8 @@ pub struct FormData {
 }
 
 impl FormData {
-    fn new(index: &Index, form: Form, path: &str, kinds: Vec<NameKind>) -> Self {
+    fn new(index: &Index, form: Form, path: &str, project: &Project) -> Self {
+        let kinds = project.name_kinds(index.group_of(path));
         let Used {
             fields,
             values,
@@ -126,7 +127,7 @@ impl FormData {
             entry: form.entry_type().key(),
             headings: form.headings(),
             name_kinds: kinds.into_iter().map(NameKindData::from).collect(),
-            used_name_kinds: name_kinds,
+            used_name_kinds: project.unlisted_name_kinds(name_kinds),
             field_names: fields,
             values,
             names,
@@ -213,14 +214,14 @@ pub fn look_up_links(
     targets: Vec<String>,
 ) -> Option<Lookup> {
     let file = Listed::at(path);
-    let project = Project::open(root).ok()?;
-    let relationships = project.relationships().into_iter();
-    let relationships = relationships.map(RelationshipData::from).collect();
+    let project = Project::open(root);
     indexes.ask(root, |index| {
-        let form = index.form_of(path).map(|form| {
-            let kinds = project.name_kinds(index.group_of(path));
-            FormData::new(index, form, path, kinds)
-        });
+        // Another program may hold `lexi.yaml` just now: the form stays all the same.
+        let project = project.unwrap_or_else(|_| Project::unread(root, index.compendium()));
+        let relationships = project.relationships().into_iter();
+        let relationships = relationships.map(RelationshipData::from).collect();
+        let form = index.form_of(path);
+        let form = form.map(|form| FormData::new(index, form, path, &project));
         Lookup {
             name: index.file(path).unwrap_or(&file).shown_name().to_owned(),
             relationships,
@@ -250,11 +251,18 @@ pub struct FoundData {
     target: Option<String>,
 }
 
-/// The entries of the Compendium that fit what the user has typed, the best first.
+/// The entries of the Compendium that fit what the user has typed, the best first: those of
+/// these types, or all if there are none.
 #[tauri::command(async)]
-pub fn find_entries(indexes: State<'_, Indexes>, root: &Path, query: &str) -> Vec<FoundData> {
+pub fn find_entries(
+    indexes: State<'_, Indexes>,
+    root: &Path,
+    query: &str,
+    types: Vec<String>,
+) -> Vec<FoundData> {
+    let is_wanted = |t: EntryType| types.is_empty() || types.iter().any(|key| key == t.key());
     let found = indexes.ask(root, |index| {
-        let found = index.find_entries(query, OFFERED).into_iter();
+        let found = index.find_entries(query, OFFERED, is_wanted).into_iter();
         let data = found.map(|f| FoundData {
             file: FileData::new(index, &f.file),
             by: f.by,

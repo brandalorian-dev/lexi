@@ -304,6 +304,26 @@ const GROUPS = new Map(
     .flatMap(({ groups }) => (groups ? [[groups.field, groups] as const] : [])),
 );
 
+/**
+ * The groups of a field as they show: for each its place in the file, which has `count` of
+ * them, or null for an empty one that is not in the file. `empty` says where those stand.
+ */
+export function groupPlaces(count: number, empty: readonly number[]): Array<number | null> {
+  const left = new Set(empty);
+  const places: Array<number | null> = [];
+  let next = 0;
+  while (next < count || left.size > 0) {
+    if (left.delete(places.length)) places.push(null);
+    else if (next < count) places.push(next++);
+    else {
+      // The file has fewer than before.
+      places.push(...Array.from(left, () => null));
+      break;
+    }
+  }
+  return places;
+}
+
 /** What the groups in a field have, in whichever form that is. */
 export function groupsCalled(field: string): FormGroups | null {
   return GROUPS.get(field) ?? null;

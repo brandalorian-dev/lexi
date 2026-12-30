@@ -5,6 +5,7 @@
   import {
     isInputMethodKey,
     kindGroups,
+    takeNow,
     type EntryType,
     type FoundEntry,
     type ProjectFile,
@@ -19,7 +20,8 @@
     entry: EntryType | null;
     path: string | null;
     disabled: boolean;
-    find: (query: string) => Promise<FoundEntry[]>;
+    /** Finds entries of these types, or of all if there are none. */
+    find: (query: string, types: readonly EntryType[]) => Promise<FoundEntry[]>;
     /** Shows the name of a file, which opens it. */
     name: Snippet<[ProjectFile]>;
     /** Gives one another kind, or takes it away. */
@@ -46,13 +48,6 @@
   const keyOf = (row: RelationRow): string => `${row.file.path}\n${row.label}`;
   /** The one that gets a note. */
   let noting: string | null = $state(null);
-
-  /** Only those that the kind can be with. */
-  async function findFitting(query: string): Promise<FoundEntry[]> {
-    const types = kind?.with ?? [];
-    const found = await find(query);
-    return found.filter(({ file }) => types.length === 0 || (file.entry !== null && types.includes(file.entry)));
-  }
 
   async function drop(row: RelationRow): Promise<void> {
     await onrelate(row, null);
@@ -105,7 +100,7 @@
   function onNoteKey(e: KeyboardEvent & { currentTarget: HTMLInputElement }): void {
     if (isInputMethodKey(e) || e.key !== "Enter") return;
     e.preventDefault();
-    e.currentTarget.dispatchEvent(new Event("change", { bubbles: true }));
+    takeNow(e.currentTarget);
   }
 </script>
 
@@ -211,7 +206,7 @@
         hint="Add an entry"
         {disabled}
         {path}
-        find={findFitting}
+        find={(query) => find(query, kind.with)}
         onpick={(entry) => onadd(entry, kind.name)}
       />
     </div>

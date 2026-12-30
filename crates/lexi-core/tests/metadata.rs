@@ -541,6 +541,19 @@ fn groups_are_read_and_changed() {
         set(OUTFITS, 1, "Name", ""),
         plain.replace("    - Name: Oilskins\n", "")
     );
+    // A new one can stand anywhere among them.
+    for (at, before) in [(0, "Dress uniform"), (1, "Oilskins")] {
+        let mut metadata = read.metadata.clone();
+        assert!(metadata.insert_group("Outfits", at, "Head", ""));
+        assert_eq!(metadata, read.metadata);
+        assert!(metadata.insert_group("Outfits", at, "Head", "Hood"));
+        let before = format!("    - Name: {before}\n");
+        assert_eq!(
+            with_yaml_metadata(OUTFITS, &metadata).unwrap(),
+            plain.replace(&before, &format!("    - Head: Hood\n{before}"))
+        );
+        assert!(!metadata.insert_group("Outfits", 4, "Head", "Hood"));
+    }
     // Another field leaves them alone.
     let mut to = read.metadata.clone();
     to.fields[2].value = Some("44".into());
@@ -573,6 +586,18 @@ fn groups_come_into_a_file_without_any() {
         with_yaml_metadata("", &to).as_deref(),
         Ok("fields:\n  \"a: b\":\n    - Name: x\n")
     );
+    // Where nothing is written yet there is room for them.
+    for empty in ["", " ~", " \"\""] {
+        let text = format!("fields:\n  A:{empty}\n  B: c\n");
+        let mut to = yaml_metadata(&text).metadata;
+        assert!(to.set_in_group("A", 0, "Name", ""));
+        assert_eq!(to, yaml_metadata(&text).metadata);
+        assert!(to.set_in_group("A", 0, "Name", "x"));
+        assert_eq!(
+            with_yaml_metadata(&text, &to).as_deref(),
+            Ok("fields:\n  A:\n    - Name: x\n  B: c\n")
+        );
+    }
     // Another list, or a text, is not taken for groups.
     for text in [
         "fields:\n  A: [b]\n",

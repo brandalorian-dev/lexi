@@ -87,6 +87,7 @@ impl Change<'_> {
                 if let Some(field) = at(&mut m.fields, i) {
                     let (field, count) = (field.name.clone(), field.groups.len());
                     m.set_in_group(&field, usize::from(group) % (count + 1), name, value);
+                    m.insert_group(&field, usize::from(group) % (count + 2), name, value);
                 }
             }
             Self::AddGroup(field, name, value) => {

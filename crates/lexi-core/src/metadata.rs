@@ -187,10 +187,16 @@ impl Metadata {
             }
             stays
         });
-        // What was noted about one that is there already is not lost.
+        // What was noted about those that went is not lost.
         let kept = self.links.iter_mut().find(|l| is_meant(l, into));
-        if let Some(kept) = kept.filter(|l| into.is_some() && l.note.is_none()) {
-            kept.note = notes.into_iter().next();
+        if let Some(kept) = kept.filter(|_| into.is_some()) {
+            let mut all: Vec<String> = kept.note.take().into_iter().collect();
+            for note in notes {
+                if !all.contains(&note) {
+                    all.push(note);
+                }
+            }
+            kept.note = (!all.is_empty()).then(|| all.join("; "));
         }
     }
 
@@ -208,23 +214,14 @@ impl Metadata {
     /// with its last one the group. A group after the last one is a new one. Says whether that
     /// is possible: the field can hold something else.
     pub fn set_in_group(&mut self, field: &str, at: usize, name: &str, text: &str) -> bool {
-        let known = self.fields.iter().position(|f| f.name == field);
-        let groups = match known {
-            Some(i) if self.fields[i].groups.is_empty() => return false,
-            Some(i) => &mut self.fields[i].groups,
-            None if text.is_empty() => return true,
-            None => {
-                self.fields.push(Field::of_groups(field, Vec::new()));
-                let last = self.fields.len() - 1;
-                &mut self.fields[last].groups
-            }
-        };
-        if at > groups.len() {
+        let count = self.fields.iter().find(|f| f.name == field);
+        let count = count.map_or(0, |f| f.groups.len());
+        if at >= count {
+            return self.insert_group(field, at, name, text);
+        }
+        let Some(groups) = self.groups_in(field) else {
             return false;
-        }
-        if at == groups.len() {
-            groups.push(Group::default());
-        }
+        };
         let fields = &mut groups[at].fields;
         match fields.iter().position(|f| f.name == name) {
             Some(i) if fields[i].value.is_none() => return false,
@@ -239,6 +236,37 @@ impl Metadata {
         self.fields
             .retain(|f| f.name != field || !f.groups.is_empty());
         true
+    }
+
+    /// Puts a new group in front of the group `at` in a field of groups, or behind the last
+    /// one, with this field in it; none without text. Says whether that is possible.
+    pub fn insert_group(&mut self, field: &str, at: usize, name: &str, text: &str) -> bool {
+        let is_known = self.fields.iter().any(|f| f.name == field);
+        if !is_known {
+            if at > 0 || text.is_empty() {
+                return at == 0;
+            }
+            self.fields.push(Field::of_groups(field, Vec::new()));
+        }
+        let Some(groups) = self.groups_in(field).filter(|g| at <= g.len()) else {
+            return false;
+        };
+        if !text.is_empty() {
+            let fields = vec![Field::new(name, text)];
+            let origin = Origin::default();
+            groups.insert(at, Group { fields, origin });
+            let all = self.fields.iter_mut().filter(|f| f.name == field);
+            all.for_each(|f| f.value = None);
+        }
+        true
+    }
+
+    /// The groups of a field, which can be empty; `None` if it holds something else.
+    fn groups_in(&mut self, field: &str) -> Option<&mut Vec<Group>> {
+        let field = self.fields.iter_mut().find(|f| f.name == field)?;
+        let is_new = field.origin.0.is_none() && field.value.is_none();
+        let is_empty = field.value.as_deref() == Some("");
+        (is_new || is_empty || !field.groups.is_empty()).then_some(&mut field.groups)
     }
 
     /// Takes a group out of a field, and the field with its last one.
@@ -353,5 +381,24 @@ mod tests {
         assert_eq!(changed(Some("x"), Some("x")), "A -, A x, B x, a x");
         assert_eq!(changed(None, Some("x")), "A x, B x, a x");
         assert_eq!(changed(Some("y"), Some("z")), "A -, A x, B x, a x");
+    }
+
+    #[test]
+    fn links_that_become_one_keep_their_notes() {
+        let merged = |notes: [&str; 3]| {
+            let mut metadata = Metadata::default();
+            for (kind, note) in ["friend of", "rival of", "rival of"].iter().zip(notes) {
+                let mut link = Link::new("Tom", Some(kind));
+                link.note = (!note.is_empty()).then(|| note.to_owned());
+                metadata.links.push(link);
+            }
+            metadata.change_links(Some("rival of"), Some("friend of"), |to| to == "Tom");
+            assert_eq!(metadata.links.len(), 1);
+            metadata.links.remove(0).note
+        };
+        assert_eq!(merged(["a", "b", "c"]).as_deref(), Some("a; b; c"));
+        assert_eq!(merged(["a", "a", ""]).as_deref(), Some("a"));
+        assert_eq!(merged(["", "", "c"]).as_deref(), Some("c"));
+        assert_eq!(merged(["", "", ""]), None);
     }
 }

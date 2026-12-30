@@ -243,6 +243,19 @@ impl Editor {
         js(self.session.set_in_group(field, at, name, text, now))
     }
 
+    /// Puts a new group with this field in front of the group `at`, or behind the last one.
+    #[wasm_bindgen(js_name = insertGroup)]
+    pub fn insert_group(
+        &mut self,
+        field: &str,
+        at: usize,
+        name: &str,
+        text: &str,
+        now: f64,
+    ) -> Result<(), JsError> {
+        js(self.session.insert_group(field, at, name, text, now))
+    }
+
     #[wasm_bindgen(js_name = dropGroup)]
     pub fn drop_group(&mut self, field: &str, at: usize, now: f64) -> Result<(), JsError> {
         js(self.session.drop_group(field, at, now))

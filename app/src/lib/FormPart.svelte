@@ -4,7 +4,7 @@
   import { tick, untrack } from "svelte";
   import { isInputMethodKey, type EntryForm } from "./details";
   import type { FieldData } from "./engine";
-  import { groupsCalled, hintFor, moreFields, names, sectionsOf, type FormField, type FormGroups, type FormSection } from "./forms";
+  import { groupPlaces, groupsCalled, hintFor, moreFields, names, sectionsOf, type FormField, type FormGroups, type FormSection } from "./forms";
   import GrowingField from "./GrowingField.svelte";
   import { loadFolded, saveFolded } from "./settings";
 
@@ -15,7 +15,8 @@
     /** Each returns whether it was possible. */
     onset: (name: string, text: string) => Promise<boolean>;
     onrename: (name: string, to: string) => Promise<boolean>;
-    ongroup: (field: string, at: number, name: string, text: string) => Promise<boolean>;
+    /** Fills in a field of the group `at`, or of a new one that comes there. */
+    ongroup: (field: string, at: number, isNew: boolean, name: string, text: string) => Promise<boolean>;
     ondropgroup: (field: string, at: number) => Promise<boolean>;
     /** Shows a message; none if it is empty. */
     onmessage: (text: string) => void;
@@ -78,18 +79,24 @@
   const fieldId = (name: string): string => `details-field-${name}`;
   const groupId = (field: string, at: number, name: string): string => `details-group-${field}-${at}-${name}`;
 
+  /** The field with this name, whatever its capitals; one that is there already goes first. */
+  function fieldCalled(name: string): string | undefined {
+    const all = [...inForm, ...others, ...more];
+    return all.find((n) => n === name) ?? all.find((n) => n.toLowerCase() === name.toLowerCase());
+  }
+
   async function addField(input: HTMLInputElement): Promise<void> {
     const typed = input.value.trim();
     input.value = "";
     if (typed === "") return;
-    const known = [...inForm, ...more].find((n) => n.toLowerCase() === typed.toLowerCase()) ?? typed;
+    const known = fieldCalled(typed) ?? typed;
     if (inForm.has(known)) {
       // It is in the form already.
       const section = sections.find((s) => names([s]).includes(known));
       if (section && !isPlain(section) && !isOpen(section)) fold(section);
-    } else if (!added.includes(known)) added = [...added, known];
+    } else if (!others.includes(known)) added = [...added, known];
     const groups = groupsCalled(known);
-    if (groups && !values.has(known)) {
+    if (groups && !isFilled(known) && values.get(known)?.value !== null && placesIn(known).length === 0) {
       await addGroup(groups);
       return;
     }
@@ -117,8 +124,9 @@
     renaming = null;
     const to = typed?.trim() ?? "";
     if (to === "" || to === name) return;
-    if (values.has(to) || others.includes(to) || inForm.has(to)) {
-      onmessage(`There is a field “${to}” already.`);
+    const same = fieldCalled(to);
+    if (same !== undefined && same !== name && (values.has(same) || others.includes(same) || inForm.has(same))) {
+      onmessage(`There is a field “${same}” already.`);
       return;
     }
     // Together with the document, or the old name would show for a moment too.
@@ -143,15 +151,23 @@
 
   // Groups
 
-  /** The fields that have a new group, which is not in the file until it has text. */
-  let starts: ReadonlySet<string> = $state.raw(new Set<string>());
+  /**
+   * Where the fields have empty groups: new ones, and those that were emptied. They are not in
+   * the file until they have text, but stay here, so that the others keep their numbers.
+   */
+  let empty: Readonly<Record<string, readonly number[]>> = $state.raw({});
   /** The groups that show their fields, as "Outfits 0". */
   let unfolded: ReadonlySet<string> = $state.raw(new Set<string>());
   const NO_GROUP: readonly FieldData[] = [];
 
-  function groupsIn(field: string): ReadonlyArray<readonly FieldData[]> {
-    const there = values.get(field)?.groups ?? [];
-    return starts.has(field) ? [...there, NO_GROUP] : there;
+  type Places = ReadonlyArray<number | null>;
+
+  const placesIn = (field: string): Places => groupPlaces(values.get(field)?.groups.length ?? 0, empty[field] ?? []);
+
+  const placesWith = (places: Places, at: number, place: number | null): Places => places.map((p, i) => (i === at ? place : p));
+
+  function setPlaces(field: string, places: Places): void {
+    empty = { ...empty, [field]: places.flatMap((place, at) => (place === null ? [at] : [])) };
   }
 
   function show(key: string, open: boolean): void {
@@ -161,39 +177,41 @@
     unfolded = next;
   }
 
-  function setStart(field: string, is: boolean): void {
-    const next = new Set(starts);
-    if (is) next.add(field);
-    else next.delete(field);
-    starts = next;
-  }
-
   async function addGroup({ field, fields }: FormGroups): Promise<void> {
-    const at = values.get(field)?.groups.length ?? 0;
-    setStart(field, true);
+    const places = placesIn(field);
+    const at = places.length;
+    setPlaces(field, [...places, null]);
     show(`${field} ${at}`, true);
     await tick();
     document.getElementById(groupId(field, at, fields[0]?.name ?? ""))?.focus();
   }
 
   async function setInGroup(field: string, at: number, name: string, text: string): Promise<boolean> {
-    const count = values.get(field)?.groups.length ?? 0;
-    const group = values.get(field)?.groups[at];
-    const isEmptied = text.trim() === "" && group?.length === 1 && group[0]?.name === name;
-    // The last one stays here if it is emptied. Together with the document, or its fields
-    // would be made again while the user is in one.
-    const was = starts;
-    if (at === count) setStart(field, false);
-    else if (isEmptied && at === count - 1) setStart(field, true);
-    const done = await ongroup(field, at, name, text);
-    if (!done) starts = was;
+    const places = placesIn(field);
+    const place = places[at];
+    if (place === undefined) return false;
+    const isBlank = text.trim() === "";
+    const group = place === null ? undefined : values.get(field)?.groups[place];
+    const isEmptied = isBlank && group?.length === 1 && group[0]?.name === name;
+    if (place === null && isBlank) return true;
+    // Together with the document, or the user would be in the field of another group.
+    const was = empty;
+    if (place === null) setPlaces(field, placesWith(places, at, 0));
+    else if (isEmptied) {
+      setPlaces(field, placesWith(places, at, null));
+      if (!inForm.has(field) && !added.includes(field)) added = [...added, field];
+    }
+    const before = places.slice(0, at).filter((p) => p !== null).length;
+    const done = await ongroup(field, before, place === null, name, text);
+    if (!done) empty = was;
     return done;
   }
 
   async function dropGroup(field: string, at: number): Promise<void> {
-    if (at < (values.get(field)?.groups.length ?? 0)) {
-      if (!(await ondropgroup(field, at))) return;
-    } else setStart(field, false);
+    const places = placesIn(field);
+    const place = places[at] ?? null;
+    if (place !== null && !(await ondropgroup(field, place))) return;
+    setPlaces(field, places.filter((_, i) => i !== at));
     // Those after it have another number now.
     const shown = Array.from(unfolded, (key) => {
       const [, name = "", number = ""] = /^(.*) (\d+)$/.exec(key) ?? [];
@@ -235,12 +253,14 @@
 
 {#snippet groupList(groups: FormGroups)}
   {const there = $derived(values.get(groups.field))}
-  {#if there && there.groups.length === 0}
+  {const places = $derived(placesIn(groups.field))}
+  {#if there && there.groups.length === 0 && there.value !== ""}
     <!-- Another program has put something else there. -->
     {@render text(groups.field, "", fieldId(groups.field), there.value, [], (t) => onset(groups.field, t))}
   {:else}
     <ul class="groups" aria-label={groups.field}>
-      {#each groupsIn(groups.field) as group, at (at)}
+      {#each places as place, at (at)}
+        {const group = $derived((place === null ? undefined : there?.groups[place]) ?? NO_GROUP)}
         {const key = $derived(`${groups.field} ${at}`)}
         {const all = $derived(fieldsOf(groups, group))}
         {const title = $derived(all[0]?.value || `${groups.one} ${at + 1}`)}
@@ -262,7 +282,7 @@
         </li>
       {/each}
     </ul>
-    {#if !starts.has(groups.field)}
+    {#if places.length === 0 || places.at(-1) !== null}
       <button type="button" class="more" id={`details-add-${groups.field}`} {disabled} onclick={() => void addGroup(groups)}>
         + {groups.one}
       </button>

@@ -47,7 +47,7 @@ import {
   type Selection,
   type StyleChanges,
 } from "./project";
-import type { FoundEntry, LinkChange, Lookup } from "./details";
+import type { EntryType, FoundEntry, LinkChange, Lookup } from "./details";
 import type { HeaderLink } from "./engine";
 import type { NewNameKind } from "./names";
 import { readSession, storedSession, type Session, type StoredSession, type TabRecords } from "./session";
@@ -91,7 +91,8 @@ export interface ProjectBackend {
    */
   lookUp(root: string, path: string, targets: readonly string[]): Promise<Lookup | null>;
   /** The entries of the Compendium that fit what was typed, the best first. */
-  findEntries(root: string, query: string): Promise<FoundEntry[]>;
+  /** Those of these types, or of all if there are none. */
+  findEntries(root: string, query: string, types: readonly EntryType[]): Promise<FoundEntry[]>;
   /**
    * Changes the links of one kind to the file `to`, in the header of a file that is not open.
    */
@@ -257,8 +258,9 @@ function movedOf(items: readonly ProjectItem[], { moved }: Done): ProjectItem[] 
 
 export class Projects {
   private state = NO_PROJECTS;
-  /** A command is running. Others are ignored. */
+  /** A command is running. Others are ignored, or wait for `free`. */
   private busy = false;
+  private free: Promise<void> = Promise.resolve();
   private timer: ReturnType<typeof setTimeout> | undefined;
   /** What the tabs were when they were looked at last. */
   private shownPath: string | null = null;
@@ -945,31 +947,37 @@ export class Projects {
     return project && this.backend.lookUp(project.root, path, targets);
   }
 
-  async findEntries(query: string): Promise<FoundEntry[]> {
+  async findEntries(query: string, types: readonly EntryType[]): Promise<FoundEntry[]> {
     const { project } = this.state;
-    return project ? this.backend.findEntries(project.root, query) : [];
+    return project ? this.backend.findEntries(project.root, query, types) : [];
   }
 
   /**
    * Changes the links of one kind to the file `to`, in the header of another file: in its
    * document if it is open, where that is one undo step, otherwise on disk, which the status
-   * bar can undo.
+   * bar can undo. If something else is running, it waits for that: leaving a field can make
+   * one change, and the click that left it the next.
    */
-  changeLinks(path: string, to: string, kind: string | null, change: LinkChange): Promise<void> {
-    return this.command(async () => {
+  async changeLinks(path: string, to: string, kind: string | null, change: LinkChange): Promise<void> {
+    const root = this.state.project?.root;
+    while (this.busy) await this.free;
+    if (this.state.project?.root !== root) return;
+    await this.command(async () => {
       const { project } = this.state;
       if (!project) return;
       const name = (place: string): string => findItem(project.items, place)?.name ?? fileName(place);
       const isRemoval = "into" in change && change.into === null;
+      const missing = new FileError("other", "it is no longer there");
       try {
         const error = await this.tabs.changeDocument(fullPath(project.root, path), async (document) => {
           const targets = (document.metadata?.links ?? []).filter((l) => l.kind === kind).map((l) => l.target);
           const found = await this.lookUp(path, targets);
           const leads = targets.filter((_, i) => found?.targets[i]?.file?.path === to);
-          return leads.length > 0 ? document.changeLinks(leads, kind, change) : null;
+          if (leads.length === 0) return isRemoval ? null : missing.message;
+          return document.changeLinks(leads, kind, change);
         });
         if (error === false) {
-          await this.change(
+          const done = await this.change(
             [path],
             (root, [at = path]) => this.backend.changeLinks(root, at, to, kind, change),
             () =>
@@ -977,6 +985,7 @@ export class Projects {
                 ? `Removed the link to ${name(to)} from ${name(path)}`
                 : `Changed the relationship of ${name(path)} to ${name(to)}`,
           );
+          if (done?.moved.length === 0 && !isRemoval) throw missing;
         } else if (error !== null) throw new FileError("other", error);
       } catch (error) {
         this.set({ message: because(`The link in ${name(path)} could not be ${isRemoval ? "removed" : "changed"}`, error) });
@@ -1312,6 +1321,8 @@ export class Projects {
   private async command(run: () => Promise<void>): Promise<void> {
     if (this.busy) return;
     this.busy = true;
+    let end = (): void => {};
+    this.free = new Promise((resolve) => (end = resolve));
     try {
       this.set({ message: null });
       await run();
@@ -1319,6 +1330,7 @@ export class Projects {
       this.set({ message: reason(error) });
     } finally {
       this.busy = false;
+      end();
     }
   }
 

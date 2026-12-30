@@ -948,6 +948,20 @@ fn a_project_has_kinds_of_names() {
         .add_name_kind(Group::Settings, "kingdom", None, kingdom)
         .unwrap();
     assert_eq!(own(Group::Settings).len(), 1);
+    // What entries have is offered for all types only if no type has it.
+    let used = ["title", "Given name", "house name", "local name", "epithet"];
+    let used = used.map(str::to_owned).to_vec();
+    let unlisted = |p: &Project| p.unlisted_name_kinds(used.clone());
+    assert_eq!(unlisted(&project), ["title", "epithet"]);
+
+    // The ready-made ones are there even if the settings cannot be read.
+    fs::remove_file(project.root().join("lexi.yaml")).unwrap();
+    assert!(Project::open(project.root()).is_err());
+    let unread = Project::unread(project.root(), "Lore");
+    assert_eq!(unread.compendium(), "Lore");
+    assert!(!unread.name_kinds(Group::Characters).is_empty());
+    assert!(!unread.relationships().is_empty());
+    assert_eq!(unlisted(&unread), ["title", "house name", "epithet"]);
 }
 
 #[test]

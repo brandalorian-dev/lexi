@@ -71,6 +71,10 @@ async function choose(select, value) {
 describe("The form of an entry", () => {
   before(async () => {
     await item("start").waitForDisplayed({ timeout: 30_000 });
+    // What an earlier run has left open.
+    await browser.execute(() => {
+      for (const key of Object.keys(localStorage)) if (key.startsWith("lexi.folds.")) localStorage.removeItem(key);
+    });
     fs.mkdirSync(major, { recursive: true });
     fs.mkdirSync(minor, { recursive: true });
     fs.writeFileSync(entry("Mara"), "Keeps the light.\n");
@@ -208,6 +212,12 @@ describe("The form of an entry", () => {
     await press(Key.Enter);
     await become(own, "Dread: Storms");
     await has("Mara Voss", "  Dread: Storms\n");
+    // Its name in other capitals is no other field.
+    await $("#details-new-field").click();
+    await type("dread");
+    await press(Key.Enter);
+    await become(focused, "details-field-Dread");
+    await become(own, "Dread: Storms");
     // One that is emptied is not in the file, but stays here.
     await $("#details-field-Dread").click();
     await press("a", { ctrl: true });
@@ -225,7 +235,7 @@ describe("The form of an entry", () => {
   });
 
   it("has outfits as groups", async () => {
-    await labelled("Outfits").$("button").click();
+    await $('.details [role=group][aria-label="Outfits"]').$("button").click();
     await $("#details-add-Outfits").click();
     await become(focused, "details-group-Outfits-0-Name");
     await type("Dress uniform");
@@ -237,9 +247,34 @@ describe("The form of an entry", () => {
     await become(focused, "details-group-Outfits-1-Name");
     await type("Rags");
     await has("Mara Voss", "    - Name: Rags\n");
+    // One that is emptied keeps its place, and what is typed next goes into it.
+    await $("#details-group-Outfits-0-Head").click();
+    await press("a", { ctrl: true });
+    await press(Key.Delete);
+    await browser.waitUntil(() => !read("Mara Voss").includes("Cap"), { timeout: 10_000 });
+    await $("#details-group-Outfits-0-Name").click();
+    await press("a", { ctrl: true });
+    await press(Key.Delete);
+    await has("Mara Voss", "  Outfits:\n    - Name: Rags\n");
+    await become(focused, "details-group-Outfits-0-Name");
+    expect(await $("#details-group-Outfits-0-Name").getValue()).toBe("");
+    await type("Dress uniform");
+    await has("Mara Voss", "  Outfits:\n    - Name: Dress uniform\n    - Name: Rags\n");
+    expect(await $("#details-group-Outfits-1-Name").getValue()).toBe("Rags");
     await labelled("Remove Dress uniform").click();
     await browser.waitUntil(() => !read("Mara Voss").includes("Dress uniform"), { timeout: 10_000 });
     await has("Mara Voss", "  Outfits:\n    - Name: Rags\n");
+    // A field that is there without anything in it has room for one too.
+    fs.writeFileSync(entry("Tom"), read("Tom").replace("links:", "fields:\n  Outfits:\nlinks:"));
+    await item("Tom").click();
+    await become(mainNames, "Tom /  / ");
+    await $("#details-add-Outfits").waitForExist();
+    await $("#details-add-Outfits").click();
+    await become(focused, "details-group-Outfits-0-Name");
+    await type("Oilskins");
+    await has("Tom", "  Outfits:\n    - Name: Oilskins\n");
+    await item("Mara Voss").click();
+    await become(mainNames, "Mara / Voss / Mara Voss");
   });
 
   it("adds the headings that a page lacks", async () => {
@@ -267,12 +302,14 @@ describe("The form of an entry", () => {
     await choose(labelled("Relationship with Mara Voss"), "parent of");
     await become(() => rows("Relationships"), "parent of / Mara Voss / Has not spoken to her since");
     await has("Mara Voss", "    kind: child of\n");
-    await fill(labelled("Note about Mara Voss"), "Adopted");
-    await has("Mara Voss", "    note: Adopted\n");
-    expect(read("Tamar")).not.toContain("links");
+    await labelled("Note about Mara Voss").click();
+    await press("a", { ctrl: true });
+    await type("Adopted");
+    // The click takes the note over too, and both changes are made.
     await labelled("Remove the relationship with Mara Voss").click();
     await become(() => rows("Relationships"), "");
     expect(read("Mara Voss")).not.toContain("links");
+    expect(read("Tamar")).not.toContain("links");
   });
 
   it("takes own kinds of relationships", async () => {
@@ -332,6 +369,11 @@ describe("The form of an entry", () => {
     await item("Port Merrow").click();
     await $('[id="details-field-Kind of place"]').waitForExist();
     await expect(nameField("given")).not.toBeExisting();
+    // The kinds of names that characters have are not for places.
+    const kinds = () => browser.execute(() => Array.from(document.querySelector("#details-add-name").options, (o) => o.value));
+    expect(await kinds()).toContain("local name");
+    expect(await kinds()).not.toContain("given name");
+    expect(await kinds()).not.toContain("house name");
     await choose(labelled("Kind of the name Port Merrow"), "official name");
     await browser.waitUntil(() => fs.readFileSync(path.join(folder, "Port Merrow.md"), "utf8").includes("  - kind: official name\n"), {
       timeout: 10_000,

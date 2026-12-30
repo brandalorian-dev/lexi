@@ -339,10 +339,33 @@ impl Session {
         text: &str,
         now: f64,
     ) -> Result<()> {
+        let text = text.trim_end();
+        self.change_groups(field, now, |m| m.set_in_group(field, at, name, text))
+    }
+
+    /// Puts a new group with this field in front of the group `at`, or behind the last one.
+    pub fn insert_group(
+        &mut self,
+        field: &str,
+        at: usize,
+        name: &str,
+        text: &str,
+        now: f64,
+    ) -> Result<()> {
+        let text = text.trim_end();
+        self.change_groups(field, now, |m| m.insert_group(field, at, name, text))
+    }
+
+    fn change_groups(
+        &mut self,
+        field: &str,
+        now: f64,
+        change: impl Fn(&mut Metadata) -> bool,
+    ) -> Result<()> {
         let mut is_possible = true;
         self.change_metadata(now, |m| {
             let mut changed = m.clone();
-            is_possible = changed.set_in_group(field, at, name, text.trim_end());
+            is_possible = change(&mut changed);
             if is_possible {
                 *m = changed;
             }

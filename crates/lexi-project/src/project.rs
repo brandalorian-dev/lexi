@@ -271,6 +271,21 @@ impl Project {
         })
     }
 
+    /// A project that is open already, for when its `lexi.yaml` cannot be read just now. It
+    /// has nothing of its own but the name of its Compendium.
+    #[must_use]
+    pub fn unread(root: &Path, compendium: &str) -> Self {
+        let folder = root.file_name().unwrap_or(root.as_os_str());
+        Self {
+            root: root.to_owned(),
+            name: folder.to_string_lossy().into_owned(),
+            compendium: compendium.to_owned(),
+            links: Links::default(),
+            readable: false,
+            style: HeaderStyle::default(),
+        }
+    }
+
     /// The project that the file or folder `path` is in, if any.
     #[must_use]
     pub fn root_of(path: &Path) -> Option<&Path> {

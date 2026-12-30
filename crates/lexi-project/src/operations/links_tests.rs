@@ -721,3 +721,50 @@ fn a_new_name_of_the_compendium_is_finished_later() {
         }
     }
 }
+
+#[test]
+fn a_new_name_of_the_compendium_waits_for_the_settings() {
+    let temp = Temp::new();
+    let project = with_paths(&temp);
+    let yaml = text(&project, "lexi.yaml");
+    let rename = |p: &Project| p.rename_compendium("Lore");
+    // Stopped before `lexi.yaml` had the name.
+    for after in 0.. {
+        let mut index = Index::new(project.root());
+        let done = stopped(Some(after), || project.following(&mut index, &[], rename));
+        assert!(done.is_none());
+        if project.root().join("Lore").is_dir() {
+            break;
+        }
+    }
+    let reopened = || {
+        let project = again(&project);
+        project.finish_links(&mut Index::new(project.root()));
+        again(&project)
+    };
+    // Lexi cannot write to this one, as if another program held it.
+    put_file(&project, "lexi.yaml", "{");
+    for _ in 0..2 {
+        assert_eq!(reopened().compendium(), "Compendium");
+        assert!(project.has_unfinished_links());
+        let link = "[[Lore/Characters/Major/Mara|M]]\n";
+        assert_eq!(text(&project, "Research/a.md"), link);
+        // Other changes meanwhile do not forget it.
+        new_paths(following(&again(&project), |p| {
+            p.rename("Research/a.md", "b")
+        }));
+        new_paths(following(&again(&project), |p| {
+            p.rename("Research/b.md", "a")
+        }));
+    }
+    put_file(&project, "lexi.yaml", &yaml);
+    assert_eq!(reopened().compendium(), "Lore");
+    assert!(!project.has_unfinished_links());
+
+    // The user has chosen another name since.
+    let journal = r#"{"steps":[],"targets":[],"compendium":["Compendium","Lore"]}"#;
+    put_file(&project, "lexi.yaml", &yaml);
+    put_file(&project, ".lexi/links.json", journal);
+    following(&again(&project), |p| p.rename_compendium("Codex"));
+    assert_eq!(reopened().compendium(), "Codex");
+}

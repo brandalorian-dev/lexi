@@ -26,6 +26,9 @@ const JOURNAL: &str = "links.json";
 /// How often a file that another program changes meanwhile is read again.
 const TRIES: usize = 3;
 
+/// The folder of the Compendium, and the name that it gets.
+pub(super) type Renaming = (String, String);
+
 /// What the project's operation tells about the files that it moves; nothing if no links
 /// follow it.
 #[derive(Clone, Default)]
@@ -72,7 +75,7 @@ struct Pending {
     /// The journal's [`left`](Journal::left).
     left: Vec<(String, String)>,
     /// The journal's [`compendium`](Journal::compendium).
-    compendium: Option<String>,
+    compendium: Option<Renaming>,
 }
 
 /// The text of a file from before its links followed.
@@ -93,9 +96,9 @@ struct Journal {
     /// lead to: another program has moved those, or held a file whose links should follow.
     #[serde(default)]
     left: Vec<(String, String)>,
-    /// What the Compendium is to be called, if the operation gives it another name.
+    /// The folder of the Compendium and the name that it gets, until `lexi.yaml` has that.
     #[serde(default)]
-    compendium: Option<String>,
+    compendium: Option<Renaming>,
 }
 
 /// What links say from now on.
@@ -224,12 +227,13 @@ impl Project {
         index.update(listed(&self.tree()));
         let files: Vec<Listed> = index.files().cloned().collect();
         let (targets, vague) = targets(index, names);
-        let left = self.left_over();
-        let had_left = !left.is_empty();
+        let (left, compendium) = self.left_over();
+        let had_left = !left.is_empty() || compendium.is_some();
         let pending = Arc::new(Mutex::new(Pending {
             targets,
             vague,
             left,
+            compendium,
             files: files.clone(),
             ..Pending::default()
         }));
@@ -251,7 +255,7 @@ impl Project {
             };
             let left = pending.left.into_iter();
             let left = left.filter_map(|(name, path)| Some((name, place(&path)?)));
-            self.keep_left(left.collect());
+            self.keep_left(left.collect(), pending.compendium);
         }
         done
     }
@@ -436,12 +440,12 @@ impl Project {
         pending.written |= self.write_journal(&journal).is_ok();
     }
 
-    /// Says before [`announce`](Self::announce) that the Compendium gets this name. If Lexi is
-    /// stopped before `lexi.yaml` has it, the journal does.
-    pub(super) fn announce_compendium(&self, name: &str) {
-        if let Some(mut pending) = self.links.pending() {
-            pending.compendium = Some(name.to_owned());
-        }
+    /// Says before [`announce`](Self::announce) that the folder of the Compendium gets another
+    /// name. If Lexi is stopped before `lexi.yaml` has it, the journal does. `None` once that
+    /// is done. Returns what was still to be done before.
+    pub(super) fn announce_compendium(&self, name: Option<Renaming>) -> Option<Renaming> {
+        let mut pending = self.links.pending()?;
+        std::mem::replace(&mut pending.compendium, name)
     }
 
     /// Says what the links were before the operation that is being undone.
@@ -460,20 +464,23 @@ impl Project {
         self.root().join(OWN).join(JOURNAL)
     }
 
-    /// The links that are left from before, for the next time that the project is opened.
-    fn left_over(&self) -> Vec<(String, String)> {
+    /// What is left from before, for the next time that the project is opened: the links, and
+    /// the name of the Compendium.
+    fn left_over(&self) -> (Vec<(String, String)>, Option<Renaming>) {
         let journal = self
             .has_unfinished_links()
             .then(|| self.read_journal().ok());
-        journal.flatten().unwrap_or_default().left
+        let journal = journal.flatten().unwrap_or_default();
+        (journal.left, journal.compendium)
     }
 
-    fn keep_left(&self, left: Vec<(String, String)>) {
-        if left.is_empty() {
+    fn keep_left(&self, left: Vec<(String, String)>, compendium: Option<Renaming>) {
+        if left.is_empty() && compendium.is_none() {
             return self.remove_journal();
         }
         let journal = Journal {
             left,
+            compendium,
             ..Journal::default()
         };
         // The one from before says the same or more.
@@ -531,9 +538,7 @@ impl Project {
             left,
             compendium,
         } = journal;
-        if let Some(name) = compendium {
-            self.finish_compendium(&name, &steps);
-        }
+        let compendium = compendium.filter(|(old, name)| !self.finish_compendium(old, name));
         let files = listed(&self.tree());
         // The last one that was done. Those before it were done too.
         let is_done = |(from, to): &&(String, String)| {
@@ -549,7 +554,7 @@ impl Project {
         index.update(files);
         let (_, is_later) = self.change_links(index, &plan, &[], &mut done);
         targets.retain(|(name, _)| is_later && plan.links.iter().any(|(old, _)| old == name));
-        self.keep_left(targets);
+        self.keep_left(targets, compendium);
         done.links = plan.links;
         done
     }
@@ -577,11 +582,11 @@ impl Project {
         if plan.is_empty() {
             return done;
         }
-        let before = self.left_over();
+        let (before, compendium) = self.left_over();
         left.extend(before.iter().cloned());
-        self.keep_left(left.clone());
+        self.keep_left(left.clone(), compendium.clone());
         let (_, is_later) = self.change_links(index, &plan, &[], &mut done);
-        self.keep_left(if is_later { left } else { before });
+        self.keep_left(if is_later { left } else { before }, compendium);
         done.links = plan.links;
         done
     }

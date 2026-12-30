@@ -312,6 +312,34 @@ describe("links in the header of another file", () => {
     expect(end.text).toBe("  [[In]]");
   });
 
+  it("wait for each other", async () => {
+    const t = setup();
+    t.disk.files.set(`/Saga/${END}`, "[[Start]] [[In]]");
+    await t.p.open("/Saga");
+    t.disk.files.set(`/Saga/${END}`, "[[Start]] [[In]]");
+    const asked: unknown[] = [];
+    const { changeLinks } = t.backend;
+    t.backend.changeLinks = (...args) => {
+      asked.push(args.at(-1));
+      return changeLinks(...args);
+    };
+    const changes = [{ note: "a" }, { note: "b" }, { into: null }];
+    await Promise.all(changes.map((change) => t.p.changeLinks(END, START, "near", change)));
+    expect(asked).toEqual(changes);
+    // Not in another project than the one they were made in.
+    const [opening, change] = [t.p.close(), t.p.changeLinks(END, START, null, { into: null })];
+    await Promise.all([opening, change]);
+    expect(asked.length).toBe(3);
+  });
+
+  it("say so if there is nothing to change", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    await t.tabs.openNamed(`/Saga/${END}`);
+    await t.p.changeLinks(END, START, "near", { note: "a" });
+    expect(t.state().message).toBe("The link in End? could not be changed: it is no longer there.");
+  });
+
   it("say why a kind of relationship cannot be added", async () => {
     const t = setup();
     await t.p.open("/Saga");

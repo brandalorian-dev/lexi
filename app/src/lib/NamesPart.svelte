@@ -2,7 +2,7 @@
   // The names of an entry (docs/profiles/character.md, section 3). What follows from what is
   // in names.ts; here every change goes to the document as a whole, as one undo step.
   import { tick } from "svelte";
-  import { isInputMethodKey, type EntryForm } from "./details";
+  import { isInputMethodKey, takeNow, type EntryForm } from "./details";
   import {
     afterRename,
     example,
@@ -158,7 +158,7 @@
   function onEnter(e: KeyboardEvent & { currentTarget: HTMLInputElement }): void {
     if (isInputMethodKey(e) || e.key !== "Enter") return;
     e.preventDefault();
-    e.currentTarget.dispatchEvent(new Event("change", { bubbles: true }));
+    takeNow(e.currentTarget);
   }
 
   // Taking a name apart
@@ -334,7 +334,9 @@
           list={listId(added.toLowerCase())}
           {disabled}
           onkeydown={onEnter}
-          onchange={(e) => void setOther(e.currentTarget, rows.length, added)}
+          onchange={(e) => {
+            if (added !== null) void setOther(e.currentTarget, rows.length, added);
+          }}
         />
         <button type="button" class="drop" aria-label={`Do without the ${added}`} title="Remove" onclick={() => (added = null)}>×</button>
       </li>

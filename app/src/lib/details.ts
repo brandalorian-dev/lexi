@@ -321,3 +321,22 @@ export function wordsIn(text: string): string[] {
 export function isShowable({ path }: ProjectFile): boolean {
   return /\.(md|markdown|txt)$/i.test(path);
 }
+
+/** What was taken over from a field with Enter, until something else is typed there. */
+const entered = new WeakMap<EventTarget, string>();
+
+/** Takes the value of a field over, as leaving it does. */
+export function takeNow(field: HTMLInputElement): void {
+  entered.set(field, field.value);
+  field.addEventListener("input", () => entered.delete(field), { once: true });
+  field.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+/**
+ * Whether a webview says again what Enter has done already, when the field is left. WebView2
+ * does that also for a field that goes away with its value, whose row is another one by then.
+ */
+export function isRepeated(e: Event): boolean {
+  const { target } = e;
+  return e.isTrusted && target instanceof HTMLInputElement && entered.get(target) === target.value;
+}

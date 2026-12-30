@@ -461,9 +461,15 @@ impl Index {
     }
 
     /// The entries of the Compendium with a name or a keyword that has `query` in it. Those
-    /// that begin with it come first, then those in which a word does.
+    /// that begin with it come first, then those in which a word does. Only those of the types
+    /// that are `wanted` count.
     #[must_use]
-    pub fn find_entries(&self, query: &str, limit: usize) -> Vec<Found> {
+    pub fn find_entries(
+        &self,
+        query: &str,
+        limit: usize,
+        wanted: impl Fn(EntryType) -> bool,
+    ) -> Vec<Found> {
         let query = folded(query.trim());
         if query.is_empty() {
             return Vec::new();
@@ -482,7 +488,11 @@ impl Index {
             })
         };
         let mut found: Vec<(u8, Found)> = Vec::new();
-        for file in self.files().filter(|f| self.form_of(&f.path).is_some()) {
+        let is_wanted = |f: &&Listed| {
+            let form = self.form_of(&f.path);
+            form.is_some_and(|form| wanted(form.entry_type()))
+        };
+        for file in self.files().filter(is_wanted) {
             let own = fits(file.shown_name()).map(|rank| (rank, None));
             let metadata = self.contents(&file.path).map(|c| &c.header.metadata);
             let names = metadata.into_iter().flat_map(|m| &m.names);

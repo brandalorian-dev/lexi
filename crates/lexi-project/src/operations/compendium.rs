@@ -36,13 +36,18 @@ impl Project {
         }
         let mut done = Done::default();
         if let Some(there) = there.filter(|there| there != name) {
-            self.announce_compendium(name);
+            let before = self.announce_compendium(Some((there.clone(), name.to_owned())));
             self.announce([(there.clone(), name.to_owned())]);
             before_change();
-            file::rename(&root.join(&there), &root.join(name))?;
+            if let Err(e) = file::rename(&root.join(&there), &root.join(name)) {
+                self.announce_compendium(before);
+                return Err(e.into());
+            }
             before_change();
             if let Err(e) = self.write_compendium(name) {
-                let _ = file::rename(&root.join(name), &root.join(&there));
+                if file::rename(&root.join(name), &root.join(&there)).is_ok() {
+                    self.announce_compendium(before);
+                }
                 return Err(e);
             }
             let followed = self.follow(&there, name);
@@ -85,23 +90,25 @@ impl Project {
         self.set_compendium(name).map_err(|e| match e {
             ProjectError::File(e) => e.into(),
             _ => OperationError::Damaged,
-        })
+        })?;
+        // What was still to be written is no longer what the user wants.
+        self.announce_compendium(None);
+        Ok(())
     }
 
-    /// Does the rest if Lexi was stopped after the folder had got its new name.
-    pub(super) fn finish_compendium(&self, name: &str, steps: &[(String, String)]) {
+    /// Does the rest if Lexi was stopped after the folder had got its new name. Says whether
+    /// it is done: `lexi.yaml` can be held by another program.
+    pub(super) fn finish_compendium(&self, old: &str, name: &str) -> bool {
         let is_folder = |name: &str| self.root().join(name).is_dir();
-        let Some((old, _)) = steps.first() else {
-            return;
-        };
         if !can_be_compendium(name) || !is_folder(name) || is_folder(old) {
-            return;
-        }
-        if name != self.compendium() {
-            before_change();
-            let _ = self.write_compendium(name);
+            return true;
         }
         let _ = self.follow(old, name);
+        if name == self.compendium() {
+            return true;
+        }
+        before_change();
+        self.write_compendium(name).is_ok()
     }
 }
 
