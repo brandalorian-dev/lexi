@@ -3,9 +3,9 @@
 //
 // Offsets are UTF-16 code units, as the webview counts them. Block ids are numbers.
 
-import init, { Editor, engineVersion, Fragment, initSync } from "./pkg/lexi_wasm.js";
+import init, { Editor, engineVersion, Fragment, initSync, LinkRework } from "./pkg/lexi_wasm.js";
 
-export { Editor, engineVersion, Fragment };
+export { Editor, engineVersion, Fragment, LinkRework };
 
 /** What a raw block holds, as far as Lexi names it. */
 export type RawKind = "list" | "table" | "code" | "image" | "other";

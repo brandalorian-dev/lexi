@@ -26,6 +26,14 @@ fn finds_links_wherever_they_are() {
     assert_eq!(targets("no links"), [""; 0]);
 }
 
+/// Old programs on the Mac ended lines so, and it ends what a tag begins too.
+#[test]
+fn a_line_can_end_with_a_return_alone() {
+    let text = "<e>\r\r[[Tomas]]\r\r[[Mara]]\r";
+    assert_eq!(targets(text), ["Tomas", "Mara"]);
+    assert_eq!(renamed(text).0, "<e>\r\r[[Tomas]]\r\r[[Nora Voss|Mara]]\r");
+}
+
 #[test]
 fn only_the_target_changes() {
     for (before, after) in [

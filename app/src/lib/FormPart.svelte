@@ -8,6 +8,7 @@
   import GrowingField from "./GrowingField.svelte";
   import KeepOffer from "./KeepOffer.svelte";
   import { hasPast } from "./moments";
+  import { RANK_FIELDS, RANKS, type RankChange } from "./renaming";
   import { loadFolded, saveFolded } from "./settings";
 
   interface Props {
@@ -19,6 +20,8 @@
     onrename: (name: string, to: string) => Promise<boolean>;
     /** Fills in a field of the group `at`, or of a new one that comes there. */
     ongroup: (field: string, at: number, isNew: boolean, name: string, text: string) => Promise<boolean>;
+    /** Asks about those who have a rank that changes. Null if there is nothing to ask, else whether it was changed. */
+    onrank: (change: RankChange) => Promise<boolean | null>;
     ondropgroup: (field: string, at: number) => Promise<boolean>;
     /** Shows a message; none if it is empty. */
     onmessage: (text: string) => void;
@@ -31,7 +34,7 @@
     onmoment: (name: string) => Promise<boolean>;
   }
 
-  let { form, fields, disabled, onset, onrename, ongroup, ondropgroup, onmessage, at: asOf, moments, history, onkeep, onmoment }: Props = $props();
+  let { form, fields, disabled, onset, onrename, ongroup, onrank, ondropgroup, onmessage, at: asOf, moments, history, onkeep, onmoment }: Props = $props();
 
   const values = $derived(new Map(fields.map((f) => [f.name, f])));
   const sections = $derived(sectionsOf(form.key));
@@ -219,6 +222,8 @@
     document.getElementById(groupId(field, at, fields[0]?.name ?? ""))?.focus();
   }
 
+  const isRankField = (field: string, name: string): boolean => field === RANKS && RANK_FIELDS.includes(name);
+
   async function setInGroup(field: string, at: number, name: string, text: string): Promise<boolean> {
     const places = placesIn(field);
     const place = places[at];
@@ -227,6 +232,11 @@
     const group = place === null ? undefined : values.get(field)?.groups[place];
     const isEmptied = isBlank && group?.length === 1 && group[0]?.name === name;
     if (place === null && isBlank) return true;
+    if (group && place !== null && !isBlank && isRankField(field, name)) {
+      const rank = Object.fromEntries(group.map((f) => [f.name, f.value ?? ""]));
+      const done = await onrank({ field, at: place, name, text, rank });
+      if (done !== null) return done;
+    }
     // Together with the document, or the user would be in the field of another group.
     const was = empty;
     if (place === null) setPlaces(field, placesWith(places, at, 0));
@@ -267,11 +277,11 @@
   }
 </script>
 
-{#snippet text(name: string, hint: string, id: string, value: string | null, values: readonly string[], take: (text: string, before: string) => Promise<boolean>, locked = disabled)}
+{#snippet text(name: string, hint: string, id: string, value: string | null, values: readonly string[], take: (text: string, before: string) => Promise<boolean>, locked = disabled, waits = false)}
   {#if value === null}
     <p class="none">This is not plain text, so Lexi cannot change it. It stays as it is.</p>
   {:else}
-    <GrowingField {id} rows={1} text={value} {hint} {values} disabled={locked} ontake={take} />
+    <GrowingField {id} rows={1} text={value} {hint} {values} disabled={locked} {waits} ontake={take} />
   {/if}
 {/snippet}
 
@@ -326,7 +336,7 @@
             {#each all as { name, hint, value } (name)}
               <div class="field">
                 <label for={groupId(groups.field, at, name)}>{name}</label>
-                {@render text(name, hint, groupId(groups.field, at, name), value, [], (t) => setInGroup(groups.field, at, name, t), groupsLocked)}
+                {@render text(name, hint, groupId(groups.field, at, name), value, [], (t) => setInGroup(groups.field, at, name, t), groupsLocked, isRankField(groups.field, name))}
               </div>
             {/each}
           {/if}

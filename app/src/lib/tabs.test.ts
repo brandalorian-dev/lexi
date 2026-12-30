@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StyleValues } from "./engine";
-import { AUTOSAVE_IDLE_MS, AUTOSAVE_LATEST_MS, COPY_AFTER_MS, FileError, type Question } from "./files";
+import { AUTOSAVE_IDLE_MS, AUTOSAVE_LATEST_MS, COPY_AFTER_MS, FileError, type Along, type Question } from "./files";
 import { FakeCopies, FakeDisk, FakeView } from "./files.fakes";
 import { LOOK_AGAIN_MS, NO_TABS, Tabs, type HalfState, type TabsState } from "./tabs";
 
@@ -784,6 +784,84 @@ describe("operations on open files", () => {
     t.disk.files.set("/x/b.md", "moved");
     await t.tabs.show(t.id("b.md"));
     expect(t.view().text).toBe("moved");
+  });
+
+  describe("that change the words of links", () => {
+    const MARA = { links: [{ targets: ["Mara"], words: [["Mara", "Nora"]] }], back: false } as const;
+    const LINKS = [["Mara", "Nora"]] as const;
+    /** Lexi writes this on disk, and says so of the version it `has`. */
+    async function rework(t: ReturnType<typeof setup>, now: string, along: Partial<Along> = {}, run = async (): Promise<void> => {}) {
+      await t.tabs.relocate(
+        ["/a.md"],
+        "/",
+        async () => {
+          await run();
+          t.disk.files.set("/a.md", now);
+          const { version } = await t.disk.read("/a.md");
+          return { moves: new Map(), links: LINKS, along: () => ({ rework: MARA, hasHeader: false, written: version, ...along }) };
+        },
+        nothing,
+      );
+    }
+
+    async function open(text: string) {
+      const t = setup();
+      t.disk.files.set("/a.md", text);
+      await t.open("a");
+      return t;
+    }
+
+    it("take them over without reading the file again", async () => {
+      const t = await open("[[Mara]](Mara) ran");
+      await rework(t, "[[Nora]](Nora) ran ");
+      expect(t.view().text).toBe("[[Nora]](Nora) ran ");
+      expect(t.view().reloads).toBe(0);
+      expect(t.state().active?.file).toMatchObject({ dirty: false, conflict: null, news: null });
+    });
+
+    it("take a header over with them", async () => {
+      const t = await open("Mara---[[Mara]](Mara)");
+      await rework(t, "Nora---[[Nora]](Nora)", { hasHeader: true });
+      expect(t.view().text).toBe("Nora---[[Nora]](Nora)");
+      expect(t.view().reloads).toBe(0);
+    });
+
+    it("keep what is typed meanwhile", async () => {
+      const t = await open("[[Mara]](Mara) ran");
+      await rework(t, "[[Nora]](Nora) ran", {}, async () => t.view().type(" off"));
+      expect(t.view().text).toBe("[[Nora]](Nora) ran off");
+      await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+      expect(t.disk.files.get("/a.md")).toBe("[[Nora]](Nora) ran off");
+    });
+
+    it("leave a document as it is whose file stays, also what it says of its own", async () => {
+      // Undoing Mara > Nora: the one here said Nora before.
+      const back = { links: [{ targets: ["Mara"], words: [["Nora", "Mara"]] }], back: true } as const;
+      const run = (t: ReturnType<typeof setup>, along: Along) =>
+        t.tabs.relocate([], "/", async () => ({ moves: new Map(), links: [["Nora", "Mara"]], along: () => along }), nothing);
+      for (const rework of [null, back]) {
+        const t = await open("[[Nora]](Nora) ran");
+        t.view().undoneLinks = ["Nora"];
+        await run(t, { rework, hasHeader: false, written: null, stays: true });
+        expect(t.view().text).toBe("[[Nora]](Nora) ran");
+        expect(t.view().undoneLinks).toEqual(["Mara"]);
+        expect(t.state().active?.file).toMatchObject({ dirty: false, conflict: null, news: null });
+      }
+    });
+
+    it("read the file again if another program was there, or the document cannot follow", async () => {
+      const t = await open("[[Mara]](Mara) ran");
+      await rework(t, "[[Nora]](Nora) walked", { written: "another" });
+      expect(t.view().text).toBe("[[Nora]](Nora) walked");
+      expect(t.view().reloads).toBe(1);
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      const u = await open("broken [[Mara]](Mara)");
+      await rework(u, "broken [[Nora]](Nora)");
+      expect(u.view().text).toBe("broken [[Nora]](Nora)");
+      expect(u.view().reloads).toBe(1);
+      expect(errors).toHaveBeenCalled();
+      errors.mockRestore();
+    });
   });
 
   it("wait for a save that is running, and hold autosave until they are done", async () => {

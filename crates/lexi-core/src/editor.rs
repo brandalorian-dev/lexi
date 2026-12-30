@@ -24,6 +24,7 @@ use crate::marks::{Marks, Run};
 use crate::metadata::Metadata;
 use crate::position::{Position, Selection};
 use crate::relink::{self, Relink, Resized};
+use crate::rework::{Change, Pairs, Rebase, Rework};
 use crate::step::{Step, StepMap, check_range, runs_in};
 use crate::style::Style;
 use crate::transaction::Transaction;
@@ -175,6 +176,16 @@ impl Group {
     }
 }
 
+/// Follows groups that can be redone, from the place in the history where that starts.
+fn redone(groups: &mut [Group], rebase: &mut Rebase) -> Result<(), ModelError> {
+    for group in groups.iter_mut().rev() {
+        for (forward, inverse) in group.forward.iter_mut().zip(&mut group.inverse) {
+            (*forward, *inverse) = rebase.follow(forward)?;
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Default)]
 struct Tracker {
     updated: BTreeSet<BlockId>,
@@ -247,6 +258,23 @@ pub struct Editor {
     /// Empty paragraphs that the editor added by itself to have a place to write in, and
     /// that no edit has used yet. They are not saved.
     placeholders: BTreeSet<BlockId>,
+    /// Goes up with each edit, undo and redo.
+    edits: u64,
+    /// How to take the last [`rework`](Self::rework) back.
+    before: Option<Box<Reworked>>,
+}
+
+/// The document and its history from before a rework.
+#[derive(Clone, Debug)]
+struct Reworked {
+    doc: Document,
+    undo: Vec<Group>,
+    redo: Vec<Group>,
+    placeholders: BTreeSet<BlockId>,
+    /// [`Editor::edits`] then: it can only be put back if nothing was edited since.
+    edits: u64,
+    /// What each changed block was in any state.
+    pairs: Pairs,
 }
 
 impl Editor {
@@ -261,6 +289,8 @@ impl Editor {
             redo: Vec::new(),
             changes: Tracker::default(),
             placeholders: BTreeSet::new(),
+            edits: 0,
+            before: None,
         }
     }
 
@@ -991,6 +1021,123 @@ impl Editor {
         self.follow_lengths(&resized);
     }
 
+    /// Changes the words of links or removes them, and what the header says about the entry's
+    /// names and fields, as was done in the file on disk. That is no edit: each state in the
+    /// undo history changes too, so that no undo brings an old name back.
+    ///
+    /// # Errors
+    /// Nothing has changed.
+    pub fn rework(&mut self, rework: &Rework) -> Result<(), ModelError> {
+        self.before = None;
+        if !self.concerns(rework) {
+            return Ok(());
+        }
+        let change = Change { rework, back: None };
+        let before = Reworked {
+            doc: self.doc.clone(),
+            undo: self.undo.clone(),
+            redo: self.redo.clone(),
+            placeholders: self.placeholders.clone(),
+            edits: self.edits,
+            pairs: Pairs::default(),
+        };
+        let pairs = self.rebase(&change)?;
+        self.before = Some(Box::new(Reworked { pairs, ..before }));
+        Ok(())
+    }
+
+    /// Takes the last [`rework`](Self::rework) back, and `links` with it, which followed it.
+    /// If something was edited since, or this document was not there, it is done with what
+    /// each part was then, and otherwise with `rework`, which says the reverse.
+    ///
+    /// # Errors
+    /// Nothing has changed but the links.
+    pub fn rework_back(&mut self, rework: &Rework, links: &Relink) -> Result<(), ModelError> {
+        let Some(before) = self.before.take() else {
+            self.follow_links(links);
+            return self.rework(rework);
+        };
+        if before.edits != self.edits {
+            self.follow_links(links);
+            let back = Some(&before.pairs);
+            self.rebase(&Change { rework, back })?;
+            return Ok(());
+        }
+        let selection = self.selection;
+        let at = |p: Position| {
+            let mut position = Position::new(p.block, p.offset);
+            if let Some(content) = self.doc.block(p.block).map(Block::content)
+                && let Some(old) = before.doc.block(p.block).map(Block::content)
+                && old != content
+            {
+                let offset = before.pairs.offset_before(p.block, old, p.offset);
+                position.offset = offset.min(old.text().len());
+                while old.check_offset(position.offset).is_err() && position.offset > 0 {
+                    position.offset -= 1;
+                }
+            }
+            position
+        };
+        let selection = Selection::new(at(selection.anchor), at(selection.head));
+        self.take_document(before.doc, selection);
+        self.undo = before.undo;
+        self.redo = before.redo;
+        self.placeholders = before.placeholders;
+        Ok(())
+    }
+
+    /// The last rework cannot be taken back any more.
+    pub fn keep_rework(&mut self) {
+        self.before = None;
+    }
+
+    fn concerns(&self, rework: &Rework) -> bool {
+        let names = self.link_names();
+        rework.has_header() || names.iter().any(|name| rework.of(name).is_some())
+    }
+
+    /// Puts another document with the same blocks in the place of this one.
+    fn take_document(&mut self, doc: Document, selection: Selection) {
+        for (old, new) in self.doc.blocks.iter().zip(&doc.blocks) {
+            if old.content != new.content {
+                self.changes.update(old.id);
+            }
+        }
+        self.changes.metadata |= self.doc.metadata != doc.metadata;
+        self.doc = doc;
+        self.selection = selection;
+        self.stored_marks = None;
+    }
+
+    fn rebase(&mut self, change: &Change) -> Result<Pairs, ModelError> {
+        let mut rebase = Rebase::new(&self.doc, change);
+        let mut doc = self.doc.clone();
+        doc.blocks.clone_from(&rebase.document().blocks);
+        doc.metadata.clone_from(&rebase.document().metadata);
+        let selection = rebase.selection(self.selection);
+        let now = rebase.place();
+        let mut undo = self.undo.clone();
+        for group in undo.iter_mut().rev() {
+            for (forward, inverse) in group.forward.iter_mut().zip(&mut group.inverse).rev() {
+                (*inverse, *forward) = rebase.follow(inverse)?;
+            }
+            if !group.kept_redo.is_empty() {
+                let here = rebase.place();
+                redone(&mut group.kept_redo, &mut rebase)?;
+                rebase.go_to(here);
+            }
+        }
+        let mut redo = self.redo.clone();
+        if !redo.is_empty() {
+            rebase.go_to(now);
+            redone(&mut redo, &mut rebase)?;
+        }
+        let pairs = std::mem::take(&mut rebase.pairs);
+        self.take_document(doc, selection);
+        (self.undo, self.redo) = (undo, redo);
+        Ok(pairs)
+    }
+
     /// Gives a moment another name, as was done in the files on disk. That is no edit, as with
     /// [`follow_links`](Self::follow_links).
     pub fn follow_moment(&mut self, from: &str, to: &str) {
@@ -1085,6 +1232,7 @@ impl Editor {
         }
         self.selection = selection;
         self.stored_marks = None;
+        self.edits += 1;
         Ok(true)
     }
 
@@ -1111,6 +1259,7 @@ impl Editor {
             self.selection = selection;
         }
         self.stored_marks = None;
+        self.edits += 1;
         Ok(true)
     }
 
@@ -1209,6 +1358,7 @@ impl Editor {
     }
 
     fn record(&mut self, forward: Transaction, inverse: Transaction, kind: EditKind, now: f64) {
+        self.edits += 1;
         self.redo.clear();
         if let Some(group) = self.undo.last_mut() {
             group.kept_redo.clear();

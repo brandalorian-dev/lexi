@@ -10,7 +10,7 @@ use std::ops::Range;
 use pulldown_cmark::{CowStr, Event, LinkType, Parser, Tag, TagEnd};
 
 use super::link_target_is_writable;
-use super::read::{options, read};
+use super::read::{options, read, with_line_breaks};
 use super::title::{body_start, metadata_of, title_of, with_metadata, with_title};
 use super::write::link_to;
 use crate::relink::Relink;
@@ -24,11 +24,13 @@ pub struct TextLink {
     pub range: Range<usize>,
     /// Whether it shows what it leads to in its place (`![[…]]`).
     pub embed: bool,
+    /// The words it shows, without their formatting.
+    pub words: String,
     /// Whether it says which words it shows (after a `|`).
-    named: bool,
-    in_table: bool,
+    pub(super) named: bool,
+    pub(super) in_table: bool,
     /// Where the closing brackets stand.
-    end: usize,
+    pub(super) end: usize,
 }
 
 /// How much text is read at the most to find the links in a block that cannot be changed.
@@ -36,7 +38,7 @@ pub struct TextLink {
 const TRIED: usize = 100_000_000;
 
 /// Whether a tag is a link of this form, and what it leads to.
-fn wiki<'a, 'b>(tag: &'b Tag<'a>) -> Option<(&'b CowStr<'a>, bool, bool)> {
+pub(super) fn wiki<'a, 'b>(tag: &'b Tag<'a>) -> Option<(&'b CowStr<'a>, bool, bool)> {
     let (link_type, target, embed) = match tag {
         Tag::Link {
             link_type,
@@ -63,13 +65,25 @@ pub fn links(text: &str) -> Vec<TextLink> {
         return Vec::new();
     }
     let start = body_start(text);
-    let body = &text[start..];
+    let body = &*with_line_breaks(&text[start..]);
     let mut in_table = false;
-    let mut links = Vec::new();
+    let mut links: Vec<TextLink> = Vec::new();
+    let mut is_open = false;
     for (event, range) in Parser::new_ext(body, options()).into_offset_iter() {
         match event {
             Event::Start(Tag::Table(_)) => in_table = true,
             Event::End(TagEnd::Table) => in_table = false,
+            Event::End(TagEnd::Link | TagEnd::Image) => is_open = false,
+            Event::Text(text) | Event::Code(text) if is_open => {
+                if let Some(link) = links.last_mut() {
+                    link.words.push_str(&text);
+                }
+            }
+            Event::SoftBreak | Event::HardBreak if is_open => {
+                if let Some(link) = links.last_mut() {
+                    link.words.push(' ');
+                }
+            }
             Event::Start(tag) => {
                 let Some((target, embed, named)) = wiki(&tag) else {
                     continue;
@@ -90,13 +104,15 @@ pub fn links(text: &str) -> Vec<TextLink> {
                     target.len()
                 };
                 links.push(TextLink {
-                    target: target[..len].to_owned(),
+                    target: text[at..at + len].to_owned(),
                     range: at..at + len,
                     embed,
+                    words: String::new(),
                     named,
                     in_table,
                     end: start + range.end - 2,
                 });
+                is_open = true;
             }
             _ => {}
         }
@@ -221,7 +237,7 @@ fn with_links_of(text: &str, other: &str) -> Option<String> {
 fn blocks(body: &str) -> Vec<Range<usize>> {
     let mut depth = 0usize;
     let mut blocks = Vec::new();
-    for (event, range) in Parser::new_ext(body, options()).into_offset_iter() {
+    for (event, range) in Parser::new_ext(&with_line_breaks(body), options()).into_offset_iter() {
         match event {
             Event::Start(_) => {
                 if depth == 0 {
@@ -348,7 +364,7 @@ fn shape<'c>(body: &str, mut change: impl FnMut(usize) -> Option<&'c str>) -> Ve
     let mut in_table = false;
     // Within an embed that shows its target as its words, which change with it.
     let mut skipped = false;
-    for (event, range) in Parser::new_ext(body, options()).into_offset_iter() {
+    for (event, range) in Parser::new_ext(&with_line_breaks(body), options()).into_offset_iter() {
         if let Event::Text(text) = &event {
             if !skipped {
                 words.get_or_insert_default().push_str(text);

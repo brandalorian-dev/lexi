@@ -131,9 +131,10 @@ export function firstVariant(kind: NameKind | undefined, rows: readonly NameEntr
   return (isSame(FULL, kind?.name ?? "") && context.familyFirst ? all[1] : undefined) ?? all[0] ?? null;
 }
 
-/** The names after a change of some: built ones follow their parts. */
-function settled(before: readonly NameRow[], after: readonly NameRow[], context: NameContext): NameRow[] {
-  const { file, kinds, isCharacter } = context;
+/** The names after a change of some: built ones follow their parts. `now` counts for those after it. */
+export function settled(before: readonly NameRow[], after: readonly NameRow[], context: NameContext, now = context): NameRow[] {
+  const { kinds, isCharacter } = context;
+  const { file } = now;
   let rows: NameRow[] = [];
   for (const row of after) {
     if (!isCurrent(row)) {
@@ -142,26 +143,26 @@ function settled(before: readonly NameRow[], after: readonly NameRow[], context:
     }
     const kind = kindOf(kinds, row.kind);
     const text = row.name ?? file;
-    const was = variants(kind, before, context).indexOf(text);
+    const was = variants(kind, before, context).indexOf(row.name ?? context.file);
     // It was typed, now or before, and stays so.
     const isKept = before.some((b) => b.from === row.from && b.name === row.name && b.kind === row.kind);
     if (was < 0 || !isKept) {
       rows.push(row);
       continue;
     }
-    const all = variants(kind, after, context);
-    const now = all[was] ?? all[0];
-    if (now === text) rows.push(row);
-    else if (row.name !== null) rows.push(...(now === undefined ? [] : [{ ...row, name: now }]));
+    const all = variants(kind, after, now);
+    const built = all[was] ?? all[0];
+    if (built === text) rows.push(row);
+    else if (row.name !== null) rows.push(...(built === undefined ? [] : [{ ...row, name: built }]));
     // The file keeps its name until the user renames it.
-    else rows.push({ ...row, kind: null }, ...(now === undefined ? [] : [{ from: -1, name: now, kind: row.kind }]));
+    else rows.push({ ...row, kind: null }, ...(built === undefined ? [] : [{ from: -1, name: built, kind: row.kind }]));
   }
   if (isCharacter) {
     const has = (kind: string): boolean => rows.some((r) => isCurrent(r) && isSame(r.kind, kind));
-    const isImplied = !has(GIVEN) && nameOf(rows, GIVEN, context) !== "";
+    const isImplied = !has(GIVEN) && nameOf(rows, GIVEN, now) !== "";
     if (isImplied && has(FAMILY)) rows = withFileKind(rows, GIVEN);
     if (!has(FULL) && has(GIVEN) && has(FAMILY)) {
-      const full = firstVariant(kindOf(kinds, FULL), rows, context);
+      const full = firstVariant(kindOf(kinds, FULL), rows, now);
       if (full !== null) rows.push({ from: -1, name: full, kind: FULL });
     }
     // The file has that name already.
@@ -244,10 +245,10 @@ export interface Replaced {
 export const NOTHING_REPLACED: Replaced = { old: [], by: [] };
 
 /** All with their text, also those that are the name of the file. */
-export function replacedBy(before: readonly NameRow[], after: readonly NameRow[], { file }: NameContext): Replaced {
-  const named = (rows: readonly NameRow[]) =>
+export function replacedBy(before: readonly NameRow[], after: readonly NameRow[], { file }: NameContext, now = { file }): Replaced {
+  const named = (rows: readonly NameRow[], file: string) =>
     rows.filter((r) => isCurrent(r) && r.kind !== null).map((r) => ({ ...r, name: r.name ?? file }));
-  const [was, is] = [named(before), named(after)];
+  const [was, is] = [named(before, file), named(after, now.file)];
   const has = (rows: readonly NameEntry[], { name, kind }: NameEntry): boolean => rows.some((r) => r.name === name && isSame(r.kind, kind ?? ""));
   const gone = was.filter((r) => !has(is, r));
   const come = is.filter((r) => !has(was, r));

@@ -52,6 +52,7 @@ impl Project {
                         path: path.to_owned(),
                         version,
                         text: before,
+                        after: None,
                     }));
                     break;
                 }

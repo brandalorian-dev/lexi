@@ -6,7 +6,7 @@
 // Nothing here knows Tauri, Svelte or the engine, so the rules are tested without them
 // (projects.test.ts).
 
-import { fileName, FileError, reason, type Ask, type FileErrorKind, type LinkChanges } from "./files";
+import { fileName, FileError, reason, type Along, type Ask, type FileErrorKind, type LinkChanges } from "./files";
 import {
   canOpen,
   chosenItems,
@@ -15,6 +15,7 @@ import {
   findItem,
   foldersAbove,
   foldersOpenAtFirst,
+  isIn,
   keepItems,
   filesIn,
   fullPath,
@@ -50,7 +51,31 @@ import {
 import { sameBond, type Bond, type EntryType, type FoundEntry, type LinkChange, type Lookup } from "./details";
 import type { HeaderLink } from "./engine";
 import type { MomentChange, MomentUse } from "./moments";
-import type { NewNameKind } from "./names";
+import { rowsOf as nameRowsOf, type NameEntry, type NameRow, type NewNameKind } from "./names";
+import {
+  contextOf,
+  corrected,
+  hasLinks,
+  holdersOf,
+  isChanged,
+  keptNames,
+  keptRank,
+  leadText,
+  renaming,
+  rowsAfterFile,
+  withFile,
+  wordPairs,
+  type AskNames,
+  type EntryAction,
+  type EntryChange,
+  type LinkedEntry,
+  type LinksInto,
+  type NameAnswer,
+  type NameChoice,
+  type NameQuestion,
+  type RankChange,
+  type Renaming,
+} from "./renaming";
 import { readSession, storedSession, type Session, type StoredSession, type TabRecords } from "./session";
 import type { Relocated, TabsState } from "./tabs";
 
@@ -111,6 +136,19 @@ export interface ProjectBackend {
   renameCompendium(root: string, name: string, names: readonly string[]): Promise<Done>;
   /** Adds a kind of relationship to those of the project, with its name for the other side. */
   addRelationship(root: string, name: string, other: string | null): Promise<void>;
+  /** An entry of the Compendium with the links to it; null if the file is none. */
+  lookAtEntry(root: string, path: string): Promise<LinkedEntry | null>;
+  /** The characters that are or were members of an organization or of its parts. */
+  lookAtMembers(root: string, organization: string): Promise<LinkedEntry[]>;
+  /** The links to the entries among these items from everything else. */
+  lookAtLinksInto(root: string, paths: readonly string[]): Promise<LinksInto>;
+  /** How often these names stand in the texts without a link. */
+  countMentions(root: string, names: readonly string[]): Promise<number>;
+  /**
+   * Changes names of entries and the links to them along with what happens to the files. What
+   * is archived or deleted so loses the links from outside.
+   */
+  changeEntries(root: string, action: EntryAction, changes: readonly EntryChange[], names: readonly string[]): Promise<Done>;
   /** Puts them in the system's recycle bin. */
   remove(root: string, paths: readonly string[]): Promise<Done>;
   /** The projects opened before, the last one first. */
@@ -126,7 +164,7 @@ export interface ProjectBackend {
 
 /** What is needed from an open document to change its links. */
 export interface LinkedDocument {
-  readonly metadata: { readonly links: readonly HeaderLink[] } | null;
+  readonly metadata: { readonly links: readonly HeaderLink[]; readonly names: readonly NameEntry[] } | null;
   /**
    * Changes those of one kind and time that say one of `targets`. Returns why that was not
    * possible, if so.
@@ -148,7 +186,10 @@ export interface ProjectTabs {
     root: string,
     run: (names: string[]) => Promise<Relocated>,
     settled: () => void,
+    changed?: readonly string[],
   ): Promise<boolean>;
+  /** Saves the open files in a folder that can be saved without asking. */
+  saveIn(root: string): Promise<void>;
   look(appeared: readonly string[]): Promise<void>;
   /** Changes the document of a file and saves it. False if the file is not open. */
   changeDocument(
@@ -173,6 +214,8 @@ export interface LastOperation {
   readonly text: string;
   /** Where the items are that it was about. */
   readonly paths: readonly string[];
+  /** The files whose links or words it changed. Undoing changes them again. */
+  readonly written: readonly string[];
   /** What the backend needs to undo it. */
   readonly undo: unknown;
 }
@@ -226,7 +269,7 @@ const UNREADABLE = "The project could not be read again";
 /** What the operations are called when they fail. */
 type Verb = "moved" | "archived" | "restored" | "deleted";
 
-const NOTHING_DONE: Done = { moved: [], failed: null, unordered: [], untitled: [], unrecorded: false, unlinked: [], unrenamed: [], moments: null, momentsIn: null, links: [], undo: null };
+const NOTHING_DONE: Done = { moved: [], failed: null, unordered: [], untitled: [], unrecorded: false, unlinked: [], unrenamed: [], moments: null, momentsIn: null, links: [], work: null, written: [], stayed: [], undo: null };
 
 /** An operation on the items at `paths`. `names` are what links in open documents name. */
 type Run = (root: string, paths: string[], names: readonly string[]) => Promise<Done>;
@@ -268,6 +311,44 @@ function openingFailed(root: string, error: unknown): string {
       return `${name} could not be opened: ${reason(error)}`;
   }
 }
+
+/** What an operation has done to a file by its full path, besides moving it and changing where links lead. */
+function alongOf(done: Done, root: string): (path: string) => Along | null {
+  const { work, written, stayed } = done;
+  if (!work && stayed.length === 0) return () => null;
+  const versions = new Map(written);
+  return (path) => {
+    const place = placeIn(root, path);
+    if (place === null) return null;
+    // The versions are those of the files where they are now.
+    const now = placeAfter(done, place);
+    const stays = now !== null && stayed.includes(now);
+    if (!work) return stays ? { rework: null, hasHeader: false, written: null, stays } : null;
+    const isWithin = work.within.some((folder) => isIn(place, folder));
+    const hasHeader = work.headers.includes(place);
+    return { rework: isWithin ? null : work, hasHeader, written: (now !== null && versions.get(now)) || null, stays };
+  };
+}
+
+/** What came of asking what is to happen when a name or a rank changes. */
+export type NameOutcome =
+  /** There was nothing to ask: it can be changed like anything else. */
+  | "unasked"
+  | "done"
+  | "cancelled"
+  /** The old name is to be kept until this moment, and nothing has been changed. */
+  | { readonly until: string }
+  | { readonly error: string };
+
+const CHOICES: Readonly<Record<NameChoice, { label: string; about: string }>> = {
+  correct: { label: "Correct it everywhere", about: "Linked words get the new name" },
+  keep: { label: "Keep the old name too", about: "The texts stay as they are, and the entry remembers the old name" },
+  remove: { label: "Remove the links", about: "The words stay as plain text" },
+  new: { label: "Make a new entry", about: "This one stays as it is, with all its links" },
+  leave: { label: "Leave the characters", about: "They keep the rank as it was" },
+};
+
+const choicesOf = (...ids: NameChoice[]): NameQuestion["choices"] => ids.map((id) => ({ id, ...CHOICES[id] }));
 
 /** Those of the items that an operation got to. */
 function movedOf(items: readonly ProjectItem[], { moved }: Done): ProjectItem[] {
@@ -320,6 +401,7 @@ export class Projects {
     private readonly backend: ProjectBackend,
     private readonly ask: Ask,
     private readonly onState: (state: ProjectsState) => void,
+    private readonly askNames: AskNames,
   ) {}
 
   destroy(): void {
@@ -831,16 +913,234 @@ export class Projects {
   // Operations on the selected items
 
   private async renameTo(item: ProjectItem, name: string, away: boolean): Promise<void> {
-    const done = await this.change(
-      [item.path],
-      (root, [path = ""], names) => this.backend.rename(root, path, name, names),
-      (done, { items }) => `Renamed ${item.name} to ${findItem(items, done.moved[0]?.[1] ?? "")?.name ?? name}`,
-      { naming: null },
-    );
+    const entry = item.kind === "text" ? await this.linkedEntry(item.path) : null;
+    const done =
+      entry && hasLinks(entry.into)
+        ? await this.renameLinked(entry, name)
+        : await this.change(
+            [item.path],
+            (root, [path = ""], names) => this.backend.rename(root, path, name, names),
+            (done, { items }) => `Renamed ${item.name} to ${findItem(items, done.moved[0]?.[1] ?? "")?.name ?? name}`,
+            { naming: null },
+          );
     // Without it the user cancelled, and the name is still there to go on with.
     const { naming } = this.state;
     if (!done && naming) this.set({ naming: { ...naming, asked: naming.asked + 1 } });
     else if (!away) this.focusTree();
+  }
+
+  // Entries that get another name (M4_PLAN 3.4)
+
+  /** An entry with the links to it, as its document says if it is open. Null if the file is none. */
+  private async linkedEntry(path: string, names?: readonly NameEntry[]): Promise<LinkedEntry | null> {
+    const { project } = this.state;
+    if (!project) return null;
+    // Links that were just written count too.
+    await this.saveOpen(project.root);
+    const entry = await this.backend.lookAtEntry(project.root, path);
+    return entry && (names ? { ...entry, names } : this.asOpen(project.root, entry));
+  }
+
+  /** Saves what is open, in turn with the files that the user has clicked. */
+  private saveOpen(root: string): Promise<void> {
+    this.opening = this.opening.then(() => this.tabs.saveIn(root));
+    return this.opening;
+  }
+
+  /** The entry with the names in its document if it is open: not all of it may be on disk. */
+  private async asOpen(root: string, entry: LinkedEntry): Promise<LinkedEntry> {
+    let names: readonly NameEntry[] | undefined;
+    await this.tabs.changeDocument(fullPath(root, entry.path), async ({ metadata }) => {
+      names = metadata?.names;
+      return null;
+    });
+    return { ...entry, names: names ?? entry.names };
+  }
+
+  /** What every question about names has in common. */
+  private question(
+    asked: Pick<NameQuestion, "title" | "text" | "choices" | "button"> & Partial<NameQuestion>,
+    names: readonly string[] = [],
+  ): NameQuestion {
+    const { project } = this.state;
+    return {
+      lines: [],
+      others: 0,
+      holders: [],
+      mentions: async () => (project && names.length > 0 ? this.backend.countMentions(project.root, names) : 0),
+      moments: project?.moments ?? [],
+      onmoment: (name) => this.addMoment(name),
+      ...asked,
+    };
+  }
+
+  private askAbout(title: string, entry: LinkedEntry, plan: Renaming, button: string, choices: NameQuestion["choices"]): Promise<NameAnswer | null> {
+    const changed = plan.lines.filter((l) => isChanged(l) && l.usage !== "inFront" && l.usage !== "behind");
+    const text = leadText(entry.into, `to ${entry.name}`);
+    const { lines, others } = plan;
+    return this.askNames(this.question({ title, text, choices, button, lines, others }, changed.map((l) => l.before)));
+  }
+
+  /** For the question that is open: `changeMoments` would wait until it is answered. */
+  private async addMoment(name: string): Promise<string | null> {
+    try {
+      await this.change([], (root) => this.backend.changeMoments(root, { add: name }), () => momentText({ add: name }));
+      return null;
+    } catch (error) {
+      const kind = error instanceof FileError ? error.kind : null;
+      return kind === "exists" ? "There is a moment with this name already." : because("The moment could not be added", error);
+    }
+  }
+
+  /** Changes entries that stay where they are, or one that gets another name. */
+  private changeEntries(action: EntryAction, changes: readonly EntryChange[], said: Said, then: Partial<ProjectsState> = {}): Promise<Done | null> {
+    const paths = changes.map((c) => c.path);
+    return this.change(paths, (root, _, names) => this.backend.changeEntries(root, action, changes, names), said, then);
+  }
+
+  /** Asks what is to happen to the links when an entry is renamed in the tree. Null if the user cancelled. */
+  private async renameLinked(entry: LinkedEntry, name: string): Promise<Done | null> {
+    const { path } = entry;
+    const plan = renaming(entry, rowsAfterFile(nameRowsOf(entry.names), contextOf(entry), name), name);
+    const title = `Rename ${entry.name} to ${name}?`;
+    const answer = await this.askAbout(title, entry, plan, "Rename", choicesOf("correct", "keep", "remove", "new"));
+    if (!answer) return null;
+    const said: Said = (done, { items }) => `Renamed ${entry.name} to ${findItem(items, done.moved[0]?.[1] ?? "")?.name ?? name}`;
+    const then = { naming: null };
+    if (answer.choice === "new") {
+      const { selects } = this;
+      const place = { folder: parentOf(path), after: path };
+      const done = await this.change([], (root, _, names) => this.backend.createFile(root, place, name, names), undefined, then);
+      const made = done?.moved[0]?.[1];
+      const root = this.state.project?.root;
+      if (made !== undefined && root !== undefined && this.selects === selects) await this.tabs.openNamed(fullPath(root, made));
+      return done;
+    }
+    if (answer.choice === "keep") {
+      const names = keptNames(entry, name, answer.until ?? "");
+      return this.changeEntries({ rename: [path, name] }, [{ path, names, links: "keep" }], said, then);
+    }
+    if (answer.choice === "remove") {
+      const { rows } = plan;
+      return this.changeEntries({ rename: [path, name] }, [{ path, names: rows, links: "remove" }], said, then);
+    }
+    const { rows, file, say } = corrected(plan, answer.lines, entry.into);
+    return this.changeEntries({ rename: [path, file] }, [{ path, names: rows, links: { say } }], said, then);
+  }
+
+  /**
+   * Asks what is to happen to the links when names of an entry change in its form, from
+   * `before` to `next`, and does it.
+   */
+  async changeNames(path: string, before: readonly NameRow[], next: readonly NameRow[]): Promise<NameOutcome> {
+    return this.outcome(path, async () => {
+      const entry = await this.linkedEntry(path, before);
+      if (!entry || !hasLinks(entry.into)) return "unasked";
+      const { rows, file } = withFile(entry, before, next);
+      const plan = renaming(entry, rows, file);
+      const answer = await this.askAbout(`Change the name of ${entry.name}?`, entry, plan, "Change", choicesOf("correct", "keep", "remove"));
+      if (!answer) return "cancelled";
+      if (answer.choice === "keep") return { until: answer.until ?? "" };
+      const said: Said = () => `Changed the names of ${entry.name}`;
+      if (answer.choice === "remove") {
+        return (await this.changeEntries("stay", [{ path, names: next, links: "remove" }], said)) ? "done" : "cancelled";
+      }
+      const now = corrected(plan, answer.lines, entry.into);
+      const action = now.file === entry.name ? "stay" : { rename: [path, now.file] as const };
+      const done = await this.changeEntries(action, [{ path, names: now.rows, links: { say: now.say } }], said);
+      return done ? "done" : "cancelled";
+    });
+  }
+
+  /** Asks what is to happen to the characters that have a rank when an organization changes it, and does it. */
+  async changeRank(path: string, change: RankChange): Promise<NameOutcome> {
+    return this.outcome(path, async () => {
+      const { project } = this.state;
+      if (!project) return "unasked";
+      const { root } = project;
+      await this.saveOpen(root);
+      const members = await this.backend.lookAtMembers(root, path);
+      const holders = holdersOf(await Promise.all(members.map((m) => this.asOpen(root, m))), change);
+      if (holders.length === 0) return "unasked";
+      const [old, now] = [change.rank[change.name] ?? "", change.text.trim()];
+      const one = holders.length === 1;
+      const answer = await this.askNames(
+        this.question({
+          title: `Change ${old} to ${now}?`,
+          text: `${one ? "1 character has" : `${holders.length} characters have`} this rank.`,
+          choices: [
+            { id: "correct", label: "Correct it everywhere", about: "The characters and linked words get the new rank" },
+            { id: "keep", label: "Keep the old rank too", about: "The characters get the new rank and remember the old one. The texts stay as they are" },
+            ...choicesOf("leave"),
+          ],
+          button: "Change",
+          holders: holders.map(({ entry, corrected, isPast }) => {
+            const count = corrected.lines.filter(isChanged).reduce((n, l) => n + l.count, 0);
+            const about = [isPast ? "had it once" : "", count > 0 ? `${count} ${count === 1 ? "place" : "places"} in the text` : ""];
+            return { path: entry.path, name: entry.name, about: about.filter((t) => t !== "").join(", "), isPast };
+          }),
+        }),
+      );
+      if (!answer) return "cancelled";
+      if (answer.choice === "leave") return "unasked";
+      const changes = holders.flatMap(({ entry, corrected }): EntryChange[] => {
+        if (answer.without.has(entry.path)) return [];
+        if (answer.choice === "correct") {
+          return [{ path: entry.path, names: corrected.rows, links: { say: wordPairs(corrected.lines, entry.into) } }];
+        }
+        const names = keptRank(entry, change, answer.until ?? "");
+        return names ? [{ path: entry.path, names, links: "keep" }] : [];
+      });
+      if (changes.length === 0) return "unasked";
+      const { field, at, name, text } = change;
+      const own: EntryChange = { path, group: { field, at, name, text }, links: "keep" };
+      const done = await this.changeEntries("stay", [own, ...changes], () => `Changed the rank ${old} to ${now}`);
+      return done ? "done" : "cancelled";
+    });
+  }
+
+  /** Runs what asks and changes names, after what is running now. */
+  private async outcome(path: string, run: () => Promise<NameOutcome>): Promise<NameOutcome> {
+    let result: NameOutcome = "cancelled";
+    const root = this.state.project?.root;
+    while (this.busy) await this.free;
+    if (this.state.project?.root !== root) return result;
+    await this.command(async () => {
+      try {
+        result = await run();
+      } catch (error) {
+        const exists = error instanceof FileError && error.kind === "exists";
+        const name = findItem(this.state.project?.items ?? [], path)?.name ?? fileName(path);
+        result = { error: exists ? "There is a file with this name already." : because(`${name} could not be changed`, error) };
+      }
+    });
+    return result;
+  }
+
+  /**
+   * Asks what is to happen to the links to entries that go to the Archive or are deleted.
+   * Null if the user cancelled, and false if nothing leads there.
+   */
+  private async askAboutLinks(items: readonly ProjectItem[], title: string, text: string, verb: "Archive" | "Delete"): Promise<"keep" | "remove" | false | null> {
+    const { project } = this.state;
+    if (!project) return null;
+    await this.saveOpen(project.root);
+    const into = await this.backend.lookAtLinksInto(
+      project.root,
+      items.map((i) => i.path),
+    );
+    if (!hasLinks(into)) return false;
+    const where = leadText(into, "there");
+    // Files that are deleted come back from the recycle bin, but not the links.
+    const last = verb === "Delete" ? " That cannot be undone." : "";
+    return this.ask<"keep" | "remove">({
+      title,
+      text: `${text} ${where} If the links are removed, their words stay as plain text.${last}`.trim(),
+      choices: [
+        { id: "keep", label: `${verb} and Keep the Links` },
+        { id: "remove", label: `${verb} and Remove the Links` },
+      ],
+    });
   }
 
   /**
@@ -907,7 +1207,7 @@ export class Projects {
       if (!last || !project) return;
       const { selects } = this;
       try {
-        const done = await this.change(last.paths, (root, _, names) => this.backend.undo(root, last.undo, names));
+        const done = await this.change(last.paths, (root, _, names) => this.backend.undo(root, last.undo, names), undefined, {}, last.written);
         if (done?.failed) {
           const { path, error } = done.failed;
           const name = findItem(this.state.project?.items ?? [], path)?.name ?? path;
@@ -1115,20 +1415,17 @@ export class Projects {
   }
 
   /**
-   * Gives an entry another name from its form, and with it its file. Returns why it could
-   * not, if so, or false if the user cancelled.
+   * Gives the file of an entry one of its names, from its form. `names` are those it has then.
+   * Returns why it could not, if so, or false if the user cancelled.
    */
-  async renameEntry(path: string, name: string): Promise<string | false | null> {
+  async renameEntry(path: string, name: string, names: readonly NameRow[]): Promise<string | false | null> {
     let result: string | false | null = false;
     await this.command(async () => {
       const item = findItem(this.state.project?.items ?? [], path);
       if (!item) return;
       try {
-        const done = await this.change(
-          [path],
-          (root, [at = path], names) => this.backend.rename(root, at, name, names),
-          () => `Renamed ${item.name} to ${name}`,
-        );
+        const change: EntryChange = { path, names, links: "keep" };
+        const done = await this.changeEntries({ rename: [path, name] }, [change], () => `Renamed ${item.name} to ${name}`);
         if (done) result = null;
       } catch (error) {
         const exists = error instanceof FileError && error.kind === "exists";
@@ -1187,7 +1484,11 @@ export class Projects {
   /** Moves the selected items to the Archive. */
   archive(): Promise<void> {
     return this.command(async () => {
-      if (this.possible.archive) await this.archiveItems(this.chosen);
+      if (!this.possible.archive) return;
+      const { chosen } = this;
+      const links = await this.askAboutLinks(chosen, `Archive ${nameItems(chosen)}?`, "", "Archive");
+      if (links === null) this.focusTree();
+      else await this.archiveItems(chosen, links === "remove");
     });
   }
 
@@ -1214,24 +1515,29 @@ export class Projects {
     return this.command(async () => {
       const { chosen } = this;
       if (!this.possible.remove) return;
-      const answer = await this.ask({ ...deleteQuestion(chosen), choices: [{ id: "delete", label: "Delete" }] });
-      if (answer !== null) await this.removeItems(chosen);
+      const { title, text } = deleteQuestion(chosen);
+      const links = await this.askAboutLinks(chosen, title, text, "Delete");
+      const answer = links === false ? await this.ask({ title, text, choices: [{ id: "delete", label: "Delete" }] }) : links;
+      if (answer !== null) await this.removeItems(chosen, links === "remove");
       this.focusTree();
     });
   }
 
-  private async archiveItems(items: readonly ProjectItem[]): Promise<void> {
+  private async archiveItems(items: readonly ProjectItem[], removesLinks = false): Promise<void> {
     await this.perform(
       "archived",
       items,
-      (root, paths, names) => this.backend.archive(root, paths, names),
+      (root, paths, names) =>
+        removesLinks ? this.backend.changeEntries(root, { archive: paths }, [], names) : this.backend.archive(root, paths, names),
       (done) => `Moved ${nameItems(movedOf(items, done))} to the Archive`,
     );
     this.focusTree();
   }
 
-  private async removeItems(items: readonly ProjectItem[]): Promise<void> {
-    const done = await this.perform("deleted", items, (root, paths) => this.backend.remove(root, paths));
+  private async removeItems(items: readonly ProjectItem[], removesLinks: boolean): Promise<void> {
+    const done = await this.perform("deleted", items, (root, paths, names) =>
+      removesLinks ? this.backend.changeEntries(root, { delete: paths }, [], names) : this.backend.remove(root, paths),
+    );
     if (done?.failed?.error.kind !== "noRecycleBin") return;
     const left = items.filter((i) => placeAfter(done, i.path) !== null);
     if (!possible(this.state.project?.items ?? [], left).archive) return;
@@ -1242,7 +1548,7 @@ export class Projects {
     });
     if (answer !== null) {
       this.set({ message: null });
-      await this.archiveItems(left);
+      await this.archiveItems(left, removesLinks);
     }
   }
 
@@ -1275,13 +1581,15 @@ export class Projects {
   /**
    * Runs an operation that changes where items are. Their open files are saved before, and
    * the tabs, the open folders and the selection follow. With `said` it can be undone.
-   * `then` is set along with the new tree. Null if the user cancelled.
+   * `then` is set along with the new tree. `changed` are other files that it is known to
+   * change. Null if the user cancelled.
    */
   private async change(
     items: readonly string[],
     run: Run,
     said?: Said,
     then: Partial<ProjectsState> = {},
+    changed: readonly string[] = [],
   ): Promise<Done | null> {
     const { project } = this.state;
     if (!project) return null;
@@ -1304,8 +1612,8 @@ export class Projects {
             const moves = new Map(result.moved.map(([from, to]) => [full(from), to === "" ? null : full(to)]));
             const { moments, momentsIn, unrenamed } = result;
             const [only, not] = [momentsIn && new Set(momentsIn.map(full)), new Set(unrenamed.map(full))];
-            const isIn = (path: string): boolean => !not.has(path) && (only?.has(path) ?? true);
-            return { moves, links: result.links, moment: moments && { names: moments, isIn } };
+            const hasMoment = (path: string): boolean => !not.has(path) && (only?.has(path) ?? true);
+            return { moves, links: result.links, moment: moments && { names: moments, isIn: hasMoment }, along: alongOf(result, project.root) };
           },
           () => {
             if (!done) return;
@@ -1318,12 +1626,15 @@ export class Projects {
             const now = read ?? project;
             const { undo, moved } = done;
             let last: LastOperation | null =
-              // For a moment all files were held, and are again to undo it.
-              said && undo ? { text: said(done, now), paths: done.moments ? paths : moved.map(([, to]) => to), undo } : null;
+              // For a moment all files were held, and are again to undo it, as are entries whose names changed.
+              said && undo
+                ? { text: said(done, now), paths: this.placesOf(done, paths), written: done.written.map(([path]) => path), undo }
+                : null;
             // Nothing has changed, so what was before can still be undone.
             if (done.failed && moved.length === 0) last = this.state.last;
             this.set({ ...this.after(done, paths, now, stays), last, ...then });
           },
+          changed,
         );
       } finally {
         this.changing = false;
@@ -1342,6 +1653,14 @@ export class Projects {
     }
     this.keepSoon();
     return done;
+  }
+
+  /** Where the items are that undoing an operation on those at `paths` is about. */
+  private placesOf(done: Done, paths: readonly string[]): string[] {
+    if (done.moments) return [...paths];
+    const moved = done.moved.map(([, to]) => to);
+    const headers = (done.work?.headers ?? []).map((path) => placeAfter(done, path) ?? path);
+    return [...new Set([...moved, ...headers])];
   }
 
   /**

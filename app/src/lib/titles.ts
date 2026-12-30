@@ -4,8 +4,8 @@
 import { isCurrent, type NameEntry } from "./names";
 
 export const FORMAL_RANK = "formal rank";
-const ABBREVIATION = "rank abbreviation";
-const ADDRESSED = "addressed rank";
+export const ABBREVIATION = "rank abbreviation";
+export const ADDRESSED = "addressed rank";
 
 /** A rank of an organization of the project (`RankData` in app/src-tauri), or an example. */
 export interface Rank {

@@ -43,6 +43,7 @@
   import { tauriProjects } from "./lib/projectBackend";
   import { NO_PROJECTS, Projects, type ProjectsState } from "./lib/projects";
   import { forgetCopy, foundCopies, tauriCopies, type FoundCopy } from "./lib/recovery";
+  import RenameDialog from "./lib/RenameDialog.svelte";
   import RecoveryDialog from "./lib/RecoveryDialog.svelte";
   import { paneWidth, SPLIT_LIMITS, widestPane, type InformationPart, type PaneName } from "./lib/settings";
   import { settings } from "./lib/settingsState.svelte";
@@ -114,6 +115,7 @@
   let askDialog: AskDialog;
   let newProjectDialog: NewProjectDialog;
   let moveDialog: MoveDialog;
+  let renameDialog: RenameDialog;
   let recoveryDialog: RecoveryDialog;
   let aboutDialog: AboutDialog;
   let settingsDialog: SettingsDialog;
@@ -448,6 +450,7 @@
         if (styled) opened.restyle();
         if (isAsking) showTree();
       },
+      (question) => renameDialog.ask(question),
     );
     const named = isTauri()
       ? await invoke<{ project: string | null; file: string | null }>("startup")
@@ -790,7 +793,9 @@
             onmoment={async (name) => (projects ? projects.changeMoments({ add: name }) : null)}
             onkind={async (name, other) => (await projects?.addRelationship(name, other)) ?? null}
             onnamekind={async (path, kind) => (await projects?.addNameKind(path, kind)) ?? null}
-            onrename={async (path, name) => (projects ? projects.renameEntry(path, name) : false)}
+            onrename={async (path, name, names) => (projects ? projects.renameEntry(path, name, names) : false)}
+            onnamechange={async (path, before, next) => (projects ? projects.changeNames(path, before, next) : "unasked")}
+            onrankchange={async (path, change) => (projects ? projects.changeRank(path, change) : "unasked")}
           />
         {/key}
       {:else}
@@ -891,6 +896,7 @@
   onmade={(root, first) => void projects?.open(root, first)}
 />
 <MoveDialog bind:this={moveDialog} />
+<RenameDialog bind:this={renameDialog} />
 <RecoveryDialog
   bind:this={recoveryDialog}
   ask={(question) => askDialog.ask(question)}

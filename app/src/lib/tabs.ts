@@ -15,6 +15,7 @@ import {
   fileName,
   NO_FILE,
   reason,
+  type Along,
   type Ask,
   type DocumentView,
   type FileBackend,
@@ -101,6 +102,8 @@ export interface Relocated {
   readonly links: LinkChanges;
   /** For a moment of the project that has another name, and the open files that it has it in. */
   readonly moment?: { readonly names: MomentNames; readonly isIn: (path: string) => boolean } | null;
+  /** What else has happened to the file that was at this path, if anything. */
+  readonly along?: (path: string) => Along | null;
 }
 
 /** Of a command that never waits for the user. */
@@ -417,13 +420,26 @@ export class Tabs<D extends TabDocument> {
   }
 
   /**
+   * Saves the open files in the folder `root` that can be saved without asking, before
+   * something is worked out from what is on disk. The focus stays where it is.
+   */
+  async saveIn(root: string): Promise<void> {
+    if (this.tabs.every((tab) => tab.asleep || tab.file.isSafe)) return;
+    await this.command(async () => {
+      const identity = await this.backend.identity(root).catch(() => root);
+      const open = this.tabs.filter((tab) => !tab.asleep && tab.file.within(root, identity) !== null);
+      for (const tab of open) await tab.file.saveQuietly();
+    }, { focuses: false });
+  }
+
+  /**
    * Runs an operation that renames, moves or deletes the files and folders at `paths`. The
    * open files among them are saved first, or asked about, and autosave waits. Then their
    * tabs follow them, or close if the file is gone. `settled` is called right before that.
    * The focus stays where the page leaves it.
    *
-   * Links in the other open files of the project in the folder `root` can change too. `run`
-   * gets what links name in open documents.
+   * Links in the other open files of the project in the folder `root` can change too, and
+   * those in it at `changed` do. `run` gets what links name in open documents.
    *
    * False if the user cancelled, or while another command runs: `run` was not called.
    * Throws what `run` throws.
@@ -433,6 +449,7 @@ export class Tabs<D extends TabDocument> {
     root: string,
     run: (names: string[]) => Promise<Relocated>,
     settled: () => void,
+    changed: readonly string[] = [],
   ): Promise<boolean> {
     let ran = false;
     let failure: { error: unknown } | undefined;
@@ -460,25 +477,32 @@ export class Tabs<D extends TabDocument> {
         // Lexi changes no links in a file outside the project that one in it only leads to.
         const isOurs = (tab: Tab<D>): boolean => tab.file.isReallyIn(rootIdentity);
         const isMoving = (tab: Tab<D>): boolean => held.some((h) => h.tab === tab);
+        const changing = new Set(changed);
         for (const tab of this.tabs) {
-          if (tab.asleep || isMoving(tab) || tab.file.within(root, rootIdentity) === null || !isOurs(tab)) continue;
-          if (tab.file.linkNames.length > 0 && (await tab.file.holdForLinks())) linked.push(tab);
+          const place = tab.file.within(root, rootIdentity);
+          if (tab.asleep || isMoving(tab) || place === null || !isOurs(tab)) continue;
+          const canChange = changing.has(place) || tab.file.linkNames.length > 0;
+          if (canChange && (await tab.file.holdForLinks())) linked.push(tab);
         }
         const open = [...held.map((h) => h.tab), ...linked].filter((tab) => !tab.asleep);
         const names = new Set(open.filter(isOurs).flatMap((tab) => tab.file.linkNames));
         const ours = new Set(held.filter((h) => isOurs(h.tab)).map((h) => h.tab));
         ran = true;
-        const { moves, links, moment = null } = await run([...names]);
+        const { moves, links, moment = null, along = () => null } = await run([...names]);
         const gone = new Set<Tab<D>>();
         const follow: Array<() => void> = [];
-        if (links.length > 0) for (const tab of linked) follow.push(await tab.file.followed(null, links));
+        for (const tab of linked) {
+          const more = along(tab.state.path ?? "");
+          if (links.length > 0 || more) follow.push(await tab.file.followed(null, links, null, more));
+        }
         for (const { tab, at, rest } of held) {
           const to = moves.get(at);
           if (to === null) gone.add(tab);
           else {
             const now = to === undefined ? null : rest === "" ? to : fullPath(to, rest);
             const names = moment?.isIn(rest === "" ? at : fullPath(at, rest)) ? moment.names : null;
-            follow.push(await tab.file.followed(now, ours.has(tab) ? links : [], names));
+            const more = ours.has(tab) ? along(rest === "" ? at : fullPath(at, rest)) : null;
+            follow.push(await tab.file.followed(now, ours.has(tab) ? links : [], names, more));
           }
         }
         // The user goes on writing meanwhile: what an input method has not given yet would be

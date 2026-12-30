@@ -90,6 +90,7 @@ async function time(event, wanted, args, act) {
           document.querySelector(".half.current [role=tab][aria-selected=true]")?.textContent.includes(name) &&
           document.querySelector(".current .editor").textContent.length > 20_000,
         item: (place) => at(place) !== null,
+        question: () => document.querySelector("dialog[open] input[name=rename-choice]") !== null,
         details: (name) =>
           document.querySelector(".half.current [role=tab][aria-selected=true]")?.textContent.includes(name) &&
           document.querySelectorAll(".details .links li").length >= 20,
@@ -199,6 +200,7 @@ async function renameLinked() {
   const folder = path.posix.dirname(place);
   await openFolders(folder);
   const times = [];
+  const questions = [];
   // In small letters: Shift does nothing after a right click.
   for (const i of [1, 2]) {
     await (await find(place)).click();
@@ -207,12 +209,16 @@ async function renameLinked() {
     await press(Key.F2);
     await expect(field()).toBeFocused();
     await type(`linked ${i}`);
-    times.push(await time("Enter", "item", [`${folder}/linked ${i}.md`], () => press(Key.Enter)));
+    questions.push(await time("Enter", "question", [], () => press(Key.Enter)));
+    await $("dialog[open] form > [role=status]").waitForExist();
+    const submit = $("dialog[open] button[type=submit]");
+    times.push(await time("click", "item", [`${folder}/linked ${i}.md`], () => submit.click()));
     expect(mostLinked()).toMatchObject({ name: `linked ${i}`, count });
     times.push(await time("click", "item", [place], () => $(".status-bar").$("button=Undo").click()));
     expect(mostLinked()).toMatchObject({ name, count });
   }
-  log(`Rename an entry that ${count} files link to, and undo it (2 s)`, times);
+  log("Ask what happens to the links to it (100 ms)", questions);
+  log(`Rename an entry that ${count} files link to with its linked words, and undo it (2 s)`, times);
 }
 
 async function reopen(count) {

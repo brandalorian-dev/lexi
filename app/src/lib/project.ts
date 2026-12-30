@@ -2,7 +2,7 @@
 // shows (M3_PLAN sections 3.4 and 3.5). Pure functions.
 
 import type { StyleSetting, StyleValues } from "./engine";
-import type { LinkChanges, MomentNames } from "./files";
+import type { LinkChanges, MomentNames, Rework } from "./files";
 
 export type ItemKind = "folder" | "text" | "other" | "folderLink";
 
@@ -558,6 +558,14 @@ export function neighbourOf(rows: readonly Row[], gone: readonly string[]): stri
 
 // Operations
 
+/** What has happened to links and headers along with an operation. */
+export interface Work extends Rework {
+  /** The links from what is in these folders have stayed. */
+  readonly within: readonly string[];
+  /** The files whose header has changed. */
+  readonly headers: readonly string[];
+}
+
 /** What an operation has done (`DoneData` in app/src-tauri). */
 export interface Done {
   /** The old and the new place of each item. A new item has no old one, a deleted one no new one: "". */
@@ -580,6 +588,12 @@ export interface Done {
   readonly momentsIn: readonly string[] | null;
   /** What links named, and what they name now. */
   readonly links: LinkChanges;
+  /** What has happened to the words of links to entries, and to the headers of files. */
+  readonly work: Work | null;
+  /** The files in which links have changed, with the versions they have now. */
+  readonly written: ReadonlyArray<readonly [path: string, version: string]>;
+  /** The files that say the same as before, although others with such links changed. */
+  readonly stayed: readonly string[];
   /** What the backend needs to undo it, or null if nothing has changed that can be undone. */
   readonly undo: unknown;
 }

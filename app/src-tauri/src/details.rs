@@ -80,8 +80,8 @@ pub struct LinkedFromData {
 /// `Times` in `moments.ts`.
 #[derive(Debug, Serialize)]
 pub struct TimesData {
-    after: Option<String>,
-    until: Option<String>,
+    pub after: Option<String>,
+    pub until: Option<String>,
 }
 
 /// `Lookup` in `details.ts`.

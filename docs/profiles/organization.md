@@ -50,7 +50,7 @@ The ranks and positions of an organization are offered as titles for the charact
 - **DO4. A list first:** the window names the characters that have the rank, and each can be left out. They are the present and former members of the organization, and of those that are part of it, whose rank reads as the old one did.
 - **DO5. Asked once,** when the field is left, and only if a character has the rank. All of it is one operation that can be undone, and it follows in open files.
 - **DO6. A rank that is removed** stays with the characters that have it.
-- **DO7. Built in step 5c,** with the other questions about names, because it needs the same window. Offering the ranks comes in 5a. Until 5c a changed rank stays as it was in the profiles.
+- **DO7. Built in step 5c,** with the other questions about names, because it needs the same window. Offering the ranks came in 5a. [M4_PLAN](../plans/M4_PLAN.md) 3.4 says how it was built.
 
 ```yaml
 fields:

@@ -12,9 +12,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use lexi_core::metadata::same_moment;
+use lexi_core::metadata::{Times, same_moment};
 use lexi_project::index::{Index, Target, listed};
-use lexi_project::operations::{Done, MomentChange, Notice, OperationError, Place};
+use lexi_project::operations::{
+    Action, Done, EntryChange, LinksTo, MomentChange, NameChange, Notice, OperationError, Place,
+};
 use lexi_project::project::{Content, Folder, FolderProblem, Project};
 use libfuzzer_sys::arbitrary::{self, Arbitrary};
 use libfuzzer_sys::fuzz_target;
@@ -154,6 +156,8 @@ enum Op<'a> {
     Archive([u8; 2]),
     Restore([u8; 2]),
     Sort(u8),
+    /// A file gets another name or goes to the Archive, and what links to it show changes.
+    Entry(u8, u8, Name<'a>, &'a str),
     /// Another name for the Compendium.
     Compendium(Name<'a>),
     AddMoment(&'a str),
@@ -291,6 +295,57 @@ fn following(
     project.following(&mut index, &[], op).ok()
 }
 
+/// Whether it takes links away.
+fn removes_links(op: &Op) -> bool {
+    matches!(op, Op::Entry(_, how, ..) if how & 4 != 0)
+}
+
+fn change_entry(
+    project: &Project,
+    seen: &Seen,
+    i: u8,
+    how: u8,
+    name: &str,
+    word: &str,
+) -> Option<Done> {
+    let path = seen.item(i);
+    if !project.root().join(path).is_file() {
+        return None;
+    }
+    let paths = [path];
+    let action = match how & 3 {
+        0 => Action::Stay,
+        1 => Action::Archive(&paths),
+        _ => Action::Rename(path, name),
+    };
+    let links = if how & 4 != 0 {
+        LinksTo::Remove
+    } else {
+        let words = LINKS.iter().map(|l| l.trim_matches(['[', ']']));
+        let words = words.map(|w| w.rsplit('|').next().unwrap_or(w).to_owned());
+        LinksTo::Say(words.map(|w| (w, word.to_owned())).collect())
+    };
+    let names = (how & 8 != 0).then(|| {
+        vec![NameChange {
+            from: (how & 16 != 0).then_some(0),
+            name: Some(word.to_owned()),
+            kind: Some("given name".to_owned()),
+            times: Times::default(),
+        }]
+    });
+    let change = EntryChange {
+        path: path.to_owned(),
+        names,
+        group: None,
+        links,
+    };
+    let mut index = Index::new(project.root());
+    index.update(listed(&project.tree()));
+    project
+        .change_entries(&mut index, &[], action, &[change])
+        .ok()
+}
+
 fn run(project: &Project, seen: &Seen, op: &Op) -> Result<Done, OperationError> {
     let moments = |c| project.change_moments(&mut Index::new(project.root()), c);
     let two = |of: &[u8; 2]| of.map(|i| seen.item(i));
@@ -313,6 +368,7 @@ fn run(project: &Project, seen: &Seen, op: &Op) -> Result<Done, OperationError> 
         Op::Restore(items) => Ok(project.restore(&two(items))),
         Op::Sort(f) => project.sort_by_name(seen.folder(*f)),
         Op::Compendium(name) => project.rename_compendium(name.text()),
+        Op::Entry(..) => unreachable!("it follows links itself"),
         Op::AddMoment(name) => moments(MomentChange::Add(name)),
         Op::MoveMoment(i, to) => moments(MomentChange::Move(moment(*i), (*to).into())),
         Op::RenameMoment(i, to) => moments(MomentChange::Rename(moment(*i), moment(*to))),
@@ -432,9 +488,14 @@ fuzz_target!(|input: Input| {
     let no_link = |done: &Done| done.notices.iter().any(|n| matches!(n, Notice::Links(_)));
     for (op, undone) in &input.ops {
         let linked = ends(&open());
-        let done = following(&open(), |p| run(p, &before, op));
+        let done = match op {
+            Op::Entry(i, how, name, word) => {
+                change_entry(&open(), &before, *i, *how, name.text(), word)
+            }
+            _ => following(&open(), |p| run(p, &before, op)),
+        };
         // A folder's name from outside can be one that no link can say.
-        let is_said = !done.as_ref().is_some_and(no_link);
+        let is_said = !done.as_ref().is_some_and(no_link) && !removes_links(op);
         if is_said {
             still(&linked, &format!("{op:?}"));
         }

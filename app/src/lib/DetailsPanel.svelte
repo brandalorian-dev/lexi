@@ -48,6 +48,8 @@
   import HistoryPart from "./HistoryPart.svelte";
   import { rowsOf, type NameRow, type NewNameKind } from "./names";
   import NamesPart from "./NamesPart.svelte";
+  import type { NameOutcome } from "./projects";
+  import type { RankChange } from "./renaming";
   import RelationsPart from "./RelationsPart.svelte";
 
   interface Props {
@@ -72,15 +74,19 @@
     onkind: (name: string, other: string | null) => Promise<string | null>;
     /** Adds a kind of name for entries like the one at `path`. Returns why it could not, if so. */
     onnamekind: (path: string, kind: NewNameKind) => Promise<string | null>;
-    /** Gives the file another name. Returns why it could not, or false if the user cancelled. */
-    onrename: (path: string, name: string) => Promise<string | false | null>;
+    /** Asks what becomes of the links when names change, and does it. */
+    onnamechange: (path: string, before: readonly NameRow[], next: readonly NameRow[]) => Promise<NameOutcome>;
+    /** The same for a rank of an organization, about the characters that have it. */
+    onrankchange: (path: string, change: RankChange) => Promise<NameOutcome>;
+    /** Gives the file one of the names, which are as in `names` then. Returns why it could not, or false if the user cancelled. */
+    onrename: (path: string, name: string, names: readonly NameRow[]) => Promise<string | false | null>;
     /** The moments of the project, in the order of the story. */
     moments: readonly string[];
     /** Adds one to them. Returns why it could not, if so. */
     onmoment: (name: string) => Promise<string | false | null>;
   }
 
-  let { view, metadata, revision, path, indexed, lookUp, findEntries, onopen, onlinks, onkind, onnamekind, onrename, moments, onmoment }: Props = $props();
+  let { view, metadata, revision, path, indexed, lookUp, findEntries, onopen, onlinks, onkind, onnamekind, onnamechange, onrankchange, onrename, moments, onmoment }: Props = $props();
 
   type WordEntry = "tags" | "keywords";
 
@@ -151,9 +157,21 @@
     void setNames(names.flatMap((n) => (n.from !== row.from ? [n] : times === null ? [] : [{ ...n, ...times }])));
   }
 
-  async function rename(name: string): Promise<boolean> {
+  /** Says what went wrong with a question about names. */
+  function told(outcome: NameOutcome): NameOutcome {
+    message = typeof outcome === "object" && "error" in outcome ? outcome.error : "";
+    return outcome;
+  }
+
+  async function changeRank(change: RankChange): Promise<boolean | null> {
+    if (path === null) return null;
+    const outcome = told(await onrankchange(path, change));
+    return outcome === "unasked" ? null : outcome === "done";
+  }
+
+  async function rename(name: string, rows: readonly NameRow[]): Promise<boolean> {
     if (path === null) return false;
-    const error = await onrename(path, name);
+    const error = await onrename(path, name, rows);
     message = error || "";
     return error === null;
   }
@@ -449,6 +467,7 @@
       names={metadata?.names ?? []}
       disabled={!isUsable("names")}
       onnames={setNames}
+      onasks={async (before, next) => (path === null ? "unasked" : told(await onnamechange(path, before, next)))}
       onrename={rename}
       onkind={addNameKind}
       {moments}
@@ -473,6 +492,7 @@
             isNew ? ed.insertGroup(field, at, name, text, now) : ed.setInGroup(field, at, name, text, now),
           ),
         )}
+      onrank={changeRank}
       ondropgroup={(field, at) => change(() => view.changeMetadata((ed, now) => ed.dropGroup(field, at, now)))}
       onmessage={(text) => (message = text)}
     />
