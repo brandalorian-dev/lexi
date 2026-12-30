@@ -325,6 +325,7 @@ export class EditorView implements DocumentPage {
       if (focuses) this.focus();
       else {
         this.dropSelection();
+        this.keepFocus();
         this.updateCaret();
       }
     } catch (error) {
@@ -341,6 +342,11 @@ export class EditorView implements DocumentPage {
   private dropSelection(): void {
     const sel = document.getSelection();
     if (document.activeElement !== this.host && sel && this.host.contains(sel.anchorNode)) sel.removeAllRanges();
+  }
+
+  /** A page that has the focus already keeps it, and needs the selection of its new text. */
+  private keepFocus(): void {
+    if (document.activeElement === this.host && this.editor) syncDomSelection(this.editor, this.page);
   }
 
   /** Puts the caret and the place where a document was left before Lexi was closed. */
@@ -575,7 +581,11 @@ export class EditorView implements DocumentPage {
     if (document.activeElement === this.host) syncDomSelection(ed, this.page);
     this.updateCaret();
     const pane = scrollPane(this.host);
-    const box = this.page.range(sel.head.block, [sel.anchor.offset, sel.head.offset])?.getBoundingClientRect();
+    // An empty range has no box in every webview.
+    const shown = samePosition(sel.anchor, sel.head)
+      ? this.page.element(sel.head.block)
+      : this.page.range(sel.head.block, [sel.anchor.offset, sel.head.offset]);
+    const box = shown?.getBoundingClientRect();
     if (!pane || !box) return;
     const { top, bottom } = this.shownPart();
     // Not at the very edge, so that what is around it can be read.
@@ -703,12 +713,21 @@ export class EditorView implements DocumentPage {
 
   /**
    * Puts a link in the place of a part of the text, if that is still there. `to` is what it
-   * says in its brackets, or a web address.
+   * says in its brackets, or a web address. If the user has gone on writing, the caret stays
+   * where it is in the text.
    */
   putLink({ block, start, end, text }: LinkSpot, to: string, words: string): void {
     if (this.page.block(block)?.text.slice(start, end) !== text) return;
     this.linking.close();
-    this.command((ed, t0) => ed.insertLink(block, start, end, to, words, t0));
+    this.command((ed, t0) => {
+      const before = selection(ed);
+      ed.insertLink(block, start, end, to, words, t0);
+      const by = selection(ed).head.offset - end;
+      const now = (p: Position): Position => (p.block === block && p.offset >= end ? { block, offset: p.offset + by } : p);
+      const isInside = (p: Position): boolean => p.block === block && p.offset > start && p.offset < end;
+      if (isInside(before.anchor) || isInside(before.head)) return;
+      setSelection(ed, { anchor: now(before.anchor), head: now(before.head) });
+    });
   }
 
   /**

@@ -620,7 +620,8 @@ impl Index {
     }
 
     /// The entries of the Compendium with a name or a keyword that has `query` in it. Those
-    /// that begin with it come first, then those in which a word does. Only those of the types
+    /// that are just that come first, then those that begin with it, and then those in which a
+    /// word does. Only those of the types
     /// that are `wanted` count.
     #[must_use]
     pub fn find_entries(
@@ -667,12 +668,14 @@ impl Index {
             let mut before = text.match_indices(&*query).map(|(i, _)| &text[..i]);
             let first = before.next()?;
             let begins_word = |b: &str| b.ends_with(|c: char| !c.is_alphanumeric());
-            Some(if first.is_empty() {
+            Some(if text == query {
                 0
-            } else if begins_word(first) || before.any(begins_word) {
+            } else if first.is_empty() {
                 2
-            } else {
+            } else if begins_word(first) || before.any(begins_word) {
                 4
+            } else {
+                6
             })
         };
         let mut found: Vec<(u8, Found)> = Vec::new();

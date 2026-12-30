@@ -38,6 +38,8 @@ async function clickWithCtrl(element) {
 
 describe(`Links in the text of the ${page} half`, () => {
   before(async () => {
+    // Not while Lexi reads the project: it could find lexi.yaml empty.
+    await item("start").waitForDisplayed({ timeout: 30_000 });
     const header = (fields, more = "") => `---\nabstract: Keeps the light\nfields:\n${fields}${more}---\n\n# Youth\n\nBy the sea.\n`;
     const past = "history:\n  - until: Book 1\n    fields:\n      Age: '24'\n";
     fs.mkdirSync(major, { recursive: true });
@@ -46,7 +48,6 @@ describe(`Links in the text of the ${page} half`, () => {
     fs.writeFileSync(path.join(major, "Mara Voss.md"), header("  Age: '40'\n  Occupation: Harbor master\n", past));
     fs.writeFileSync(path.join(major, "Marlin.md"), "");
     fs.writeFileSync(path.join(root, "Research", "Marsh.md"), "Wet.\n");
-    await item("start").waitForDisplayed({ timeout: 30_000 });
     await item("start").doubleClick();
     await become(row, "[start]");
     if (isRight) {
@@ -57,6 +58,13 @@ describe(`Links in the text of the ${page} half`, () => {
       await become(row, "[storm] [start]");
     }
     await editor().click();
+    // Until Lexi knows the new files: the list does not change by itself.
+    await browser.waitUntil(async () => {
+      await clear();
+      await type("[[marsh");
+      await browser.pause(300);
+      return (await list()).startsWith("[Marsh]");
+    }, { timeout: 30_000 });
     await clear();
   });
 
@@ -74,10 +82,11 @@ describe(`Links in the text of the ${page} half`, () => {
 
   it("take the first one if Enter comes before it is found", async () => {
     await clear();
-    await type("[[marl");
-    await press(Key.Enter);
+    // The user goes on writing, however long it takes.
+    await type(`[[marl${Key.Enter} walked`);
+    await expectMarkdown("[[Marlin]] walked\n");
     await type(".");
-    await expectMarkdown("[[Marlin]].\n");
+    await expectMarkdown("[[Marlin]] walked.\n");
     await clear();
     await type("[[Mara Voss#Youth|her]] and [[Nobody]]");
     await expectMarkdown("[[Mara Voss#Youth|her]] and [[Nobody]]\n");
@@ -92,6 +101,19 @@ describe(`Links in the text of the ${page} half`, () => {
     await press(Key.Enter);
     await expectMarkdown("\\[\\[mark\n\n&nbsp;\n");
     expect(await listShown()).toBe(false);
+  });
+
+  it("stay open while the page is zoomed", async () => {
+    await clear();
+    await type("[[mar");
+    await become(list, "[Mara Voss], Marlin, Marsh, New entry “mar”…");
+    await press("+", { ctrl: true });
+    await press("-", { ctrl: true });
+    await press(Key.ArrowDown);
+    await become(list, "Mara Voss, [Marlin], Marsh, New entry “mar”…");
+    await press("0", { ctrl: true });
+    await press(Key.Enter);
+    await expectMarkdown("[[Marlin]]\n");
   });
 
   // As the events of each webview come: with a start and without one (ADR-0011).
@@ -191,6 +213,27 @@ describe(`Links in the text of the ${page} half`, () => {
     await press(Key.End);
     await type("!");
     await expectMarkdown("[[Research/Ada|Ada]] [[Mara Voss]] !\n");
+  });
+
+  it("go to a heading far down in the file", async () => {
+    const text = fs.readFileSync(path.join(major, "Mara Voss.md"), "utf8");
+    fs.writeFileSync(path.join(major, "Mara Voss.md"), `${text}\n${"Waves.\n\n".repeat(80)}# Late years\n\nInland.\n`);
+    await clear();
+    await type("[[Mara Voss#Late years]] ");
+    await expectMarkdown("[[Mara Voss#Late years]]\n");
+    const shows = () =>
+      browser.execute(() => {
+        const heading = Array.from(document.querySelectorAll(".editor h1")).find((h) => h.textContent === "Late years");
+        const box = heading?.getBoundingClientRect();
+        return Boolean(box && box.height > 0 && box.top > 0 && box.bottom < innerHeight);
+      });
+    await browser.waitUntil(() => browser.execute(() => Array.from(document.querySelectorAll(".editor h1"), (h) => h.textContent).includes("Late years")));
+    expect(await shows()).toBe(false);
+    await clickWithCtrl(link("Mara Voss#Late years"));
+    await browser.waitUntil(shows);
+    await press(Key.End);
+    await type("!");
+    await expectMarkdown("[[Mara Voss#Late years]] !\n");
   });
 
   it("show a character as of the moment of the scene", async () => {

@@ -5,14 +5,14 @@
   import { untrack } from "svelte";
   import { cardFor, type Card } from "./card";
   import { isShowable, type FoundEntry } from "./details";
-  import { partsOf, type Box, type LinkQuery, type LinkSpot, type PageLinks } from "./editor/linking";
+  import type { Box, LinkQuery, LinkSpot, PageLinks } from "./editor/linking";
   import { NO_TROUBLES, type LinkTrouble } from "./editor/render";
   import type { EditorView, ViewStats } from "./editor/view";
   import type { TextLink } from "./engine";
   import type { Ask } from "./files";
   import LinkCard from "./LinkCard.svelte";
   import LinkList from "./LinkList.svelte";
-  import { folderToMake, foldersForNew, nameToMake, offersFor, placeIn, type LinkOffer } from "./links";
+  import { folderToMake, foldersForNew, nameToMake, offersFor, placeIn, queryOf, withPlace, type LinkOffer } from "./links";
   import { momentOf } from "./moments";
   import { placeIn as placeInProject, type FolderQuestion, type ProjectData } from "./project";
   import type { Projects } from "./projects";
@@ -54,7 +54,9 @@
   let found = $state.raw<{ readonly name: string; readonly entries: readonly FoundEntry[] } | null>(null);
   let current = $state(0);
   let searches = 0;
-  /** The user has chosen what comes first before it was found. */
+  /** What is searched for now, or was last. */
+  let search: Promise<readonly FoundEntry[]> = Promise.resolve([]);
+  /** The user has chosen what comes first in "Link to…" before it was found. */
   let picksFirst = false;
   const offers = $derived(list ? offersFor(query, found?.entries ?? [], pathIn(list.half)) : []);
   const settled = $derived(found?.name === query.name);
@@ -66,23 +68,43 @@
     list = { half, box, typed };
     query = next;
     hideCard();
-    if (!isSame) void search(next.name);
+    if (!isSame) void look(next.name, pathIn(half) !== null);
   }
 
-  async function search(name: string): Promise<void> {
+  async function look(name: string, hasFiles: boolean): Promise<void> {
     const turn = ++searches;
     picksFirst = false;
     current = 0;
-    const entries = await (projects?.findFiles(name) ?? Promise.resolve([])).catch((error: unknown) => {
+    const files = hasFiles ? projects?.findFiles(name) : undefined;
+    search = (files ?? Promise.resolve([])).catch((error: unknown) => {
       console.error("lexi: the files could not be searched", error);
       return [];
     });
+    const entries = await search;
     if (turn !== searches) return;
     found = { name, entries };
     current = 0;
     const [first] = offers;
     if (picksFirst && first) pick(first);
     picksFirst = false;
+  }
+
+  /**
+   * Takes what is found first for the brackets in the page, once that is known. The user can
+   * go on writing meanwhile.
+   */
+  async function pickFirst(half: Half): Promise<void> {
+    const view = views?.[half];
+    const spot = view?.linkSpot;
+    const path = pathIn(half);
+    if (!view || !spot) return;
+    const { opened } = view;
+    const wanted = query;
+    const entries = await search;
+    const [first] = offersFor(wanted, entries, path);
+    // Another text shows by now.
+    if (!first || view.opened !== opened) return;
+    take(first, wanted, view, (to, words) => view.putLink(spot, to, words));
   }
 
   function closeList(): void {
@@ -102,8 +124,10 @@
     if (key === "Enter" || key === "Tab") {
       const offer = offers[current];
       // What was found for other words is not what the user means.
-      if (!settled) picksFirst = true;
-      else if (offer) pick(offer);
+      if (!settled) {
+        if (list.typed === null) void pickFirst(list.half);
+        else picksFirst = true;
+      } else if (offer) pick(offer);
       else return list.typed !== null;
       return true;
     }
@@ -116,14 +140,19 @@
     const view = list && views?.[list.half];
     if (!list || !view) return;
     const isTyped = list.typed === null;
-    const { place, words } = query;
     // It is gone once a dialog has the focus.
     const spot: LinkSpot | null = isTyped ? view.linkSpot : null;
-    const put = (to: string, shown: string): void => {
-      if (!isTyped) view.linkTo(to, words || shown);
-      else if (spot) view.putLink(spot, to, words || shown);
-    };
     closeList();
+    if (!isTyped && offer.what !== "new") view.focus();
+    take(offer, query, view, (to, words) => {
+      if (!isTyped) view.linkTo(to, words);
+      else if (spot) view.putLink(spot, to, words);
+    });
+  }
+
+  /** Lets `put` make the link that was chosen for what was typed. */
+  function take(offer: LinkOffer, typed: typeof query, view: EditorView, put: (to: string, words: string) => void): void {
+    const { place, words } = typed;
     if (offer.what === "new") {
       const { name } = offer;
       askFolder({
@@ -133,16 +162,15 @@
         run: async (folder) => {
           const made = await makeFile(folder, name);
           if (typeof made === "string") return made;
-          put(made.target + place, name);
+          put(withPlace(made.target, place), words || name);
           return null;
         },
         onclosed: () => view.focus(),
       });
       return;
     }
-    if (!isTyped) view.focus();
-    if (offer.what === "web") put(offer.address, offer.address);
-    else put(offer.to + place, offer.words);
+    if (offer.what === "web") put(offer.address, words || offer.address);
+    else put(withPlace(offer.to, place), words || offer.words);
   }
 
   async function makeFile(folder: string, name: string): Promise<{ path: string; target: string } | string> {
@@ -244,7 +272,8 @@
         const result = await makeFile(folder, name);
         if (typeof result === "string") return result;
         made = result;
-        const leads = await projects?.whereLinksLead([target]);
+        // The file is there. If this fails, the link gets the target that surely leads to it.
+        const leads = await projects?.whereLinksLead([target]).catch(() => null);
         if (leads?.[0]?.file?.path !== result.path) view.setLinkTarget(link, result.target + place);
         return null;
       },
@@ -271,20 +300,25 @@
 
   // The pages
 
+  /**
+   * The page can tell of these inside an effect, such as that of the zoom, which must not run
+   * again for what is read here.
+   */
   function linksOf(half: Half): PageLinks {
     return {
       get hasFiles() {
-        return pathIn(half) !== null;
+        return untrack(() => pathIn(half) !== null);
       },
-      queried(next) {
-        if (next) show(half, next.box, null, next);
-        else if (list?.half === half && list.typed === null) closeList();
-      },
+      queried: (next) =>
+        untrack(() => {
+          if (next) show(half, next.box, null, next);
+          else if (list?.half === half && list.typed === null) closeList();
+        }),
       key: (key) => list?.half === half && list.typed === null && onKey(key),
       follow: (link, box) =>
         void follow(half, link, box).catch((error: unknown) => console.error("lexi: the link could not be followed", error)),
       hovered: (link, box) => void showCard(half, link, box),
-      left: hideCard,
+      left: () => untrack(hideCard),
     };
   }
 
@@ -314,7 +348,7 @@
     view.setLinkTroubles(troubles.length === 0 ? NO_TROUBLES : new Map(troubles));
   }
 
-  const look = (half: Half, again: boolean): void =>
+  const check = (half: Half, again: boolean): void =>
     void lookAtLinks(half, again).catch((error: unknown) => console.error("lexi: the links could not be looked up", error));
 
   const revisions = [() => stats[0].revision, () => stats[1].revision] as const;
@@ -324,11 +358,11 @@
     const revision = $derived(revisions[half]());
     $effect(() => {
       void [id, path, indexed, views];
-      untrack(() => look(half, true));
+      untrack(() => check(half, true));
     });
     $effect(() => {
       void revision;
-      const timer = setTimeout(() => look(half, false), LINKS_MS);
+      const timer = setTimeout(() => check(half, false), LINKS_MS);
       return () => clearTimeout(timer);
     });
   }
@@ -345,8 +379,9 @@
     {offers}
     {current}
     {settled}
+    hasFiles={pathIn(list.half) !== null}
     onquery={(text) => {
-      if (list) show(list.half, list.box, list.typed, partsOf(text));
+      if (list) show(list.half, list.box, list.typed, queryOf(text));
     }}
     onkey={onKey}
     onpick={pick}

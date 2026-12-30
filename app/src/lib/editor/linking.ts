@@ -169,7 +169,9 @@ export class Linking {
     if (e.key === "Control") this.showFollowing(true);
     if (!this.open || this.isComposing() || isInputMethodKey(e)) return false;
     if (e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || !this.links?.key(e.key)) return false;
-    if (e.key === "Escape") this.close();
+    // Escape ends it, and with Enter or Tab the user has chosen: what is typed next is not
+    // for the list, even if the link takes a moment to come.
+    if (!e.key.startsWith("Arrow")) this.close();
     return true;
   }
 

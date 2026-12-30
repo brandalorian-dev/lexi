@@ -280,11 +280,11 @@ The rest is Claude's proposal:
 
 **As built in step 6** (choices are Claude's unless the plan above or the profiles say otherwise):
 
-- **The list** has up to eight files, and if some fit that are no entries, up to three places are theirs. Without a name typed it shows the first ones. The file itself and those in the Archive are not offered. If another name or a keyword of an entry fits, the link shows that: "Red Sparrow" for the file Mara Voss.
+- **The list** has up to eight files, and if some fit that are no entries, up to three places are theirs. One with exactly the name that was typed comes first. Without a name typed it shows the first ones. The file itself and those in the Archive are not offered. If another name or a keyword of an entry fits, the link shows that: "Red Sparrow" for the file Mara Voss.
 - **`[[Mara Voss#Youth|her]]`** can be typed whole. The part after `#` and the words behind `|` are kept when a file is chosen, and typing `]]` makes the link without the list, also one that leads nowhere yet.
-- **The keys** are the list's while it is open: the arrows, Enter or Tab, and Escape. An input method keeps its own keys. If Enter comes before the search is done, it takes the first file that is found. Smart punctuation leaves what is typed there alone.
+- **The keys** are the list's while it is open: the arrows, Enter or Tab, and Escape. An input method keeps its own keys. If Enter comes before the search is done, it takes the first file that is found, and the user can go on writing meanwhile. Smart punctuation leaves what is typed there alone.
 - **What is typed is ordinary text** until something is chosen, so nothing depends on the order of the events (ADR-0011). The link takes its place in one step of undo.
-- **"Link to…"** is Ctrl+K, with a button in the toolbar and in the right-click menu. With the caret in a link it changes where that leads. It takes a web address too, and so does the list after `[[`.
+- **"Link to…"** is Ctrl+K, with a button in the toolbar and in the right-click menu. With the caret in a link it changes where that leads. It takes a web address too, and so does the list after `[[`, where a `|` ends the address and begins the words. In a text that is in no project it takes only web addresses.
 - **A new entry** from the list is made without opening it, so that the user can go on writing. It is not offered if an entry has exactly that name.
 - **Following** is Ctrl+click or Alt+Enter. The user stays in the text with the link, and the file shows beside it. With `#Youth` it shows that heading. In focus mode, that mode ends. A file that Lexi cannot show, such as a picture, gets its card instead.
 - **A link that leads nowhere** is gray with a dashed line. Following it asks for a folder, those of the Compendium first, and opens the new file beside the text. One for which several files fit has a dashed line; following it asks which is meant, and the link then names that file.

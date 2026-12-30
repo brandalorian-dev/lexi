@@ -14,6 +14,8 @@
     current: number;
     /** The search for what was typed is over. */
     settled: boolean;
+    /** The text is in a project. Otherwise there are only web addresses. */
+    hasFiles: boolean;
     onquery: (text: string) => void;
     /** Returns whether the key was for the list. */
     onkey: (key: string) => boolean;
@@ -22,7 +24,7 @@
     onleave: () => void;
   }
 
-  let { id, box, typed, offers, current, settled, onquery, onkey, onpick, onleave }: Props = $props();
+  let { id, box, typed, offers, current, settled, hasFiles, onquery, onkey, onpick, onleave }: Props = $props();
 
   let element: HTMLElement;
   let field: HTMLInputElement | undefined = $state();
@@ -68,7 +70,7 @@
       aria-controls={id}
       aria-autocomplete="list"
       aria-activedescendant={offers.length > 0 ? `${id}-${current}` : undefined}
-      placeholder="A file, or a web address"
+      placeholder={hasFiles ? "A file, or a web address" : "A web address"}
       autocomplete="off"
       spellcheck="false"
       value={typed}
@@ -96,7 +98,10 @@
       </li>
     {/each}
   </ul>
-  {#if offers.length === 0}<p class="note">{settled ? "No file fits." : "Searching…"}</p>{/if}
+  {#if offers.length === 0}<p class="note">
+      {#if !hasFiles}This text is in no project, so it can only have links to web addresses.
+      {:else}{settled ? "No file fits." : "Searching…"}{/if}
+    </p>{/if}
 </div>
 
 <style>

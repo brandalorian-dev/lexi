@@ -41,8 +41,14 @@
     e.preventDefault();
     if (!active || busy) return;
     busy = true;
-    error = (await run(active.path)) ?? "";
-    busy = false;
+    try {
+      error = (await run(active.path)) ?? "";
+    } catch (e) {
+      console.error("lexi: the folder could not be used", e);
+      error = "Something went wrong. Try again, or cancel.";
+    } finally {
+      busy = false;
+    }
     if (error === "") dialog.close();
   }
 

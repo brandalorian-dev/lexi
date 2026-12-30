@@ -135,6 +135,13 @@ fn finds_files_for_a_link_in_the_text() {
     assert_eq!(find("guest", 9), ["Who’s Ada"]);
     assert_eq!(find("", 99).len(), 7);
     assert!(find("old", 9).is_empty());
+    // Just this name comes first, also where only some have room.
+    assert_eq!(find("bad", 1), ["Bad"]);
+    put(&project, "Compendium/Characters/Minor/Ad.md", "");
+    let index = self::index(&project);
+    let found = index.find_files("ad", 4).into_iter();
+    let paths: Vec<_> = found.map(|f| f.file.path).collect();
+    assert_eq!(paths[0], "Compendium/Characters/Minor/Ad.md");
 }
 
 fn is_text(path: &str) -> bool {

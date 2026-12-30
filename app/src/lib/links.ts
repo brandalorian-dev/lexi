@@ -1,7 +1,7 @@
 // What can be chosen for a link in the text, and what following one asks (M4_PLAN section 3.7).
 
 import type { FoundEntry } from "./details";
-import { isWritable, type Box, type LinkQuery } from "./editor/linking";
+import { isWritable, partsOf, type Box, type LinkQuery } from "./editor/linking";
 import { destinations, type Destination, type ProjectItem } from "./project";
 
 /** A line of the list. */
@@ -23,13 +23,28 @@ export function isAddress(text: string): boolean {
   return /^(https?:\/\/|mailto:)\S+$/i.test(text);
 }
 
-/** What the list has for what was typed. `path` is the file with the text, which is not offered. */
+/** What is typed in the field of "Link to…": an address can have a `|` or a `#` in it. */
+export function queryOf(typed: string): Pick<LinkQuery, "name" | "place" | "words"> {
+  const text = typed.trim();
+  return isAddress(text) ? { name: text, place: "", words: null } : partsOf(typed);
+}
+
+/** A target with the place in the file, unless a link cannot say that. */
+export function withPlace(target: string, place: string): string {
+  return isWritable(target + place) ? target + place : target;
+}
+
+/**
+ * What the list has for what was typed. `path` is the file with the text, which is not offered,
+ * or null if it is in no project: then there are no files.
+ */
 export function offersFor(
   { name, place }: Pick<LinkQuery, "name" | "place">,
   found: readonly FoundEntry[],
   path: string | null,
 ): LinkOffer[] {
   if (isAddress(name + place)) return [{ what: "web", address: name + place }];
+  if (path === null) return [];
   const files = found.flatMap((entry): LinkOffer[] => {
     const { file, by, target } = entry;
     // Another name of an entry is also what the text is to show.
@@ -37,7 +52,7 @@ export function offersFor(
   });
   const isThere = found.some(({ file }) => file.entry !== null && file.name.toLowerCase() === name.toLowerCase());
   // One with a name that no link can say would not be found again.
-  const isNew = path !== null && !isThere && isWritable(name);
+  const isNew = !isThere && isWritable(name);
   return isNew ? [...files, { what: "new", name }] : files;
 }
 

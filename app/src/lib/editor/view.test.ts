@@ -388,6 +388,27 @@ describe("links in the text", () => {
     expect(view.markdown()).toContain("\\[\\[\\]\\]");
   });
 
+  it("come where they were chosen, and the caret stays where the user writes by then", () => {
+    input("a [[Ma");
+    const spot = view.linkSpot!;
+    expect(press("Enter")).toBe(true);
+    expect(told.at(-1)).toBe("closed");
+    input(" b");
+    expect(told.at(-1)).toBe("closed");
+    view.putLink(spot, "Mara Voss", "Mara Voss");
+    input("c");
+    expect(view.markdown()).toBe("a [[Mara Voss]] bc\n");
+    view.load("");
+    input("[[Ma");
+    const above = view.linkSpot!;
+    press("Escape");
+    input("", "insertParagraph");
+    input("b");
+    view.putLink(above, "Mara", "Mara");
+    input("c");
+    expect(view.markdown()).toBe("[[Mara]]\n\nbc\n");
+  });
+
   it("are not put where the text has changed meanwhile", () => {
     input("[[Ma");
     const spot = view.linkSpot!;
@@ -505,6 +526,24 @@ describe("several documents", () => {
     expect(view.findable).toBe("changed");
     view.undo();
     expect(blocks()).toEqual(["one"]);
+    second.destroy();
+  });
+
+  it("come back with their caret in a page that has the focus and keeps it", () => {
+    const first = new OpenDocument("one\n\ntwo\n");
+    const second = new OpenDocument("three\n");
+    view.show(first);
+    host.focus();
+    const id = Number(view.blockElements().at(-1)!.dataset.blockId);
+    first.editor!.setSelection(id, 3, id, 3);
+    view.show(second);
+    view.show(first, false);
+    // As the webview tells of its selection.
+    document.dispatchEvent(new Event("selectionchange"));
+    const sel = document.getSelection()!;
+    expect(host.lastElementChild!.contains(sel.anchorNode)).toBe(true);
+    view.paste({ html: "", text: "!" });
+    expect(first.markdown()).toBe("one\n\ntwo!\n");
     second.destroy();
   });
 

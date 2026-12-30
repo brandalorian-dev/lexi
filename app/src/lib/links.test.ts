@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FoundEntry, ProjectFile } from "./details";
 import { isWritable, partsOf } from "./editor/linking";
-import { folderToMake, foldersForNew, isAddress, nameToMake, offersFor, placeIn, placeNear } from "./links";
+import { folderToMake, foldersForNew, isAddress, nameToMake, offersFor, placeIn, placeNear, queryOf, withPlace } from "./links";
 import { folder, sampleItems } from "./project.fakes";
 
 const file = (path: string, entry: ProjectFile["entry"] = null): ProjectFile => ({
@@ -28,6 +28,17 @@ describe("what is typed for a link", () => {
   it("can be written in brackets, or not", () => {
     expect(["Mara", "a/b#c"].every(isWritable)).toBe(true);
     expect(["", " Mara", "a[b", "a]b", "a|b", "a\\b", "a\nb"].some(isWritable)).toBe(false);
+  });
+
+  it("is taken whole in a field of its own if it is a web address", () => {
+    const address = "https://a.example/css?f=Lora|Gelasio#b";
+    expect(queryOf(` ${address} `)).toEqual({ name: address, place: "", words: null });
+    expect(queryOf("Mara#Youth|her")).toEqual({ name: "Mara", place: "#Youth", words: "her" });
+  });
+
+  it("keeps the file if a link cannot say the place", () => {
+    expect(withPlace("Mara", "#Youth")).toBe("Mara#Youth");
+    expect(withPlace("Mara", "#a\\b")).toBe("Mara");
   });
 
   it("is a web address with one of three beginnings", () => {
@@ -57,7 +68,8 @@ describe("the list", () => {
     const all = [found("Publications/One.md", {}, null), found("C/A[b].md", { target: null })];
     expect(shown("o", all)).toEqual(["new o"]);
     // Outside a project there is nothing to make an entry in.
-    expect(shown("o", [], null)).toEqual([]);
+    expect(shown("o", [found("C/Tom.md")], null)).toEqual([]);
+    expect(shown("https://a.example", [], null)).toEqual(["web https://a.example"]);
   });
 
   it("offers a web address alone", () => {
