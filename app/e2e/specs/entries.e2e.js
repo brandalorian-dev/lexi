@@ -12,10 +12,11 @@ const minor = path.join(root, "Compendium", "Characters", "Minor");
 const entry = (name) => path.join(major, `${name}.md`);
 const read = (name) => fs.readFileSync(entry(name), "utf8");
 const has = (name, text) =>
-  browser.waitUntil(() => fs.existsSync(entry(name)) && read(name).includes(text), {
-    timeout: 10_000,
-    timeoutMsg: `${name} has no ${text}`,
-  });
+  browser
+    .waitUntil(() => fs.existsSync(entry(name)) && read(name).includes(text), { timeout: 10_000 })
+    .catch(() => {
+      throw new Error(`${name} has no ${text}, but: ${read(name)}`);
+    });
 const labelled = (label) => $(`.details [aria-label="${label}"]`);
 const detail = (text) => $(".details").$(`button=${text}`);
 
@@ -68,6 +69,11 @@ async function choose(select, value) {
   );
 }
 
+/** Answers the question about the links: Tom has a relationship with Mara. */
+async function correct() {
+  await $("dialog[open] button[type=submit]").click();
+}
+
 describe("The form of an entry", () => {
   before(async () => {
     await item("start").waitForDisplayed({ timeout: 30_000 });
@@ -97,13 +103,16 @@ describe("The form of an entry", () => {
     await become(mainNames, "Mara / Voss / Mara Voss");
     await has("Mara", "names:\n  - kind: given name\n  - name: Voss\n    kind: family name\n  - name: Mara Voss\n    kind: full name\n");
     await detail("Use “Voss Mara”").click();
+    await correct();
     await become(mainNames, "Mara / Voss / Voss Mara");
     await detail("Use “Mara Voss”").click();
+    await correct();
+    await become(mainNames, "Mara / Voss / Mara Voss");
     await detail("Rename it to “Mara Voss”").click();
     await item("Mara Voss").waitForExist();
     await become(row, "[Mara Voss]");
     await become(mainNames, "Mara / Voss / Mara Voss");
-    await has("Mara Voss", "names:\n  - kind: full name\n  - name: Mara\n    kind: given name\n  - name: Voss\n    kind: family name\n");
+    await has("Mara Voss", "names:\n  - kind: full name\n  - kind: given name\n    name: Mara\n  - name: Voss\n    kind: family name\n");
     expect(fs.existsSync(entry("Mara"))).toBe(false);
     // The link of another file has followed.
     expect(read("Tom")).toContain("[[Mara Voss]]");
@@ -131,9 +140,11 @@ describe("The form of an entry", () => {
     await become(() => rows("Other names"), "nickname / Red, full nickname / Red Voss");
     // A built name follows its parts, and the text stays the only thing to undo.
     await fill(await nameField("family"), "Hale");
+    await correct();
     await become(mainNames, "Mara / Hale / Mara Hale");
     await become(() => rows("Other names"), "nickname / Red, full nickname / Red Hale");
     await fill(await nameField("family"), "Voss");
+    await correct();
     await become(mainNames, "Mara / Voss / Mara Voss");
   });
 

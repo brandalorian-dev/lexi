@@ -2,7 +2,7 @@
 
 import type { Bond, LinkChange } from "./details";
 import type { StyleValues } from "./engine";
-import { FileError, type Expect, type FileBackend, type LinkChanges, type MomentNames } from "./files";
+import { FileError, type Expect, type FileBackend, type LinkChanges, type MomentNames, type Rework } from "./files";
 import type { Copy, CopyStore } from "./recovery";
 import type { Spot } from "./session";
 import type { TabDocument } from "./tabs";
@@ -34,7 +34,7 @@ export class FakeView implements TabDocument {
   }
   /** Its links stand in the text here, all without a kind. */
   get metadata() {
-    return { links: Array.from(this.text.matchAll(/\[\[(.*?)\]\]/g), ([, target = ""]) => ({ target, kind: null, note: null, after: null, until: null })) };
+    return { names: [], links: Array.from(this.text.matchAll(/\[\[(.*?)\]\]/g), ([, target = ""]) => ({ target, kind: null, note: null, after: null, until: null })) };
   }
   changeLinks(targets: readonly string[], { kind }: Bond, change: LinkChange): string | null {
     if (this.text.startsWith("locked")) return "it is locked";
@@ -103,6 +103,24 @@ export class FakeView implements TabDocument {
     this.undoneLinks = this.undoneLinks.map((name) => now.get(name) ?? name);
     this.revision++;
     this.onChange?.();
+  }
+  /** A link shows its words here as "[[name]](words)", or none. A header is what comes before "---". */
+  followRework({ links: entries }: Rework, links: LinkChanges, header: readonly [string, string] | null): void {
+    if (this.text.startsWith("broken")) throw new Error("cannot follow");
+    this.text = this.text.replace(/\[\[(.*?)\]\]\((.*?)\)/g, (whole, name: string, shown: string) => {
+      const entry = entries.find(({ targets }) => targets.includes(name));
+      if (!entry) return whole;
+      if (entry.words === null) return shown;
+      return `[[${name}]](${new Map(entry.words).get(shown) ?? shown})`;
+    });
+    if (header) this.text = header[1].replace(/---.*$/s, "") + this.text.replace(/^.*?(?=---)/s, "");
+    this.followLinks(links);
+  }
+  /** Spaces at the end say nothing. */
+  adopt(text: string): boolean {
+    if (this.text.trimEnd() !== text.trimEnd()) return false;
+    this.text = text;
+    return true;
   }
   takeLinks(before: string, after: string): boolean {
     const link = /\[\[(.*?)\]\]/g;

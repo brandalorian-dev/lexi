@@ -322,7 +322,7 @@ Step 5 of M4 becomes three pull requests (owner's decision, Q12):
 |---|---|
 | 5a | ADR-0019; the forms with their sections, for all types of the Compendium; headings for new files; kinds and types of names, built names, taking a name apart, titles and ranks; outfits; relationships with notes |
 | 5b | Moments, the history in the profiles, and the view in the Information pane to manage the moments. That view is a tab of its own ([M4_PLAN](../plans/M4_PLAN.md) 3.6) |
-| 5c | The questions for renaming, archiving and deleting (section 4), and for a changed rank of an organization ([organization.md](organization.md) section 3). "Keep the old name too" needs 5b. Until then links follow a renamed entry, and the words stay |
+| 5c | The questions for renaming, archiving and deleting (section 4), and for a changed rank of an organization ([organization.md](organization.md) section 3). "Keep the old name too" needs 5b. How it was built is in [M4_PLAN](../plans/M4_PLAN.md) 3.4 |
 
 ADR-0019 covers the format for 5b as well, so that it is changed only once.
 

@@ -1,12 +1,13 @@
 //! What the Information pane says about a file besides its own header (M4_PLAN 3.5): what
 //! links to it, and the entries of the Compendium that it can be linked to.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use lexi_core::metadata::{EARLIER, Times, same_moment};
 
 use crate::index::{Index, LinkPlace, Listed, Target};
-use crate::names::{folded, same_name};
+use crate::names::{compare, folded, same_name};
+use crate::operations::same_or_in;
 use crate::project::text_stem;
 
 /// Where in a project a file is. In the Compendium the folder is the type of an entry.
@@ -205,6 +206,19 @@ impl Listed {
         let on_disk = self.is_text.then(|| text_stem(name)).flatten();
         self.title.as_deref().or(on_disk).unwrap_or(name)
     }
+}
+
+/// The links that lead to some entries.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LinksInto {
+    /// What the links in texts show, and how many show it.
+    pub words: Vec<(String, usize)>,
+    /// The links in headers with a kind.
+    pub relationships: usize,
+    /// Those without.
+    pub assignments: usize,
+    /// So many files have them.
+    pub files: usize,
 }
 
 /// A rank or position in an organization.
@@ -422,6 +436,79 @@ impl Index {
         let there = self.links_to(path);
         let there = there.filter(|(from, place)| is(kind_of(from, *place), other));
         own.chain(there.map(|(from, _)| from.to_owned())).collect()
+    }
+
+    /// The links to the entries among the files at `paths` and in these folders, from all other
+    /// files, and with `itself` from their own texts too.
+    #[must_use]
+    pub fn links_into(&self, paths: &[&str], itself: bool) -> LinksInto {
+        let is_in = |path: &str| paths.iter().any(|p| same_or_in(path, p));
+        let mut all = LinksInto::default();
+        let mut words: HashMap<&str, usize> = HashMap::new();
+        let mut from_files = HashSet::new();
+        for file in self.files().filter(|f| is_in(&f.path)) {
+            if self.form_of(&file.path).is_none() {
+                continue;
+            }
+            for (from, place) in self.links_to(&file.path) {
+                let Some(contents) = self.contents(from).filter(|_| itself || !is_in(from)) else {
+                    continue;
+                };
+                match place {
+                    LinkPlace::Header(i) => match contents.header.metadata.links.get(i) {
+                        Some(link) if link.kind.is_some() => all.relationships += 1,
+                        Some(_) => all.assignments += 1,
+                        None => continue,
+                    },
+                    LinkPlace::Text(i) => match contents.links.get(i) {
+                        Some(link) => *words.entry(&link.words).or_default() += 1,
+                        None => continue,
+                    },
+                }
+                from_files.insert(from);
+            }
+        }
+        all.files = from_files.len();
+        all.words = words.into_iter().map(|(w, n)| (w.to_owned(), n)).collect();
+        all.words
+            .sort_by(|(a, m), (b, n)| n.cmp(m).then_with(|| a.cmp(b)));
+        all
+    }
+
+    /// The entries among the files at `paths` and in these folders.
+    #[must_use]
+    pub fn entries_in(&self, paths: &[&str]) -> Vec<String> {
+        let is_in = |path: &str| paths.iter().any(|p| same_or_in(path, p));
+        let files = self.files().filter(|f| is_in(&f.path));
+        let entries = files.filter(|f| self.form_of(&f.path).is_some());
+        entries.map(|f| f.path.clone()).collect()
+    }
+
+    /// The characters that are or were members of an organization or of those that are part of
+    /// it, sorted by their names (`docs/profiles/organization.md`).
+    #[must_use]
+    pub fn members_of(&self, organization: &str) -> Vec<&Listed> {
+        let mut organizations = vec![organization.to_owned()];
+        let mut members: Vec<&Listed> = Vec::new();
+        let mut i = 0;
+        while i < organizations.len() {
+            let at = organizations[i].clone();
+            i += 1;
+            for part in self.related(&at, "has part", "part of") {
+                let is_one = self.group_of(&part) == Group::Organizations;
+                if is_one && !organizations.contains(&part) {
+                    organizations.push(part);
+                }
+            }
+            for member in self.related(&at, "has member", "member of") {
+                let is_known = members.iter().any(|m| m.path == member);
+                if !is_known && self.group_of(&member) == Group::Characters {
+                    members.extend(self.file(&member));
+                }
+            }
+        }
+        members.sort_by(|a, b| compare(a.shown_name(), b.shown_name()));
+        members
     }
 
     /// The ranks of the organizations that a character is a member of, and of those that they

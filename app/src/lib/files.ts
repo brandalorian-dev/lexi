@@ -72,6 +72,13 @@ export interface DocumentView {
   followTitle(before: string, after: string): void;
   /** Links to files with another name or place, also those that only an undo would bring back. */
   followLinks(links: LinkChanges): void;
+  /**
+   * Other words of links or links that have gone, together with `links`. `header` has the texts
+   * of the file before and after, if the names or fields of the entry have changed too.
+   */
+  followRework(rework: Rework, links: LinkChanges, header: readonly [before: string, after: string] | null): void;
+  /** Whether the document says the same as this text, which Lexi has written. It is written so from now on. */
+  adopt(text: string): boolean;
   /** The files that links name, also those that only an undo would bring back. */
   linkNames(): string[];
   /** Whether that is all there is between the texts `before` and `after`, however it is written. */
@@ -91,6 +98,28 @@ export interface DocumentView {
 
 /** What links to some files said, and what they say now. */
 export type LinkChanges = ReadonlyArray<readonly [string, string]>;
+
+/** What has happened to the links to some entries (`WorkData` in app/src-tauri). */
+export interface Rework {
+  readonly links: ReadonlyArray<{
+    /** What the links name. */
+    readonly targets: readonly string[];
+    /** The words that they showed, and what they show now; null if the links went. */
+    readonly words: LinkChanges | null;
+  }>;
+  /** It takes back what was done last. */
+  readonly back: boolean;
+}
+
+/** What has happened along with an operation to a file besides the targets of its links. */
+export interface Along {
+  /** Null if nothing has happened to its links. */
+  readonly rework: Rework | null;
+  /** Its header has got other names or fields. */
+  readonly hasHeader: boolean;
+  /** The version of it that Lexi has written, if it has. */
+  readonly written: Version | null;
+}
 
 /** The name that a moment had, and the one it has now. */
 export type MomentNames = readonly [from: string, to: string];
@@ -513,7 +542,7 @@ export class DocumentFile {
    * have changed the title too. Anything else that is different was another program, and the
    * file is read again.
    */
-  async followed(to: string | null, links: LinkChanges, moment: MomentNames | null = null): Promise<() => void> {
+  async followed(to: string | null, links: LinkChanges, moment: MomentNames | null = null, along: Along | null = null): Promise<() => void> {
     const identity = to === null ? this.identity : await this.backend.identity(to);
     const path = to ?? this.state.path;
     const before = this.heldText;
@@ -524,7 +553,7 @@ export class DocumentFile {
       const isRestored = this.restored === this.view.revision;
       this.taking = true;
       try {
-        this.takeOver(before, now, links, moment);
+        this.takeOver(before, now, links, moment, along);
       } catch (error) {
         // The next save finds that the file is another one.
         console.error("lexi: what has changed in the file could not be taken over", error);
@@ -541,17 +570,30 @@ export class DocumentFile {
     now: { text: string; version: Version } | null,
     links: LinkChanges,
     moment: MomentNames | null,
+    along: Along | null,
   ): void {
     const isSaved = !this.hasUnsaved();
     const isChanged = before !== null && now !== null && now.version !== this.version;
     if (isChanged) this.view.followTitle(before, now.text);
-    if (links.length > 0) this.view.followLinks(links);
+    let isBroken = false;
+    if (along && (along.rework || along.hasHeader)) {
+      const header = along.hasHeader && isChanged ? ([before, now.text] as const) : null;
+      try {
+        this.view.followRework(along.rework ?? { links: [], back: false }, links, header);
+      } catch (error) {
+        // The text is read again, without what could be undone.
+        console.error("lexi: the document could not follow", error);
+        isBroken = true;
+      }
+    } else if (links.length > 0) this.view.followLinks(links);
     if (moment) this.view.followMoment(moment);
     if (isChanged) {
       const { version, text } = now;
       const isSame = (): boolean => isSaved && this.view.markdown() === text;
+      const isWritten = (): boolean =>
+        along !== null && along.written === version && !isBroken && (this.view.adopt(text) || !isSaved);
       const isMoment = (): boolean => moment !== null && this.view.explainsMoment(before, text, moment);
-      if (isSame() || this.view.explains(before, text, links) || isMoment() || this.view.takeLinks(before, text)) {
+      if (isWritten() || isSame() || this.view.explains(before, text, links) || isMoment() || this.view.takeLinks(before, text)) {
         this.version = version;
         if (isSame()) return this.markSaved(text, this.view.revision);
         // The user has typed meanwhile, or the document writes the same in another way.

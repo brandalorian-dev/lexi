@@ -6,6 +6,7 @@ import {
   blocks,
   Editor,
   fileMetadata,
+  LinkRework,
   selection,
   setDefaults,
   takeChanges,
@@ -14,7 +15,7 @@ import {
   type StyleValues,
 } from "../engine";
 import { bondTexts, type Bond, type LinkChange } from "../details";
-import type { DocumentView, LinkChanges, MomentNames } from "../files";
+import type { DocumentView, LinkChanges, MomentNames, Rework } from "../files";
 import { followSpot, type Spot } from "../session";
 import type { Drawing } from "./page";
 import { BLOCK_ATTR, blockId } from "./render";
@@ -144,6 +145,39 @@ export class OpenDocument implements DocumentView {
       );
       return true;
     });
+  }
+
+  followRework({ links: entries, back }: Rework, links: LinkChanges, header: readonly [string, string] | null): void {
+    const rework = new LinkRework();
+    for (const { targets, words } of entries) {
+      if (words === null) rework.remove([...targets]);
+      else {
+        rework.say(
+          [...targets],
+          words.map(([old]) => old),
+          words.map(([, now]) => now),
+        );
+      }
+    }
+    try {
+      this.relink((editor) => {
+        editor.followRework(
+          rework,
+          header?.[0],
+          header?.[1],
+          links.map(([old]) => old),
+          links.map(([, now]) => now),
+          back,
+        );
+        return true;
+      });
+    } finally {
+      rework.free();
+    }
+  }
+
+  adopt(text: string): boolean {
+    return this.editor?.adopt(text) ?? false;
   }
 
   followMoment([from, to]: MomentNames): void {

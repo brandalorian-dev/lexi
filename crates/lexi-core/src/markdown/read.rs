@@ -61,6 +61,23 @@ pub(super) fn read(text: &str) -> MarkdownFile {
     builder.finish(bom, crlf, header.map(str::to_owned))
 }
 
+/// Lone `\r` become `\n`, as when a file is read, and everything stands where it did. The parser
+/// does not take two of them for an empty line everywhere.
+pub(super) fn with_line_breaks(text: &str) -> Cow<'_, str> {
+    let bytes = text.as_bytes();
+    let is_lone = |(i, b): (usize, &u8)| *b == b'\r' && bytes.get(i + 1) != Some(&b'\n');
+    if !bytes.iter().enumerate().any(is_lone) {
+        return Cow::Borrowed(text);
+    }
+    let mut chars = text.chars().peekable();
+    let mut out = String::with_capacity(text.len());
+    while let Some(c) = chars.next() {
+        let is_lone = c == '\r' && chars.peek() != Some(&'\n');
+        out.push(if is_lone { '\n' } else { c });
+    }
+    Cow::Owned(out)
+}
+
 /// `\r\n` and lone `\r` become `\n`.
 fn normalize_line_endings(text: &str) -> Cow<'_, str> {
     if text.contains('\r') {

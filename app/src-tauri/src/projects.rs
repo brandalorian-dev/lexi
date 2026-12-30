@@ -9,7 +9,7 @@ use lexi_core::markdown::{HeaderProblem, HeaderStyle};
 use lexi_core::style::Setting;
 use lexi_project::file::FileError;
 use lexi_project::index::Index;
-use lexi_project::operations::{Done, Notice, OperationError, Place, Undo};
+use lexi_project::operations::{Done, Notice, OperationError, Place, Undo, Work};
 use lexi_project::project::{Content, Folder, FolderProblem, Item, Project, ProjectError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -201,8 +201,46 @@ pub struct DoneData {
     moments_in: Option<Vec<String>>,
     /// What links named, and what they name now.
     links: Vec<(String, String)>,
+    /// What has happened to the words of links and to headers besides.
+    work: Option<WorkData>,
+    /// The files in which links have changed, with their versions now.
+    written: Vec<(String, String)>,
     /// For `undo_operation`; the interface only keeps it.
     undo: Option<Undo>,
+}
+
+/// `Work` in `project.ts`.
+#[derive(Debug, Serialize)]
+pub struct WorkData {
+    links: Vec<RewordedData>,
+    /// The links from what is in here stay.
+    within: Vec<String>,
+    /// It takes back what was done last.
+    back: bool,
+    /// The files whose header has changed.
+    headers: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RewordedData {
+    targets: Vec<String>,
+    /// Null if the links go.
+    words: Option<Vec<(String, String)>>,
+}
+
+impl From<Work> for WorkData {
+    fn from(work: Work) -> Self {
+        let links = work.links.into_iter().map(|l| RewordedData {
+            targets: l.targets,
+            words: l.words,
+        });
+        Self {
+            links: links.collect(),
+            within: work.within,
+            back: work.back,
+            headers: work.headers,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -239,6 +277,8 @@ impl From<Done> for DoneData {
             moments: done.moments,
             moments_in: done.moments_in,
             links: done.links,
+            work: done.work.map(WorkData::from),
+            written: done.written,
             undo: done.undo,
         }
     }

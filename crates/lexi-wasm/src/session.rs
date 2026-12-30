@@ -11,7 +11,7 @@ use lexi_core::style::Setting;
 use lexi_core::words::WordCount;
 use lexi_core::{
     Align, BlockContent, BlockId, BlockKind, Document, Editor, Format, MarkKind, Metadata,
-    ParagraphSetting, Position, Relink, Selection, Style,
+    ParagraphSetting, Position, Relink, Rework, Selection, Style,
 };
 
 use crate::convert::{from_utf16, to_utf16};
@@ -78,8 +78,52 @@ impl Session {
     /// called `new` in them now. The undo history follows too.
     pub fn follow_links(&mut self, old: Vec<String>, new: Vec<String>) {
         let to: Relink = old.into_iter().zip(new).collect();
+        self.editor.keep_rework();
         self.editor.follow_links(&to);
         self.source.follow_links(&to);
+    }
+
+    /// The links to entries have got other words on disk or have gone, or the header says
+    /// something else about the names of the entry; `after` is the text now if so. Then the
+    /// links have followed as in [`follow_links`](Self::follow_links). The undo history follows
+    /// too. With `back` that takes the last such change back.
+    pub fn follow_rework(
+        &mut self,
+        mut rework: Rework,
+        header: Option<(&str, &str)>,
+        links: (Vec<String>, Vec<String>),
+        back: bool,
+    ) -> Result<()> {
+        let to: Relink = links.0.into_iter().zip(links.1).collect();
+        if let Some((before, after)) = header {
+            let of = |text: &str| markdown::metadata_of(text).metadata;
+            rework.set_header(of(before), of(after));
+        }
+        let done = if back {
+            self.editor.rework_back(&rework, &to)
+        } else {
+            let done = self.editor.rework(&rework);
+            self.editor.follow_links(&to);
+            done
+        };
+        self.source.follow_links(&to);
+        done.map_err(|e| e.to_string())
+    }
+
+    /// The file on disk says `after`, which Lexi has written. If the document says the same, it
+    /// is written like that from now on. Returns whether it does.
+    pub fn adopt(&mut self, after: &str) -> bool {
+        let file = markdown::read(after);
+        let mine = markdown::read(&self.markdown());
+        if !mine.document.same_content(&file.document) {
+            return false;
+        }
+        let saved = self.editor.document_to_save();
+        let ids: Vec<_> = saved.blocks().iter().map(|b| b.id()).collect();
+        if ids.len() == file.document.len() {
+            self.source = file.source.with_ids(&file.document, &ids);
+        }
+        true
     }
 
     /// Whether a file that had the text `before` has `after` because its title and these links
@@ -296,29 +340,25 @@ impl Session {
         if counts.iter().any(|count| *count != from.len()) {
             return Err("each name needs a number, a kind and its times".to_owned());
         }
-        let old = self.editor.document().metadata().names.clone();
-        let filled = |text: String| Some(text.trim().to_owned()).filter(|t| !t.is_empty());
-        let mut times = (after.into_iter().zip(until)).map(|(a, u)| Times {
-            after: filled(a),
-            until: filled(u),
+        let times = after.into_iter().zip(until).map(|(after, until)| Times {
+            after: Some(after),
+            until: Some(until),
         });
-        let mut new = Vec::new();
-        for ((from, name), kind) in from.iter().zip(names).zip(kinds) {
-            let times = times.next().unwrap_or_default();
-            let mut one = match usize::try_from(*from) {
-                Ok(at) => old
-                    .get(at)
-                    .cloned()
-                    .ok_or("This name is no longer there.")?,
-                Err(_) => Name::default(),
+        let all = from.iter().zip(names).zip(kinds).zip(times);
+        let all = all.map(|(((from, name), kind), times)| {
+            let name = Name {
+                name: Some(name),
+                kind: Some(kind),
+                times,
+                ..Name::default()
             };
-            (one.name, one.kind, one.times) = (filled(name), filled(kind), times);
-            if one.name.is_some() || one.kind.is_some() || one.underline.is_some() {
-                new.push(one);
-            }
+            (usize::try_from(*from).ok(), name)
+        });
+        let mut metadata = self.editor.document().metadata().clone();
+        if !metadata.set_names(all) {
+            return Err("This name is no longer there.".to_owned());
         }
-        new.sort_by_key(|n| n.name.is_some());
-        self.change_metadata(now, |m| m.names = new)
+        self.change_metadata(now, |m| m.names = metadata.names)
     }
 
     /// Fills in a field of an entry; one without text goes.
@@ -882,6 +922,43 @@ mod tests {
         assert_eq!(s.markdown(), titled.replace('!', ""));
         s.follow_title(titled, "One!\n");
         assert_eq!(s.markdown(), "One\n");
+    }
+
+    #[test]
+    fn follows_other_words_and_names() {
+        use lexi_core::LinkWords;
+        let before = "---\nnames:\n  - name: Mara\n---\n\n[[Mara]] ran.\n";
+        let after = "---\nnames:\n  - name: Nora\n---\n\n[[Nora]] ran.\n";
+        let say = |old: &str, new: &str, target: &str| {
+            let words = [(old.to_owned(), new.to_owned())].into_iter().collect();
+            let mut rework = Rework::default();
+            rework.add([target.to_owned()], LinkWords::Say(words));
+            rework
+        };
+        let links = |old: &str, new: &str| (vec![old.to_owned()], vec![new.to_owned()]);
+        let mut s = Session::from_markdown(before);
+        s.set_selection(1.0, 9.0, 1.0, 9.0).unwrap();
+        s.insert_text("!", 0.0).unwrap();
+        let rework = say("Mara", "Nora", "Mara");
+        let header = Some((before, after));
+        s.follow_rework(rework, header, links("Mara", "Nora"), false)
+            .unwrap();
+        assert_eq!(s.markdown(), after.replace("ran.", "ran.!"));
+        // What was typed can still be undone, and nothing brings the old name back.
+        assert!(s.undo().unwrap());
+        assert_eq!(s.markdown(), after);
+        assert!(!s.undo().unwrap());
+        // As Lexi has written it.
+        let other = after.replace("[[Nora]]", "[[Nora|Nora]]");
+        assert!(s.adopt(&other));
+        assert_eq!(s.markdown(), other);
+        assert!(!s.adopt(&other.replace("ran", "walked")));
+        assert_eq!(s.markdown(), other);
+        let back = say("Nora", "Mara", "Nora");
+        s.follow_rework(back, Some((after, before)), links("Nora", "Mara"), true)
+            .unwrap();
+        assert_eq!(s.plain_text(), "Mara ran.");
+        assert!(s.markdown().contains("name: Mara"));
     }
 
     #[test]

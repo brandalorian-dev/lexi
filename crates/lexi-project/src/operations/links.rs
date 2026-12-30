@@ -11,10 +11,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use lexi_core::markdown::{title_of, with_links, with_title};
-use lexi_core::{Relink, link_name};
+use lexi_core::markdown::{taken_back, title_of, with_links, with_rework, with_title};
+use lexi_core::{Relink, Rework, link_name};
 use serde::{Deserialize, Serialize};
 
+use super::rework::{Action, EntryChange, Work, by_path, is_as_noted};
 use super::{Done, Notice, OperationError, Result, Undo, before_change, same_or_in, split};
 use crate::file::{self, Expect, FileError, retry};
 use crate::index::{Contents, Index, Listed, Places, Target, listed};
@@ -72,6 +73,8 @@ struct Pending {
     /// For undoing: what the links said before, by what they say now.
     before: HashMap<String, String>,
     kept: Vec<Kept>,
+    /// What happens to links and headers besides.
+    work: Option<Work>,
     /// The journal's [`left`](Journal::left).
     left: Vec<(String, String)>,
     /// The journal's [`compendium`](Journal::compendium).
@@ -85,6 +88,9 @@ pub(super) struct Kept {
     /// The version it has got with its new links.
     pub(super) version: String,
     pub(super) text: String,
+    /// The text of that version, where it takes more than links to bring the old one back.
+    #[serde(default)]
+    pub(super) after: Option<String>,
 }
 
 /// What is to be done, for after a crash.
@@ -99,6 +105,8 @@ struct Journal {
     /// The folder of the Compendium and the name that it gets, until `lexi.yaml` has that.
     #[serde(default)]
     compendium: Option<Renaming>,
+    #[serde(default)]
+    work: Option<Work>,
 }
 
 /// What links say from now on.
@@ -149,7 +157,7 @@ impl Plan {
 }
 
 /// The names in the links of a file. One can come several times.
-fn names(contents: &Contents) -> impl Iterator<Item = String> {
+pub(super) fn names(contents: &Contents) -> impl Iterator<Item = String> {
     let in_header = contents.header.metadata.links.iter().map(|l| l.target());
     let in_text = contents.links.iter().map(|l| &*l.target);
     in_header.chain(in_text).map(|target| link_name(target).0)
@@ -198,6 +206,86 @@ fn place_after(done: &Done, path: &str) -> Option<String> {
     }
 }
 
+/// What happens to links and headers while links follow.
+#[derive(Default)]
+struct Along<'a> {
+    rework: Rework,
+    work: Option<&'a Work>,
+    /// The texts of files; for them that counts.
+    kept: &'a [Kept],
+    /// After a crash: only files with these versions are still as they were.
+    versions: Option<HashMap<&'a str, &'a str>>,
+}
+
+impl Along<'_> {
+    fn is_back(&self) -> bool {
+        self.work.is_none_or(|w| w.back)
+    }
+
+    fn is_within(&self, path: &str) -> bool {
+        self.work.is_some_and(|w| w.is_within(path))
+    }
+
+    /// What a file is to say that says `before`, and how many of its links could not follow.
+    /// `path` is where it was, `noted` what is known about its text.
+    fn text(
+        &self,
+        path: &str,
+        before: &str,
+        relink: &Relink,
+        noted: Option<&Kept>,
+        is_same: bool,
+    ) -> (String, usize) {
+        let follow = |text: String| match relink.is_empty() {
+            true => (text, 0),
+            false => with_links(&text, relink),
+        };
+        let is_same = is_same || noted.is_some_and(|k| is_as_noted(k, before));
+        if let Some(text) = noted.filter(|_| is_same).and_then(|k| as_it_was(k, before)) {
+            return if self.is_back() {
+                (text, 0)
+            } else {
+                follow(text)
+            };
+        }
+        if let Some(Kept {
+            text,
+            after: Some(after),
+            ..
+        }) = noted.filter(|_| self.is_back())
+        {
+            // It was written in since.
+            let after = with_title(after, title_of(before).as_deref());
+            let text = with_title(text, title_of(before).as_deref());
+            if let (Ok(after), Ok(text)) = (after, text) {
+                let (text, is_all) = taken_back(before, &text, &after);
+                let (text, failed) = follow(text);
+                return (text, failed + usize::from(!is_all));
+            }
+        }
+        let known = self.versions.as_ref().map(|v| v.get(path).copied());
+        let is_due = !self.is_within(path)
+            && known.is_none_or(|version| {
+                // Written in since, but its links have not followed yet: it was not done.
+                version == Some(crate::file::Version::of(before.as_bytes()).as_str())
+                    || (version.is_some()
+                        && !relink.is_empty()
+                        && follow(before.to_owned()).0 != before)
+            });
+        if self.rework.is_empty() || !is_due {
+            return follow(before.to_owned());
+        }
+        if self.is_back() {
+            let (text, failed) = follow(before.to_owned());
+            let (text, more) = with_rework(&text, &self.rework);
+            return (text, failed + more);
+        }
+        let (text, failed) = with_rework(before, &self.rework);
+        let (text, more) = follow(text);
+        (text, failed + more)
+    }
+}
+
 /// A file whose links have followed.
 struct Changed {
     path: String,
@@ -223,10 +311,23 @@ impl Project {
         names: &[String],
         operation: impl FnOnce(&Self) -> Result<Done>,
     ) -> Result<Done> {
+        self.reworking(index, names, Action::Stay, &[], operation)
+    }
+
+    /// The same for an operation with which something else happens to entries too.
+    pub(super) fn reworking(
+        &self,
+        index: &mut Index,
+        names: &[String],
+        action: Action,
+        changes: &[EntryChange],
+        operation: impl FnOnce(&Self) -> Result<Done>,
+    ) -> Result<Done> {
         index.set_compendium(self.compendium());
         index.update(listed(&self.tree()));
         let files: Vec<Listed> = index.files().cloned().collect();
         let (targets, vague) = targets(index, names);
+        let work = self.work(index, &targets, action, changes)?;
         let (left, compendium) = self.left_over();
         let had_left = !left.is_empty() || compendium.is_some();
         let pending = Arc::new(Mutex::new(Pending {
@@ -234,13 +335,20 @@ impl Project {
             vague,
             left,
             compendium,
+            work,
             files: files.clone(),
             ..Pending::default()
         }));
         let mut project = self.clone();
         project.links = Links(Some(Arc::clone(&pending)));
+        project.announce_work();
         let done = operation(&project);
-        let pending = std::mem::take(&mut *pending.lock().unwrap_or_else(PoisonError::into_inner));
+        let mut pending =
+            std::mem::take(&mut *pending.lock().unwrap_or_else(PoisonError::into_inner));
+        if let (Ok(done), Some(work)) = (&done, &mut pending.work) {
+            let moved = |path: &str| done.moved.iter().any(|(from, _)| same_or_in(path, from));
+            work.retain(moved);
+        }
         let done = done.map(|mut done| {
             self.follow_links(index, files, &pending, &mut done);
             if done.moved.iter().any(|(from, to)| from != to) {
@@ -261,7 +369,7 @@ impl Project {
     }
 
     fn follow_links(&self, index: &Index, files: Vec<Listed>, pending: &Pending, done: &mut Done) {
-        if done.moved.iter().all(|(from, to)| from == to) {
+        if done.moved.iter().all(|(from, to)| from == to) && pending.work.is_none() {
             return;
         }
         let made = done.moved.iter().filter(|(from, _)| from.is_empty());
@@ -276,9 +384,36 @@ impl Project {
             .filter_map(|(name, path)| Some((name.clone(), place_after(done, path)?)))
             .collect();
         let plan = Plan::new(&places, &targets, &pending.before);
-        let (changed, _) = self.change_links(index, &plan, &pending.kept, done);
+        let work = pending.work.as_ref();
+        let along = Along {
+            rework: work.map(Work::rework).unwrap_or_default(),
+            work,
+            kept: work.map_or(&pending.kept, |w| &w.texts),
+            versions: None,
+        };
+        let (changed, _) = self.change_links(index, &plan, &along, done);
+        let written = changed.iter().map(|c| (c.path.clone(), c.version.clone()));
+        done.written = written.collect();
+        if let Some(work) = work {
+            for path in &work.headers {
+                if !done.moved.iter().any(|(from, _)| same_or_in(path, from)) {
+                    done.moved.push((path.clone(), path.clone()));
+                }
+            }
+        }
         if let Some(mut undo) = done.undo.take() {
-            (undo.links, undo.texts) = back(&plan, changed);
+            (undo.links, undo.texts) = back(&plan, work, changed);
+            if let Some(work) = work {
+                let mut back = work.reversed(done.written.clone(), std::mem::take(&mut undo.texts));
+                // By where they are now, as the files are undone from there.
+                for path in back.within.iter_mut().chain(&mut back.headers) {
+                    *path = place_after(done, path).unwrap_or_default();
+                }
+                back.links
+                    .iter_mut()
+                    .for_each(|l| l.moved(|p| place_after(done, p)));
+                undo.work = Some(back);
+            }
             let leads = |name: &&String| matches!(places.resolve(name), Target::File(_));
             undo.vague = pending.vague.iter().filter(leads).cloned().collect();
             // Links that have not changed can say the same as those that have.
@@ -288,7 +423,8 @@ impl Project {
             let mixed: HashSet<&String> = new.filter(|n| known.contains(n)).collect();
             let mixed = |c: &Contents| !mixed.is_empty() && names(c).any(|n| mixed.contains(&n));
             for file in index.files() {
-                if index.contents(&file.path).is_some_and(mixed)
+                if work.is_none()
+                    && index.contents(&file.path).is_some_and(mixed)
                     && let Some(path) = place_after(done, &file.path)
                     && !undo.texts.iter().any(|k| k.path == path)
                     && let Ok((text, version)) = file::read(&self.root().join(&path))
@@ -297,12 +433,14 @@ impl Project {
                         path,
                         version: version.as_str().to_owned(),
                         text,
+                        after: None,
                     });
                 }
             }
             done.undo = Some(undo);
         }
         done.links = plan.links;
+        done.work = pending.work.clone();
     }
 
     /// Changes the links in all files that the index knows, which are where `done` has put
@@ -311,10 +449,10 @@ impl Project {
         &self,
         index: &Index,
         plan: &Plan,
-        kept: &[Kept],
+        along: &Along,
         done: &mut Done,
     ) -> (Vec<Changed>, bool) {
-        if plan.is_empty() {
+        if plan.is_empty() && along.work.is_none() {
             return (Vec::new(), false);
         }
         let relink: Relink = plan.links.iter().cloned().collect();
@@ -328,16 +466,24 @@ impl Project {
                 fails |= plan.impossible.contains(&name);
                 changes |= relink.target(&name).is_some();
             }
+            let noted = along.kept.iter().find(|k| k.path == file.path);
+            let is_same = noted.is_some_and(|k| k.version == contents.version.as_str());
             // Those in a header that cannot be read stay as they are.
             let mut unread = contents.unread.iter();
             fails |= unread.any(|target| relink.target(target).is_some());
+            if along.work.is_some() {
+                changes |= noted.is_some();
+                if !along.is_within(&file.path) {
+                    changes |= names(contents).any(|name| along.rework.of(&name).is_some());
+                    let mut unread = contents.unread.iter();
+                    fails |= unread.any(|target| along.rework.removes(target));
+                }
+            }
             let Some(path) = place_after(done, &file.path).filter(|_| changes || fails) else {
                 continue;
             };
-            let kept = kept
-                .iter()
-                .find(|k| k.path == file.path && k.version == contents.version.as_str());
-            match self.change_links_in(&path, &relink, kept) {
+            let text = |before: &str| along.text(&file.path, before, &relink, noted, is_same);
+            match self.change_links_in(&path, text) {
                 Ok((changed, failed)) => {
                     all.extend(changed);
                     fails |= failed > 0;
@@ -373,8 +519,7 @@ impl Project {
     fn change_links_in(
         &self,
         path: &str,
-        relink: &Relink,
-        kept: Option<&Kept>,
+        text: impl Fn(&str) -> (String, usize),
     ) -> Result<(Option<Changed>, usize)> {
         let disk = self.root().join(path);
         if disk.is_symlink() {
@@ -384,10 +529,7 @@ impl Project {
         let mut tries = TRIES;
         loop {
             let (before, version) = file::read(&disk)?;
-            let (after, failed) = match kept.and_then(|k| as_it_was(k, &before)) {
-                Some(text) => (text, 0),
-                None => with_links(&before, relink),
-            };
+            let (after, failed) = text(&before);
             if after == before {
                 return Ok((None, failed));
             }
@@ -423,21 +565,36 @@ impl Project {
             return;
         }
         let places = Places::new(after_steps(pending.files.clone(), &pending.steps));
-        let targets = at_the_end(&pending.targets, &pending.steps);
+        let targets = at_the_end(&pending.targets, &pending.steps, |(_, path)| path);
         let is_same = pending.compendium.is_none()
             && pending.left.is_empty()
+            && pending.work.is_none()
             && Plan::new(&places, &targets, &pending.before).is_empty();
         if !pending.written && is_same {
             return;
         }
         // Without it the operation is still done, and only a crash would do harm.
+        self.note(&mut pending);
+    }
+
+    fn note(&self, pending: &mut Pending) {
         let journal = Journal {
             steps: pending.steps.clone(),
             targets: pending.targets.clone(),
             left: pending.left.clone(),
             compendium: pending.compendium.clone(),
+            work: pending.work.clone(),
         };
         pending.written |= self.write_journal(&journal).is_ok();
+    }
+
+    /// Writes down what is to be done besides an operation, if anything is.
+    fn announce_work(&self) {
+        if let Some(mut pending) = self.links.pending()
+            && pending.work.is_some()
+        {
+            self.note(&mut pending);
+        }
     }
 
     /// Says before [`announce`](Self::announce) that the folder of the Compendium gets another
@@ -457,7 +614,9 @@ impl Project {
             let is_new = |name: &String| undo.links.iter().any(|(new, _)| new == name);
             let led = |name: &String| undo.vague.contains(name) && !is_new(name);
             pending.targets.retain(|(name, _)| !led(name));
+            pending.work.clone_from(&undo.work);
         }
+        self.announce_work();
     }
 
     fn journal(&self) -> PathBuf {
@@ -537,6 +696,7 @@ impl Project {
             targets,
             left,
             compendium,
+            mut work,
         } = journal;
         let compendium = compendium.filter(|(old, name)| !self.finish_compendium(old, name));
         let files = listed(&self.tree());
@@ -548,11 +708,32 @@ impl Project {
         let count = steps.iter().rposition(|s| is_done(&s));
         let steps = &steps[..count.map_or(0, |i| i + 1)];
         let places = Places::new(files.clone());
-        let mut targets = at_the_end(&targets, steps);
-        targets.extend(still_nowhere(&places, at_the_end(&left, steps)));
+        let mut targets = at_the_end(&targets, steps, |(_, path)| path);
+        targets.extend(still_nowhere(
+            &places,
+            at_the_end(&left, steps, |(_, path)| path),
+        ));
         let plan = Plan::new(&places, &targets, &HashMap::new());
+        if let Some(work) = &mut work {
+            // Without its operation nothing is to be done.
+            let is_gone = |path: &str| !files.iter().any(|f| f.path == path);
+            work.retain(is_gone);
+            let is_done = !work.waits || !work.links.is_empty() || !steps.is_empty();
+            if !is_done {
+                *work = Work::default();
+            }
+            work.files = at_the_end(&work.files, steps, |(path, _)| path);
+            work.texts = at_the_end(&work.texts, steps, |kept| &mut kept.path);
+            work.within = at_the_end(&work.within, steps, |path| path);
+        }
         index.update(files);
-        let (_, is_later) = self.change_links(index, &plan, &[], &mut done);
+        let along = Along {
+            rework: work.as_ref().map(Work::rework).unwrap_or_default(),
+            kept: work.as_ref().map_or(&[], |w| &w.texts),
+            versions: work.as_ref().map(|w| by_path(&w.files)),
+            work: work.as_ref(),
+        };
+        let (_, is_later) = self.change_links(index, &plan, &along, &mut done);
         targets.retain(|(name, _)| is_later && plan.links.iter().any(|(old, _)| old == name));
         self.keep_left(targets, compendium);
         done.links = plan.links;
@@ -585,7 +766,7 @@ impl Project {
         let (before, compendium) = self.left_over();
         left.extend(before.iter().cloned());
         self.keep_left(left.clone(), compendium.clone());
-        let (_, is_later) = self.change_links(index, &plan, &[], &mut done);
+        let (_, is_later) = self.change_links(index, &plan, &Along::default(), &mut done);
         self.keep_left(if is_later { left } else { before }, compendium);
         done.links = plan.links;
         done
@@ -640,21 +821,30 @@ fn targets(index: &Index, more: &[String]) -> (Vec<(String, String)>, Vec<String
     (to_file, vague)
 }
 
-/// The targets with the places of their files after these steps.
-fn at_the_end(targets: &[(String, String)], steps: &[(String, String)]) -> Vec<(String, String)> {
-    let follow = |path: &String| {
-        steps.iter().fold(path.clone(), |path, (from, to)| {
-            gone_with(&path, from, to).unwrap_or(path)
-        })
-    };
-    let all = targets.iter();
-    all.map(|(name, path)| (name.clone(), follow(path)))
-        .collect()
+/// The same with the places of their files, which `path` finds, after these steps.
+fn at_the_end<T: Clone>(
+    all: &[T],
+    steps: &[(String, String)],
+    path: impl Fn(&mut T) -> &mut String,
+) -> Vec<T> {
+    let mut all = all.to_vec();
+    for path in all.iter_mut().map(path) {
+        for (from, to) in steps {
+            if let Some(now) = gone_with(path, from, to) {
+                *path = now;
+            }
+        }
+    }
+    all
 }
 
 /// How to take the changes back: what each link said, or for a file where that is not enough,
 /// because two links that differed say the same now, its text.
-fn back(plan: &Plan, changed: Vec<Changed>) -> (Vec<(String, String)>, Vec<Kept>) {
+fn back(
+    plan: &Plan,
+    work: Option<&Work>,
+    changed: Vec<Changed>,
+) -> (Vec<(String, String)>, Vec<Kept>) {
     let mut links: Vec<(String, String)> = Vec::new();
     for (old, new) in &plan.links {
         if !links.iter().any(|(n, _)| n == new) {
@@ -662,13 +852,20 @@ fn back(plan: &Plan, changed: Vec<Changed>) -> (Vec<(String, String)>, Vec<Kept>
         }
     }
     let relink: Relink = links.iter().cloned().collect();
-    let differs = changed
-        .into_iter()
-        .filter(|c| with_links(&c.after, &relink).0 != c.before);
+    let rework = work.map(|w| w.reversed(Vec::new(), Vec::new()).rework());
+    let old = |after: &str| {
+        let (text, _) = with_links(after, &relink);
+        match &rework {
+            Some(rework) => with_rework(&text, rework).0,
+            None => text,
+        }
+    };
+    let differs = changed.into_iter().filter(|c| old(&c.after) != c.before);
     let texts = differs.map(|c| Kept {
         path: c.path,
         version: c.version,
         text: c.before,
+        after: work.map(|_| c.after),
     });
     let texts = texts.collect();
     (links, texts)

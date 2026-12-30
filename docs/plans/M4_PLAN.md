@@ -1,6 +1,6 @@
 # M4 plan: Compendium and linking (0.2)
 
-Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Steps 1 to 4 done (ADR-0018 accepted on 2026-12-29). Links follow their files since step 3, and the Information pane shows them since step 4. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Steps 1 to 5 done (ADR-0018 and ADR-0019 accepted on 2026-12-29). Links follow their files since step 3, and the Information pane shows them since step 4. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -124,7 +124,7 @@ fields:
 
 - **Rename, move, archive and restore** change every link to the file, or to the files in a folder, in all other files. Only the target within the brackets changes; the rest of each file keeps its bytes, also in blocks Lexi cannot edit.
 - **The words in the text stay as they are** when a scene, a note or a folder is renamed: `[[The storm]]` becomes `[[The gale|The storm]]`.
-- **Renaming an entry of the Compendium** asks what is meant (owner's decision, Q1, for characters; that it holds for all entries is Claude's choice). This is built in step 5c, when entries have names:
+- **Renaming an entry of the Compendium** asks what is meant (owner's decision, Q1, for characters; that it holds for all entries is Claude's choice). Built in step 5c:
   1. **Make a new entry** with the new name. The old one stays, with all its links.
   2. **Rename it, and all references.** Each reference gets the new name of the same kind: when the given name goes from Mara to Nora, "Mara" becomes "Nora" and "Mara Voss" becomes "Nora Voss", while "Sparrow" stays. The window lists the names of the entry, old and new, to be corrected before anything changes. Linked words that are none of its names, such as "the keeper", stay.
   3. **Rename it, and remove the links** to it. The words stay as plain text. Relationships and assignments to scenes are links too; the question says how many of each there are.
@@ -140,7 +140,6 @@ fields:
 
 **As built** (choices are Claude's):
 
-- **Moved to step 5c,** with the names of entries: the questions when an entry is renamed, archived or deleted. Until then an entry is like any other file: its links follow when it is renamed or archived, the words stay, and links to a deleted file lead nowhere.
 - **Where:** `Project::following` in `operations/links.rs` runs an operation and lets the links follow. It notes which file each link leads to, and afterwards gives a new target to those that no longer lead there. So links that a new file would take over are covered too: when a second `Mara.md` appears, `[[Mara]]` gets the path of the first.
 - **In open files** (`relink.rs` in `lexi-core`) the page, the undo history and the copied formatting change together, so no undo brings an old name back. The page is not read again: the caret, the selection and what can be undone stay. What is typed while the operation runs is kept and saved after it, and an input method is ended before the page changes. Text from before a crash that the user has not decided about yet follows too, but stays unsaved.
 - **Stopped halfway:** `.lexi/links.json` says what moves and where links led. It is there only while links change, and not at all if none have to. When the project is opened again, Lexi finishes the links for what had been moved by then. The operation itself is not continued. If another program holds a file just then, the notice names it, and Lexi tries again each time the project opens. A file marked as read-only is only named. "Update Links" is finished in the same way.
@@ -152,6 +151,25 @@ fields:
 - **Not covered:** links in a text that Lexi offers again after a crash, links over two lines in a block quote, and pictures and other files that are no Markdown when another program moves them. If a file is saved under a new name in the project, and another one has that name, links to the other are not given its path.
 - **Tests:** a property test runs random operations on files with random links, stops them before any change to the disk, also while Lexi finishes them, and checks that each link still leads to its file and that undo is exact. Another compares a document whose links follow with one that had the new links from the start, through undo and redo. The fuzz targets `project` and `links` do the same with odd names and texts; they found that an old kind of line break within a link was not read as one, which is fixed.
 - **Speed:** in the large sample project, with a release build in WSL, renaming the entry that 212 files link to shows after at most 680 ms, and undoing it as well (limit 2 s). All files are written by then. Renaming a file that nothing links to takes 57 to 64 ms, and 84 to 99 ms with text that was not saved yet (limit 100 ms). `budgets.e2e.js` measures both.
+
+**As built in step 5c** (choices are Claude's unless the plan above or the profiles say otherwise):
+
+- **In the Explorer,** a new name for an entry asks as soon as something links to it, with four choices: Correct it everywhere, Keep the old name too, Remove the links, Make a new entry. Without links it is renamed as before, and its names stay as they are. "Make a new entry" makes an empty one next to it and opens it.
+- **In the form** the same question comes when a name gets another text, also through a button such as "Use “Voss Mara”". Adding a name, removing one and changing its kind ask nothing. After "Correct it everywhere", a file that is called by the changed name is renamed in the same step. After "Remove the links" the form offers to rename it.
+- **"Correct it everywhere"** lists each name before and after, with how many linked words show it, and each can be corrected first. A line that is corrected does not change the others. For a file whose name says it all, such as "Mara Voss" without names in its header, Lexi takes the name apart for the linked words and writes nothing about it into the header.
+- **What a linked word shows** is taken as a name with titles before it and suffixes after it, also with "’s" at the end: "Captain Mara Voss’s" becomes "Captain Nora Voss’s". Capitals have to match. Anything else stays, and the window says how many do.
+- **Names without a link** are counted while the window is open, and it says how many Lexi does not change (M5).
+- **"Keep the old name too"** needs a moment, which can be made right there. What the change replaces goes to the history until then, and the new names hold after it. In the form that is a step of undo in the document, as nothing else changes.
+- **"Remove the links"** takes out those in the texts and headers of other files, and in the entry's own text. What the entry's own header says about others stays, and so do pictures and embedded files.
+- **Archiving and deleting** ask only if a link from outside leads to an entry in the selection. Links among what goes together stay. A deleted file can come back from the recycle bin, but removed links do not, and the question says so.
+- **A rank of an organization** (its name, abbreviation and how it is addressed) asks when the field is left, not while the user types. If a character has a formal rank, that has to be the one that changes, as several ranks can be addressed as "Captain". "Correct it everywhere" also corrects the rank where a character had it once; "Keep the old rank too" is only for those who have it now. If the rank does not say how it is addressed, that follows its name.
+- **One operation:** the file, its names, the words and the links change together, and one undo in the status bar takes all of it back. Where the user has written in a file since, only what the operation changed goes back there. If Lexi is stopped halfway, it finishes the rest when the project opens again. A file whose words cannot be changed is named in the notice.
+- **Open files** take it over with their undo history, so that no earlier step brings an old name back.
+- **Where:** the names and words are worked out in `app/src/lib/renaming.ts`, and nowhere else. `Project::change_entries` (`operations/rework.rs`) gets a list of words for each entry, changes the files and notes it in the journal that following links has already. `Editor::rework` does the same for a document (`rework.rs` in `lexi-core`).
+- **A comment** on the line of a name that changes in the header is lost, as with any change there.
+- **Found on the way,** and fixed: in files with the line ends of very old Macs, a link after an HTML tag was read in another way when links follow than when the file is opened.
+- **Tests:** the property tests of `lexi-core` compare a document that takes the change over with a file read afresh, through undo and redo. In `lexi-project` an operation is stopped before every change to the disk, also while it is undone, and must be finished at the next start. The fuzz targets `links` and `project` do the same with odd texts, names and headers. The window suite `names` goes through each question.
+- **Speed:** in the large sample project, with a release build in WSL, the question about the entry that 212 files link to shows within 33 ms (limit 100 ms). Renaming it with all linked words takes at most 747 ms, and undoing that 698 ms (limit 2 s).
 
 ### 3.5 Information pane (step 4)
 
@@ -204,12 +222,12 @@ The form stands in Details, above the links. The page keeps the free text. A fie
 - **Groups** such as outfits show by their names. Each opens to its fields. A new one is in the file once it has text, and goes from it with its last text. In the pane an emptied one stays in its place until it is removed or another file is shown.
 - **Names of a character:** given name, family name and full name have fixed places, the others are rows with a kind. The full name is written once there is a given and a family name. A built name follows its parts; one that was typed stays. Where a name can be built in another way, a button beneath it offers that.
 - **A file called by one word** counts as the given name, so "Mara" needs nothing filled in.
-- **The file's name** changes only when the button is clicked that offers it. That is two steps to undo: the file in the status bar, and the names in the document.
+- **The file's name** changes only when the button is clicked that offers it. Since step 5c that is one step, which the status bar takes back.
 - **A formal rank** is chosen or typed as "Captain (Capt)", and fills in the abbreviation and the addressed rank. A later rank takes the place of those, unless they were typed by hand.
 - **The page's headings** come with a new file, and a button adds those that are missing. The button shows as long as one is missing, also after the user has taken one out.
 - **A relationship** shows once, named from this side, also if both files have it. It is changed and removed in whichever file has it. The kinds are offered by what the two entries are, and after choosing a kind only entries that it can be with are found. One of a kind Lexi does not know, from another file, shows with "as it says there". A note is written in the file that has the relationship, and in both if both have it. If two relationships become one, because the second gets the kind of the first, their notes are joined.
 - **The Settings window** opens from the status bar, the menu of the Explorer and with Ctrl+comma. If Lexi is stopped while the Compendium gets another name, and `lexi.yaml` cannot be written at the next start either, Lexi tries again each time the project opens.
-- **Not yet here:** the switch for each name that decides whether it is underlined comes with the underlines (step 7). Moments and history came with step 5b, and the questions when an entry or a name of it is renamed, archived or deleted (3.4), or a rank of an organization changes, are step 5c.
+- **Not yet here:** the switch for each name that decides whether it is underlined comes with the underlines (step 7). Moments and history came with step 5b, and the questions about names and ranks with step 5c (3.4).
 - **Speed:** in the large sample project, with a release build in WSL, the details of the entry that 212 files link to, now with its form, show within 54 ms (limit 100 ms).
 - **Tests:** the property tests and the fuzz targets `metadata` and `project` now cover groups, notes, kinds of names and another name for the Compendium.
 

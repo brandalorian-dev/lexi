@@ -5,6 +5,7 @@
 
 mod clipboard;
 mod details;
+mod entries;
 mod files;
 mod fonts;
 mod index;
@@ -95,6 +96,11 @@ fn main() {
             details::add_relationship,
             details::add_name_kind,
             details::look_at_compendium_name,
+            entries::look_at_entry,
+            entries::look_at_members,
+            entries::look_at_links_into,
+            entries::count_mentions,
+            entries::change_entries,
             moments::look_at_moments,
             moments::change_moments,
             moments::set_moment,

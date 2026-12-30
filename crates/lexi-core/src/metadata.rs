@@ -263,6 +263,41 @@ impl Metadata {
         }
     }
 
+    /// Sets the names of an entry. Each comes with the number that it has now, or `None` if it
+    /// is new, so that what Lexi does not know about it stays. One without a text is that of
+    /// the file, and comes first. False, with nothing changed, if there is none with a number.
+    pub fn set_names(&mut self, names: impl IntoIterator<Item = (Option<usize>, Name)>) -> bool {
+        let mut all = Vec::new();
+        for (from, name) in names {
+            let old = match from {
+                Some(at) => match self.names.get(at) {
+                    Some(old) => old.clone(),
+                    None => return false,
+                },
+                None => Name::default(),
+            };
+            let filled = |text: Option<String>| {
+                let text = text.map(|t| t.trim().to_owned());
+                text.filter(|t| !t.is_empty())
+            };
+            let new = Name {
+                name: filled(name.name),
+                kind: filled(name.kind),
+                times: Times {
+                    after: filled(name.times.after),
+                    until: filled(name.times.until),
+                },
+                ..old
+            };
+            if new.name.is_some() || new.kind.is_some() || new.underline.is_some() {
+                all.push(new);
+            }
+        }
+        all.sort_by_key(|n| n.name.is_some());
+        self.names = all;
+        true
+    }
+
     /// Sets what a field was until a moment. An empty text says that there was nothing yet;
     /// `None` takes it out of the history. Says whether that is possible: the field can hold
     /// something else there.

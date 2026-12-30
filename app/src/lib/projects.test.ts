@@ -6,6 +6,7 @@ import { FakeDisk, FakeView } from "./files.fakes";
 import { filesIn, findItem, isIn, parentOf, type Done, type ProjectData, type ProjectItem } from "./project";
 import { folder, NO_STYLE, sampleItems, text } from "./project.fakes";
 import { KEEP_AFTER_MS, NEW_FOR_MS, NO_PROJECTS, Projects, type ProjectBackend, type ProjectsState } from "./projects";
+import type { EntryAction, EntryChange, LinkedEntry, NameAnswer, NameQuestion } from "./renaming";
 import type { StoredSession } from "./session";
 import { NO_TABS, Tabs, type TabsState } from "./tabs";
 
@@ -34,7 +35,7 @@ function setup() {
     if (!project) throw new FileError("notAProject", "no");
     return project;
   };
-  const did = (moved: Done["moved"], failed: Done["failed"] = null): Done => ({ moved, failed, unordered: [], untitled: [], unrecorded: false, unlinked: [], unrenamed: [], moments: null, momentsIn: null, links: [], undo: null });
+  const did = (moved: Done["moved"], failed: Done["failed"] = null): Done => ({ moved, failed, unordered: [], untitled: [], unrecorded: false, unlinked: [], unrenamed: [], moments: null, momentsIn: null, links: [], work: null, written: [], undo: null });
   const put = (root: string, place: string, item: ProjectItem): void => {
     const into = (of: readonly ProjectItem[]): ProjectItem[] =>
       of.map((i) => ({ ...i, items: i.path === place ? [...i.items, item] : into(i.items) }));
@@ -66,6 +67,11 @@ function setup() {
   const unlinked: string[] = [];
   /** Where the items of the last operation were. */
   let lastMoved: string[] = [];
+  /** The entries that something links to, and what was changed of them. */
+  const entries = new Map<string, LinkedEntry>();
+  const changedEntries: Array<[EntryAction, readonly EntryChange[]]> = [];
+  const namesAsked: NameQuestion[] = [];
+  const namesAnswers: Array<Partial<NameAnswer> | null> = [];
   /** What undoing another name for a moment says. */
   let lastMoment: Partial<Pick<Done, "moments" | "momentsIn">> = {};
   /** The item that an operation on several fails at. */
@@ -238,6 +244,30 @@ function setup() {
         if (content !== undefined) disk.files.set(file, `${content}@${moment};`);
         return did(content === undefined ? [] : [[path, path]]);
       }),
+    lookAtEntry: async (_root, path) => entries.get(path) ?? null,
+    lookAtMembers: async () => [...entries.values()],
+    lookAtLinksInto: async (_root, paths) => {
+      const [into] = [...entries].filter(([path]) => paths.some((p) => isIn(path, p))).map(([, entry]) => entry.into);
+      return into ?? { words: [], relationships: 0, assignments: 0, files: 0 };
+    },
+    countMentions: async (_root, names) => names.length,
+    changeEntries: (root, action, changes) =>
+      undoable(root, async () => {
+        changedEntries.push([action, changes]);
+        const headers = changes.map((c) => c.path);
+        const work = { links: [], within: [], back: false, headers };
+        if (action === "stay") {
+          lastMoved = headers;
+          return { ...did([]), work };
+        }
+        if ("rename" in action) {
+          const [path, name] = action.rename;
+          return { ...(await backend.rename(root, path, name, [])), work };
+        }
+        const isDeleted = "delete" in action;
+        const paths = isDeleted ? action.delete : action.archive;
+        return { ...(await each(paths, (path) => move(root, path, isDeleted ? "" : `Archive/${path.split("/").pop()}`))), work };
+      }),
     remove: (root, paths) => each(paths, (path) => move(root, path, "")),
     recent: async () => opened.map((root) => ({ root, name: root.slice(1) })),
     isThere: async (root) => projects.has(root),
@@ -268,6 +298,11 @@ function setup() {
       return (answers.shift() ?? null) as never;
     },
     (s) => (state = s),
+    async (question) => {
+      namesAsked.push(question);
+      const given = namesAnswers.shift();
+      return given ? { choice: "correct", lines: question.lines, until: null, without: new Set(), ...given } : null;
+    },
   );
   const item = (path: string): ProjectItem => {
     const find = (of: readonly ProjectItem[]): ProjectItem | undefined =>
@@ -283,7 +318,7 @@ function setup() {
       .join(" ");
   const view = (): FakeView => (tabs as unknown as { active: { document: FakeView } }).active.document;
   const selected = (): string[] => [...state.selection.items];
-  return { p, tabs, disk, projects, sessions, answers, asked, caughtUp, unlinked, fail, backend, move, put, watched, released, item, row, view, selected, state: () => state };
+  return { p, tabs, disk, projects, sessions, answers, asked, caughtUp, unlinked, fail, backend, entries, changedEntries, namesAsked, namesAnswers, move, put, watched, released, item, row, view, selected, state: () => state };
 }
 
 beforeEach(() => {
@@ -434,7 +469,7 @@ describe("links in the header of another file", () => {
     t.disk.files.set(`/Saga/${END}`, "@Book 1;");
     await t.tabs.openNamed(`/Saga/${END}`);
     t.backend.changeMoments = async () => ({
-      ...{ moved: [], failed: null, unordered: [], untitled: [], unrecorded: false, unlinked: [], links: [], undo: null },
+      ...{ moved: [], failed: null, unordered: [], untitled: [], unrecorded: false, unlinked: [], links: [], work: null, written: [], undo: null },
       ...{ unrenamed: [END], moments: ["Book 1", "One"], momentsIn: null },
     });
     expect(await t.p.changeMoments({ rename: ["Book 1", "One"] })).toBeNull();
@@ -491,16 +526,180 @@ describe("links in the header of another file", () => {
   });
 });
 
+describe("an entry that something links to", () => {
+  const MARA = "Compendium/Mara.md";
+  const GUARD = "Compendium/Guard.md";
+  const linked = (path: string, names: LinkedEntry["names"], words: LinkedEntry["into"]["words"]): LinkedEntry => ({
+    path,
+    name: path.replace(/^.*\/|\.md$/g, ""),
+    entry: "character",
+    names,
+    nameKinds: [
+      { name: "given name", heading: null, usage: "alone", patterns: [] },
+      { name: "formal rank", heading: null, usage: "inFront", patterns: [] },
+    ],
+    familyFirst: false,
+    into: { words, relationships: 1, assignments: 0, files: 2 },
+  });
+
+  async function open() {
+    const t = setup();
+    const saga = t.projects.get("/Saga")!;
+    t.projects.set("/Saga", { ...saga, items: [...saga.items, folder("Compendium", [text(MARA), text(GUARD)], true)] });
+    t.disk.files.set(`/Saga/${MARA}`, "Mara");
+    t.disk.files.set(`/Saga/${GUARD}`, "Guard");
+    t.entries.set(MARA, linked(MARA, [{ name: null, kind: "given name" }], [["Mara", 4]]));
+    await t.p.open("/Saga");
+    const rename = async (name: string): Promise<void> => {
+      t.p.toggle("Compendium");
+      t.p.select(MARA);
+      t.p.rename();
+      await t.p.finishNaming(name);
+    };
+    return { ...t, rename };
+  }
+
+  it("asks when it is renamed, and corrects the words", async () => {
+    const t = await open();
+    t.namesAnswers.push({ choice: "correct" });
+    await t.rename("Nora");
+    const [asked] = t.namesAsked;
+    expect(asked).toMatchObject({ title: "Rename Mara to Nora?", text: "4 places in the text and 1 relationship, in 2 files, lead to Mara." });
+    expect(asked?.choices.map((c) => c.id)).toEqual(["correct", "keep", "remove", "new"]);
+    expect(await asked?.mentions()).toBe(1);
+    expect(t.changedEntries).toEqual([
+      [{ rename: [MARA, "Nora"] }, [{ path: MARA, names: [{ from: 0, name: null, kind: "given name" }], links: { say: [["Mara", "Nora"]] } }]],
+    ]);
+    expect(t.state()).toMatchObject({ naming: null, last: { text: "Renamed Mara to Nora", paths: ["Compendium/Nora.md"] } });
+    await t.p.undo();
+    expect(t.disk.files.has(`/Saga/${MARA}`)).toBe(true);
+  });
+
+  it("stays as it was if the user cancels, with the name to go on with", async () => {
+    const t = await open();
+    await t.rename("Nora");
+    expect(t.changedEntries).toEqual([]);
+    expect(t.state().naming).not.toBeNull();
+    expect(t.disk.files.has(`/Saga/${MARA}`)).toBe(true);
+  });
+
+  it("keeps the old name, loses its links, or stays beside a new one", async () => {
+    const t = await open();
+    t.namesAnswers.push({ choice: "keep", until: "Book 1" });
+    await t.rename("Nora");
+    expect(t.changedEntries[0]?.[1]).toMatchObject([
+      { links: "keep", names: [{ name: null, after: "Book 1" }, { name: "Mara", kind: "given name", until: "Book 1" }] },
+    ]);
+    const u = await open();
+    u.namesAnswers.push({ choice: "remove" });
+    await u.rename("Nora");
+    expect(u.changedEntries[0]?.[1]).toMatchObject([{ path: MARA, links: "remove" }]);
+    const v = await open();
+    v.namesAnswers.push({ choice: "new" });
+    await v.rename("Nora");
+    expect(v.changedEntries).toEqual([]);
+    expect(v.disk.files.get(`/Saga/${MARA}`)).toBe("Mara");
+    expect(v.disk.files.has("/Saga/Compendium/Nora.md")).toBe(true);
+    expect(v.row()).toBe("[Nora.md]");
+  });
+
+  it("adds a moment while the question is open", async () => {
+    const t = await open();
+    const asked = t.rename("Nora");
+    await vi.advanceTimersByTimeAsync(0);
+    await asked;
+    const [question] = t.namesAsked;
+    expect(await question?.onmoment("Book 1")).toBeNull();
+    expect(t.state().project?.moments).toEqual(["Book 1"]);
+    expect(await question?.onmoment("Book 1")).toBe("There is a moment with this name already.");
+  });
+
+  it("asks when a name changes in its form", async () => {
+    const t = await open();
+    const before = [{ from: 0, name: null, kind: "given name" }];
+    const next = [{ from: 0, name: null, kind: null }, { from: -1, name: "Nora", kind: "given name" }];
+    expect(await t.p.changeNames(GUARD, before, next)).toBe("unasked");
+    expect(await t.p.changeNames(MARA, before, next)).toBe("cancelled");
+    t.namesAnswers.push({ choice: "keep", until: "Book 1" });
+    expect(await t.p.changeNames(MARA, before, next)).toEqual({ until: "Book 1" });
+    expect(t.changedEntries).toEqual([]);
+    t.namesAnswers.push({ choice: "remove" });
+    expect(await t.p.changeNames(MARA, before, next)).toBe("done");
+    expect(t.changedEntries.at(-1)).toEqual(["stay", [{ path: MARA, names: next, links: "remove" }]]);
+    expect(t.state().last?.paths).toEqual([MARA]);
+    // The file is called by the name, so it takes part.
+    t.namesAnswers.push({ choice: "correct" });
+    expect(await t.p.changeNames(MARA, before, next)).toBe("done");
+    expect(t.changedEntries.at(-1)?.[0]).toEqual({ rename: [MARA, "Nora"] });
+    expect(t.disk.files.has("/Saga/Compendium/Nora.md")).toBe(true);
+  });
+
+  it("says why a name could not be changed", async () => {
+    const t = await open();
+    t.put("/Saga", "Compendium", text("Compendium/Nora.md"));
+    const before = [{ from: 0, name: null, kind: "given name" }];
+    const next = [{ from: -1, name: "Nora", kind: "given name" }];
+    t.namesAnswers.push({ choice: "correct" });
+    expect(await t.p.changeNames(MARA, before, next)).toEqual({ error: "There is a file with this name already." });
+  });
+
+  it("asks when a rank changes that characters have", async () => {
+    const t = await open();
+    t.entries.set(MARA, linked(MARA, [{ name: "Lieutenant", kind: "formal rank" }], [["Lieutenant Mara", 2]]));
+    const change = { field: "Ranks and positions", at: 1, name: "Name", text: "Warden", rank: { Name: "Lieutenant" } };
+    expect(await t.p.changeRank(GUARD, { ...change, rank: { Name: "Sergeant" } })).toBe("unasked");
+    t.namesAnswers.push({ choice: "leave" }, { choice: "correct", without: new Set([MARA]) }, { choice: "correct" }, { choice: "keep", until: "Book 1" });
+    expect(await t.p.changeRank(GUARD, change)).toBe("unasked");
+    expect(await t.p.changeRank(GUARD, change)).toBe("unasked");
+    expect(t.changedEntries).toEqual([]);
+    expect(await t.p.changeRank(GUARD, change)).toBe("done");
+    expect(t.namesAsked[0]?.holders).toEqual([{ path: MARA, name: "Mara", about: "2 places in the text", isPast: false }]);
+    const [action, [own, mara]] = t.changedEntries[0]!;
+    expect(action).toBe("stay");
+    expect(own).toEqual({ path: GUARD, group: { field: "Ranks and positions", at: 1, name: "Name", text: "Warden" }, links: "keep" });
+    expect(mara).toMatchObject({ path: MARA, names: [{ from: 0, name: "Warden" }] });
+    expect((mara?.links as { say: unknown }).say).toContainEqual(["Lieutenant Mara", "Warden Mara"]);
+    expect(t.state().last).toMatchObject({ text: "Changed the rank Lieutenant to Warden", paths: [GUARD, MARA] });
+    expect(await t.p.changeRank(GUARD, change)).toBe("done");
+    expect(t.changedEntries[1]?.[1][1]).toMatchObject({ links: "keep", names: [{ name: "Warden", after: "Book 1" }, { name: "Lieutenant", until: "Book 1" }] });
+  });
+
+  it("asks about the links when it is archived or deleted", async () => {
+    const t = await open();
+    t.p.toggle("Compendium");
+    t.p.select(MARA);
+    await t.p.archive();
+    expect(t.asked.at(-1)).toMatchObject({ title: "Archive Mara?" });
+    expect(t.disk.files.has(`/Saga/${MARA}`)).toBe(true);
+    t.answers.push("remove");
+    await t.p.archive();
+    expect(t.changedEntries).toEqual([[{ archive: [MARA] }, []]]);
+    expect(t.state().last?.text).toBe("Moved Mara to the Archive");
+    await t.p.undo();
+    t.p.select(MARA);
+    t.answers.push("keep");
+    await t.p.remove();
+    expect(t.asked.at(-1)?.choices.map((c) => c.label)).toEqual(["Delete and Keep the Links", "Delete and Remove the Links"]);
+    expect(t.changedEntries).toHaveLength(1);
+    expect(t.disk.files.has(`/Saga/${MARA}`)).toBe(false);
+    // Nothing leads there.
+    const count = t.asked.length;
+    t.p.select(GUARD);
+    await t.p.archive();
+    expect(t.asked).toHaveLength(count);
+  });
+});
+
 describe("names from a form and the settings", () => {
   it("rename the file of an entry", async () => {
     const t = setup();
     await t.p.open("/Saga");
-    expect(await t.p.renameEntry(START, "Start")).toBeNull();
-    expect(await t.p.renameEntry(START, "End")).toBe("There is something with the name End already.");
-    expect(await t.p.renameEntry(START, "First")).toBeNull();
+    expect(await t.p.renameEntry(START, "Start", [])).toBeNull();
+    expect(await t.p.renameEntry(START, "End", [])).toBe("There is something with the name End already.");
+    expect(await t.p.renameEntry(START, "First", [])).toBeNull();
     expect(t.state().last?.text).toBe("Renamed Start to First");
     expect(t.disk.files.has("/Saga/Publications/One/First.md")).toBe(true);
-    expect(await t.p.renameEntry(START, "Again")).toBe(false);
+    expect(await t.p.renameEntry(START, "Again", [])).toBe(false);
   });
 
   it("rename the Compendium with its folder, for this project only", async () => {

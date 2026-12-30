@@ -31,11 +31,13 @@ mod compendium;
 mod links;
 mod metadata;
 mod moments;
+mod rework;
 mod undo;
 
 pub(crate) use links::Links;
 pub use metadata::LinkChange;
 pub use moments::MomentChange;
+pub use rework::{Action, EntryChange, GroupChange, LinksTo, NameChange, Reworded, Work};
 pub use undo::Undo;
 
 /// How often a `folder.yaml` that another program changes meanwhile is read again.
@@ -145,6 +147,10 @@ pub struct Done {
     /// What links said, by [`lexi_core::link_name`], and what they say now. Only with
     /// [`Project::following`].
     pub links: Vec<(String, String)>,
+    /// What has happened to the words of links and to headers besides, for open documents.
+    pub work: Option<Work>,
+    /// The files in which links have changed, with the versions they have now.
+    pub written: Vec<(String, String)>,
     /// The name that a moment had, and what it is called now or what has taken its place.
     pub moments: Option<(String, String)>,
     /// The only files in which it is that name now. The others can have had it before, for
@@ -1066,7 +1072,7 @@ fn split(path: &str) -> (&str, &str) {
 }
 
 /// Whether `path` is `folder` or something in it.
-fn same_or_in(path: &str, folder: &str) -> bool {
+pub(crate) fn same_or_in(path: &str, folder: &str) -> bool {
     path.strip_prefix(folder)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
@@ -1252,5 +1258,7 @@ use tests::before_change;
 mod links_tests;
 #[cfg(test)]
 mod moments_tests;
+#[cfg(test)]
+mod rework_tests;
 #[cfg(test)]
 mod tests;

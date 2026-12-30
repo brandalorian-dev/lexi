@@ -14,6 +14,7 @@ mod links;
 mod metadata;
 mod raw;
 mod read;
+mod rework;
 mod saved;
 mod title;
 mod write;
@@ -35,6 +36,8 @@ pub use metadata::{
     yaml_metadata, yaml_name_kinds, yaml_relationships,
 };
 pub use raw::RawKind;
+pub(crate) use rework::raw_with_rework;
+pub use rework::{mentions, taken_back, with_rework};
 pub use saved::{link_target_is_writable, saved_form};
 pub use title::{
     metadata_of, title_of, unread_links, unread_moment, with_metadata, with_title,

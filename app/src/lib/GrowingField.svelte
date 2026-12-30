@@ -14,11 +14,13 @@
     hint?: string;
     /** What is offered. */
     values?: readonly string[];
+    /** It counts only when the field is left, or Enter is pressed. */
+    waits?: boolean;
     /** Takes the text over; `before` is what was there when the user came. Returns whether that was possible. */
     ontake: (text: string, before: string) => Promise<boolean>;
   }
 
-  let { id, text, rows, disabled, hint = "", values = [], ontake }: Props = $props();
+  let { id, text, rows, disabled, hint = "", values = [], waits = false, ontake }: Props = $props();
 
   const PAUSE_MS = 800;
   const OFFERED = 6;
@@ -45,7 +47,8 @@
   /** Also while the field has the focus, so that not much is lost if Lexi crashes. */
   function takeSoon(): void {
     clearTimeout(typing);
-    typing = setTimeout(() => void take(), PAUSE_MS);
+    // While it waits, what is there stays in the field.
+    typing = setTimeout(() => (waits ? undefined : void take()), PAUSE_MS);
   }
 
   /** The values that fit what is typed. */
@@ -68,7 +71,8 @@
 
   function onKey(e: KeyboardEvent): void {
     if (isInputMethodKey(e)) return;
-    if (offers.length === 0) {
+    if (waits && e.key === "Enter" && current < 0) void take();
+    else if (offers.length === 0) {
       if (e.key !== "ArrowDown" || field.value !== "") return;
       offer(true);
       if (offers.length === 0) return;
@@ -90,11 +94,19 @@
     if (!(e instanceof InputEvent && e.isComposing)) takeSoon();
   }
 
+  /** A question can be open about it, which the focus goes to. */
+  let taking = false;
+
   async function take(): Promise<void> {
     clearTimeout(typing);
     typing = undefined;
-    if (disabled || field.value.trimEnd() === text) return;
-    if (!(await ontake(field.value, before ?? text)) && field) show(text);
+    if (disabled || taking || field.value.trimEnd() === text) return;
+    taking = waits;
+    try {
+      if (!(await ontake(field.value, before ?? text)) && field) show(text);
+    } finally {
+      taking = false;
+    }
   }
 
   $effect(() => {

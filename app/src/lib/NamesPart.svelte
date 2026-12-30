@@ -34,6 +34,7 @@
     type NewNameKind,
     type Replaced,
   } from "./names";
+  import type { NameOutcome } from "./projects";
   import { FORMAL_RANK, offersFor, rankChanges, titleKind } from "./titles";
   import WhenPart from "./WhenPart.svelte";
 
@@ -45,15 +46,17 @@
     disabled: boolean;
     /** Takes the names over. Returns whether that was possible. */
     onnames: (rows: readonly NameRow[]) => Promise<boolean>;
-    /** Gives the file another name. Returns whether that was done. */
-    onrename: (name: string) => Promise<boolean>;
+    /** Asks what becomes of the links before names change, if there are any, and does it. */
+    onasks: (before: readonly NameRow[], next: readonly NameRow[]) => Promise<NameOutcome>;
+    /** Gives the file another name, and the names that go with that. */
+    onrename: (name: string, rows: readonly NameRow[]) => Promise<boolean>;
     /** Adds a kind of name to the project. Returns whether that was possible. */
     onkind: (kind: NewNameKind) => Promise<boolean>;
     moments: readonly string[];
     onmoment: (name: string) => Promise<boolean>;
   }
 
-  let { form, file, names, disabled, onnames, onrename, onkind, moments, onmoment }: Props = $props();
+  let { form, file, names, disabled, onnames, onasks, onrename, onkind, moments, onmoment }: Props = $props();
 
   const isCharacter = $derived(form.entry === "character");
   const context: NameContext = $derived({ file, isCharacter, kinds: form.nameKinds, familyFirst: form.familyFirst });
@@ -115,6 +118,11 @@
 
   async function change(next: readonly NameRow[]): Promise<boolean> {
     const old = replacedBy(rows, next, context);
+    if (old.old.length > 0) {
+      const outcome = await onasks(rows, next);
+      if (typeof outcome === "object" && "until" in outcome) return onnames(withKept(next, old, outcome.until, context));
+      if (outcome !== "unasked") return outcome === "done";
+    }
     const done = await onnames(next);
     if (done) [replaced, timing] = [old, null];
     return done;
@@ -209,9 +217,7 @@
   const wanted = $derived(fileNameFor(rows, context));
 
   async function rename(name: string): Promise<void> {
-    const old = file;
-    // The file first: if that is not possible, nothing has changed.
-    if (await onrename(name)) await onnames(afterRename(rows, old, name));
+    await onrename(name, afterRename(rows, file, name));
   }
 
   // A kind of the project's own

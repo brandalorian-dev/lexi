@@ -571,6 +571,12 @@ pub(super) fn link_to(target: &str, words: &str) -> Option<String> {
     Some(inline(&content, Style::Markdown, false))
 }
 
+/// Plain text as it is written in a paragraph.
+pub(super) fn plain(words: &str) -> Option<String> {
+    let content = BlockContent::paragraph(words).ok()?;
+    Some(inline(&content, Style::Markdown, false))
+}
+
 /// The text cut at run boundaries, each piece with its marks.
 fn pieces(text: &str, runs: &[Run]) -> Vec<(std::ops::Range<usize>, Marks)> {
     let mut out = Vec::new();

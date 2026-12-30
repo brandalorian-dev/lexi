@@ -43,6 +43,9 @@ pub struct Undo {
     /// For an operation that has changed nothing but moments.
     #[serde(default)]
     moments: Option<super::moments::Before>,
+    /// What has happened to links and headers besides, the other way round.
+    #[serde(default)]
+    pub(super) work: Option<super::rework::Work>,
 }
 
 impl Undo {
@@ -68,7 +71,7 @@ impl Undo {
         }
     }
 
-    fn empty() -> Self {
+    pub(super) fn empty() -> Self {
         Self {
             items: Vec::new(),
             folders: Vec::new(),
@@ -79,6 +82,7 @@ impl Undo {
             changed: None,
             compendium: None,
             moments: None,
+            work: None,
         }
     }
 }

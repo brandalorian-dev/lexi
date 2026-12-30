@@ -13,11 +13,37 @@ pub mod fragment;
 mod json;
 mod session;
 
-use lexi_core::Marks;
 use lexi_core::metadata::{Bond, Times};
+use lexi_core::{LinkWords, Marks, Rework};
 use wasm_bindgen::prelude::{JsError, wasm_bindgen};
 
 use crate::session::Session;
+
+/// What happens to the links to some entries, built entry by entry.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct LinkRework {
+    rework: Rework,
+}
+
+#[wasm_bindgen]
+impl LinkRework {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> LinkRework {
+        LinkRework::default()
+    }
+
+    /// Links that name one of `targets` and show words in `old` show those in `new`.
+    pub fn say(&mut self, targets: Vec<String>, old: Vec<String>, new: Vec<String>) {
+        let words = old.into_iter().zip(new).collect();
+        self.rework.add(targets, LinkWords::Say(words));
+    }
+
+    /// Those that name one of `targets` go, and their words stay.
+    pub fn remove(&mut self, targets: Vec<String>) {
+        self.rework.add(targets, LinkWords::Remove);
+    }
+}
 
 /// Blocks to paste, built piece by piece.
 #[wasm_bindgen]
@@ -130,6 +156,31 @@ impl Editor {
     #[wasm_bindgen(js_name = followLinks)]
     pub fn follow_links(&mut self, old: Vec<String>, new: Vec<String>) {
         self.session.follow_links(old, new);
+    }
+
+    /// Takes over what has happened on disk to the words of links to some entries, in the undo
+    /// history too, and to the names and fields in the header if the texts `before` and `after`
+    /// are given. Links to the files `old` name those in `new` then. With `back` the last such
+    /// change is taken back.
+    #[wasm_bindgen(js_name = followRework)]
+    pub fn follow_rework(
+        &mut self,
+        rework: &LinkRework,
+        before: Option<String>,
+        after: Option<String>,
+        old: Vec<String>,
+        new: Vec<String>,
+        back: bool,
+    ) -> Result<(), JsError> {
+        let header = before.as_deref().zip(after.as_deref());
+        let rework = rework.rework.clone();
+        js(self.session.follow_rework(rework, header, (old, new), back))
+    }
+
+    /// The file says `after` now, which Lexi has written. If the document says the same, it is
+    /// written like that from now on. Returns whether it does.
+    pub fn adopt(&mut self, after: &str) -> bool {
+        self.session.adopt(after)
     }
 
     /// Whether a file that had the text `before` has `after` only because its title and these

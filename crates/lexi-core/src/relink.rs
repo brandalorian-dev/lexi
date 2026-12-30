@@ -147,7 +147,7 @@ fn without_links(runs: &[Run], len: usize) -> Option<Vec<Run>> {
 }
 
 /// Which runs each link has: one can go on with other formatting.
-fn linked(runs: &[Run]) -> Vec<Vec<usize>> {
+pub(crate) fn linked(runs: &[Run]) -> Vec<Vec<usize>> {
     let mut all: Vec<Vec<usize>> = Vec::new();
     for (i, run) in runs
         .iter()

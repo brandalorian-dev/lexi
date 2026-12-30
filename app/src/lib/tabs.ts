@@ -15,6 +15,7 @@ import {
   fileName,
   NO_FILE,
   reason,
+  type Along,
   type Ask,
   type DocumentView,
   type FileBackend,
@@ -101,6 +102,8 @@ export interface Relocated {
   readonly links: LinkChanges;
   /** For a moment of the project that has another name, and the open files that it has it in. */
   readonly moment?: { readonly names: MomentNames; readonly isIn: (path: string) => boolean } | null;
+  /** What else has happened to the file that was at this path, if anything. */
+  readonly along?: (path: string) => Along | null;
 }
 
 /** Of a command that never waits for the user. */
@@ -468,17 +471,21 @@ export class Tabs<D extends TabDocument> {
         const names = new Set(open.filter(isOurs).flatMap((tab) => tab.file.linkNames));
         const ours = new Set(held.filter((h) => isOurs(h.tab)).map((h) => h.tab));
         ran = true;
-        const { moves, links, moment = null } = await run([...names]);
+        const { moves, links, moment = null, along = () => null } = await run([...names]);
         const gone = new Set<Tab<D>>();
         const follow: Array<() => void> = [];
-        if (links.length > 0) for (const tab of linked) follow.push(await tab.file.followed(null, links));
+        for (const tab of linked) {
+          const more = along(tab.state.path ?? "");
+          if (links.length > 0 || more) follow.push(await tab.file.followed(null, links, null, more));
+        }
         for (const { tab, at, rest } of held) {
           const to = moves.get(at);
           if (to === null) gone.add(tab);
           else {
             const now = to === undefined ? null : rest === "" ? to : fullPath(to, rest);
             const names = moment?.isIn(rest === "" ? at : fullPath(at, rest)) ? moment.names : null;
-            follow.push(await tab.file.followed(now, ours.has(tab) ? links : [], names));
+            const more = ours.has(tab) ? along(rest === "" ? at : fullPath(at, rest)) : null;
+            follow.push(await tab.file.followed(now, ours.has(tab) ? links : [], names, more));
           }
         }
         // The user goes on writing meanwhile: what an input method has not given yet would be
