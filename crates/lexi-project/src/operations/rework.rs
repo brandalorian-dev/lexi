@@ -92,7 +92,8 @@ pub struct Work {
     pub headers: Vec<String>,
     /// Files move first, and without that nothing is to be done.
     pub(super) waits: bool,
-    /// The files that change, with the versions they have before.
+    /// The files that change, with the versions they have before; also those in `within`, which
+    /// can be left behind.
     pub(super) files: Vec<(String, String)>,
     /// What files are to say; for those here that counts.
     pub(super) texts: Vec<Kept>,
@@ -122,10 +123,12 @@ impl Work {
         self.within.iter().any(|w| same_or_in(path, w))
     }
 
-    /// The same without what belongs to entries whose files have not moved.
+    /// The same without what belongs to entries whose files have not moved. Links from what
+    /// was left behind go too.
     pub(super) fn retain(&mut self, has_moved: impl Fn(&str) -> bool) {
         if self.waits {
             self.links.retain(|entry| has_moved(&entry.path));
+            self.within.retain(|path| has_moved(path));
         }
     }
 
@@ -276,7 +279,7 @@ impl Project {
         }
         let is_changed = |path: &str, contents: &Contents| {
             work.texts.iter().any(|t| t.path == path)
-                || (!work.is_within(path) && names(contents).any(|n| rework.of(&n).is_some()))
+                || names(contents).any(|n| rework.of(&n).is_some())
         };
         let files = index.files().filter_map(|f| {
             let contents = index.contents(&f.path)?;

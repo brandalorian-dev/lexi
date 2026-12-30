@@ -592,6 +592,8 @@ export interface Done {
   readonly work: Work | null;
   /** The files in which links have changed, with the versions they have now. */
   readonly written: ReadonlyArray<readonly [path: string, version: string]>;
+  /** The files that say the same as before, although others with such links changed. */
+  readonly stayed: readonly string[];
   /** What the backend needs to undo it, or null if nothing has changed that can be undone. */
   readonly undo: unknown;
 }

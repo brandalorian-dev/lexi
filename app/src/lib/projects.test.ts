@@ -35,7 +35,7 @@ function setup() {
     if (!project) throw new FileError("notAProject", "no");
     return project;
   };
-  const did = (moved: Done["moved"], failed: Done["failed"] = null): Done => ({ moved, failed, unordered: [], untitled: [], unrecorded: false, unlinked: [], unrenamed: [], moments: null, momentsIn: null, links: [], work: null, written: [], undo: null });
+  const did = (moved: Done["moved"], failed: Done["failed"] = null): Done => ({ moved, failed, unordered: [], untitled: [], unrecorded: false, unlinked: [], unrenamed: [], moments: null, momentsIn: null, links: [], work: null, written: [], stayed: [], undo: null });
   const put = (root: string, place: string, item: ProjectItem): void => {
     const into = (of: readonly ProjectItem[]): ProjectItem[] =>
       of.map((i) => ({ ...i, items: i.path === place ? [...i.items, item] : into(i.items) }));
@@ -469,7 +469,7 @@ describe("links in the header of another file", () => {
     t.disk.files.set(`/Saga/${END}`, "@Book 1;");
     await t.tabs.openNamed(`/Saga/${END}`);
     t.backend.changeMoments = async () => ({
-      ...{ moved: [], failed: null, unordered: [], untitled: [], unrecorded: false, unlinked: [], links: [], work: null, written: [], undo: null },
+      ...{ moved: [], failed: null, unordered: [], untitled: [], unrecorded: false, unlinked: [], links: [], work: null, written: [], stayed: [], undo: null },
       ...{ unrenamed: [END], moments: ["Book 1", "One"], momentsIn: null },
     });
     expect(await t.p.changeMoments({ rename: ["Book 1", "One"] })).toBeNull();
@@ -662,6 +662,68 @@ describe("an entry that something links to", () => {
     expect(t.state().last).toMatchObject({ text: "Changed the rank Lieutenant to Warden", paths: [GUARD, MARA] });
     expect(await t.p.changeRank(GUARD, change)).toBe("done");
     expect(t.changedEntries[1]?.[1][1]).toMatchObject({ links: "keep", names: [{ name: "Warden", after: "Book 1" }, { name: "Lieutenant", until: "Book 1" }] });
+  });
+
+  it("goes by what was just written in open files", async () => {
+    const t = await open();
+    const onDisk: Array<string | undefined> = [];
+    const { lookAtEntry, lookAtMembers, lookAtLinksInto } = t.backend;
+    const look = <A extends unknown[], R>(ask: (...args: A) => R) => (...args: A): R => {
+      onDisk.push(t.disk.files.get(`/Saga/${START}`));
+      return ask(...args);
+    };
+    Object.assign(t.backend, { lookAtEntry: look(lookAtEntry), lookAtMembers: look(lookAtMembers), lookAtLinksInto: look(lookAtLinksInto) });
+    await t.p.openAt(START);
+    t.view().type(" [[Mara]]");
+    await t.rename("Nora");
+    t.view().type("!");
+    await t.p.changeRank(GUARD, { field: "Ranks and positions", at: 1, name: "Name", text: "Warden", rank: { Name: "Lieutenant" } });
+    t.view().type("?");
+    t.p.select(MARA);
+    await t.p.archive();
+    expect(onDisk).toEqual(["text of Start [[Mara]]", "text of Start [[Mara]]!", "text of Start [[Mara]]!?"]);
+  });
+
+  it("keeps the names that its open document has when a rank changes", async () => {
+    const t = await open();
+    const rank = { name: "Lieutenant", kind: "formal rank" };
+    t.entries.set(MARA, linked(MARA, [rank], []));
+    await t.p.openAt(MARA);
+    t.view().names = [{ name: "Red", kind: "nickname" }, rank];
+    t.namesAnswers.push({ choice: "correct" });
+    await t.p.changeRank(GUARD, { field: "Ranks and positions", at: 1, name: "Name", text: "Warden", rank: { Name: "Lieutenant" } });
+    expect(t.changedEntries[0]?.[1][1]?.names).toMatchObject([{ from: 0, name: "Red" }, { from: 1, name: "Warden" }]);
+  });
+
+  it("gives an open file back the links that were removed when that is undone", async () => {
+    const t = await open();
+    const start = `/Saga/${START}`;
+    t.disk.files.set(start, "[[Mara]](Mara) ran");
+    const { changeEntries, undo } = t.backend;
+    const write = (now: string): Pick<Done, "written"> => {
+      t.disk.files.set(start, now);
+      return { written: [[START, now]] };
+    };
+    t.backend.changeEntries = async (...args) => {
+      const done = await changeEntries(...args);
+      return { ...done, work: { ...done.work!, links: [{ targets: ["Mara"], words: null }] }, ...write("Mara ran") };
+    };
+    t.backend.undo = async (...args) => {
+      const text = t.disk.files.get(start);
+      const done = await undo(...args);
+      const work = { links: [{ targets: ["Mara"], words: [] }], within: [], back: true, headers: [] };
+      return { ...done, work, ...write(`[[Mara]](Mara)${text?.slice(4)}`) };
+    };
+    await t.p.openAt(START);
+    t.p.toggle("Compendium");
+    t.p.select(MARA);
+    t.answers.push("remove");
+    await t.p.archive();
+    expect(t.view().text).toBe("Mara ran");
+    t.view().type(" off");
+    await t.p.undo();
+    expect(t.view().text).toBe("[[Mara]](Mara) ran off");
+    expect(t.disk.files.get(start)).toBe("[[Mara]](Mara) ran off");
   });
 
   it("asks about the links when it is archived or deleted", async () => {

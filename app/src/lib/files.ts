@@ -119,6 +119,8 @@ export interface Along {
   readonly hasHeader: boolean;
   /** The version of it that Lexi has written, if it has. */
   readonly written: Version | null;
+  /** Lexi has left it as it is on purpose, although links like its own changed elsewhere. */
+  readonly stays?: boolean;
 }
 
 /** The name that a moment had, and the one it has now. */
@@ -505,6 +507,20 @@ export class DocumentFile {
   async holdForLinks(): Promise<boolean> {
     if (this.busy) return false;
     this.busy = true;
+    await this.writeQuietly();
+    await this.readHeld();
+    return true;
+  }
+
+  /** Saves what can be saved without asking. */
+  async saveQuietly(): Promise<void> {
+    if (this.busy || this.isSafe) return;
+    this.busy = true;
+    await this.writeQuietly();
+    this.release();
+  }
+
+  private async writeQuietly(): Promise<void> {
     try {
       if (this.autosaving) await this.autosaving;
       await this.view.finishComposition();
@@ -514,8 +530,6 @@ export class DocumentFile {
     } catch (error) {
       this.saveFailed(error);
     }
-    await this.readHeld();
-    return true;
   }
 
   private async readHeld(): Promise<void> {
@@ -574,6 +588,7 @@ export class DocumentFile {
   ): void {
     const isSaved = !this.hasUnsaved();
     const isChanged = before !== null && now !== null && now.version !== this.version;
+    const own = along?.stays && isSaved && before !== null && now !== null && !isChanged ? this.view.markdown() : null;
     if (isChanged) this.view.followTitle(before, now.text);
     let isBroken = false;
     if (along && (along.rework || along.hasHeader)) {
@@ -587,6 +602,11 @@ export class DocumentFile {
       }
     } else if (links.length > 0) this.view.followLinks(links);
     if (moment) this.view.followMoment(moment);
+    if (own !== null) {
+      // What only an undo would bring back has followed, and the page says what the file does.
+      const followed = this.view.markdown();
+      if (followed !== own && !this.view.takeLinks(followed, own)) this.view.reload(own);
+    }
     if (isChanged) {
       const { version, text } = now;
       const isSame = (): boolean => isSaved && this.view.markdown() === text;

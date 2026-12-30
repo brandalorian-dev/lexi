@@ -96,6 +96,11 @@ fn opened(root: &Path, index: &Index) -> Project {
 /// An entry with the links to it; `None` if the file is none.
 #[tauri::command(async)]
 pub fn look_at_entry(indexes: State<'_, Indexes>, root: &Path, path: &str) -> Option<EntryData> {
+    // Most files that get another name are none, and need not wait.
+    if !indexes.ask(root, |index| index.form_of(path).is_some())? {
+        return None;
+    }
+    indexes.catch_up(root);
     let entry = indexes.ask(root, |index| {
         EntryData::new(index, &opened(root, index), index.file(path)?)
     });
@@ -109,6 +114,7 @@ pub fn look_at_members(
     root: &Path,
     organization: &str,
 ) -> Vec<EntryData> {
+    indexes.catch_up(root);
     let members = indexes.ask(root, |index| {
         let project = opened(root, index);
         let members = index.members_of(organization).into_iter();
@@ -126,6 +132,7 @@ pub fn look_at_links_into(
     paths: Vec<String>,
 ) -> IntoData {
     let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+    indexes.catch_up(root);
     let into = indexes.ask(root, |index| index.links_into(&paths, false));
     into.unwrap_or_default().into()
 }

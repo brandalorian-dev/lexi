@@ -103,6 +103,14 @@ impl Indexes {
         Some(question(&index))
     }
 
+    /// Waits until the index knows what is in the files now, for a question whose answer
+    /// decides what is changed.
+    pub fn catch_up(&self, root: &Path) {
+        if let Some(project) = self.of(root) {
+            project.follow(None);
+        }
+    }
+
     /// To call before the tree of an open project is read; `None` if it is not open.
     pub fn reading(&self, root: &Path) -> Option<Reading> {
         let project = self.of(root)?;
@@ -290,6 +298,13 @@ mod tests {
         fs::write(&path, "[[Chapter 1]] [[Chapter 1]]").unwrap();
         indexes.written();
         wait_for(&indexes, "a written file is not there", |i| links(i) == 2);
+
+        fs::write(&path, "[[Chapter 1]]").unwrap();
+        indexes.catch_up(root);
+        assert_eq!(indexes.ask(root, links), Some(1), "it did not wait");
+        fs::write(&path, "[[Chapter 1]] [[Chapter 1]]").unwrap();
+        indexes.catch_up(root);
+        assert_eq!(indexes.ask(root, links), Some(2));
 
         // While an operation runs, nothing is read.
         let operating = indexes.operating(root);

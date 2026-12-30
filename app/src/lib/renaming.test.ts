@@ -108,10 +108,11 @@ describe("another name for the file", () => {
     expect(file).toBe("Nora V. Voss");
     expect(rows.find((r) => r.kind === "given name")?.name).toBe("Nory");
     expect(Object.fromEntries(say)).toMatchObject({ Mara: "Nory", "Mara Voss": "Nora V. Voss" });
-    // An empty field changes nothing.
+    // An empty field is as if the user had left it alone, for the names and the words.
     const empty = corrected(plan, plan.lines.map((l) => ({ ...l, after: "" })), of.into);
+    expect(empty).toEqual(corrected(plan, plan.lines, of.into));
     expect(empty.file).toBe("Nora Voss");
-    expect(empty.say).toEqual([]);
+    expect(Object.fromEntries(empty.say)).toMatchObject({ Mara: "Nora" });
   });
 
   it("keeps the old names until a moment", () => {

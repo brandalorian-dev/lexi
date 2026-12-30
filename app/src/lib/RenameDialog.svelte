@@ -20,9 +20,15 @@
   let mentions = $state<number | null>(null);
   let message = $state("");
 
-  const shown = $derived(shownLines(lines));
+  /** By their numbers: a line stays while the user types in it, whatever it says meanwhile. */
+  const shown = $derived.by(() => {
+    const all = question?.lines ?? [];
+    const those = new Set(shownLines(all));
+    return new Set(all.flatMap((line, i) => (those.has(line) ? [i] : [])));
+  });
   const stays = $derived((question?.others ?? 0) > 0);
   const holders = $derived(choice === "keep" ? (question?.holders.filter((h) => !h.isPast) ?? []) : (question?.holders ?? []));
+  const lacksName = $derived(choice === "correct" && lines.some((l, i) => shown.has(i) && l.after.trim() === ""));
   const lacksMoment = $derived(choice === "keep" && until === null);
   const lacksHolders = $derived(choice !== "leave" && (question?.holders.length ?? 0) > 0 && holders.every((h) => without.has(h.path)));
 
@@ -52,7 +58,7 @@
 
   function submit(e: Event): void {
     e.preventDefault();
-    if (lacksMoment || lacksHolders) return;
+    if (lacksName || lacksMoment || lacksHolders) return;
     result = { choice, lines, until, without };
     dialog.close();
   }
@@ -91,13 +97,13 @@
           </label>
         {/each}
       </div>
-      {#if choice === "correct" && shown.length > 0}
+      {#if choice === "correct" && shown.size > 0}
         <div class="scroll">
           <table>
             <thead><tr><th>Name</th><th>Before</th><th>After</th><th>In the text</th></tr></thead>
             <tbody>
               {#each lines as line, i (i)}
-                {#if shown.includes(line)}
+                {#if shown.has(i)}
                   <tr>
                     <td>{line.label}</td>
                     <td>{line.before}</td>
@@ -148,7 +154,7 @@
         </ul>
       {/if}
       <div class="choices">
-        <button type="submit" disabled={lacksMoment || lacksHolders}>{question.button}</button>
+        <button type="submit" disabled={lacksName || lacksMoment || lacksHolders}>{question.button}</button>
         <button type="button" onclick={() => dialog.close()}>Cancel</button>
       </div>
     </form>

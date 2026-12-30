@@ -3,6 +3,7 @@
 import type { Bond, LinkChange } from "./details";
 import type { StyleValues } from "./engine";
 import { FileError, type Expect, type FileBackend, type LinkChanges, type MomentNames, type Rework } from "./files";
+import type { NameEntry } from "./names";
 import type { Copy, CopyStore } from "./recovery";
 import type { Spot } from "./session";
 import type { TabDocument } from "./tabs";
@@ -33,8 +34,9 @@ export class FakeView implements TabDocument {
     this.type(field);
   }
   /** Its links stand in the text here, all without a kind. */
+  names: NameEntry[] = [];
   get metadata() {
-    return { names: [], links: Array.from(this.text.matchAll(/\[\[(.*?)\]\]/g), ([, target = ""]) => ({ target, kind: null, note: null, after: null, until: null })) };
+    return { names: this.names, links: Array.from(this.text.matchAll(/\[\[(.*?)\]\]/g), ([, target = ""]) => ({ target, kind: null, note: null, after: null, until: null })) };
   }
   changeLinks(targets: readonly string[], { kind }: Bond, change: LinkChange): string | null {
     if (this.text.startsWith("locked")) return "it is locked";

@@ -348,6 +348,9 @@ impl Project {
         if let (Ok(done), Some(work)) = (&done, &mut pending.work) {
             let moved = |path: &str| done.moved.iter().any(|(from, _)| same_or_in(path, from));
             work.retain(moved);
+            if work.waits && done.moved.is_empty() {
+                pending.work = None;
+            }
         }
         let done = done.map(|mut done| {
             self.follow_links(index, files, &pending, &mut done);
@@ -422,20 +425,38 @@ impl Project {
             let new = undo.links.iter().map(|(new, _)| new);
             let mixed: HashSet<&String> = new.filter(|n| known.contains(n)).collect();
             let mixed = |c: &Contents| !mixed.is_empty() && names(c).any(|n| mixed.contains(&n));
+            // Their words too: a link to the entry can have shown its new name before.
+            let rework = undo.work.as_ref().map(Work::rework).unwrap_or_default();
+            let is_linked = |path: &str, c: &Contents| {
+                work.is_some()
+                    && !along.is_within(path)
+                    && names(c).any(|n| rework.of(&n).is_some())
+            };
+            let written: HashSet<&String> = done.written.iter().map(|(path, _)| path).collect();
+            let mut stay = Vec::new();
             for file in index.files() {
-                if work.is_none()
-                    && index.contents(&file.path).is_some_and(mixed)
+                let Some(contents) = index.contents(&file.path) else {
+                    continue;
+                };
+                let is_mixed = mixed(contents);
+                if (is_mixed || is_linked(&file.path, contents))
                     && let Some(path) = place_after(done, &file.path)
-                    && !undo.texts.iter().any(|k| k.path == path)
+                    // For those that have changed, `back` has looked.
+                    && !written.contains(&path)
                     && let Ok((text, version)) = file::read(&self.root().join(&path))
+                    && (is_mixed || with_rework(&text, &rework).0 != text)
                 {
-                    undo.texts.push(Kept {
+                    stay.push(Kept {
                         path,
                         version: version.as_str().to_owned(),
+                        after: work.map(|_| text.clone()),
                         text,
-                        after: None,
                     });
                 }
+            }
+            match &mut undo.work {
+                Some(work) => work.texts.extend(stay),
+                None => undo.texts.extend(stay),
             }
             done.undo = Some(undo);
         }
@@ -485,6 +506,9 @@ impl Project {
             let text = |before: &str| along.text(&file.path, before, &relink, noted, is_same);
             match self.change_links_in(&path, text) {
                 Ok((changed, failed)) => {
+                    if changed.is_none() && failed == 0 && noted.is_some() {
+                        done.stayed.push(path.clone());
+                    }
                     all.extend(changed);
                     fails |= failed > 0;
                 }
@@ -716,7 +740,7 @@ impl Project {
         let plan = Plan::new(&places, &targets, &HashMap::new());
         if let Some(work) = &mut work {
             // Without its operation nothing is to be done.
-            let is_gone = |path: &str| !files.iter().any(|f| f.path == path);
+            let is_gone = |path: &str| !files.iter().any(|f| same_or_in(&f.path, path));
             work.retain(is_gone);
             let is_done = !work.waits || !work.links.is_empty() || !steps.is_empty();
             if !is_done {

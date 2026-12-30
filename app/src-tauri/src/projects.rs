@@ -205,6 +205,8 @@ pub struct DoneData {
     work: Option<WorkData>,
     /// The files in which links have changed, with their versions now.
     written: Vec<(String, String)>,
+    /// The files whose links and words are as they were, although others like them changed.
+    stayed: Vec<String>,
     /// For `undo_operation`; the interface only keeps it.
     undo: Option<Undo>,
 }
@@ -279,6 +281,7 @@ impl From<Done> for DoneData {
             links: done.links,
             work: done.work.map(WorkData::from),
             written: done.written,
+            stayed: done.stayed,
             undo: done.undo,
         }
     }

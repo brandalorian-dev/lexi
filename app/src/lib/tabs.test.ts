@@ -834,6 +834,21 @@ describe("operations on open files", () => {
       expect(t.disk.files.get("/a.md")).toBe("[[Nora]](Nora) ran off");
     });
 
+    it("leave a document as it is whose file stays, also what it says of its own", async () => {
+      // Undoing Mara > Nora: the one here said Nora before.
+      const back = { links: [{ targets: ["Mara"], words: [["Nora", "Mara"]] }], back: true } as const;
+      const run = (t: ReturnType<typeof setup>, along: Along) =>
+        t.tabs.relocate([], "/", async () => ({ moves: new Map(), links: [["Nora", "Mara"]], along: () => along }), nothing);
+      for (const rework of [null, back]) {
+        const t = await open("[[Nora]](Nora) ran");
+        t.view().undoneLinks = ["Nora"];
+        await run(t, { rework, hasHeader: false, written: null, stays: true });
+        expect(t.view().text).toBe("[[Nora]](Nora) ran");
+        expect(t.view().undoneLinks).toEqual(["Mara"]);
+        expect(t.state().active?.file).toMatchObject({ dirty: false, conflict: null, news: null });
+      }
+    });
+
     it("read the file again if another program was there, or the document cannot follow", async () => {
       const t = await open("[[Mara]](Mara) ran");
       await rework(t, "[[Nora]](Nora) walked", { written: "another" });

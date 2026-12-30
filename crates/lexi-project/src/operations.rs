@@ -151,6 +151,8 @@ pub struct Done {
     pub work: Option<Work>,
     /// The files in which links have changed, with the versions they have now.
     pub written: Vec<(String, String)>,
+    /// The files that say the same as before, although other files with such links changed.
+    pub stayed: Vec<String>,
     /// The name that a moment had, and what it is called now or what has taken its place.
     pub moments: Option<(String, String)>,
     /// The only files in which it is that name now. The others can have had it before, for

@@ -231,6 +231,86 @@ fn links_go_when_an_entry_does() {
 }
 
 #[test]
+fn what_is_left_behind_loses_its_links_too() {
+    let temp = Temp::new();
+    let project = story(&temp);
+    let paths = [MARA, TOM];
+    let changes = paths.map(|path| EntryChange {
+        path: path.to_owned(),
+        ..only(LinksTo::Remove)
+    });
+    let mut index = Index::new(project.root());
+    let delete = |p: &Project| {
+        p.delete_with(&paths, |file| match file.ends_with("Tom.md") {
+            true => Err(OperationError::Fixed),
+            false => Ok(fs::remove_file(file)?),
+        })
+    };
+    let done = project
+        .reworking(&mut index, &[], Action::Delete(&paths), &changes, delete)
+        .unwrap();
+    assert!(done.failed.is_some());
+    assert_eq!(done.work.unwrap().within, [MARA]);
+    assert!(!text(&project, TOM).contains("[["));
+    assert!(text(&project, A).contains("[[Tom]]"));
+}
+
+#[test]
+fn an_undo_that_is_not_possible_changes_nothing() {
+    for links in [say(), LinksTo::Remove] {
+        let temp = Temp::new();
+        let project = story(&temp);
+        let before = texts(&project);
+        let done = run(&project, RENAME, &[change(links)]).unwrap();
+        let back = done.undo.unwrap();
+        let after = texts(&project);
+        // Another program has made a file with the old name.
+        put_file(&project, MARA, "Another.\n");
+        let undone = undo(&project, &back);
+        assert!(undone.failed.is_some());
+        assert_eq!((undone.moved, undone.work), (vec![], None));
+        assert!(!project.has_unfinished_links());
+        fs::remove_file(project.root().join(MARA)).unwrap();
+        assert_eq!(texts(&project), after);
+        // Then it can be tried again.
+        undo(&project, &back);
+        assert_eq!(texts(&project), before);
+    }
+}
+
+#[test]
+fn undoing_leaves_links_alone_that_said_the_new_name_before() {
+    // One leads nowhere yet, and one shows the new name of the entry.
+    let cases = [
+        (RENAME, "[[Nora Voss]] and [[Nora Voss|Nora]]\n"),
+        (
+            Action::Stay,
+            "[[Mara Voss|Nora]] and [[Mara Voss|Nora Voss]]\n",
+        ),
+    ];
+    for (action, own) in cases {
+        for more in ["", "\nMore.\n"] {
+            let temp = Temp::new();
+            let project = story(&temp);
+            put_file(&project, B, own);
+            let before = texts(&project);
+            let done = run(&project, action, &[change(say())]).unwrap();
+            assert_eq!(text(&project, B), own);
+            if action == Action::Stay {
+                put_file(&project, B, &format!("{own}{more}"));
+            }
+            let undone = undo(&project, &done.undo.unwrap());
+            assert_eq!(undone.stayed, [B]);
+            if action == Action::Stay {
+                assert_eq!(text(&project, B), format!("{own}{more}"));
+                put_file(&project, B, own);
+            }
+            assert_eq!(texts(&project), before);
+        }
+    }
+}
+
+#[test]
 fn it_is_finished_after_a_crash() {
     let cases = [
         (RENAME, change(say())),

@@ -186,7 +186,10 @@ export interface ProjectTabs {
     root: string,
     run: (names: string[]) => Promise<Relocated>,
     settled: () => void,
+    changed?: readonly string[],
   ): Promise<boolean>;
+  /** Saves the open files in a folder that can be saved without asking. */
+  saveIn(root: string): Promise<void>;
   look(appeared: readonly string[]): Promise<void>;
   /** Changes the document of a file and saves it. False if the file is not open. */
   changeDocument(
@@ -211,6 +214,8 @@ export interface LastOperation {
   readonly text: string;
   /** Where the items are that it was about. */
   readonly paths: readonly string[];
+  /** The files whose links or words it changed. Undoing changes them again. */
+  readonly written: readonly string[];
   /** What the backend needs to undo it. */
   readonly undo: unknown;
 }
@@ -264,7 +269,7 @@ const UNREADABLE = "The project could not be read again";
 /** What the operations are called when they fail. */
 type Verb = "moved" | "archived" | "restored" | "deleted";
 
-const NOTHING_DONE: Done = { moved: [], failed: null, unordered: [], untitled: [], unrecorded: false, unlinked: [], unrenamed: [], moments: null, momentsIn: null, links: [], work: null, written: [], undo: null };
+const NOTHING_DONE: Done = { moved: [], failed: null, unordered: [], untitled: [], unrecorded: false, unlinked: [], unrenamed: [], moments: null, momentsIn: null, links: [], work: null, written: [], stayed: [], undo: null };
 
 /** An operation on the items at `paths`. `names` are what links in open documents name. */
 type Run = (root: string, paths: string[], names: readonly string[]) => Promise<Done>;
@@ -309,16 +314,19 @@ function openingFailed(root: string, error: unknown): string {
 
 /** What an operation has done to a file by its full path, besides moving it and changing where links lead. */
 function alongOf(done: Done, root: string): (path: string) => Along | null {
-  const { work, written } = done;
-  if (!work) return () => null;
+  const { work, written, stayed } = done;
+  if (!work && stayed.length === 0) return () => null;
   const versions = new Map(written);
   return (path) => {
     const place = placeIn(root, path);
     if (place === null) return null;
-    const isWithin = work.within.some((folder) => isIn(place, folder));
-    // The version is that of the file where it is now.
+    // The versions are those of the files where they are now.
     const now = placeAfter(done, place);
-    return { rework: isWithin ? null : work, hasHeader: work.headers.includes(place), written: (now !== null && versions.get(now)) || null };
+    const stays = now !== null && stayed.includes(now);
+    if (!work) return stays ? { rework: null, hasHeader: false, written: null, stays } : null;
+    const isWithin = work.within.some((folder) => isIn(place, folder));
+    const hasHeader = work.headers.includes(place);
+    return { rework: isWithin ? null : work, hasHeader, written: (now !== null && versions.get(now)) || null, stays };
   };
 }
 
@@ -926,16 +934,27 @@ export class Projects {
   /** An entry with the links to it, as its document says if it is open. Null if the file is none. */
   private async linkedEntry(path: string, names?: readonly NameEntry[]): Promise<LinkedEntry | null> {
     const { project } = this.state;
-    const entry = project && (await this.backend.lookAtEntry(project.root, path));
-    if (!entry) return null;
-    let own = names;
-    if (!own) {
-      await this.tabs.changeDocument(fullPath(project.root, path), async ({ metadata }) => {
-        own = metadata?.names;
-        return null;
-      });
-    }
-    return { ...entry, names: own ?? entry.names };
+    if (!project) return null;
+    // Links that were just written count too.
+    await this.saveOpen(project.root);
+    const entry = await this.backend.lookAtEntry(project.root, path);
+    return entry && (names ? { ...entry, names } : this.asOpen(project.root, entry));
+  }
+
+  /** Saves what is open, in turn with the files that the user has clicked. */
+  private saveOpen(root: string): Promise<void> {
+    this.opening = this.opening.then(() => this.tabs.saveIn(root));
+    return this.opening;
+  }
+
+  /** The entry with the names in its document if it is open: not all of it may be on disk. */
+  private async asOpen(root: string, entry: LinkedEntry): Promise<LinkedEntry> {
+    let names: readonly NameEntry[] | undefined;
+    await this.tabs.changeDocument(fullPath(root, entry.path), async ({ metadata }) => {
+      names = metadata?.names;
+      return null;
+    });
+    return { ...entry, names: names ?? entry.names };
   }
 
   /** What every question about names has in common. */
@@ -1038,7 +1057,10 @@ export class Projects {
     return this.outcome(path, async () => {
       const { project } = this.state;
       if (!project) return "unasked";
-      const holders = holdersOf(await this.backend.lookAtMembers(project.root, path), change);
+      const { root } = project;
+      await this.saveOpen(root);
+      const members = await this.backend.lookAtMembers(root, path);
+      const holders = holdersOf(await Promise.all(members.map((m) => this.asOpen(root, m))), change);
       if (holders.length === 0) return "unasked";
       const [old, now] = [change.rank[change.name] ?? "", change.text.trim()];
       const one = holders.length === 1;
@@ -1102,6 +1124,7 @@ export class Projects {
   private async askAboutLinks(items: readonly ProjectItem[], title: string, text: string, verb: "Archive" | "Delete"): Promise<"keep" | "remove" | false | null> {
     const { project } = this.state;
     if (!project) return null;
+    await this.saveOpen(project.root);
     const into = await this.backend.lookAtLinksInto(
       project.root,
       items.map((i) => i.path),
@@ -1184,7 +1207,7 @@ export class Projects {
       if (!last || !project) return;
       const { selects } = this;
       try {
-        const done = await this.change(last.paths, (root, _, names) => this.backend.undo(root, last.undo, names));
+        const done = await this.change(last.paths, (root, _, names) => this.backend.undo(root, last.undo, names), undefined, {}, last.written);
         if (done?.failed) {
           const { path, error } = done.failed;
           const name = findItem(this.state.project?.items ?? [], path)?.name ?? path;
@@ -1558,13 +1581,15 @@ export class Projects {
   /**
    * Runs an operation that changes where items are. Their open files are saved before, and
    * the tabs, the open folders and the selection follow. With `said` it can be undone.
-   * `then` is set along with the new tree. Null if the user cancelled.
+   * `then` is set along with the new tree. `changed` are other files that it is known to
+   * change. Null if the user cancelled.
    */
   private async change(
     items: readonly string[],
     run: Run,
     said?: Said,
     then: Partial<ProjectsState> = {},
+    changed: readonly string[] = [],
   ): Promise<Done | null> {
     const { project } = this.state;
     if (!project) return null;
@@ -1602,11 +1627,14 @@ export class Projects {
             const { undo, moved } = done;
             let last: LastOperation | null =
               // For a moment all files were held, and are again to undo it, as are entries whose names changed.
-              said && undo ? { text: said(done, now), paths: this.placesOf(done, paths), undo } : null;
+              said && undo
+                ? { text: said(done, now), paths: this.placesOf(done, paths), written: done.written.map(([path]) => path), undo }
+                : null;
             // Nothing has changed, so what was before can still be undone.
             if (done.failed && moved.length === 0) last = this.state.last;
             this.set({ ...this.after(done, paths, now, stays), last, ...then });
           },
+          changed,
         );
       } finally {
         this.changing = false;

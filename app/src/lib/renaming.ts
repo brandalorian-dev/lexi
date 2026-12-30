@@ -303,19 +303,23 @@ export function wordPairs(lines: readonly NameLine[], into: LinksInto): WordPair
   return pairs;
 }
 
-/** The names, the name of the file and the words, with what the user has corrected in `lines`. */
+/**
+ * The names, the name of the file and the words, with what the user has corrected in `lines`.
+ * A name left empty is the one that was suggested.
+ */
 export function corrected({ rows, file, lines: were }: Renaming, lines: readonly NameLine[], into: LinksInto): {
   rows: readonly NameRow[];
   file: string;
   say: WordPairs;
 } {
-  const changed = lines.filter((l, i) => l.after.trim() !== "" && l.after !== were[i]?.after);
-  const texts = new Map(changed.flatMap((l) => (l.row === null ? [] : [[l.row, l.after.trim()] as const])));
+  const all = lines.map((l, i) => ({ ...l, after: l.after.trim() || (were[i]?.after ?? l.before) }));
+  const changed = all.filter((l, i) => l.after !== were[i]?.after);
+  const texts = new Map(changed.flatMap((l) => (l.row === null ? [] : [[l.row, l.after] as const])));
   const named = changed.find((l) => l.isFile);
   return {
     rows: rows.map((r, i) => (texts.has(i) ? { ...r, name: texts.get(i) ?? r.name } : r)),
-    file: named?.after.trim() ?? file,
-    say: wordPairs(lines.map((l) => ({ ...l, after: l.after.trim() || l.before })), into),
+    file: named?.after ?? file,
+    say: wordPairs(all, into),
   };
 }
 

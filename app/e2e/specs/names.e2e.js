@@ -106,6 +106,18 @@ describe("Another name", () => {
     await field().waitForExist();
     await press(Key.Enter);
     await dialog().waitForDisplayed();
+    // None can be empty, and a line stays while something else is typed in it.
+    const given = dialog().$('input[aria-label^="Given name after"]');
+    const submits = () => dialog().$("button[type=submit]").isEnabled();
+    await given.click();
+    await press("a", { ctrl: true });
+    await press(Key.Backspace);
+    await browser.waitUntil(async () => !(await submits()));
+    await type("Mara");
+    await browser.waitUntil(submits);
+    expect(await given.getValue()).toBe("Mara");
+    await press("a", { ctrl: true });
+    await type("Nora");
     await confirm();
     await item("Nora Voss").waitForExist();
     const now = "[[Nora Voss|Nora]] met Captain [[Nora Voss]]. [[Nora Voss|Voss]] and [[Nora Voss|the keeper]] left. Mara came back.\n";
@@ -203,6 +215,11 @@ describe("Another name", () => {
   });
 
   it("asks about the links when an entry is archived", async () => {
+    await item("start").click();
+    await become(row, "[start] Mara Voss Harbor Guard");
+    await editor().click();
+    await press(Key.End, { ctrl: true });
+    await type(" End");
     await item("Mara Voss").click();
     await press(Key.Delete);
     const ask = $("dialog[open] #ask-text");
@@ -213,7 +230,17 @@ describe("Another name", () => {
     await choice("Move to Archive").click();
     await $("dialog[open]").$("button=Archive and Remove the Links").click();
     await has(scene, "Mara met Captain Mara Voss. Voss and the keeper left.");
+    // What was just written is saved, and comes along both ways with its undo history.
+    expect(read(scene)).toContain("Mara came back. End");
     await undo();
-    await has(scene, TEXT.trim());
+    await has(scene, `${TEXT.trim()} End`);
+    await item("start").click();
+    await become(row, "[start] Mara Voss Harbor Guard");
+    await browser.waitUntil(async () => (await editor().$$(".link").length) === 4);
+    await editor().click();
+    await press("z", { ctrl: true });
+    await has(scene, TEXT);
+    expect(await editor().getText()).not.toContain("End");
+    expect(await $(".notice").isExisting()).toBe(false);
   });
 });
