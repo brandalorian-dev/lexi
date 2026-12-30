@@ -4,10 +4,10 @@
 
 use lexi_core::Editor;
 use lexi_core::markdown::{
-    metadata_of, read, with_metadata, with_yaml_metadata, with_yaml_relationships, write,
-    yaml_metadata, yaml_relationships,
+    metadata_of, read, with_metadata, with_yaml_metadata, with_yaml_name_kinds,
+    with_yaml_relationships, write, yaml_metadata, yaml_name_kinds, yaml_relationships,
 };
-use lexi_core::metadata::{Field, Link, Metadata, Name, Relationship};
+use lexi_core::metadata::{Field, Link, Metadata, Name, NameKind, Relationship};
 use lexi_core::yaml::get;
 use libfuzzer_sys::arbitrary::{self, Arbitrary};
 use libfuzzer_sys::fuzz_target;
@@ -27,6 +27,10 @@ enum Change<'a> {
     AddLink(&'a str, Option<&'a str>),
     SetLink(u8, &'a str, Option<&'a str>),
     DropLink(u8),
+    SetNote(u8, &'a str),
+    SetInGroup(u8, u8, &'a str, &'a str),
+    AddGroup(&'a str, &'a str, &'a str),
+    DropGroup(u8, u8),
     AddField(&'a str, &'a str),
     SetField(u8, &'a str),
     DropField(u8),
@@ -74,6 +78,26 @@ impl Change<'_> {
                 }
             }
             Self::DropLink(i) => drop(&mut m.links, i),
+            Self::SetNote(i, note) => {
+                if let Some(link) = at(&mut m.links, i) {
+                    link.note = Some(note.to_owned());
+                }
+            }
+            Self::SetInGroup(i, group, name, value) => {
+                if let Some(field) = at(&mut m.fields, i) {
+                    let (field, count) = (field.name.clone(), field.groups.len());
+                    m.set_in_group(&field, usize::from(group) % (count + 1), name, value);
+                }
+            }
+            Self::AddGroup(field, name, value) => {
+                m.set_in_group(field, 0, name, value);
+            }
+            Self::DropGroup(i, group) => {
+                if let Some(field) = at(&mut m.fields, i) {
+                    let (field, count) = (field.name.clone(), field.groups.len().max(1));
+                    m.drop_group(&field, usize::from(group) % count);
+                }
+            }
             Self::AddField(name, value) => m.fields.push(Field::new(name, value)),
             Self::SetField(i, value) => {
                 if let Some(field) = at(&mut m.fields, i) {
@@ -161,6 +185,16 @@ fuzz_target!(|input: Input| {
         });
         if let Ok(written) = with_yaml_relationships(input.header, &kinds) {
             assert_eq!(yaml_relationships(&written), Ok(kinds));
+        }
+    }
+    if let Ok(mut kinds) = yaml_name_kinds(input.header) {
+        kinds.push(NameKind {
+            name: "guild rank".to_owned(),
+            pattern: Some("{given name} of".to_owned()),
+            ..NameKind::default()
+        });
+        if let Ok(written) = with_yaml_name_kinds(input.header, &kinds) {
+            assert_eq!(yaml_name_kinds(&written), Ok(kinds));
         }
     }
 });

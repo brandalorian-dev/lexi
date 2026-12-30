@@ -137,7 +137,7 @@ Fuzzing with `cargo-fuzz` needs a nightly compiler and Linux. It is left to M2; 
 For the checks by hand the owner needs:
 
 - **Windows:** the Japanese and Korean Microsoft IMEs and the "United States-International" keyboard added in Windows settings.
-- **WSL:** an input method (`fcitx5` with `mozc` and `hangul`), which needs `sudo`. The exact commands are in [M1_GATE.md](M1_GATE.md).
+- **WSL:** an input method (`fcitx5` with `mozc` and `hangul`), which needs `sudo`. The exact commands are in [M1_GATE.md](../gates/M1_GATE.md).
 
 Japanese does not need to be read. The checklist gives the keys to press, for example `nihongo`, Space, Enter, and the text that should appear, 日本語.
 
@@ -145,7 +145,7 @@ Japanese does not need to be read. The checklist gives the keys to press, for ex
 
 ### 5.1 Checklist (run by hand on each system)
 
-The setup, the exact keys for each row and how to read the budgets are in [M1_GATE.md](M1_GATE.md).
+The setup, the exact keys for each row and how to read the budgets are in [M1_GATE.md](../gates/M1_GATE.md).
 
 | # | Check |
 |---|---|
@@ -183,7 +183,7 @@ The alternative from PROJECT_PLAN section 6 is built as step 8a: a hidden input 
 
 The owner made the call on 2026-12-21: [ADR-0011](../adr/0011-input-approach.md) keeps the tested approach, and the alternative in 5.4 is not built.
 
-Filled in as the owner runs the gate ([M1_GATE.md](M1_GATE.md)).
+Filled in as the owner runs the gate ([M1_GATE.md](../gates/M1_GATE.md)).
 
 | # | Linux (WSL, WSLg) | Windows (CI-built app, WebView2; budgets in Edge, release engine) |
 |---|---|---|

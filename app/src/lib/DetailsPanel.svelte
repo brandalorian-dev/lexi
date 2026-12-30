@@ -1,24 +1,36 @@
 <script lang="ts">
-  // What a file says about itself (M4_PLAN section 3.5, ADR-0018): its abstract, tags and
-  // keywords, what it links to and what links to it. Every change is one undo step and is
+  // What a file says about itself (M4_PLAN sections 3.5 and 3.6, ADR-0018): its abstract,
+  // tags and links, and for an entry of the Compendium the form with its names, fields,
+  // keywords and relationships. Every change is one undo step and is
   // saved with the file. App.svelte makes another one of these for each document.
-  import { onDestroy, onMount, tick, untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import {
     GROUP_NAMES,
     isAssigned,
+    isInputMethodKey,
     isShowable,
     linksOf,
+    otherSide,
     wordsIn,
     type FileLinks,
     type FoundEntry,
+    type LinkChange,
     type LinkRow,
     type LostRow,
     type Lookup,
     type ProjectFile,
+    type RelationRow,
     type RowGroup,
   } from "./details";
   import type { EditorView } from "./editor/view";
   import type { HeaderLink, MetadataData } from "./engine";
+  import "./details.css";
+  import EntryField from "./EntryField.svelte";
+  import FormPart from "./FormPart.svelte";
+  import GrowingField from "./GrowingField.svelte";
+  import type { NameRow, NewNameKind } from "./names";
+  import NamesPart from "./NamesPart.svelte";
+  import RelationsPart from "./RelationsPart.svelte";
 
   interface Props {
     view: EditorView;
@@ -32,20 +44,27 @@
     lookUp: (path: string, targets: readonly string[]) => Promise<Lookup | null>;
     findEntries: (query: string) => Promise<FoundEntry[]>;
     onopen: (path: string, across: boolean) => void;
-    /** Takes the links of one kind to the file at `to` out of the header of the file at `from`. */
-    onremove: (from: string, to: string, kind: string | null) => void;
+    /**
+     * Changes the links of one kind to the file at `to`, in the header of the file at `from`.
+     */
+    onlinks: (from: string, to: string, kind: string | null, change: LinkChange) => void;
+    /** Adds a kind of relationship to the project. Returns why it could not, if so. */
+    onkind: (name: string, other: string | null) => Promise<string | null>;
+    /** Adds a kind of name for entries like the one at `path`. Returns why it could not, if so. */
+    onnamekind: (path: string, kind: NewNameKind) => Promise<string | null>;
+    /** Gives the file another name. Returns why it could not, or false if the user cancelled. */
+    onrename: (path: string, name: string) => Promise<string | false | null>;
   }
 
-  let { view, metadata, revision, path, indexed, lookUp, findEntries, onopen, onremove }: Props = $props();
+  let { view, metadata, revision, path, indexed, lookUp, findEntries, onopen, onlinks, onkind, onnamekind, onrename }: Props = $props();
 
   type WordEntry = "tags" | "keywords";
 
-  /** How long after typing the abstract counts, and the links in the text are looked at. */
-  const PAUSE_MS = 800;
+  /** How long after a change the links in the text are looked at. */
   const LINKS_MS = 300;
   /** So many files of a group show at first. A character can be in hundreds of scenes. */
   const SHOWN = 20;
-  const ENTRIES = ["abstract", "tags", "keywords", "links"];
+  const ENTRIES = ["abstract", "tags", "keywords", "names", "links", "fields"];
 
   const locked = $derived(!metadata || metadata.problem !== null);
   const isUsable = (entry: string): boolean => !locked && !metadata?.unusable.includes(entry);
@@ -54,9 +73,6 @@
   let message = $state("");
   /** An input method is writing in one of the fields. */
   let composing = $state(false);
-  /** Whether a key is for the input method: WebKit sends its last one after it has ended. */
-  const isInputMethodKey = (e: KeyboardEvent): boolean => e.isComposing || e.keyCode === 229;
-
   /** Runs a change once an input method in the page is done. */
   async function change(run: () => string | null): Promise<boolean> {
     // Waits only if it must: DocumentFile counts on the value being there at once.
@@ -65,68 +81,34 @@
     return message === "";
   }
 
-  // The abstract
+  /** The links that were asked for, and the answer to it. */
+  let known = $state.raw<{ links: HeaderLink[]; texts: string[]; lookup: Lookup } | null>(null);
 
-  let abstract: HTMLTextAreaElement | undefined = $state();
-  let typing: ReturnType<typeof setTimeout> | undefined;
+  // The form of an entry
 
-  function fit(field: HTMLTextAreaElement): void {
-    const pane = field.closest(".pane");
-    const top = pane?.scrollTop ?? 0;
-    field.style.height = "auto";
-    // With its border, which `scrollHeight` leaves out.
-    field.style.height = `${field.scrollHeight + field.offsetHeight - field.clientHeight}px`;
-    // The pane was shorter for a moment, and may have moved.
-    if (pane && pane.scrollTop !== top) pane.scrollTop = top;
+  const form = $derived(known?.lookup.form ?? null);
+
+  function setNames(rows: readonly NameRow[]): Promise<boolean> {
+    const from = Int32Array.from(rows, (r) => r.from);
+    const names = rows.map((r) => r.name ?? "");
+    const kinds = rows.map((r) => r.kind ?? "");
+    return change(() => view.changeMetadata((ed, now) => ed.setNames(from, names, kinds, now)));
   }
 
-  /** Also while the field has the focus, so that not much is lost if Lexi crashes. */
-  function takeSoon(): void {
-    clearTimeout(typing);
-    typing = setTimeout(() => void takeAbstract(), PAUSE_MS);
+  async function rename(name: string): Promise<boolean> {
+    if (path === null) return false;
+    const error = await onrename(path, name);
+    message = error || "";
+    return error === null;
   }
 
-  function onAbstractInput(e: Event): void {
-    if (abstract) fit(abstract);
-    clearTimeout(typing);
-    // The text of an input method counts when it is done.
-    if (!(e instanceof InputEvent && e.isComposing)) takeSoon();
+  async function addNameKind(kind: NewNameKind): Promise<boolean> {
+    if (path === null) return false;
+    message = (await onnamekind(path, kind)) ?? "";
+    if (message !== "") return false;
+    kindsAdded++;
+    return true;
   }
-
-  async function takeAbstract(): Promise<void> {
-    clearTimeout(typing);
-    typing = undefined;
-    if (!abstract || !isUsable("abstract")) return;
-    const text = abstract.value;
-    if (text.trimEnd() === (metadata?.summary ?? "")) return;
-    const done = await change(() => view.changeMetadata((ed, now) => ed.setSummary(text, now)));
-    if (!done && abstract) showAbstract(abstract, metadata?.summary ?? "");
-  }
-
-  function showAbstract(field: HTMLTextAreaElement, text: string): void {
-    field.value = text;
-    fit(field);
-  }
-
-  $effect(() => {
-    const text = metadata?.summary ?? "";
-    // What is being typed stays, and so does a line break at its end.
-    if (abstract && typing === undefined && abstract.value.trimEnd() !== text) showAbstract(abstract, text);
-  });
-  onMount(() => {
-    if (!abstract) return;
-    // The pane can get another width, or have had none.
-    let width = 0;
-    const field = abstract;
-    const observer = new ResizeObserver(() => {
-      if (field.offsetWidth === width) return;
-      width = field.offsetWidth;
-      fit(field);
-    });
-    observer.observe(field);
-    return () => observer.disconnect();
-  });
-  onDestroy(() => clearTimeout(typing));
 
   // Tags and keywords
 
@@ -156,21 +138,26 @@
 
   // Links
 
-  /** What was asked for, and the answer to it. */
-  let known = $state.raw<{ links: HeaderLink[]; texts: string[]; lookup: Lookup } | null>(null);
   /** The links in the text, as one value that changes only when they do. */
   let texts = $state(untrack(() => JSON.stringify(view.textLinks())));
+  /** The page has not all the headings that one of its type starts with. */
+  let lacksHeadings = $state(false);
   const headerLinks = $derived(JSON.stringify(metadata?.links ?? []));
   let asked = 0;
+  /** Goes up when the project has another kind of relationship or name. */
+  let kindsAdded = $state(0);
 
   $effect(() => {
     void revision;
     const timer = setTimeout(() => (texts = JSON.stringify(view.textLinks())), LINKS_MS);
+    // Again once the form is known.
+    lacksHeadings = view.lacksHeadings(form?.headings ?? []);
     return () => clearTimeout(timer);
   });
 
   $effect(() => {
     void indexed;
+    void kindsAdded;
     const at = path;
     const links = JSON.parse(headerLinks) as HeaderLink[];
     const named = JSON.parse(texts) as string[];
@@ -196,83 +183,67 @@
     onopen(file.path, e.ctrlKey || e.metaKey);
   }
 
-  function dropOwn(targets: readonly string[], kind: string | null): Promise<boolean> {
-    return change(() => view.changeMetadata((ed, now) => ed.removeLinks([...targets], kind ?? undefined, now)));
+  function changeOwn(targets: readonly string[], kind: string | null, into: string | null): Promise<boolean> {
+    return change(() =>
+      view.changeMetadata((ed, now) => ed.changeLinks([...targets], kind ?? undefined, into ?? undefined, now)),
+    );
   }
 
-  async function dropLink({ file, kind, own, other }: LinkRow): Promise<void> {
+  let linkField: EntryField | undefined = $state();
+  let relationField: EntryField | undefined = $state();
+
+  async function dropLink({ file, own, other }: LinkRow): Promise<void> {
     // If both files have it, it goes from both.
-    if (own.length > 0 && !(await dropOwn(own, kind))) return;
-    if (other && path !== null) onremove(file.path, path, kind);
-    findField?.focus();
+    if (own.length > 0 && !(await changeOwn(own, null, null))) return;
+    if (other && path !== null) onlinks(file.path, path, null, { into: null });
+    linkField?.focus();
   }
 
   async function dropLost({ target, kind }: LostRow): Promise<void> {
-    if (await dropOwn([target], kind)) findField?.focus();
+    if (await changeOwn([target], kind, null)) linkField?.focus();
   }
-
-  // Linking to an entry
-
-  let findField: HTMLInputElement | undefined = $state();
-  let query = $state("");
-  let found: FoundEntry[] = $state.raw([]);
-  /** What was typed when these were found. */
-  let foundFor = "";
-  let current = $state(0);
-  let searches = 0;
 
   /** The entries that the header has already, without a kind. */
   const assigned = $derived(
-    new Set((links?.to ?? []).flatMap((g) => g.rows.filter((r) => r.own.length > 0 && r.kind === null).map((r) => r.file.path))),
+    new Set((links?.to ?? []).flatMap((g) => g.rows.filter((r) => r.own.length > 0).map((r) => r.file.path))),
   );
 
-  async function search(): Promise<void> {
-    const turn = ++searches;
-    if (query.trim() === "") {
-      found = [];
-      return;
-    }
-    const wanted = query;
-    const entries = await findEntries(wanted).catch((error: unknown) => {
-      console.error("lexi: the entries could not be searched", error);
-      return [];
-    });
-    if (turn !== searches) return;
-    foundFor = wanted;
-    found = entries.filter((e) => e.file.path !== path);
-    current = 0;
-  }
-
-  function endSearch(): void {
-    searches++;
-    found = [];
-  }
-
-  async function pick(entry: FoundEntry): Promise<void> {
-    endSearch();
-    query = "";
-    findField?.focus();
-    const { target } = entry;
-    if (assigned.has(entry.file.path)) return;
+  async function link(entry: FoundEntry, kind: string | null): Promise<void> {
+    const { target, file } = entry;
+    const is = (r: RelationRow): boolean => r.file.path === file.path && r.label === kind;
+    if (kind === null ? assigned.has(file.path) : links?.relations.some(is)) return;
     if (target === null) {
-      message = `Lexi cannot link to ${entry.file.name}, because its name or that of a folder it is in has a character that links cannot have.`;
+      message = `Lexi cannot link to ${file.name}, because its name or that of a folder it is in has a character that links cannot have.`;
       return;
     }
-    await change(() => view.changeMetadata((ed, now) => ed.addLink(target, now)));
+    await change(() => view.changeMetadata((ed, now) => ed.addLink(target, kind ?? undefined, now)));
   }
 
-  function onFindKey(e: KeyboardEvent): void {
-    if (isInputMethodKey(e)) return;
-    // What was found for other words is not what the user means.
-    const entry = foundFor === query ? found[current] : undefined;
-    if (e.key === "Escape" && found.length > 0) endSearch();
-    else if (e.key === "Enter" && found.length > 0) {
-      if (entry) void pick(entry);
-    }
-    else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && found.length > 0) {
-      current = (current + (e.key === "ArrowDown" ? 1 : found.length - 1)) % found.length;
-    } else return;
-    e.preventDefault();
+  // Relationships
+
+  const relationships = $derived(known?.lookup.relationships ?? []);
+
+  /** Gives it another kind, or takes it away, in whichever file has it, or in both. */
+  async function relate(row: RelationRow, into: string | null): Promise<void> {
+    if (row.own.length > 0 && !(await changeOwn(row.own, row.label, into))) return;
+    if (row.other === null || path === null) return;
+    const there = into === null ? null : otherSide(into, relationships, form?.entry ?? null, row.file.entry);
+    if (into === null || there !== null) onlinks(row.file.path, path, row.other, { into: there });
+  }
+
+  /** Its note, in the file that has the relationship, or in both. */
+  async function noteOn(row: RelationRow, note: string): Promise<void> {
+    const set = (): string | null =>
+      view.changeMetadata((ed, now) => ed.setNote([...row.own], row.label, note, now));
+    if (row.own.length > 0 && !(await change(set))) return;
+    if (row.other !== null && path !== null) onlinks(row.file.path, path, row.other, { note });
+  }
+
+  async function addKind(name: string, other: string | null): Promise<boolean> {
+    message = (await onkind(name, other)) ?? "";
+    if (message !== "") return false;
+    kindsAdded++;
+    return true;
   }
 </script>
 
@@ -308,23 +279,26 @@
   </div>
 {/snippet}
 
+{#snippet name(file: ProjectFile)}
+  {#if isShowable(file)}
+    <button
+      type="button"
+      class="name"
+      title={`Open ${file.path}. With Ctrl, in the other half of the window`}
+      onclick={(e) => open(e, file)}>{file.name}</button
+    >
+  {:else}
+    <span class="name" title={file.path}>{file.name}</span>
+  {/if}
+{/snippet}
+
 {#snippet groups(side: "to" | "from", all: readonly RowGroup[])}
   {#each all as { group, rows } (group)}
     <h4>{GROUP_NAMES[group]}</h4>
     <ul class="links" aria-label={GROUP_NAMES[group]}>
-      {#each whole.has(`${side} ${group}`) ? rows : rows.slice(0, SHOWN) as row (`${row.file.path}\n${row.kind ?? ""}`)}
+      {#each whole.has(`${side} ${group}`) ? rows : rows.slice(0, SHOWN) as row (row.file.path)}
         <li>
-          {#if isShowable(row.file)}
-            <button
-              type="button"
-              class="name"
-              title={`Open ${row.file.path}. With Ctrl, in the other half of the window`}
-              onclick={(e) => open(e, row.file)}>{row.file.name}</button
-            >
-          {:else}
-            <span class="name" title={row.file.path}>{row.file.name}</span>
-          {/if}
-          {#if row.kind !== null}<span class="note">{row.kind}</span>{/if}
+          {@render name(row.file)}
           {#if isAssigned(row)}
             <button
               type="button"
@@ -374,63 +348,79 @@
     {#if message}<p class="error">{message}</p>{/if}
   </div>
 
+  {#if form}
+    <NamesPart
+      {form}
+      file={known?.lookup.name ?? ""}
+      names={metadata?.names ?? []}
+      disabled={!isUsable("names")}
+      onnames={setNames}
+      onrename={rename}
+      onkind={addNameKind}
+    />
+    <FormPart
+      {form}
+      fields={metadata?.fields ?? []}
+      disabled={!isUsable("fields")}
+      onset={(name, text) => change(() => view.changeMetadata((ed, now) => ed.setField(name, text, now)))}
+      onrename={(name, to) => change(() => view.changeMetadata((ed, now) => ed.renameField(name, to, now)))}
+      ongroup={(field, at, name, text) =>
+        change(() => view.changeMetadata((ed, now) => ed.setInGroup(field, at, name, text, now)))}
+      ondropgroup={(field, at) => change(() => view.changeMetadata((ed, now) => ed.dropGroup(field, at, now)))}
+      onmessage={(text) => (message = text)}
+    />
+    {#if lacksHeadings}
+      <div class="part">
+        <button type="button" class="button" onclick={() => void change(() => view.addHeadings(form.headings))}>
+          Add headings to the page
+        </button>
+        <p class="note">{form.headings.map(([, text]) => text).join(", ")}</p>
+      </div>
+    {/if}
+  {/if}
+  {#if links && (form || links.relations.length > 0)}
+    <RelationsPart
+      rows={links.relations}
+      all={relationships}
+      entry={form?.entry ?? null}
+      {path}
+      disabled={!isUsable("links")}
+      find={findEntries}
+      {name}
+      onrelate={relate}
+      onnote={noteOn}
+      onadd={(entry, kind) => void link(entry, kind)}
+      onkind={addKind}
+    />
+  {/if}
+
   <div class="part">
     <label for="details-abstract">Abstract</label>
-    <textarea
+    <GrowingField
       id="details-abstract"
-      rows="3"
+      rows={3}
+      text={metadata?.summary ?? ""}
       disabled={!isUsable("abstract")}
-      bind:this={abstract}
-      oninput={onAbstractInput}
-      oncompositionend={takeSoon}
-      onchange={takeAbstract}
-      onblur={takeAbstract}
-    ></textarea>
+      ontake={(text) => change(() => view.changeMetadata((ed, now) => ed.setSummary(text, now)))}
+    />
   </div>
-
+  {#if form}{@render words("keywords", "Keywords", "Add a word that leads here")}{/if}
   {@render words("tags", "Tags", "Add a tag")}
-  {#if known?.lookup.isEntry}{@render words("keywords", "Keywords", "Add a word that leads here")}{/if}
 
   {#if links}
-    <div class="part">
+    <div class="part linked">
       <h3>Links to</h3>
-      <div class="find">
-        <input
-          type="text"
-          role="combobox"
-          aria-label="Link to an entry of the Compendium"
-          aria-expanded={found.length > 0}
-          aria-controls="details-found"
-          aria-autocomplete="list"
-          aria-activedescendant={found.length > 0 ? `details-found-${current}` : undefined}
-          placeholder="Add a character, place or other entry"
-          autocomplete="off"
-          disabled={!isUsable("links")}
-          bind:this={findField}
-          bind:value={query}
-          oninput={search}
-          onkeydown={onFindKey}
-          onblur={endSearch}
-        />
-        <ul id="details-found" role="listbox" aria-label="Entries" hidden={found.length === 0}>
-          {#each found as entry, i (entry.file.path)}
-            <!-- The keys are those of the field. Pressing the mouse there would take the focus from it. -->
-            <!-- svelte-ignore a11y_click_events_have_key_events -->
-            <li
-              id={`details-found-${i}`}
-              role="option"
-              aria-selected={i === current}
-              onmousedown={(e) => e.preventDefault()}
-              onclick={() => pick(entry)}
-            >
-              <span>{entry.file.name}</span>
-              <span class="note">
-                {entry.by !== null ? `${entry.by} · ` : ""}{GROUP_NAMES[entry.file.group]}{assigned.has(entry.file.path) ? " · linked" : ""}
-              </span>
-            </li>
-          {/each}
-        </ul>
-      </div>
+      <EntryField
+        bind:this={linkField}
+        id="details-found"
+        label={`Link to an entry of the ${known?.lookup.compendium ?? "Compendium"}`}
+        hint="Add a character, place or other entry"
+        disabled={!isUsable("links")}
+        {path}
+        find={findEntries}
+        note={(entry) => (assigned.has(entry.file.path) ? " · linked" : "")}
+        onpick={(entry) => void link(entry, null)}
+      />
       {@render groups("to", links.to)}
       {#if links.lost.length > 0}
         <h4>Not found</h4>
@@ -455,7 +445,7 @@
         </ul>
       {/if}
     </div>
-    <div class="part">
+    <div class="part linked">
       <h3>Linked from</h3>
       {@render groups("from", links.from)}
       {#if links.from.length === 0}<p class="none">No other file links here.</p>{/if}
@@ -467,52 +457,6 @@
   /* A drawing layer of its own, as for the style panel. */
   .details {
     will-change: transform;
-  }
-
-  .part {
-    margin-bottom: 0.9rem;
-  }
-
-  label,
-  h3 {
-    display: block;
-    font-size: 0.9rem;
-    font-weight: 600;
-    margin: 0 0 0.3rem;
-  }
-
-  h4 {
-    font-size: 0.8rem;
-    font-weight: 600;
-    color: var(--muted);
-    margin: 0.6rem 0 0.2rem;
-  }
-
-  input,
-  textarea {
-    font: inherit;
-    font-size: 0.85rem;
-    box-sizing: border-box;
-    width: 100%;
-    padding: 0.25rem 0.4rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--paper);
-    color: var(--text);
-  }
-
-  textarea {
-    display: block;
-    resize: none;
-    overflow: hidden;
-    line-height: 1.4;
-  }
-
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    font-size: 0.85rem;
   }
 
   .words {
@@ -538,93 +482,6 @@
     align-items: baseline;
     gap: 0.4rem;
     min-height: 1.5rem;
-  }
-
-  .name {
-    flex: 1;
-    min-width: 0;
-    overflow-wrap: anywhere;
-    text-align: left;
-  }
-
-  .note {
-    color: var(--muted);
-    font-size: 0.8rem;
-  }
-
-  button {
-    font: inherit;
-    padding: 0;
-    border: 0;
-    border-radius: 4px;
-    background: none;
-    color: inherit;
-    cursor: pointer;
-  }
-
-  button.name:hover,
-  .more:hover {
-    text-decoration: underline;
-  }
-
-  .more {
-    font-size: 0.8rem;
-    color: var(--muted);
-  }
-
-  .drop {
-    flex: none;
-    width: 1.4rem;
-    color: var(--muted);
-  }
-
-  .drop:hover:not(:disabled) {
-    color: var(--text);
-  }
-
-  .find {
-    position: relative;
-  }
-
-  .find ul {
-    position: absolute;
-    z-index: 1;
-    inset-inline: 0;
-    top: calc(100% + 2px);
-    padding: 0.2rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--paper);
-    box-shadow: 0 4px 12px rgb(0 0 0 / 20%);
-  }
-
-  .find li {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    gap: 0 0.5rem;
-    padding: 0.25rem 0.4rem;
-    border-radius: 4px;
-    cursor: pointer;
-  }
-
-  .find li[aria-selected="true"] {
-    background: var(--chrome);
-  }
-
-  [hidden] {
-    display: none;
-  }
-
-  .none {
-    margin: 0;
-    font-size: 0.85rem;
-    color: var(--muted);
-  }
-
-  :disabled {
-    opacity: 0.5;
-    cursor: default;
   }
 
   .messages p {

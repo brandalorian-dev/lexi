@@ -19,7 +19,7 @@ use lexi_core::markdown::{
 
 use crate::file::{self, FileError, Version};
 use crate::names::folded;
-use crate::project::{Content, Folder, side_by_side, text_stem};
+use crate::project::{COMPENDIUM, Content, Folder, side_by_side, text_stem};
 
 /// A file of the project, as its tree has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -202,6 +202,8 @@ pub struct Index {
     left: Vec<(String, String)>,
     /// Where Lexi has moved files since, or that they are gone.
     moved: HashMap<String, Option<String>>,
+    /// What the Compendium is called in the project.
+    compendium: String,
     /// See [`take_changed`](Self::take_changed).
     changed: bool,
 }
@@ -221,8 +223,25 @@ impl Index {
             lately: Vec::new(),
             left: Vec::new(),
             moved: HashMap::new(),
+            compendium: COMPENDIUM.to_owned(),
             changed: false,
         }
+    }
+
+    /// What the Compendium is called in the project ([`Project::compendium`]). An index does not
+    /// read that itself.
+    ///
+    /// [`Project::compendium`]: crate::project::Project::compendium
+    pub fn set_compendium(&mut self, name: &str) {
+        if self.compendium != name {
+            name.clone_into(&mut self.compendium);
+            self.changed = true;
+        }
+    }
+
+    #[must_use]
+    pub fn compendium(&self) -> &str {
+        &self.compendium
     }
 
     /// Whether anything in the index has changed since this was called last, by an update, an

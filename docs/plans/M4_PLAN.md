@@ -25,7 +25,9 @@ Make the parts of a project know about each other. Characters, places and other 
 | 2 | **Index:** Lexi knows all entries, keywords and links of the project, and where each link leads | Tests against a slow, simple version; measured with the large sample project |
 | 3 | **Links follow:** renaming, moving, archiving and restoring change the links to a file, with undo | Property tests that stop halfway; tests with open files |
 | 4 | **Information pane:** abstract, keywords, the links of a file and the links to it | Input tests on both systems |
-| 5 | **Compendium:** the forms for each type of entry, own fields, names of several kinds, relationships, and the question when an entry is renamed or archived. The owner provides the lists of fields and kinds of names | Input tests; property tests for renaming |
+| 5a | **Compendium:** decision record ADR-0019 on what the header and `lexi.yaml` get for it; the forms for each type of entry, own fields, names of several kinds, relationships; the Settings window with the name of the Compendium | Owner accepts the record; property tests and fuzzing; input tests |
+| 5b | **Moments:** the history in the profiles, and the view in the Information pane to manage the moments | Property tests; input tests |
+| 5c | **An entry gets another name:** the questions when an entry is renamed, archived or deleted, or a rank of an organization changes | Input tests; property tests for renaming |
 | 6 | **Links in the text:** `[[` with a list to choose from, following a link, the hover card, links that lead nowhere, web addresses | Input tests in both halves, also with an input method |
 | 7 | **Keywords in the text:** underlines for the words of the Compendium, and where an entry is mentioned | Input tests; the budget for a keystroke |
 | 8 | **Tabs that show something other than a text,** and with them the Information viewer in the main pane | All existing tab tests; input tests |
@@ -34,7 +36,7 @@ Make the parts of a project know about each other. Characters, places and other 
 | 11 | **Hardening:** budgets, fuzzing, fixes | Budgets logged; fuzz job clean |
 | 12 | **Acceptance and 0.2:** the checklist by hand in WSL and in Windows Sandbox, the published apps | Owner decision |
 
-Each step is one pull request. Claude asks before committing, pushing or opening one.
+Each step is one pull request; step 5 has three (owner's decision, 2026-12-29). Claude asks before committing, pushing or opening one.
 
 Lexi is worth using for the Compendium from step 5 on. The cards need only steps 1 to 4, but the Compendium comes first (owner's decision).
 
@@ -122,7 +124,7 @@ fields:
 
 - **Rename, move, archive and restore** change every link to the file, or to the files in a folder, in all other files. Only the target within the brackets changes; the rest of each file keeps its bytes, also in blocks Lexi cannot edit.
 - **The words in the text stay as they are** when a scene, a note or a folder is renamed: `[[The storm]]` becomes `[[The gale|The storm]]`.
-- **Renaming an entry of the Compendium** asks what is meant (owner's decision, Q1, for characters; that it holds for all entries is Claude's choice). This is built in step 5, when entries have names:
+- **Renaming an entry of the Compendium** asks what is meant (owner's decision, Q1, for characters; that it holds for all entries is Claude's choice). This is built in step 5c, when entries have names:
   1. **Make a new entry** with the new name. The old one stays, with all its links.
   2. **Rename it, and all references.** Each reference gets the new name of the same kind: when the given name goes from Mara to Nora, "Mara" becomes "Nora" and "Mara Voss" becomes "Nora Voss", while "Sparrow" stays. The window lists the names of the entry, old and new, to be corrected before anything changes. Linked words that are none of its names, such as "the keeper", stay.
   3. **Rename it, and remove the links** to it. The words stay as plain text. Relationships and assignments to scenes are links too; the question says how many of each there are.
@@ -138,7 +140,7 @@ fields:
 
 **As built** (choices are Claude's):
 
-- **Moved to step 5,** with the names of entries: the questions when an entry is renamed, archived or deleted. Until then an entry is like any other file: its links follow when it is renamed or archived, the words stay, and links to a deleted file lead nowhere.
+- **Moved to step 5c,** with the names of entries: the questions when an entry is renamed, archived or deleted. Until then an entry is like any other file: its links follow when it is renamed or archived, the words stay, and links to a deleted file lead nowhere.
 - **Where:** `Project::following` in `operations/links.rs` runs an operation and lets the links follow. It notes which file each link leads to, and afterwards gives a new target to those that no longer lead there. So links that a new file would take over are covered too: when a second `Mara.md` appears, `[[Mara]]` gets the path of the first.
 - **In open files** (`relink.rs` in `lexi-core`) the page, the undo history and the copied formatting change together, so no undo brings an old name back. The page is not read again: the caret, the selection and what can be undone stay. What is typed while the operation runs is kept and saved after it, and an input method is ended before the page changes. Text from before a crash that the user has not decided about yet follows too, but stays unsaved.
 - **Stopped halfway:** `.lexi/links.json` says what moves and where links led. It is there only while links change, and not at all if none have to. When the project is opened again, Lexi finishes the links for what had been moved by then. The operation itself is not continued. If another program holds a file just then, the notice names it, and Lexi tries again each time the project opens. A file marked as read-only is only named. "Update Links" is finished in the same way.
@@ -180,22 +182,36 @@ fields:
 
 The form stands in Details, above the links. The page keeps the free text. A field shows as one line or grows with its text.
 
-**The fields** come from the owner when this step is built (Q7). The starting point:
-
-| Type | Fields, as suggested by Claude |
-|---|---|
-| Major character | Names, Role, Age, Pronouns, Appearance, Personality, Voice, Background, Goal, Fear, Conflict, Change |
-| Minor character | Names, Role, Age, Pronouns, Appearance, Voice |
-| Setting | Kind (place or period), Time, Look, Sounds and smells, Mood, History |
-| Organization | Kind, Purpose, Structure, Customs, History |
-| System | Kind, Rules, Limits and costs, Who uses it, Examples |
-| Theme | Question, How it shows, Symbols |
+**The fields, names and relationships** are planned in `docs/profiles`, from the owner's guide and answers of 2026-12-29 (Q7): [character.md](../profiles/character.md), with what holds for all types, [setting.md](../profiles/setting.md), [organization.md](../profiles/organization.md), [system.md](../profiles/system.md), [theme.md](../profiles/theme.md) and [relationships.md](../profiles/relationships.md). They go before what is said here. They add a history by moments, and a view in the Information pane to manage the moments, which is planned at the start of step 5b.
 
 - **Names** (owner's decision, Q1): an entry starts with one basic name, which is the name of its file. More can be added, each with a kind: chosen from a ready-made list, which the owner provides when this step is built (for example given name, surname, full legal name, nickname, callsign, codename), or typed in. There can be several of one kind.
 - **Own fields** can be added to each entry, renamed and removed (owner's decision of 2026-12-19). Names used in other entries of the same type are offered.
 - **Fields from a form that is no longer there,** for example after moving a major character to the minor ones, still show as long as they have text.
 - **Relationships** are links between entries that have a kind (Q9). They are kept once, in the entry where they were made, and show in both: "member of" in one is "has member" in the other. Changing or removing one works from both sides.
-- **The kinds** Lexi starts with, unless the owner changes the list when this step is built: member of / has member; leads / led by; part of / has part; located in / location of; parent of / child of; and with one name for both sides: sibling of, partner of, friend of, enemy of, related to. Own kinds are typed in once, with the name for the other side, and are kept in `lexi.yaml`.
+- **Own kinds** are typed in once, with the name for the other side, and are kept in `lexi.yaml`.
+
+**The name of the Compendium** (owner's request, 2026-12-29) can be chosen for each project: Compendium, which it starts with, World-Building, Lore, Codex, Index, or a name of one's own. The folder on disk is renamed too, so that Lexi, Obsidian and the file manager show the same (owner's decisions, Q17). [ADR-0019](../adr/0019-profiles-and-moments.md) has the rules. The rest is Claude's proposal:
+
+- **A Settings window** is needed for it, as there is none so far. It opens with a menu item and a key, through the command table. "This project" has the name of the Compendium; "Lexi" has light or dark, the unit for lengths and smart punctuation, which hold for all projects. What can be switched in the toolbar and the menus now stays there too. The setting for underlined names (3.8) joins in step 7.
+- **Changing the name** shows what will happen first: the new name of the folder, and how many links change with it. It can be undone in the status bar.
+- **Everywhere in Lexi** the chosen name shows, also in menus and messages.
+- **Built in step 5a.**
+
+**As built in step 5a** (choices are Claude's):
+
+- **The forms** have the sections and fields of `docs/profiles`, each empty field with an example in gray. A section folds and then says how much is filled in; Lexi remembers that for each type of entry on this computer. The metadata stand below the relationships.
+- **A field** shows in the file once it has text. One of the user's own that is emptied stays in the pane until it is removed or another file is shown. What other entries have in a field is offered while typing, and with the down arrow in an empty field. A field that is no plain text, such as a list from another program, can be neither changed nor renamed.
+- **Groups** such as outfits show by their names. Each opens to its fields. A new one is in the file once it has text, and goes with its last text.
+- **Names of a character:** given name, family name and full name have fixed places, the others are rows with a kind. The full name is written once there is a given and a family name. A built name follows its parts; one that was typed stays. Where a name can be built in another way, a button beneath it offers that.
+- **A file called by one word** counts as the given name, so "Mara" needs nothing filled in.
+- **The file's name** changes only when the button is clicked that offers it. That is two steps to undo: the file in the status bar, and the names in the document.
+- **A formal rank** is chosen or typed as "Captain (Capt)", and fills in the abbreviation and the addressed rank. A later rank takes the place of those, unless they were typed by hand.
+- **The page's headings** come with a new file, and a button adds those that are missing. The button shows as long as one is missing, also after the user has taken one out.
+- **A relationship** shows once, named from this side, also if both files have it. It is changed and removed in whichever file has it. The kinds are offered by what the two entries are, and after choosing a kind only entries that it can be with are found. One of a kind Lexi does not know, from another file, shows with "as it says there". A note is written in the file that has the relationship, and in both if both have it.
+- **The Settings window** opens from the status bar, the menu of the Explorer and with Ctrl+comma.
+- **Not yet here:** the switch for each name that decides whether it is underlined comes with the underlines (step 7). Moments and history are step 5b, and the questions when an entry or a name of it is renamed, archived or deleted (3.4), or a rank of an organization changes, are step 5c.
+- **Speed:** in the large sample project, with a release build in WSL, the details of the entry that 212 files link to, now with its form, show within 54 ms (limit 100 ms).
+- **Tests:** the property tests and the fuzz targets `metadata` and `project` now cover groups, notes, kinds of names and another name for the Compendium.
 
 ### 3.7 Links in the text (step 6)
 
@@ -250,7 +266,7 @@ Today a tab always holds a text with its file. From this step on it can also hol
 | Project (`lexi-project`) | The index after a series of random operations equals one made afresh. After any operation, also when stopped halfway and opened again, every link that led to a file still leads to it, unless it was to be removed. The `project` fuzz target gets links |
 | Interface | Vitest for the rules of the list, the cards and the pane, without Tauri |
 | Whole app | New suites for Details, links, keywords, views and cards, on both systems in CI. The suites for writing run with links and keywords in the text too |
-| By hand | `docs/plans/M4_GATE.md`, in WSL, with a short part in Windows Sandbox |
+| By hand | `docs/gates/M4_GATE.md`, in WSL, with a short part in Windows Sandbox |
 
 ## 5. Acceptance (step 12)
 
@@ -307,5 +323,6 @@ Accepted by the owner on 2026-12-29 (Q16), for the large sample project: 2,000 f
 | Q15 | What happens when an entry is archived? | Its names are no longer underlined, and Lexi asks whether to keep the links or remove them (3.4) |
 | Q16 | The new budgets? | Accepted (5.2) |
 | | Compendium or cards first? | The Compendium (section 2) |
+| Q17 | Does the name chosen for the Compendium change only what Lexi shows, or the folder on disk too? (asked on 2026-12-29) | The folder too, so that it is the same everywhere. It is a setting of each project, not of the program (3.6) |
 
-Still to come from the owner during M4: accepting ADR-0018 (step 1); the fields, the kinds of names and, if wanted, other kinds of relationships (step 5).
+During M4 the owner accepted ADR-0018 (step 1) and decided the fields, the kinds of names and the relationships (`docs/profiles`, 2026-12-29). The owner accepted ADR-0019 the same day (step 5a).

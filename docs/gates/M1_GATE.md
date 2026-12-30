@@ -1,6 +1,6 @@
 # M1 gate: how to run it
 
-How to run the gate in [M1_PLAN.md](M1_PLAN.md) section 5 on both systems. Do the setup once per system, then go through the checklist and the budgets. Report each row as pass or fail, with a note for any failure. Claude records the results in M1_PLAN and drafts ADR-0011.
+How to run the gate in [M1_PLAN.md](../plans/M1_PLAN.md) section 5 on both systems. Do the setup once per system, then go through the checklist and the budgets. Report each row as pass or fail, with a note for any failure. Claude records the results in M1_PLAN and drafts ADR-0011.
 
 The WSL setup commands in section 1 have not been run yet: they need `sudo`, which Claude does not have. If one fails, send the error.
 

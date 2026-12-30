@@ -1,6 +1,6 @@
 # M2 gate: how to run it
 
-How to run the acceptance checks of M2 ([M2_PLAN.md](M2_PLAN.md) section 5, step 11). M2 is checked by hand in WSL only. The Windows parts, C and D, wait for a later milestone (owner's decision, 2026-12-24); they stay here so that they are ready then.
+How to run the acceptance checks of M2 ([M2_PLAN.md](../plans/M2_PLAN.md) section 5, step 11). M2 is checked by hand in WSL only. The Windows parts, C and D, wait for a later milestone (owner's decision, 2026-12-24); they stay here so that they are ready then.
 
 | Part | Where | What |
 |---|---|---|

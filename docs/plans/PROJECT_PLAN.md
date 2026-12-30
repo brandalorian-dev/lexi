@@ -1,6 +1,6 @@
 # Lexi project plan
 
-Status: reviewed by the owner on 2026-12-19, with the open questions answered (section 10). Source: [PROJECT_SUMMARY.md](PROJECT_SUMMARY.md) plus the owner's answers of 2026-12-19.
+Status: reviewed by the owner on 2026-12-19, with the open questions answered (section 10). Source: [PROJECT_SUMMARY.md](../PROJECT_SUMMARY.md) plus the owner's answers of 2026-12-19.
 
 ## 1. Goal
 
@@ -20,6 +20,7 @@ Lexi is a free, open-source desktop word processor for substantial creative writ
 | Repository | Public on GitHub from the start; `docs/standards/` is git-ignored and fetched by a script |
 | Keyword links | Automatic underlines for Compendium keywords, plus explicit `[[links]]` |
 | Compendium entries | Built-in template fields per type plus free text; extra fields per entry |
+| Name of the Compendium | Can be chosen for each project, and is also the name of the folder on disk: Compendium (at first), World-Building, Lore, Codex, Index or an own name (added 2026-12-29; [M4_PLAN](M4_PLAN.md) 3.6) |
 | Relationships | Typed (for example "member of") and shown in a graph view; in 1.0, built late |
 | Dictionary | Bundled offline definitions |
 | Word libraries | The owner writes them. Lexi provides the format, a sample pack and the authoring tool |
@@ -135,7 +136,7 @@ Each milestone starts with its own `docs/plans/M<n>_PLAN.md` and ends with a tag
 | M1 | Engine core and input gate | Document model, transactions, undo, Markdown dialect with round-trip, WebAssembly binding, input spike on both webviews | The gate in section 6 is passed and recorded |
 | M2 | Editor | Caret, selection, clipboard, input methods, all essentials with toolbar and shortcuts, per-file style, find and replace in a file, raw-block preservation | The owner writes a full chapter in it; performance budgets met |
 | M3 | Projects and Explorer → 0.1 | Project format, create/open, Explorer tree (create, rename, move, reorder, archive, delete), autosave, crash recovery, file watcher, three-pane layout, tabs, status bar with the current file's word count, split view, focus mode | A project can be written in day to day, by hand in WSL and by the tests in CI on Windows; 0.1 is published for Linux |
-| M4 | Compendium and linking → 0.2 | Metadata panel (abstract, keywords, typed links), template forms, index, keyword underlines with hover card, `[[links]]` with completion and rename rewriting, backlinks, Outline viewer with drag reorder, Information viewer in the main pane | Reordering cards updates the Explorer; renaming a file breaks no link |
+| M4 | Compendium and linking → 0.2 | Metadata panel (abstract, keywords, typed links), template forms, index, keyword underlines with hover card, `[[links]]` with completion and rename rewriting, backlinks, Outline viewer with drag reorder, Information viewer in the main pane; managing moments in the Information pane (section 10) | Reordering cards updates the Explorer; renaming a file breaks no link |
 | M5 | Writing tools → 0.3 | Spellcheck with project word list, project-wide find and replace, renaming a character in plain text too ([M4_PLAN](M4_PLAN.md) 3.4), snapshots (create, compare, restore) | All three work on the large sample project |
 | M6 | Compile and export → 0.4 | Compile pipeline, presets and options, TXT, ODT, EPUB, PDF | ODT validates against the ODF 1.4 schema, EPUB passes EPUBCheck, both in CI |
 | M7 | Import and Research → 0.5 | Markdown/text, ODT and DOCX import; image, PDF and web page viewers with snapshots | A Word manuscript imports into ordered files with essentials intact |
@@ -202,3 +203,4 @@ Still to decide, each at its own step:
 3. **Installers and Windows code signing:** deferred until the features are more mature, close to M10 (owner's decision, 2026-12-22). Installers were planned for M3. How to sign is chosen then.
 4. **Checks by hand on Windows:** decided by the owner on 2026-12-27: in Windows Sandbox, as step 14 of M3, after version 0.1. [M2_PLAN](M2_PLAN.md) section 4 lists what is waiting from M1 and M2.
 5. **Checks by hand in other languages** (input methods, other keyboards): deferred until M5 (owner's decision, 2026-12-24). M5_PLAN takes up the rows listed in M2_PLAN section 4.
+6. **Managing moments in the Information pane** (owner's request, 2026-12-29; not planned in detail yet): a view of the project's moments, such as "Before the war" and "Book 1" ([character.md](../profiles/character.md) 2.4). Claude's first list of what it should do: show them in the order of the story; add, rename, reorder and remove them; and show for each which folders and scenes are tagged with it and which profiles have history there. It is planned at the start of step 5b of M4, which also brings the history in the profiles ([M4_PLAN](M4_PLAN.md) section 2).

@@ -59,6 +59,13 @@ pub struct Reading {
     turn: u64,
 }
 
+/// One that has been read.
+struct Tree {
+    turn: u64,
+    files: Vec<Listed>,
+    compendium: String,
+}
+
 /// An operation on the files of a project. As long as it exists the index opens none of them.
 pub struct Operating(Option<Arc<Shared>>);
 
@@ -132,9 +139,14 @@ impl Indexes {
 
 impl Reading {
     /// Brings the index up to date with the tree.
-    pub fn done(self, tree: &Folder) {
-        let files = listed(tree);
-        in_background(move || self.project.follow(Some((self.turn, files))));
+    /// `compendium` is what the Compendium is called in it.
+    pub fn done(self, tree: &Folder, compendium: &str) {
+        let tree = Tree {
+            turn: self.turn,
+            files: listed(tree),
+            compendium: compendium.to_owned(),
+        };
+        in_background(move || self.project.follow(Some(tree)));
     }
 }
 
@@ -147,14 +159,14 @@ impl Shared {
 
     /// Reads what has changed: with the files of a tree, or of those that are known. If an
     /// operation comes, it begins again after that.
-    fn follow(&self, tree: Option<(u64, Vec<Listed>)>) {
+    fn follow(&self, tree: Option<Tree>) {
         loop {
             let mut turns = lock(&self.turns);
             while turns.operations > 0 || turns.is_read {
                 turns = self.wait(turns);
             }
             // A tree that was read faster may be there already.
-            if tree.as_ref().is_some_and(|(turn, _)| *turn <= turns.done) {
+            if tree.as_ref().is_some_and(|tree| tree.turn <= turns.done) {
                 return;
             }
             turns.is_read = true;
@@ -163,15 +175,18 @@ impl Shared {
             let turn = Turn(self);
             let mut index = lock(&self.index);
             let files = match &tree {
-                Some((_, files)) => files.clone(),
+                Some(tree) => tree.files.clone(),
                 None => index.files().cloned().collect(),
             };
+            if let Some(tree) = &tree {
+                index.set_compendium(&tree.compendium);
+            }
             let goes_on = || lock(&self.turns).operations == 0;
             let is_done = index.update_while(files, &goes_on).is_some();
             // Also what an operation has brought up to date before.
             let changed = is_done && index.take_changed();
-            if is_done && let Some((turn, _)) = &tree {
-                lock(&self.turns).done = *turn;
+            if is_done && let Some(tree) = &tree {
+                lock(&self.turns).done = tree.turn;
             }
             let left = index.left_behind().to_vec();
             drop(index);
@@ -261,10 +276,13 @@ mod tests {
         let early = indexes.reading(root).unwrap();
         let old = project.tree();
         fs::write(root.join("Research/a.md"), "[[Chapter 1]]").unwrap();
-        indexes.reading(root).unwrap().done(&project.tree());
+        indexes
+            .reading(root)
+            .unwrap()
+            .done(&project.tree(), "Compendium");
         let links = |index: &Index| index.links_to(&first).count();
         wait_for(&indexes, "the tree is not there", |i| links(i) == 1);
-        early.done(&old);
+        early.done(&old, "Compendium");
         thread::sleep(Duration::from_millis(100));
         wait_for(&indexes, "an old tree came back", |i| links(i) == 1);
 
@@ -277,7 +295,10 @@ mod tests {
         let operating = indexes.operating(root);
         fs::write(&path, "[[Chapter 1]]").unwrap();
         indexes.written();
-        indexes.reading(root).unwrap().done(&project.tree());
+        indexes
+            .reading(root)
+            .unwrap()
+            .done(&project.tree(), "Compendium");
         thread::sleep(Duration::from_millis(100));
         wait_for(&indexes, "a file was read", |i| links(i) == 2);
         // One at the same time does not end that.
@@ -312,7 +333,12 @@ mod tests {
                 count.fetch_add(1, Ordering::SeqCst);
             }
         });
-        let read = || indexes.reading(root).unwrap().done(&project.tree());
+        let read = || {
+            indexes
+                .reading(root)
+                .unwrap()
+                .done(&project.tree(), "Compendium")
+        };
         let wait = |n: u32| {
             for _ in 0..500 {
                 if told.load(Ordering::SeqCst) >= n {
@@ -359,7 +385,7 @@ mod tests {
         indexes.open(project.root(), |_| {});
         for i in 0..20 {
             let reading = indexes.reading(project.root()).unwrap();
-            reading.done(&project.tree());
+            reading.done(&project.tree(), "Compendium");
             thread::sleep(Duration::from_millis(i));
             let _operating = indexes.operating(project.root());
             let done = project.rename(&format!("Research/{i}"), &(i + 1).to_string());
@@ -368,7 +394,7 @@ mod tests {
         indexes
             .reading(project.root())
             .unwrap()
-            .done(&project.tree());
+            .done(&project.tree(), "Compendium");
         let linked = |i: &Index| i.links_to("Research/20/0.md").count();
         wait_for(&indexes, "the last tree is not there", |i| {
             linked(i) == 400_000

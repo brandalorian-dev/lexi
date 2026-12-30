@@ -13,6 +13,7 @@ import {
   type StyleData,
   type StyleValues,
 } from "../engine";
+import type { LinkChange } from "../details";
 import type { DocumentView, LinkChanges } from "../files";
 import { followSpot, type Spot } from "../session";
 import type { Drawing } from "./page";
@@ -185,16 +186,19 @@ export class OpenDocument implements DocumentView {
   }
 
   /**
-   * Takes the links of one kind that say one of `targets` out of the header, as one undo step,
-   * whether a page shows the document or not. Returns why that was not possible, if so.
+   * Changes the links of one kind in the header that say one of `targets`. That is one undo
+   * step, whether a page shows the document or not. Returns why that was not possible, if so.
    */
-  removeLinks(targets: readonly string[], kind: string | null): string | null {
-    const remove = (editor: Editor, now: number): void => editor.removeLinks([...targets], kind ?? undefined, now);
-    if (this.page) return this.page.changeMetadata(remove);
+  changeLinks(targets: readonly string[], kind: string | null, to: LinkChange): string | null {
+    const change = (editor: Editor, now: number): void => {
+      if ("note" in to) editor.setNote([...targets], kind ?? undefined, to.note, now);
+      else editor.changeLinks([...targets], kind ?? undefined, to.into ?? undefined, now);
+    };
+    if (this.page) return this.page.changeMetadata(change);
     const { editor } = this;
     if (!editor) return null;
     try {
-      remove(editor, performance.now());
+      change(editor, performance.now());
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }

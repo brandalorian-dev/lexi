@@ -1,0 +1,437 @@
+<script lang="ts">
+  // The names of an entry (docs/profiles/character.md, section 3). What follows from what is
+  // in names.ts; here every change goes to the document as a whole, as one undo step.
+  import { tick } from "svelte";
+  import { isInputMethodKey, type EntryForm } from "./details";
+  import {
+    afterRename,
+    example,
+    FAMILY,
+    fileNameFor,
+    FULL,
+    GIVEN,
+    kindGroups,
+    MAIN_NAMES,
+    nameOf,
+    rowsOf,
+    takeApart,
+    variants,
+    withFileKind,
+    withName,
+    withParts,
+    withRow,
+    type NameContext,
+    type NameEntry,
+    type NameKind,
+    type NameRow,
+    type NewNameKind,
+  } from "./names";
+  import { FORMAL_RANK, offersFor, rankChanges, titleKind } from "./titles";
+
+  interface Props {
+    form: EntryForm;
+    /** The name of the file, as the user sees it. */
+    file: string;
+    names: readonly NameEntry[];
+    disabled: boolean;
+    /** Takes the names over. Returns whether that was possible. */
+    onnames: (rows: readonly NameRow[]) => Promise<boolean>;
+    /** Gives the file another name. Returns whether that was done. */
+    onrename: (name: string) => Promise<boolean>;
+    /** Adds a kind of name to the project. Returns whether that was possible. */
+    onkind: (kind: NewNameKind) => Promise<boolean>;
+  }
+
+  let { form, file, names, disabled, onnames, onrename, onkind }: Props = $props();
+
+  const isCharacter = $derived(form.entry === "character");
+  const context: NameContext = $derived({ file, isCharacter, kinds: form.nameKinds, familyFirst: form.familyFirst });
+  const rows = $derived(rowsOf(names));
+  const isSame = (a: string | null, b: string): boolean => a?.toLowerCase() === b.toLowerCase();
+  const kindCalled = (name: string | null): NameKind | undefined => form.nameKinds.find((k) => isSame(name, k.name));
+  const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+  /** The first of each of these has a field of its own that always shows. */
+  const main = $derived(isCharacter ? MAIN_NAMES : []);
+  const others = $derived.by(() => {
+    const seen = new Set<string>();
+    return rows
+      .map((row, at) => ({ row, at }))
+      .filter(({ row }) => {
+        const kind = main.find((k) => isSame(row.kind, k));
+        if (kind === undefined || seen.has(kind)) return row.name !== null;
+        seen.add(kind);
+        return false;
+      });
+  });
+  const fileKind = $derived(rows.find((r) => r.name === null)?.kind ?? null);
+  /** The name of the file stands in a row unless it is in one of the main fields. */
+  const showsFile = $derived(!main.some((k) => nameOf(rows, k, context) === file));
+
+  /** Kinds that others have but the project does not list, too. */
+  const kinds = $derived([
+    ...form.nameKinds,
+    ...form.usedNameKinds
+      .filter((name) => !kindCalled(name))
+      .map((name): NameKind => ({ name, heading: null, usage: "alone", patterns: [] })),
+  ]);
+  const groups = $derived(kindGroups(kinds));
+
+  /** A row that was added, but has no text yet. */
+  let added: string | null = $state(null);
+  let makes = $state(false);
+  let adder: HTMLSelectElement | undefined = $state();
+
+  const offers = (kind: string | null) => {
+    if (kind === null) return [];
+    const used = form.names.find(([k]) => isSame(k, kind))?.[1] ?? [];
+    return offersFor(kind, form.ranks, used);
+  };
+  const listId = (kind: string | null): string | undefined => (kind === null ? undefined : `details-names-${kind.replaceAll(" ", "-")}`);
+  const shownKinds = $derived(
+    Array.from(new Set([...main.filter((k) => k !== FULL), ...others.map(({ row }) => row.kind), added].map((k) => k?.toLowerCase()))).filter(
+      (k) => k !== undefined,
+    ),
+  );
+
+  /** Takes a field over, and shows again what is so if nothing has changed. */
+  async function take(field: HTMLInputElement, next: readonly NameRow[], now: () => string): Promise<void> {
+    await onnames(next);
+    await tick();
+    if (field.isConnected) field.value = now();
+  }
+
+  const setMain = (field: HTMLInputElement, kind: string): Promise<void> =>
+    take(field, withName(rows, kind, field.value, context), () => nameOf(rows, kind, context));
+
+  async function setOther(field: HTMLInputElement, at: number, kind: string | null): Promise<void> {
+    const typed = field.value.trim();
+    const old = rows[at]?.name ?? "";
+    if (typed === "") {
+      if (at < rows.length) await drop(at);
+      else added = null;
+      return;
+    }
+    if (typed === old) return;
+    let next: NameRow[];
+    if (isSame(kind, FORMAL_RANK)) {
+      const [rank, ...rest] = rankChanges(rows, old, typed, form.ranks);
+      next = withRow(rows, at, { name: rank?.name ?? typed, kind }, context);
+      for (const change of rest) next = withName(next, change.kind ?? "", change.name ?? "", context);
+    } else next = withRow(rows, at, { name: typed, kind }, context);
+    added = null;
+    await take(field, next, () => rows[at]?.name ?? "");
+  }
+
+  async function setKind(select: HTMLSelectElement, at: number | null): Promise<void> {
+    const kind = select.value || null;
+    const row = at === null ? undefined : rows[at];
+    const next = at === null ? withFileKind(rows, kind) : withRow(rows, at, { name: row?.name ?? null, kind }, context);
+    if (!(await onnames(next))) select.value = (at === null ? fileKind : (row?.kind ?? null)) ?? "";
+  }
+
+  async function drop(at: number): Promise<void> {
+    await onnames(withRow(rows, at, null, context));
+    adder?.focus();
+  }
+
+  async function add(select: HTMLSelectElement): Promise<void> {
+    const { value } = select;
+    select.value = "";
+    if (value === "new") {
+      makes = true;
+      await tick();
+      document.getElementById("details-new-name-kind")?.focus();
+      return;
+    }
+    await addOf(kindCalled(value) ?? { name: value, heading: null, usage: "alone", patterns: [] });
+  }
+
+  /** What a built name can be switched to: the next way to build it. */
+  function another(kind: string | null, text: string): string | null {
+    const all = variants(kindCalled(kind), rows, context);
+    const next = all[(all.indexOf(text) + 1) % all.length];
+    return next === undefined || next === text ? null : next;
+  }
+
+  /** Enter takes the value of a field over, as leaving it does. */
+  function onEnter(e: KeyboardEvent & { currentTarget: HTMLInputElement }): void {
+    if (isInputMethodKey(e) || e.key !== "Enter") return;
+    e.preventDefault();
+    e.currentTarget.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+
+  // Taking a name apart
+
+  /** The name whose parts the user does not want. */
+  let declined: string | null = $state(null);
+  const whole = $derived(nameOf(rows, FULL, context) || file);
+  const parts = $derived.by(() => {
+    const isApart = rows.some((r) => isSame(r.kind, GIVEN) || isSame(r.kind, FAMILY));
+    if (!isCharacter || isApart || declined === whole) return [];
+    const inFront = form.names.filter(([kind]) => kindCalled(kind)?.usage === "inFront");
+    const used = (title: string): string | null => inFront.find(([, all]) => all.some((t) => isSame(t, title)))?.[0] ?? null;
+    return takeApart(whole, (title) => used(title) ?? titleKind(title), form.familyFirst);
+  });
+
+  // The name of the file
+
+  const wanted = $derived(fileNameFor(rows, context));
+
+  async function rename(name: string): Promise<void> {
+    const old = file;
+    // The file first: if that is not possible, nothing has changed.
+    if (await onrename(name)) await onnames(afterRename(rows, old, name));
+  }
+
+  // A kind of the project's own
+
+  let kindName = $state("");
+  type Use = "alone" | "in front" | "behind" | "built";
+  let kindUse = $state<Use>("alone");
+  let pattern = $state("");
+  const partKinds = $derived([
+    ...(isCharacter ? [] : ["name"]),
+    ...form.nameKinds.filter((k) => k.usage !== "built").map((k) => k.name),
+  ]);
+  const isComplete = $derived(kindName.trim() !== "" && (kindUse !== "built" || /\{[^{}]+\}/.test(pattern)));
+
+  async function make(): Promise<void> {
+    if (!isComplete) return;
+    const name = kindName.trim();
+    const usage = kindUse === "in front" || kindUse === "behind" ? kindUse : null;
+    const kind: NewNameKind = { name, usage, pattern: kindUse === "built" ? pattern.trim() : null };
+    if (!(await onkind(kind))) return;
+    [makes, kindName, kindUse, pattern] = [false, "", "alone", ""];
+    // The project has it now, but the form does not know that yet.
+    await addOf({ name, heading: null, usage: "built", patterns: kind.pattern === null ? [] : [kind.pattern] });
+  }
+
+  /** Adds a name of a kind: one that can be built at once, otherwise a row to type it in. */
+  async function addOf(kind: NameKind): Promise<void> {
+    const [built] = variants(kind, rows, context);
+    if (built !== undefined && !rows.some((r) => isSame(r.kind, kind.name))) {
+      await onnames(withRow(rows, rows.length, { name: built, kind: kind.name }, context));
+      return;
+    }
+    added = kind.name;
+    await tick();
+    document.getElementById("details-new-name")?.focus();
+  }
+
+  function onMakeKey(e: KeyboardEvent): void {
+    if (isInputMethodKey(e) || (e.key !== "Enter" && e.key !== "Escape")) return;
+    e.preventDefault();
+    if (e.key === "Enter") void make();
+    else {
+      makes = false;
+      void tick().then(() => adder?.focus());
+    }
+  }
+</script>
+
+{#snippet kindSelect(name: string, kind: string | null, at: number | null)}
+  <select
+    class="kind"
+    aria-label={`Kind of the name ${name}`}
+    {disabled}
+    value={kinds.find((k) => isSame(kind, k.name))?.name ?? kind ?? ""}
+    onchange={(e) => void setKind(e.currentTarget, at)}
+  >
+    <option value="">No kind</option>
+    {#if kind !== null && !kinds.some((k) => isSame(kind, k.name))}<option value={kind}>{kind}</option>{/if}
+    {@render kindOptions()}
+  </select>
+{/snippet}
+
+{#snippet kindOptions()}
+  {#each groups as { heading, kinds } (heading)}
+    <optgroup label={heading}>
+      {#each kinds as { name } (name)}<option value={name}>{capital(name)}</option>{/each}
+    </optgroup>
+  {/each}
+{/snippet}
+
+{#snippet switcher(kind: string | null, text: string, use: (name: string) => void)}
+  {const next = $derived(another(kind, text))}
+  {#if next !== null}
+    <button type="button" class="more use" {disabled} onclick={() => use(next)}>Use “{next}”</button>
+  {/if}
+{/snippet}
+
+<div class="part names">
+  <h3>Names</h3>
+  {#if showsFile}
+    <div class="line">
+      <span class="name" title="The name of the file">{file}</span>
+      {@render kindSelect(file, fileKind, null)}
+    </div>
+  {/if}
+  {#each main as kind (kind)}
+    {const text = $derived(nameOf(rows, kind, context))}
+    <div class="line">
+      <label for={listId(`main-${kind}`)}>{capital(kind)}</label>
+      <input
+        id={listId(`main-${kind}`)}
+        type="text"
+        autocomplete="off"
+        spellcheck="false"
+        list={kind === FULL ? undefined : listId(kind)}
+        {disabled}
+        value={text}
+        onkeydown={onEnter}
+        onchange={(e) => void setMain(e.currentTarget, kind)}
+      />
+    </div>
+    {#if kind === FULL && text !== ""}
+      {@render switcher(kind, text, (name) => void onnames(withName(rows, kind, name, context)))}
+    {/if}
+  {/each}
+  {#if parts.length > 0}
+    <div class="offer">
+      <p>{parts.map(({ name, kind }) => `${capital(kind ?? "")}: ${name}`).join(", ")}</p>
+      <button type="button" class="button" {disabled} onclick={() => void onnames(withParts(rows, parts, context))}>
+        Use these parts
+      </button>
+      <button type="button" class="button" onclick={() => (declined = whole)}>No</button>
+    </div>
+  {/if}
+  {#if wanted !== null}
+    <div class="offer">
+      <p>The file is called “{file}”.</p>
+      <button type="button" class="button" {disabled} onclick={() => void rename(wanted)}>Rename it to “{wanted}”</button>
+    </div>
+  {/if}
+  <ul class="rows" aria-label="Other names">
+    {#each others as { row, at } (at)}
+      <li>
+        {@render kindSelect(row.name ?? "", row.kind, at)}
+        <input
+          type="text"
+          aria-label={`Name ${row.name}`}
+          autocomplete="off"
+          spellcheck="false"
+          list={listId(row.kind?.toLowerCase() ?? null)}
+          {disabled}
+          value={row.name}
+          onkeydown={onEnter}
+          onchange={(e) => void setOther(e.currentTarget, at, row.kind)}
+        />
+        <button type="button" class="drop" aria-label={`Remove the name ${row.name}`} title="Remove" {disabled} onclick={() => void drop(at)}
+          >×</button
+        >
+      </li>
+      {@render switcher(row.kind, row.name ?? "", (name) => void onnames(withRow(rows, at, { name, kind: row.kind }, context)))}
+    {/each}
+    {#if added !== null}
+      <li>
+        <label for="details-new-name">{capital(added)}</label>
+        <input
+          id="details-new-name"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          list={listId(added.toLowerCase())}
+          {disabled}
+          onkeydown={onEnter}
+          onchange={(e) => void setOther(e.currentTarget, rows.length, added)}
+        />
+        <button type="button" class="drop" aria-label={`Do without the ${added}`} title="Remove" onclick={() => (added = null)}>×</button>
+      </li>
+    {/if}
+  </ul>
+  {#if makes}
+    <div class="make">
+      <input
+        id="details-new-name-kind"
+        type="text"
+        aria-label="New kind of name"
+        placeholder="New kind, such as house name"
+        autocomplete="off"
+        bind:value={kindName}
+        onkeydown={onMakeKey}
+      />
+      <select aria-label="How it is used" bind:value={kindUse}>
+        <option value="alone">Stands alone, as a nickname does</option>
+        <option value="in front">Stands in front of a name, as a title does</option>
+        <option value="behind">Stands behind a name, as Jr. does</option>
+        <option value="built">Is built from other names</option>
+      </select>
+      {#if kindUse === "built"}
+        <input
+          type="text"
+          aria-label="What it is built from"
+          placeholder={isCharacter ? "{given name} of House {family name}" : "The {name}"}
+          autocomplete="off"
+          spellcheck="false"
+          bind:value={pattern}
+          onkeydown={onMakeKey}
+        />
+        <select
+          aria-label="Add a part"
+          value=""
+          onchange={(e) => {
+            pattern = `${pattern}${pattern === "" || pattern.endsWith(" ") ? "" : " "}{${e.currentTarget.value}}`;
+            e.currentTarget.value = "";
+          }}
+        >
+          <option value="">Add a part…</option>
+          {#each partKinds as name (name)}<option value={name}>{capital(name)}</option>{/each}
+        </select>
+        {#if pattern.trim() !== ""}<p class="note">For example: {example(pattern, rows, context)}</p>{/if}
+      {/if}
+      <button type="button" class="button" disabled={!isComplete} onclick={() => void make()}>Add this kind</button>
+      <button type="button" class="button" onclick={() => (makes = false)}>Cancel</button>
+    </div>
+  {:else}
+    <select id="details-add-name" aria-label="Add a name" {disabled} value="" bind:this={adder} onchange={(e) => void add(e.currentTarget)}>
+      <option value="">Add a name…</option>
+      {@render kindOptions()}
+      <option value="new">New kind…</option>
+    </select>
+  {/if}
+  {#each shownKinds as kind (kind)}
+    <datalist id={listId(kind)}>
+      {#each offers(kind) as { text, about } (text)}<option value={text} label={about || undefined}></option>{/each}
+    </datalist>
+  {/each}
+</div>
+
+<style>
+  .line label,
+  .rows label {
+    flex: 0 0 38%;
+    margin: 0;
+    font-size: 0.85rem;
+    font-weight: normal;
+  }
+
+  .line input {
+    flex: 1;
+  }
+
+  .kind {
+    flex: 0 0 38%;
+  }
+
+  .use {
+    display: block;
+    margin: -0.1rem 0 0.4rem auto;
+  }
+
+  .offer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-bottom: 0.5rem;
+    font-size: 0.85rem;
+  }
+
+  .offer p,
+  .make p {
+    flex-basis: 100%;
+    margin: 0;
+    overflow-wrap: anywhere;
+    color: var(--muted);
+  }
+</style>

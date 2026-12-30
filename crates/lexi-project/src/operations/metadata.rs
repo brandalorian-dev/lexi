@@ -9,6 +9,15 @@ use crate::file::{self, Expect, FileError};
 use crate::index::{Index, Target};
 use crate::project::{Project, text_stem};
 
+/// What happens to links in a header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkChange<'a> {
+    /// They get another kind; without one they go.
+    Kind(Option<&'a str>),
+    /// They get another note, or none if it is empty.
+    Note(&'a str),
+}
+
 impl Project {
     /// Changes the metadata in the header of a Markdown file. If another program writes the
     /// file meanwhile, `change` is called again with what it says then. [`Done::moved`] has
@@ -50,22 +59,23 @@ impl Project {
         Ok(done)
     }
 
-    /// Takes the links of one kind that lead to the file `to` out of the header of another
-    /// one. `None` stands for those without a kind.
+    /// Changes the links of one kind that lead to the file `to`, in the header of another file.
+    /// `kind` is `None` for those without a kind.
     ///
     /// # Errors
     /// As for [`change_metadata`](Self::change_metadata).
-    pub fn remove_links(
+    pub fn change_header_links(
         &self,
         index: &Index,
         path: &str,
         to: &str,
         kind: Option<&str>,
+        change: LinkChange,
     ) -> Result<Done> {
         let leads = |target: &str| matches!(index.resolve(target), Target::File(f) if f == to);
-        self.change_metadata(path, |metadata| {
-            let links = &mut metadata.links;
-            links.retain(|l| l.kind.as_deref() != kind || !leads(l.target()));
+        self.change_metadata(path, |metadata| match change {
+            LinkChange::Kind(into) => metadata.change_links(kind, into, leads),
+            LinkChange::Note(note) => metadata.set_note(kind, note, leads),
         })
     }
 

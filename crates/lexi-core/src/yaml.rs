@@ -571,6 +571,22 @@ pub fn set(text: &str, key: &str, value: Option<&Value>) -> Result<String, YamlP
 }
 
 impl Yaml<'_> {
+    /// The entry `key` of the mapping in the entry `within`, as a YAML text of its own. `None`
+    /// if it is not there.
+    pub(crate) fn alone(&self, within: &str, key: &str) -> Result<Option<String>, YamlProblem> {
+        let root = self.root();
+        let Some(outer) = self.find(&root, within)? else {
+            return Ok(None);
+        };
+        let entries = self.mapping(outer.value).unwrap_or_default();
+        let Some(k) = entries.iter().position(|e| self.name(*e) == Some(key)) else {
+            return Ok(None);
+        };
+        let at = root.iter().position(|e| e.key == outer.key).unwrap_or(0);
+        let limit = self.lines(&root, at, self.text.len()).end;
+        Ok(Some(format!("{}\n", self.source(&entries, k, limit, 0)?)))
+    }
+
     /// The text with entry `key` holding what is given: what goes on its line, and the
     /// lines below that. Without it, the entry goes.
     fn replaced(&self, key: &str, new: Option<(&str, &str)>) -> Result<String, YamlProblem> {
@@ -631,13 +647,15 @@ pub(crate) enum Part {
     Switch(&'static str, bool),
     /// An entry with a name of the user's.
     Named(String, String),
+    /// One with entries in it: a YAML text that holds nothing else.
+    Whole(String),
 }
 
 impl Part {
     /// As written in lines that start with `indent`.
     fn written(&self, indent: &str) -> Option<String> {
         match self {
-            Self::Kept(_) => None,
+            Self::Kept(_) | Self::Whole(_) => None,
             Self::Text(name, value) => Some(format!("{name}: {}", written(value, indent))),
             Self::Switch(name, value) => Some(format!("{name}: {value}")),
             Self::Named(name, value) => {
@@ -742,6 +760,12 @@ pub(crate) fn set_nested(text: &str, key: &str, new: &Nested) -> Result<String, 
                 let entry = *entries.get(*k).ok_or(YamlProblem::NotWritable)?;
                 below.push_str(&yaml.source(entries, *k, *end, others.len())?);
                 kept.push(Some(yaml.contents(entry)));
+            } else if let Part::Whole(text) = part {
+                let whole = Yaml::parse(text)?;
+                let root = whole.root();
+                let entry = *root.first().ok_or(YamlProblem::NotWritable)?;
+                below.push_str(&whole.source(&root, 0, text.len(), others.len())?);
+                kept.push(Some(whole.contents(entry)));
             } else {
                 below.push_str(&part.written(&others).unwrap_or_default());
                 kept.push(None);

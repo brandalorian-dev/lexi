@@ -14,10 +14,10 @@ const read = (at) => fs.readFileSync(at, "utf8");
 const written = (at, text) =>
   browser.waitUntil(() => read(at) === text, { timeout: 10_000, timeoutMsg: `${at} is not as expected` });
 
-/** The links as they show: the heading of each list, and what is in it. */
+/** The links without a kind as they show: the heading of each list, and what is in it. */
 const links = () =>
   browser.execute(() =>
-    Array.from(document.querySelectorAll(".details h3, .details h4, .details .links li, .details .none"), (e) => {
+    Array.from(document.querySelectorAll(".details .linked :is(h3, h4, .links li, .none)"), (e) => {
       const text = e.textContent.replace(/\s+/g, " ").replace(" ×", "×").trim();
       return e.matches("h3") ? `# ${text}` : e.matches("h4") ? `${text}:` : text;
     }).join(" "),
@@ -31,7 +31,7 @@ const words = (entry) =>
     entry,
   );
 const abstract = () => browser.execute(() => document.querySelector("#details-abstract").value);
-const find = () => $(".details [role=combobox]");
+const find = () => $(".details [aria-controls=details-found]");
 const offered = () =>
   browser.execute(() =>
     Array.from(document.querySelectorAll("#details-found [role=option]"), (o) => {
@@ -188,18 +188,20 @@ describe("Details", () => {
 
   it("follow what another program writes, and the half that is used", async () => {
     fs.writeFileSync(file("calm"), "---\nlinks:\n  - to: '[[Mara Voss]]'\n    kind: about\n---\n\nCalm.\n");
-    await become(links, "# Links to # Linked from Settings: Harbour in the text Publications: storm× calm about×");
+    // It has a kind, so it is a relationship.
+    await $(".details").$("button=calm").waitForExist();
+    await become(links, "# Links to # Linked from Settings: Harbour in the text Publications: storm×");
     await browser.action("key").down(Key.Ctrl).perform(true);
     await $(".details").$("button=calm").click();
     await browser.action("key").up(Key.Ctrl).perform();
-    await become(links, "# Links to Characters: Mara Voss about× # Linked from No other file links here.");
+    await become(links, "# Links to # Linked from No other file links here.");
     await $("[data-half='0'] .editor").click();
     await become(() => words("keywords"), "the keeper");
     // What is still being typed counts for the file it was typed for.
     await $("#details-keywords").click();
     await type("she");
     await $("[data-half='1'] .editor").click();
-    await become(links, "# Links to Characters: Mara Voss about× # Linked from No other file links here.");
+    await become(links, "# Links to # Linked from No other file links here.");
     await browser.waitUntil(() => read(path.join(major, "Mara Voss.md")).includes("  - she\n"), { timeout: 10_000 });
   });
 

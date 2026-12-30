@@ -1,5 +1,5 @@
-//! What a file says about itself besides its text and style (ADR-0018): its abstract, tags
-//! and links, and for an entry of the Compendium its names, keywords and fields.
+//! What a file says about itself besides its text and style (ADR-0018, ADR-0019): its
+//! abstract, tags and links, and for an entry of the Compendium its names, keywords and fields.
 
 /// Where in the file an item was read, so that what Lexi does not know about it stays with
 /// it. It does not count when two items are compared.
@@ -33,6 +33,8 @@ pub struct Link {
     to: String,
     /// The kind of relationship, as seen from this file.
     pub kind: Option<String>,
+    /// What the user has noted about it.
+    pub note: Option<String>,
     pub origin: Origin,
 }
 
@@ -41,12 +43,23 @@ impl Link {
         Self {
             to: format!("[[{target}]]"),
             kind: kind.map(str::to_owned),
+            note: None,
             origin: Origin::default(),
         }
     }
 
-    pub(crate) fn read(to: String, kind: Option<String>, origin: Origin) -> Self {
-        Self { to, kind, origin }
+    pub(crate) fn read(
+        to: String,
+        kind: Option<String>,
+        note: Option<String>,
+        origin: Origin,
+    ) -> Self {
+        Self {
+            to,
+            kind,
+            note,
+            origin,
+        }
     }
 
     pub(crate) fn to(&self) -> &str {
@@ -82,6 +95,15 @@ pub struct Field {
     pub name: String,
     /// `None` for a value that is no text, such as a list. Lexi keeps it.
     pub value: Option<String>,
+    /// For a list of groups, such as the outfits of a character. Those in a group have none.
+    pub groups: Vec<Group>,
+    pub origin: Origin,
+}
+
+/// One of the groups in a field, with fields of its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Group {
+    pub fields: Vec<Field>,
     pub origin: Origin,
 }
 
@@ -90,9 +112,32 @@ impl Field {
         Self {
             name: name.to_owned(),
             value: Some(value.to_owned()),
+            groups: Vec::new(),
             origin: Origin::default(),
         }
     }
+
+    pub fn of_groups(name: &str, groups: Vec<Group>) -> Self {
+        Self {
+            name: name.to_owned(),
+            value: None,
+            groups,
+            origin: Origin::default(),
+        }
+    }
+}
+
+/// A kind of name that a project has of its own (ADR-0019).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NameKind {
+    pub name: String,
+    /// How it is used: "in front" or "behind"; otherwise it stands alone.
+    pub usage: Option<String>,
+    /// What it is built from, such as "{given name} of House {family name}".
+    pub pattern: Option<String>,
+    /// The type of entry it is for, such as "characters"; `None` for all.
+    pub entries: Option<String>,
+    pub origin: Origin,
 }
 
 /// A kind of relationship of a project, with its name for each side.
@@ -114,6 +159,101 @@ pub struct Metadata {
     pub names: Vec<Name>,
     pub links: Vec<Link>,
     pub fields: Vec<Field>,
+}
+
+impl Metadata {
+    /// Gives the links of one kind that are `meant`, by their target, the kind `into`. They go
+    /// without it, and only one of those stays that say the same afterwards.
+    pub fn change_links(
+        &mut self,
+        kind: Option<&str>,
+        into: Option<&str>,
+        meant: impl Fn(&str) -> bool,
+    ) {
+        if into.is_some() && into == kind {
+            return;
+        }
+        let is_meant = |l: &Link, kind| l.kind.as_deref() == kind && meant(l.target());
+        let mut has = into.is_none() || self.links.iter().any(|l| is_meant(l, into));
+        let mut notes = Vec::new();
+        self.links.retain_mut(|link| {
+            if !is_meant(link, kind) {
+                return true;
+            }
+            link.kind = into.map(str::to_owned);
+            let stays = !std::mem::replace(&mut has, true);
+            if !stays {
+                notes.extend(link.note.take());
+            }
+            stays
+        });
+        // What was noted about one that is there already is not lost.
+        let kept = self.links.iter_mut().find(|l| is_meant(l, into));
+        if let Some(kept) = kept.filter(|l| into.is_some() && l.note.is_none()) {
+            kept.note = notes.into_iter().next();
+        }
+    }
+
+    /// Sets the note of the links of one kind that are `meant`, by their target.
+    pub fn set_note(&mut self, kind: Option<&str>, note: &str, meant: impl Fn(&str) -> bool) {
+        let note = note.trim();
+        for link in &mut self.links {
+            if link.kind.as_deref() == kind && meant(link.target()) {
+                link.note = (!note.is_empty()).then(|| note.to_owned());
+            }
+        }
+    }
+
+    /// Fills in a field of the group `at` in a field of groups; one without text goes, and
+    /// with its last one the group. A group after the last one is a new one. Says whether that
+    /// is possible: the field can hold something else.
+    pub fn set_in_group(&mut self, field: &str, at: usize, name: &str, text: &str) -> bool {
+        let known = self.fields.iter().position(|f| f.name == field);
+        let groups = match known {
+            Some(i) if self.fields[i].groups.is_empty() => return false,
+            Some(i) => &mut self.fields[i].groups,
+            None if text.is_empty() => return true,
+            None => {
+                self.fields.push(Field::of_groups(field, Vec::new()));
+                let last = self.fields.len() - 1;
+                &mut self.fields[last].groups
+            }
+        };
+        if at > groups.len() {
+            return false;
+        }
+        if at == groups.len() {
+            groups.push(Group::default());
+        }
+        let fields = &mut groups[at].fields;
+        match fields.iter().position(|f| f.name == name) {
+            Some(i) if fields[i].value.is_none() => return false,
+            Some(i) if text.is_empty() => drop(fields.remove(i)),
+            Some(i) => fields[i].value = Some(text.to_owned()),
+            None if text.is_empty() => {}
+            None => fields.push(Field::new(name, text)),
+        }
+        if groups[at].fields.is_empty() {
+            groups.remove(at);
+        }
+        self.fields
+            .retain(|f| f.name != field || !f.groups.is_empty());
+        true
+    }
+
+    /// Takes a group out of a field, and the field with its last one.
+    pub fn drop_group(&mut self, field: &str, at: usize) {
+        let Some(i) = self.fields.iter().position(|f| f.name == field) else {
+            return;
+        };
+        let groups = &mut self.fields[i].groups;
+        if at < groups.len() {
+            groups.remove(at);
+            if groups.is_empty() {
+                self.fields.remove(i);
+            }
+        }
+    }
 }
 
 /// One entry of the header that [`Metadata`] holds.
@@ -176,11 +316,42 @@ mod tests {
             ("  ", "", "  Nora"),
             ("[[Mara", "[[Mara", "Nora"),
         ] {
-            let mut link = Link::read(to.to_owned(), None, Origin::default());
+            let mut link = Link::read(to.to_owned(), None, None, Origin::default());
             assert_eq!(link.target(), target);
             link.set_target("Nora");
             assert_eq!(link.to(), changed);
         }
         assert_eq!(Link::new("Mara", None).to(), "[[Mara]]");
+    }
+
+    #[test]
+    fn links_change_their_kind() {
+        let links = [
+            ("A", None),
+            ("A", Some("x")),
+            ("B", Some("x")),
+            ("a", Some("x")),
+        ];
+        let changed = |kind, into| {
+            let links = links
+                .iter()
+                .map(|(to, kind)| Link::new(to, *kind))
+                .collect();
+            let mut metadata = Metadata {
+                links,
+                ..Metadata::default()
+            };
+            metadata.change_links(kind, into, |to| to.eq_ignore_ascii_case("a"));
+            let shown = metadata.links.iter().map(|l| {
+                let kind = l.kind.as_deref().unwrap_or("-");
+                format!("{} {kind}", l.target())
+            });
+            shown.collect::<Vec<_>>().join(", ")
+        };
+        assert_eq!(changed(Some("x"), None), "A -, B x");
+        assert_eq!(changed(Some("x"), Some("y")), "A -, A y, B x");
+        assert_eq!(changed(Some("x"), Some("x")), "A -, A x, B x, a x");
+        assert_eq!(changed(None, Some("x")), "A x, B x, a x");
+        assert_eq!(changed(Some("y"), Some("z")), "A -, A x, B x, a x");
     }
 }

@@ -17,7 +17,7 @@ function setup() {
   const watched: Array<string | null> = [];
   const released: string[] = [];
   const add = (root: string, items: ProjectItem[] = sampleItems()): void => {
-    projects.set(root, { root, name: root.slice(1), readable: true, style: NO_STYLE, items, problems: [] });
+    projects.set(root, { root, name: root.slice(1), readable: true, compendium: "Compendium", style: NO_STYLE, items, problems: [] });
     const addFiles = (of: readonly ProjectItem[]): void => {
       for (const item of of) {
         if (item.kind === "text") disk.files.set(`${root}/${item.path}`, `text of ${item.name}`);
@@ -176,12 +176,29 @@ function setup() {
         filesIn(get(root).items).find((path) => path.endsWith(`/${target}.md`));
       const leads = targets.map((target): LinkTarget => {
         const path = named(target);
-        return path === undefined ? { leads: "nowhere" } : { leads: "to", file: { path, name: target, group: "other" } };
+        return path === undefined ? { leads: "nowhere" } : { leads: "to", file: { path, name: target, group: "other", entry: null } };
       });
-      return { isText: true, isEntry: false, targets: leads, from: [] };
+      return { name: "", isText: true, form: null, compendium: "Compendium", targets: leads, from: [], relationships: [] };
     },
     findEntries: async () => [],
-    removeLinks: (root, path, to) =>
+    addRelationship: async (_root, name) => {
+      if (name === "friend of") throw new FileError("exists", "exists");
+    },
+    addNameKind: async (_root, _path, { name }) => {
+      if (name === "nickname") throw new FileError("exists", "exists");
+    },
+    lookAtCompendiumName: async (_root, name) => ({ possible: name !== "", links: 2 }),
+    renameCompendium: (root, name) =>
+      undoable(root, async () => {
+        const { compendium } = get(root);
+        if (name === "Research") throw new FileError("exists", "exists");
+        if (name === "a/b") throw new FileError("badName", "bad");
+        lastMoved = [compendium];
+        move(root, compendium, name);
+        projects.set(root, { ...get(root), compendium: name });
+        return did([[compendium, name]]);
+      }),
+    changeLinks: (root, path, to) =>
       undoable(root, async () => {
         lastMoved = [path];
         const text = disk.files.get(`${root}/${path}`);
@@ -254,7 +271,7 @@ describe("links in the header of another file", () => {
     t.disk.files.set(`/Saga/${END}`, "[[Start]] [[In]]");
     await t.p.open("/Saga");
     t.disk.files.set(`/Saga/${END}`, "[[Start]] [[In]]");
-    await t.p.removeLinks(END, START, null);
+    await t.p.changeLinks(END, START, null, { into: null });
     expect(t.disk.files.get(`/Saga/${END}`)).toBe(" [[In]]");
     expect(t.state().last?.text).toBe("Removed the link to Start from End?");
     await t.p.undo();
@@ -269,9 +286,9 @@ describe("links in the header of another file", () => {
     await t.tabs.openNamed(`/Saga/${END}`);
     const end = t.view();
     await t.tabs.openNamed(`/Saga/${START}`);
-    await t.p.removeLinks(END, START, "near");
+    await t.p.changeLinks(END, START, "near", { into: null });
     expect(end.text).toBe("[[In]] [[Start]] [[Start]]");
-    await t.p.removeLinks(END, START, null);
+    await t.p.changeLinks(END, START, null, { into: null });
     expect(end.text).toBe("[[In]]  ");
     expect(t.state().last).toBeNull();
     // At once, so that the other file no longer shows it.
@@ -288,22 +305,37 @@ describe("links in the header of another file", () => {
     const { lookUp } = t.backend;
     t.backend.lookUp = async (...args) => {
       const found = await lookUp(...args);
-      end.removeLinks(["Old"], null);
+      end.changeLinks(["Old"], null, { into: null });
       return found;
     };
-    await t.p.removeLinks(END, START, null);
+    await t.p.changeLinks(END, START, null, { into: null });
     expect(end.text).toBe("  [[In]]");
+  });
+
+  it("say why a kind of relationship cannot be added", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    expect(await t.p.addRelationship("guards", "guarded by")).toBeNull();
+    expect(await t.p.addRelationship("friend of", null)).toBe("There is a relationship with this name already.");
+  });
+
+  it("say why a kind of name cannot be added", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    const kind = { name: "house name", usage: null, pattern: null };
+    expect(await t.p.addNameKind(START, kind)).toBeNull();
+    expect(await t.p.addNameKind(START, { ...kind, name: "nickname" })).toBe("There is a kind of name with this name already.");
   });
 
   it("stay if the file cannot be changed", async () => {
     const t = setup();
     await t.p.open("/Saga");
     t.disk.files.delete(`/Saga/${END}`);
-    await t.p.removeLinks(END, START, null);
+    await t.p.changeLinks(END, START, null, { into: null });
     expect(t.state().message).toBe("The link in End? could not be removed: it does not exist.");
     t.disk.files.set(`/Saga/${END}`, "locked [[Start]]");
     await t.tabs.openNamed(`/Saga/${END}`);
-    await t.p.removeLinks(END, START, null);
+    await t.p.changeLinks(END, START, null, { into: null });
     expect(t.state().message).toBe("The link in End? could not be removed: it is locked.");
   });
 
@@ -314,6 +346,39 @@ describe("links in the header of another file", () => {
     await t.p.openAt("Research/none.md");
     expect(t.row()).toBe("[Start.md]");
     expect(t.selected()).toEqual([START]);
+  });
+});
+
+describe("names from a form and the settings", () => {
+  it("rename the file of an entry", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    expect(await t.p.renameEntry(START, "Start")).toBeNull();
+    expect(await t.p.renameEntry(START, "End")).toBe("There is something with the name End already.");
+    expect(await t.p.renameEntry(START, "First")).toBeNull();
+    expect(t.state().last?.text).toBe("Renamed Start to First");
+    expect(t.disk.files.has("/Saga/Publications/One/First.md")).toBe(true);
+    expect(await t.p.renameEntry(START, "Again")).toBe(false);
+  });
+
+  it("rename the Compendium with its folder, for this project only", async () => {
+    const t = setup();
+    const entries = folder("Compendium", [text("Compendium/Mara.md")], true);
+    const saga = t.projects.get("/Saga")!;
+    t.projects.set("/Saga", { ...saga, items: [...saga.items, entries] });
+    t.disk.files.set("/Saga/Compendium/Mara.md", "Mara");
+    await t.p.open("/Saga");
+    await t.tabs.openNamed("/Saga/Compendium/Mara.md");
+    expect(await t.p.lookAtCompendiumName("Lore")).toEqual({ possible: true, links: 2 });
+    expect(await t.p.renameCompendium("Research")).toBe("The project has something with the name Research already.");
+    expect(await t.p.renameCompendium("a/b")).toBe("A folder cannot have this name.");
+    expect(await t.p.renameCompendium("Lore")).toBeNull();
+    expect(t.state().project?.compendium).toBe("Lore");
+    expect(t.state().last?.text).toBe("Renamed Compendium to Lore");
+    expect(t.disk.files.get("/Saga/Lore/Mara.md")).toBe("Mara");
+    await t.p.undo();
+    expect(t.state().project?.compendium).toBe("Compendium");
+    expect(t.projects.get("/Other")?.compendium).toBe("Compendium");
   });
 });
 
@@ -514,7 +579,7 @@ describe("a new file", () => {
 
   it("says so if there is no place for it", async () => {
     const t = setup();
-    t.projects.set("/Bare", { root: "/Bare", name: "Bare", readable: true, style: NO_STYLE, items: [], problems: [] });
+    t.projects.set("/Bare", { root: "/Bare", name: "Bare", readable: true, compendium: "Compendium", style: NO_STYLE, items: [], problems: [] });
     await t.p.open("/Bare");
     await t.p.newFile();
     expect(t.state().naming).toBeNull();

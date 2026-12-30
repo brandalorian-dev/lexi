@@ -2,10 +2,13 @@
 
 use std::path::Path;
 
-use lexi_project::details::Group;
+use lexi_project::details::{Form, Group, Rank, Used};
 use lexi_project::index::{Index, Listed, Target};
-use lexi_project::project::Project;
-use serde::Serialize;
+use lexi_project::name_kinds::Kind as NameKind;
+use lexi_project::operations::LinkChange;
+use lexi_project::project::{Project, can_be_compendium};
+use lexi_project::relationships::Kind as Relationship;
+use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::files::CommandError;
@@ -21,14 +24,17 @@ pub struct FileData {
     path: String,
     name: String,
     group: &'static str,
+    /// What type of entry it is, if it is one.
+    entry: Option<&'static str>,
 }
 
-impl From<&Listed> for FileData {
-    fn from(file: &Listed) -> Self {
+impl FileData {
+    fn new(index: &Index, file: &Listed) -> Self {
         Self {
             path: file.path.clone(),
             name: file.shown_name().to_owned(),
-            group: Group::of(&file.path).key(),
+            group: index.group_of(&file.path).key(),
+            entry: index.form_of(&file.path).map(|f| f.entry_type().key()),
         }
     }
 }
@@ -48,7 +54,7 @@ impl TargetData {
     fn of(index: &Index, target: &str) -> Self {
         match index.resolve(target) {
             Target::File(path) => match index.file(&path) {
-                Some(file) => Self::To(file.into()),
+                Some(file) => Self::To(FileData::new(index, file)),
                 None => Self::Nowhere,
             },
             Target::Unclear(_) => Self::Unclear,
@@ -62,6 +68,8 @@ impl TargetData {
 pub struct LinkedFromData {
     file: FileData,
     kinds: Vec<Option<String>>,
+    /// What is noted about each of these.
+    notes: Vec<Option<String>>,
     #[serde(rename = "inText")]
     in_text: bool,
 }
@@ -70,13 +78,129 @@ pub struct LinkedFromData {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Lookup {
+    /// The name of the file, as the user sees it.
+    name: String,
     /// The file is a Markdown file, so links to and from it count.
     is_text: bool,
-    is_entry: bool,
+    /// The form that it has, if it is an entry of the Compendium.
+    form: Option<FormData>,
+    /// What the Compendium is called.
+    compendium: String,
     /// Where each of the targets leads.
     targets: Vec<TargetData>,
     /// The other files that link to it.
     from: Vec<LinkedFromData>,
+    relationships: Vec<RelationshipData>,
+}
+
+/// `EntryForm` in `details.ts`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormData {
+    key: &'static str,
+    entry: &'static str,
+    /// Those that a page of this type has, each with its level.
+    headings: &'static [(u8, &'static str)],
+    name_kinds: Vec<NameKindData>,
+    /// What the other entries have.
+    used_name_kinds: Vec<String>,
+    field_names: Vec<String>,
+    values: Vec<(String, Vec<String>)>,
+    names: Vec<(String, Vec<String>)>,
+    family_first: bool,
+    /// Those of the organizations that a character is a member of.
+    ranks: Vec<RankData>,
+}
+
+impl FormData {
+    fn new(index: &Index, form: Form, path: &str, kinds: Vec<NameKind>) -> Self {
+        let Used {
+            fields,
+            values,
+            name_kinds,
+            names,
+            family_first,
+        } = index.used_for(path);
+        Self {
+            key: form.key(),
+            entry: form.entry_type().key(),
+            headings: form.headings(),
+            name_kinds: kinds.into_iter().map(NameKindData::from).collect(),
+            used_name_kinds: name_kinds,
+            field_names: fields,
+            values,
+            names,
+            family_first,
+            ranks: (index.ranks_for(path).into_iter())
+                .map(RankData::from)
+                .collect(),
+        }
+    }
+}
+
+/// `NameKind` in `names.ts`.
+#[derive(Debug, Serialize)]
+pub struct NameKindData {
+    name: String,
+    heading: Option<&'static str>,
+    usage: &'static str,
+    patterns: Vec<String>,
+}
+
+impl From<NameKind> for NameKindData {
+    fn from(kind: NameKind) -> Self {
+        Self {
+            name: kind.name,
+            heading: kind.heading,
+            usage: kind.usage.key(),
+            patterns: kind.patterns,
+        }
+    }
+}
+
+/// `Rank` in `titles.ts`.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RankData {
+    name: String,
+    abbreviation: Option<String>,
+    addressed_as: Option<String>,
+    /// The organization that has it.
+    from: String,
+}
+
+impl From<Rank> for RankData {
+    fn from(rank: Rank) -> Self {
+        Self {
+            name: rank.name,
+            abbreviation: rank.abbreviation,
+            addressed_as: rank.addressed_as,
+            from: rank.organization,
+        }
+    }
+}
+
+/// `Relationship` in `details.ts`.
+#[derive(Debug, Serialize)]
+pub struct RelationshipData {
+    name: String,
+    /// Its name for the other side, if that is another one.
+    other: Option<String>,
+    heading: Option<&'static str>,
+    /// The types of the two entries; empty for any two.
+    between: Vec<(&'static str, &'static str)>,
+}
+
+impl From<Relationship> for RelationshipData {
+    fn from(kind: Relationship) -> Self {
+        let between = kind.between.iter();
+        Self {
+            name: kind.name,
+            other: kind.other,
+            heading: kind.heading,
+            between: between.map(|(a, b)| (a.key(), b.key())).collect(),
+        }
+    }
 }
 
 /// What the index of an open project knows about the file at `path`, and where links with
@@ -89,17 +213,30 @@ pub fn look_up_links(
     targets: Vec<String>,
 ) -> Option<Lookup> {
     let file = Listed::at(path);
-    indexes.ask(root, |index| Lookup {
-        is_text: file.is_text,
-        is_entry: file.is_entry(),
-        targets: (targets.iter()).map(|t| TargetData::of(index, t)).collect(),
-        from: (index.linked_from(path).into_iter())
-            .map(|l| LinkedFromData {
-                file: (&l.file).into(),
-                kinds: l.kinds,
-                in_text: l.in_text,
-            })
-            .collect(),
+    let project = Project::open(root).ok()?;
+    let relationships = project.relationships().into_iter();
+    let relationships = relationships.map(RelationshipData::from).collect();
+    indexes.ask(root, |index| {
+        let form = index.form_of(path).map(|form| {
+            let kinds = project.name_kinds(index.group_of(path));
+            FormData::new(index, form, path, kinds)
+        });
+        Lookup {
+            name: index.file(path).unwrap_or(&file).shown_name().to_owned(),
+            relationships,
+            is_text: file.is_text,
+            form,
+            compendium: index.compendium().to_owned(),
+            targets: (targets.iter()).map(|t| TargetData::of(index, t)).collect(),
+            from: (index.linked_from(path).into_iter())
+                .map(|l| LinkedFromData {
+                    file: FileData::new(index, &l.file),
+                    kinds: l.kinds,
+                    notes: l.notes,
+                    in_text: l.in_text,
+                })
+                .collect(),
+        }
     })
 }
 
@@ -119,7 +256,7 @@ pub fn find_entries(indexes: State<'_, Indexes>, root: &Path, query: &str) -> Ve
     let found = indexes.ask(root, |index| {
         let found = index.find_entries(query, OFFERED).into_iter();
         let data = found.map(|f| FoundData {
-            file: (&f.file).into(),
+            file: FileData::new(index, &f.file),
             by: f.by,
             target: index.target_for(&f.file.path),
         });
@@ -128,20 +265,80 @@ pub fn find_entries(indexes: State<'_, Indexes>, root: &Path, query: &str) -> Ve
     found.unwrap_or_default()
 }
 
-/// Takes the links of one kind to the file `to` out of the header of a file that is not open.
+/// What happens to links in a header (`LinkChange` in `details.ts`).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LinkChangeData {
+    /// They get this kind; without one they go.
+    Into(Option<String>),
+    Note(String),
+}
+
+/// Changes the links of one kind to the file `to`, in the header of a file that is not open.
 #[tauri::command(async)]
-pub fn remove_links(
+pub fn change_links(
     indexes: State<'_, Indexes>,
     root: &Path,
     path: &str,
     to: &str,
     kind: Option<&str>,
+    change: LinkChangeData,
 ) -> Result<DoneData, CommandError> {
     let project = Project::open(root)?;
+    let change = match &change {
+        LinkChangeData::Into(kind) => LinkChange::Kind(kind.as_deref()),
+        LinkChangeData::Note(note) => LinkChange::Note(note),
+    };
     let done = {
         let operating = indexes.operating(root);
-        operating.with_index(root, |index| project.remove_links(index, path, to, kind))?
+        operating.with_index(root, |index| {
+            project.change_header_links(index, path, to, kind, change)
+        })?
     };
     indexes.written();
     Ok(done.into())
+}
+
+/// Adds a kind of relationship to those of the project.
+#[tauri::command(async)]
+pub fn add_relationship(root: &Path, name: &str, other: Option<&str>) -> Result<(), CommandError> {
+    Ok(Project::open(root)?.add_relationship(name, other)?)
+}
+
+/// Adds a kind of name for entries of the type of the one at `path`. `usage` is "in front" or
+/// "behind", or none; `pattern` says what it is built from.
+#[tauri::command(async)]
+pub fn add_name_kind(
+    root: &Path,
+    path: &str,
+    name: &str,
+    usage: Option<&str>,
+    pattern: Option<&str>,
+) -> Result<(), CommandError> {
+    let project = Project::open(root)?;
+    let group = Group::of(path, project.compendium());
+    Ok(project.add_name_kind(group, name, usage, pattern)?)
+}
+
+/// `CompendiumChange` in `project.ts`: what another name for the Compendium means.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompendiumData {
+    /// It can have the name.
+    possible: bool,
+    /// So many links say the path of its folder, and follow.
+    links: usize,
+}
+
+#[tauri::command(async)]
+pub fn look_at_compendium_name(
+    indexes: State<'_, Indexes>,
+    root: &Path,
+    name: &str,
+) -> CompendiumData {
+    let links = indexes.ask(root, |index| index.links_with_folder(index.compendium()));
+    CompendiumData {
+        possible: can_be_compendium(name.trim()),
+        links: links.unwrap_or_default(),
+    }
 }

@@ -1,6 +1,6 @@
 # M3 plan: Projects and Explorer (0.1)
 
-Status: **closed** by the owner on 2026-12-28. Questions answered by the owner on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 12 done: all checks by hand for version 0.1 ([M3_GATE](M3_GATE.md) parts A to C) passed on 2026-12-27. [Version 0.1](https://github.com/brandalorian-dev/lexi/releases/tag/v0.1.0) was published the same day (#49). Steps 13 and 14 were added on 2026-12-27 and come after it. Step 13 is done (#50, 3.12), and so is step 14 (#52, 3.11), whose checks by hand on Windows passed on 2026-12-28. Step 15 was added and done that day (#53, 3.13). With that all steps are done. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: **closed** by the owner on 2026-12-28. Questions answered by the owner on 2026-12-24 (section 7). Step 1 done: [ADR-0014](../adr/0014-project-format.md) accepted. Steps 1 to 12 done: all checks by hand for version 0.1 ([M3_GATE](../gates/M3_GATE.md) parts A to C) passed on 2026-12-27. [Version 0.1](https://github.com/brandalorian-dev/lexi/releases/tag/v0.1.0) was published the same day (#49). Steps 13 and 14 were added on 2026-12-27 and come after it. Step 13 is done (#50, 3.12), and so is step 14 (#52, 3.11), whose checks by hand on Windows passed on 2026-12-28. Step 15 was added and done that day (#53, 3.13). With that all steps are done. Between steps 4 and 5, steps 1 and 2 of [M8](M8_PLAN.md) were done (owner's decision, 2026-12-24). Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -36,7 +36,7 @@ The owner can write in a project from step 6 on.
 | 11 | **Hardening:** budgets with the large sample project, fuzzing of the project files, fixes | Budgets logged; fuzz job clean |
 | 12 | **Acceptance and 0.1:** the checklist by hand in WSL, the owner's chapter, a short check on a real Linux desktop, license notices, the published Linux app | Owner decision |
 | 13 | **Style per paragraph,** after 0.1: indents, line spacing and space after for single paragraphs, for letters and poems ([ADR-0016](../adr/0016-style-per-paragraph.md)) | Property tests and fuzzing of the format; input tests |
-| 14 | **Windows by hand:** the real Windows app in Windows Sandbox, on the owner's computer, and what has to be fixed there | The owner's checklist, [M3_GATE](M3_GATE.md) part D |
+| 14 | **Windows by hand:** the real Windows app in Windows Sandbox, on the owner's computer, and what has to be fixed there | The owner's checklist, [M3_GATE](../gates/M3_GATE.md) part D |
 | 15 | **Font and size per paragraph** ([ADR-0017](../adr/0017-font-per-paragraph.md)), asked for by the owner in step 14 | As for step 13, and the budgets again |
 
 Each step is one pull request. Claude asks before committing, pushing or opening one.
@@ -308,7 +308,7 @@ This is the step with the most risk for what already works. Apart from the tabs 
 The Windows app has only been run by the tests in CI, because Smart App Control blocks it on the owner's computer. **Windows Sandbox** is a clean, throwaway Windows in a window, where it can run without changing the security of the computer (owner's decision, 2026-12-27). What follows is Claude's:
 
 - **After step 13,** so that the rows for writing are done once, with the paragraph settings in it.
-- **The app is the one CI builds** for `main`, `lexi-app-windows-debug`. The setup is in [M2_GATE](M2_GATE.md) part C. Lexi starts there as it is: the Sandbox has WebView2, and Lexi finds it (2026-12-28).
+- **The app is the one CI builds** for `main`, `lexi-app-windows-debug`. The setup is in [M2_GATE](../gates/M2_GATE.md) part C. Lexi starts there as it is: the Sandbox has WebView2, and Lexi finds it (2026-12-28).
 - **The rows:** those of M1 and M2 that were put off, and in part D of `M3_GATE.md` what M3 added and what differs on Windows. Other languages still wait until M5.
 - **What the Sandbox cannot show:** it forgets everything when it is closed, so Lexi's list of projects is only kept while it is open; and Smart App Control and the warning for unsigned programs on a normal computer are not tried there.
 - **Later milestones** end with a short round in the Sandbox too. The plain, unsigned Windows app is published from version 0.1.1 on (owner's decision, 2026-12-28, after this step had passed).
@@ -347,7 +347,7 @@ The budgets of 5.3 were measured again on 2026-12-28, in WSL with a release buil
 | Engine (`lexi-core`) | Unit and property tests for the word count (counting per block equals counting the whole) and for changing the title |
 | Interface | Vitest for the rules of the tree, open documents and recovery, without Tauri |
 | Whole app | New suites for projects, the Explorer, the watcher, recovery and split view, on both systems in CI. The M2 suites keep running |
-| By hand | A checklist, `docs/plans/M3_GATE.md`, in WSL, with a short part for an Ubuntu desktop in a virtual machine, and after 0.1 one for Windows Sandbox |
+| By hand | A checklist, `docs/gates/M3_GATE.md`, in WSL, with a short part for an Ubuntu desktop in a virtual machine, and after 0.1 one for Windows Sandbox |
 
 Not covered by automatic tests: the system's folder dialog, and the recycle bin beyond "the file is gone from the project and in the bin".
 
@@ -361,7 +361,7 @@ The owner writes the chapter carried over from M2 in a real project, from step 6
 
 ### 5.2 Checklist by hand
 
-On the Ubuntu desktop: the short part of `M3_GATE.md` (3.10). In WSL: its other rows, and rows 1 to 4 of [M1_GATE.md](M1_GATE.md), because step 3 changes how the page and the engine are connected. Rows in other languages wait until M5, those on Windows until step 14 (owner's decisions, 2026-12-24 and 2026-12-27).
+On the Ubuntu desktop: the short part of `M3_GATE.md` (3.10). In WSL: its other rows, and rows 1 to 4 of [M1_GATE.md](../gates/M1_GATE.md), because step 3 changes how the page and the engine are connected. Rows in other languages wait until M5, those on Windows until step 14 (owner's decisions, 2026-12-24 and 2026-12-27).
 
 **Results** (owner):
 

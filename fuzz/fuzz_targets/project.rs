@@ -37,7 +37,9 @@ const FOLDERS: [&str; 5] = [
     "Research",
 ];
 /// What the files can be about, besides anything else.
-const NAMES: [&str; 14] = [
+const NAMES: [&str; 16] = [
+    "Lore",
+    "Compendium",
     "Who?",
     "n: 1",
     "a.md",
@@ -141,6 +143,8 @@ enum Op<'a> {
     Archive([u8; 2]),
     Restore([u8; 2]),
     Sort(u8),
+    /// Another name for the Compendium.
+    Compendium(Name<'a>),
 }
 
 #[derive(Arbitrary, Debug)]
@@ -284,6 +288,7 @@ fn run(project: &Project, seen: &Seen, op: &Op) -> Result<Done, OperationError> 
         Op::Archive(items) => project.archive(&two(items)),
         Op::Restore(items) => Ok(project.restore(&two(items))),
         Op::Sort(f) => project.sort_by_name(seen.folder(*f)),
+        Op::Compendium(name) => project.rename_compendium(name.text()),
     }
 }
 
@@ -312,12 +317,14 @@ fuzz_target!(|input: Input| {
     }
     let about = fs::read(root.join("lexi.yaml")).unwrap();
     // One that a newer Lexi has made is not opened.
-    let Ok(project) = Project::open(&root) else {
+    if Project::open(&root).is_err() {
         return;
-    };
+    }
+    // Again each time, as the commands do: the Compendium can have another name.
+    let open = || Project::open(&root).unwrap();
 
     let check = |before: &Seen, what: &str| {
-        let now = Seen::new(&project);
+        let now = Seen::new(&open());
         assert_eq!(
             now.texts, all,
             "{what}: a file is lost, hidden or shown twice"
@@ -337,7 +344,7 @@ fuzz_target!(|input: Input| {
     };
     let mut before = check(&Seen::default(), "opening");
     let still = |before: &BTreeMap<String, Vec<Option<String>>>, what: &str| {
-        let now = ends(&project);
+        let now = ends(&open());
         for (file, links) in before {
             assert_eq!(links.len(), now[file].len(), "{what}: links in {file}");
             for (end, now) in links.iter().zip(&now[file]) {
@@ -347,8 +354,8 @@ fuzz_target!(|input: Input| {
     };
     let no_link = |done: &Done| done.notices.iter().any(|n| matches!(n, Notice::Links(_)));
     for (op, undone) in &input.ops {
-        let linked = ends(&project);
-        let done = following(&project, |p| run(p, &before, op));
+        let linked = ends(&open());
+        let done = following(&open(), |p| run(p, &before, op));
         // A folder's name from outside can be one that no link can say.
         let is_said = !done.as_ref().is_some_and(no_link);
         if is_said {
@@ -360,7 +367,7 @@ fuzz_target!(|input: Input| {
             before = after;
             continue;
         };
-        let undone = following(&project, |p| p.undo(&undo));
+        let undone = following(&open(), |p| p.undo(&undo));
         let now = check(&after, &format!("undo of {op:?}"));
         if undone.is_some_and(|d| d.failed.is_none() && d.notices.is_empty()) {
             assert_eq!(now.folders, before.folders, "undo of {op:?}");
@@ -371,5 +378,7 @@ fuzz_target!(|input: Input| {
         }
         before = now;
     }
-    assert_eq!(fs::read(root.join("lexi.yaml")).unwrap(), about);
+    if !(input.ops.iter()).any(|(op, _)| matches!(op, Op::Compendium(_))) {
+        assert_eq!(fs::read(root.join("lexi.yaml")).unwrap(), about);
+    }
 });

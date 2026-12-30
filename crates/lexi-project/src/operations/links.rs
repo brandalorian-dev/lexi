@@ -71,6 +71,8 @@ struct Pending {
     kept: Vec<Kept>,
     /// The journal's [`left`](Journal::left).
     left: Vec<(String, String)>,
+    /// The journal's [`compendium`](Journal::compendium).
+    compendium: Option<String>,
 }
 
 /// The text of a file from before its links followed.
@@ -91,6 +93,9 @@ struct Journal {
     /// lead to: another program has moved those, or held a file whose links should follow.
     #[serde(default)]
     left: Vec<(String, String)>,
+    /// What the Compendium is to be called, if the operation gives it another name.
+    #[serde(default)]
+    compendium: Option<String>,
 }
 
 /// What links say from now on.
@@ -215,6 +220,7 @@ impl Project {
         names: &[String],
         operation: impl FnOnce(&Self) -> Result<Done>,
     ) -> Result<Done> {
+        index.set_compendium(self.compendium());
         index.update(listed(&self.tree()));
         let files: Vec<Listed> = index.files().cloned().collect();
         let (targets, vague) = targets(index, names);
@@ -414,8 +420,9 @@ impl Project {
         }
         let places = Places::new(after_steps(pending.files.clone(), &pending.steps));
         let targets = at_the_end(&pending.targets, &pending.steps);
-        let is_same =
-            pending.left.is_empty() && Plan::new(&places, &targets, &pending.before).is_empty();
+        let is_same = pending.compendium.is_none()
+            && pending.left.is_empty()
+            && Plan::new(&places, &targets, &pending.before).is_empty();
         if !pending.written && is_same {
             return;
         }
@@ -424,8 +431,17 @@ impl Project {
             steps: pending.steps.clone(),
             targets: pending.targets.clone(),
             left: pending.left.clone(),
+            compendium: pending.compendium.clone(),
         };
         pending.written |= self.write_journal(&journal).is_ok();
+    }
+
+    /// Says before [`announce`](Self::announce) that the Compendium gets this name. If Lexi is
+    /// stopped before `lexi.yaml` has it, the journal does.
+    pub(super) fn announce_compendium(&self, name: &str) {
+        if let Some(mut pending) = self.links.pending() {
+            pending.compendium = Some(name.to_owned());
+        }
     }
 
     /// Says what the links were before the operation that is being undone.
@@ -500,7 +516,7 @@ impl Project {
 
     /// Does the rest if Lexi was stopped while links followed an operation: they follow what
     /// it had moved by then. What cannot be done now, but perhaps later, is kept for the next
-    /// time.
+    /// time. The Compendium can have got another name then: open the project again.
     pub fn finish_links(&self, index: &mut Index) -> Done {
         let mut done = Done::default();
         if !self.has_unfinished_links() {
@@ -513,7 +529,11 @@ impl Project {
             steps,
             targets,
             left,
+            compendium,
         } = journal;
+        if let Some(name) = compendium {
+            self.finish_compendium(&name, &steps);
+        }
         let files = listed(&self.tree());
         // The last one that was done. Those before it were done too.
         let is_done = |(from, to): &&(String, String)| {

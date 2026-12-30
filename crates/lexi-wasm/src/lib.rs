@@ -217,21 +217,100 @@ impl Editor {
         js(self.session.set_words(entry, words, now))
     }
 
-    /// Adds a link to the header.
-    #[wasm_bindgen(js_name = addLink)]
-    pub fn add_link(&mut self, target: &str, now: f64) -> Result<(), JsError> {
-        js(self.session.add_link(target, now))
+    /// Sets the names of an entry. `from` has the number that each has now, or -1; an empty
+    /// name is that of the file.
+    #[wasm_bindgen(js_name = setNames)]
+    pub fn set_names(
+        &mut self,
+        from: Vec<i32>,
+        names: Vec<String>,
+        kinds: Vec<String>,
+        now: f64,
+    ) -> Result<(), JsError> {
+        js(self.session.set_names(&from, names, kinds, now))
     }
 
-    /// Takes the links of one kind that say one of `targets` out of the header.
-    #[wasm_bindgen(js_name = removeLinks)]
-    pub fn remove_links(
+    /// Fills in a field of the group `at` in a field; an empty one goes.
+    #[wasm_bindgen(js_name = setInGroup)]
+    pub fn set_in_group(
+        &mut self,
+        field: &str,
+        at: usize,
+        name: &str,
+        text: &str,
+        now: f64,
+    ) -> Result<(), JsError> {
+        js(self.session.set_in_group(field, at, name, text, now))
+    }
+
+    #[wasm_bindgen(js_name = dropGroup)]
+    pub fn drop_group(&mut self, field: &str, at: usize, now: f64) -> Result<(), JsError> {
+        js(self.session.drop_group(field, at, now))
+    }
+
+    /// Whether the page lacks one of these headings.
+    #[wasm_bindgen(js_name = lacksHeadings)]
+    pub fn lacks_headings(&self, levels: &[u8], texts: Vec<String>) -> bool {
+        self.session.lacks_headings(levels, &texts)
+    }
+
+    /// Adds those that it lacks at its end.
+    #[wasm_bindgen(js_name = addHeadings)]
+    pub fn add_headings(
+        &mut self,
+        levels: &[u8],
+        texts: Vec<String>,
+        now: f64,
+    ) -> Result<(), JsError> {
+        js(self.session.add_headings(levels, &texts, now))
+    }
+
+    /// Sets the note of the links of one kind that say one of `targets`.
+    #[wasm_bindgen(js_name = setNote)]
+    pub fn set_note(
         &mut self,
         targets: Vec<String>,
         kind: Option<String>,
+        note: &str,
         now: f64,
     ) -> Result<(), JsError> {
-        js(self.session.remove_links(&targets, kind.as_deref(), now))
+        js(self.session.set_note(&targets, kind.as_deref(), note, now))
+    }
+
+    /// Fills in a field of an entry; an empty one goes.
+    #[wasm_bindgen(js_name = setField)]
+    pub fn set_field(&mut self, name: &str, text: &str, now: f64) -> Result<(), JsError> {
+        js(self.session.set_field(name, text, now))
+    }
+
+    #[wasm_bindgen(js_name = renameField)]
+    pub fn rename_field(&mut self, name: &str, to: &str, now: f64) -> Result<(), JsError> {
+        js(self.session.rename_field(name, to, now))
+    }
+
+    /// Adds a link to the header, with a kind for a relationship.
+    #[wasm_bindgen(js_name = addLink)]
+    pub fn add_link(
+        &mut self,
+        target: &str,
+        kind: Option<String>,
+        now: f64,
+    ) -> Result<(), JsError> {
+        js(self.session.add_link(target, kind.as_deref(), now))
+    }
+
+    /// Gives the links of one kind that say one of `targets` the kind `into`; without it
+    /// they go.
+    #[wasm_bindgen(js_name = changeLinks)]
+    pub fn change_links(
+        &mut self,
+        targets: Vec<String>,
+        kind: Option<String>,
+        into: Option<String>,
+        now: f64,
+    ) -> Result<(), JsError> {
+        let (kind, into) = (kind.as_deref(), into.as_deref());
+        js(self.session.change_links(&targets, kind, into, now))
     }
 
     /// `[anchorBlock, anchorOffset, headBlock, headOffset]`.

@@ -300,7 +300,7 @@ describe("The layout", () => {
   it("says which version it is, with the licenses of what is in it", async () => {
     const { version } = JSON.parse(fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
     await editor().click();
-    await $(".about").click();
+    await $(".about:not(.settings)").click();
     const about = $("dialog[aria-labelledby=about-title]");
     await expect(about).toBeDisplayed();
     await expect($("#about-title")).toHaveText(`Lexi ${version}`);

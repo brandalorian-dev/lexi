@@ -578,3 +578,146 @@ proptest! {
     #[test]
     fn links_still_lead_there_3((links, ops) in case()) { check(&links, &ops)?; }
 }
+
+/// With links that say the path of the Compendium, and an item in the Archive from there.
+fn with_paths(temp: &Temp) -> Project {
+    let project = temp.project(&["Research/a.md", MARA, "Research/Mara.md", NORA]);
+    new_paths(project.archive(&[NORA]).unwrap());
+    let link = "[[Compendium/Characters/Major/Mara|M]]\n";
+    put_file(&project, "Research/a.md", link);
+    project
+}
+
+fn again(project: &Project) -> Project {
+    Project::open(project.root()).unwrap()
+}
+
+#[test]
+fn the_compendium_gets_another_name() {
+    let temp = Temp::new();
+    let project = with_paths(&temp);
+    let before = super::tests::contents(project.root());
+    assert_eq!(index(&project).links_with_folder("compendium"), 1);
+    let done = following(&project, |p| p.rename_compendium(" Lore "));
+    let undo = done.undo.clone().unwrap();
+    assert_eq!(new_paths(done), ["Lore"]);
+    let project = again(&project);
+    assert_eq!(project.compendium(), "Lore");
+    assert!(text(&project, "lexi.yaml").ends_with("\ncompendium: Lore\n"));
+    assert_eq!(
+        text(&project, "Research/a.md"),
+        "[[Lore/Characters/Major/Mara|M]]\n"
+    );
+    let names = |p: &Project| {
+        p.tree()
+            .items
+            .into_iter()
+            .map(|i| i.name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        names(&project),
+        ["Publications", "Lore", "Research", "Archive"]
+    );
+    assert!(matches!(
+        project.rename("Lore", "x"),
+        Err(OperationError::Fixed)
+    ));
+    let restored = project.restore(&["Archive/Nora.md"]);
+    let undo_it = restored.undo.clone().unwrap();
+    assert_eq!(new_paths(restored), ["Lore/Characters/Major/Nora.md"]);
+    new_paths(project.undo(&undo_it).unwrap());
+
+    new_paths(following(&project, |p| p.undo(&undo)));
+    assert_eq!(super::tests::contents(project.root()), before);
+    assert_eq!(again(&project).compendium(), "Compendium");
+}
+
+#[test]
+fn the_compendium_cannot_have_every_name() {
+    let temp = Temp::new();
+    let project = with_paths(&temp);
+    fs::create_dir(project.root().join("Codex")).unwrap();
+    let before = super::tests::contents(project.root());
+    for name in [
+        "",
+        " ",
+        "research",
+        "ARCHIVE",
+        "Publications",
+        "a/b",
+        "..",
+        ".x",
+        "lexi.yaml",
+        "CON",
+        "Who?",
+    ] {
+        let done = project.rename_compendium(name);
+        assert!(matches!(done, Err(OperationError::BadName)), "{name}");
+    }
+    // It has files, so another folder cannot take its place.
+    let done = project.rename_compendium("codex");
+    assert!(matches!(done, Err(OperationError::Exists)));
+    assert!(
+        project
+            .rename_compendium("Compendium")
+            .unwrap()
+            .undo
+            .is_none()
+    );
+    assert_eq!(super::tests::contents(project.root()), before);
+    // What is written there by hand counts only if it can be a name.
+    let yaml = text(&project, "lexi.yaml");
+    put_file(
+        &project,
+        "lexi.yaml",
+        &format!("{yaml}compendium: ../out\n"),
+    );
+    assert_eq!(again(&project).compendium(), "Compendium");
+}
+
+#[test]
+fn a_folder_that_was_renamed_becomes_the_compendium() {
+    let temp = Temp::new();
+    let project = with_paths(&temp);
+    let root = project.root();
+    fs::rename(root.join("Compendium"), root.join("Lore")).unwrap();
+    // Lexi has made some of its folders again since.
+    fs::create_dir_all(root.join("Compendium/Characters/Major")).unwrap();
+    let done = following(&project, |p| p.rename_compendium("Lore"));
+    assert!(done.undo.is_none() && done.failed.is_none());
+    assert_eq!(again(&project).compendium(), "Lore");
+    assert!(!root.join("Compendium").exists());
+    assert!(root.join("Lore/Characters/Major/Mara.md").is_file());
+}
+
+#[test]
+fn a_new_name_of_the_compendium_is_finished_later() {
+    for after in 0.. {
+        let temp = Temp::new();
+        let project = with_paths(&temp);
+        let mut index = Index::new(project.root());
+        let rename = |p: &Project| p.rename_compendium("Lore");
+        let done = stopped(Some(after), || project.following(&mut index, &[], rename));
+        let mut project = again(&project);
+        if project.has_unfinished_links() {
+            project.finish_links(&mut Index::new(project.root()));
+            project = again(&project);
+        }
+        let name = project.compendium();
+        assert!(after < 3 || name == "Lore", "{after}");
+        assert!(project.root().join(name).is_dir());
+        let link = format!("[[{name}/Characters/Major/Mara|M]]\n");
+        assert_eq!(text(&project, "Research/a.md"), link, "{after}");
+        let restored = new_paths(project.restore(&["Archive/Nora.md"]));
+        assert_eq!(
+            restored,
+            [format!("{name}/Characters/Major/Nora.md")],
+            "{after}"
+        );
+        if done.is_some() {
+            assert!(after > 4);
+            break;
+        }
+    }
+}

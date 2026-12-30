@@ -110,6 +110,25 @@ export function saveInformation(part: InformationPart, storage: Pick<Storage, "s
   storage.setItem(INFORMATION_KEY, part);
 }
 
+/** The sections of a form that are not as they are at first: open, or folded. */
+export type Folds = Record<string, boolean>;
+
+const foldsKey = (form: string): string => `lexi.folds.${form}`;
+
+export function loadFolded(form: string, storage: Pick<Storage, "getItem"> = localStorage): Folds {
+  try {
+    const kept: unknown = JSON.parse(storage.getItem(foldsKey(form)) ?? "{}");
+    const all = Object.entries(kept ?? {}).filter(([, open]) => typeof open === "boolean");
+    return Object.fromEntries(all) as Folds;
+  } catch {
+    return {};
+  }
+}
+
+export function saveFolded(form: string, folds: Folds, storage: Pick<Storage, "setItem"> = localStorage): void {
+  storage.setItem(foldsKey(form), JSON.stringify(folds));
+}
+
 const SPLIT_KEY = "lexi.split";
 /** The least and the most that the left half can have of the room for both, in percent. */
 export const SPLIT_LIMITS = { min: 20, max: 80 } as const;

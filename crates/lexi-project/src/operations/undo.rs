@@ -37,11 +37,28 @@ pub struct Undo {
     /// A file of which only the header was changed.
     #[serde(default)]
     changed: Option<Kept>,
+    /// What the Compendium was called, for an operation that has done nothing else.
+    #[serde(default)]
+    compendium: Option<String>,
 }
 
 impl Undo {
     /// For an operation that has done nothing but give a file another text.
     pub(super) fn of_text(changed: Kept) -> Self {
+        Self {
+            changed: Some(changed),
+            ..Self::empty()
+        }
+    }
+
+    pub(super) fn of_compendium(name: &str) -> Self {
+        Self {
+            compendium: Some(name.to_owned()),
+            ..Self::empty()
+        }
+    }
+
+    fn empty() -> Self {
         Self {
             items: Vec::new(),
             folders: Vec::new(),
@@ -49,7 +66,8 @@ impl Undo {
             links: Vec::new(),
             texts: Vec::new(),
             vague: Vec::new(),
-            changed: Some(changed),
+            changed: None,
+            compendium: None,
         }
     }
 }
@@ -148,10 +166,7 @@ impl Project {
             items,
             folders,
             archived,
-            links: Vec::new(),
-            texts: Vec::new(),
-            vague: Vec::new(),
-            changed: None,
+            ..Undo::empty()
         })
     }
 
@@ -163,6 +178,11 @@ impl Project {
     /// Nothing was moved. The item that cannot be put back is in [`Done::failed`].
     pub fn undo(&self, undo: &Undo) -> Result<Done> {
         self.announce_undo(undo);
+        if let Some(name) = &undo.compendium {
+            let mut done = self.rename_compendium(name)?;
+            done.undo = None;
+            return Ok(done);
+        }
         let steps: Vec<_> = undo
             .items
             .iter()

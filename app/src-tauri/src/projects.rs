@@ -39,6 +39,7 @@ impl From<OperationError> for CommandError {
             OperationError::Exists => "exists",
             OperationError::NoRecycleBin(_) => "noRecycleBin",
             OperationError::File(e) => return e.into(),
+            OperationError::BadName => "badName",
             _ => "other",
         };
         Self::new(kind, &e)
@@ -97,6 +98,8 @@ pub struct ProjectData {
     name: String,
     /// `lexi.yaml` could be understood.
     readable: bool,
+    /// What the Compendium is called.
+    compendium: String,
     style: StyleData,
     items: Vec<ItemData>,
     problems: Vec<&'static str>,
@@ -131,12 +134,13 @@ impl ProjectData {
         let reading = indexes.reading(project.root());
         let tree = project.tree();
         if let Some(reading) = reading {
-            reading.done(&tree);
+            reading.done(&tree, project.compendium());
         }
         Self {
             root: project.root().to_owned(),
             name: project.name().to_owned(),
             readable: project.is_readable(),
+            compendium: project.compendium().to_owned(),
             style: project.style().into(),
             problems: problems(&tree),
             items: tree.items.into_iter().map(ItemData::from).collect(),
@@ -241,7 +245,7 @@ pub fn open_project(
     if !root.is_dir() {
         return Err(FileError::Missing.into());
     }
-    let project = Project::open(Project::root_of(root).unwrap_or(root))?;
+    let mut project = Project::open(Project::root_of(root).unwrap_or(root))?;
     // Without a record the project itself is fine: only the list of recent ones misses it.
     let log = |e: CommandError| eprintln!("lexi: the project could not be remembered: {e:?}");
     let session = match memory(&app) {
@@ -269,6 +273,8 @@ pub fn open_project(
     if project.has_unfinished_links() {
         let done = project.finish_links(&mut Index::new(project.root()));
         unlinked = DoneData::from(done).unlinked;
+        // The Compendium may have got another name with that.
+        project = Project::open(project.root())?;
     }
     let to = project.root().to_owned();
     indexes.open(project.root(), move |news| {
@@ -438,6 +444,19 @@ pub fn rename_item(
     names: Vec<String>,
 ) -> Result<DoneData, CommandError> {
     follow(&indexes, root, &names, |project| project.rename(path, name))
+}
+
+/// Gives the Compendium of the project another name.
+#[tauri::command(async)]
+pub fn rename_compendium(
+    indexes: State<'_, Indexes>,
+    root: &Path,
+    name: &str,
+    names: Vec<String>,
+) -> Result<DoneData, CommandError> {
+    follow(&indexes, root, &names, |project| {
+        project.rename_compendium(name)
+    })
 }
 
 /// Where moved items go in their new folder.

@@ -26,3 +26,4 @@ Each record states one decision, why it was made and what follows from it. Recor
 | [0016](0016-style-per-paragraph.md) | The style of a paragraph | Accepted |
 | [0017](0017-font-per-paragraph.md) | Font and size of a paragraph | Accepted |
 | [0018](0018-metadata-and-links.md) | What a file says about itself, and links | Accepted |
+| [0019](0019-profiles-and-moments.md) | Profiles, moments and the name of the Compendium | Accepted |

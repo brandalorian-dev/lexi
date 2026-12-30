@@ -4,7 +4,9 @@
 //! again, and refused if it does not hold what was wanted.
 
 use super::header::{HeaderProblem, split_end};
-use crate::metadata::{Field, Link, Metadata, MetadataEntry, Name, Origin, Relationship};
+use crate::metadata::{
+    Field, Group, Link, Metadata, MetadataEntry, Name, NameKind, Origin, Relationship,
+};
 use crate::yaml::{self, Entry, Nested, Part, Value, Yaml, scalar};
 
 /// What a header says about its file.
@@ -20,6 +22,8 @@ pub struct HeaderMetadata {
 
 /// The entry of `lexi.yaml` with a project's own kinds of relationships.
 const RELATIONSHIPS: &str = "relationships";
+/// The one with its own kinds of names.
+const NAME_KINDS: &str = "name_kinds";
 
 /// What a YAML text says: the lines of a header, or `folder.yaml` with what is said about a
 /// folder.
@@ -114,6 +118,7 @@ pub(super) fn changed(original: &str, to: &Metadata) -> Result<String, HeaderPro
                     [
                         Known::text("to", Some(l.to())),
                         Known::text("kind", l.kind.as_deref()),
+                        Known::text("note", l.note.as_deref()),
                     ]
                 };
                 set_items(
@@ -134,7 +139,11 @@ pub(super) fn changed(original: &str, to: &Metadata) -> Result<String, HeaderPro
                     match (old, &field.value) {
                         (Some(i), _) => Ok(Part::Kept(i)),
                         (None, Some(value)) => Ok(Part::Named(field.name.clone(), value.clone())),
-                        (None, None) => Err(HeaderProblem::NotWritable),
+                        (None, None) if field.groups.is_empty() => Err(HeaderProblem::NotWritable),
+                        (None, None) => {
+                            let read = &read.metadata.fields;
+                            Ok(Part::Whole(with_groups(&text, read, field)?))
+                        }
                     }
                 };
                 let parts = to.fields.iter().map(part).collect::<Result<_, _>>()?;
@@ -152,7 +161,9 @@ pub(super) fn changed(original: &str, to: &Metadata) -> Result<String, HeaderPro
 
 /// Whether the links are the same ones, only with other targets.
 fn leads_elsewhere(read: &[Link], to: &[Link]) -> bool {
-    let is_one = |(i, (a, b)): (usize, (&Link, &Link))| b.origin.0 == Some(i) && a.kind == b.kind;
+    let is_one = |(i, (a, b)): (usize, (&Link, &Link))| {
+        b.origin.0 == Some(i) && (&a.kind, &a.note) == (&b.kind, &b.note)
+    };
     read.len() == to.len() && read.iter().zip(to).enumerate().all(is_one)
 }
 
@@ -199,6 +210,36 @@ fn with_other_targets(text: &str, read: &[Link], to: &[Link]) -> Result<String, 
     }
 }
 
+/// A field of groups as a YAML text of its own. `text` is the header it comes from, with the
+/// fields `read`. What has not changed in it stays as it is written there.
+fn with_groups(text: &str, read: &[Field], field: &Field) -> Result<String, HeaderProblem> {
+    let old = field.origin.0.and_then(|i| read.get(i));
+    let old = old.filter(|f| f.name == field.name && !f.groups.is_empty());
+    let alone = match old {
+        Some(_) => Yaml::parse(text)?.alone(MetadataEntry::Fields.key(), &field.name)?,
+        None => None,
+    };
+    let old = old.filter(|_| alone.is_some());
+    let alone = alone.unwrap_or_else(|| format!("{}:\n", scalar(&field.name)));
+    let group = |group: &Group| {
+        let from = group.origin.0.filter(|_| old.is_some());
+        let before = from.and_then(|i| old?.groups.get(i));
+        let part = |f: &Field| {
+            let kept = f.origin.0;
+            let kept = kept.filter(|i| before.and_then(|b| b.fields.get(*i)) == Some(f));
+            match (kept, &f.value) {
+                (Some(i), _) => Ok(Part::Kept(i)),
+                (None, Some(value)) => Ok(Part::Named(f.name.clone(), value.clone())),
+                (None, None) => Err(HeaderProblem::NotWritable),
+            }
+        };
+        let parts = group.fields.iter().map(part).collect::<Result<_, _>>()?;
+        Ok::<_, HeaderProblem>((before.and(from), parts))
+    };
+    let groups = field.groups.iter().map(group).collect::<Result<_, _>>()?;
+    yaml::set_nested(&alone, &field.name, &Nested::Items(groups))
+}
+
 /// `to` without what is empty: that is not written. What is empty in the file already stays,
 /// and so does an item in which `text`, where it comes from, has more than Lexi reads.
 fn without_empty(to: &Metadata, read: &Metadata, text: &str) -> Metadata {
@@ -218,6 +259,7 @@ fn without_empty(to: &Metadata, read: &Metadata, text: &str) -> Metadata {
     }
     for link in &mut to.links {
         link.kind = filled(link.kind.as_ref());
+        link.note = filled(link.note.as_ref());
     }
     let has_more = |items: &[bool], origin: Origin| {
         let more = origin.0.and_then(|i| items.get(i));
@@ -228,13 +270,40 @@ fn without_empty(to: &Metadata, read: &Metadata, text: &str) -> Metadata {
         let is_empty = n.name.is_none() && n.kind.is_none() && n.underline.is_none();
         !is_empty || is_there(&read.names, n, n.origin) || has_more(&more, n.origin)
     });
-    let more = items_with_more(text, MetadataEntry::Links, &["to", "kind"]);
+    let more = items_with_more(text, MetadataEntry::Links, &["to", "kind", "note"]);
     to.links.retain(|l| {
         let is_empty = l.target().is_empty();
         !is_empty || is_there(&read.links, l, l.origin) || has_more(&more, l.origin)
     });
-    to.fields
-        .retain(|f| f.value.as_deref() != Some("") || is_there(&read.fields, f, f.origin));
+    for field in &mut to.fields {
+        if is_there(&read.fields, field, field.origin) {
+            continue;
+        }
+        let old = field.origin.0.and_then(|i| read.fields.get(i));
+        for group in &mut field.groups {
+            let old = group.origin.0.and_then(|i| old?.groups.get(i));
+            let old = old.map_or(&[][..], |g| &g.fields);
+            group
+                .fields
+                .retain(|f| f.value.as_deref() != Some("") || is_there(old, f, f.origin));
+        }
+        let old = old.map_or(&[][..], |f| &f.groups);
+        field
+            .groups
+            .retain(|g| !g.fields.is_empty() || is_there(old, g, g.origin));
+    }
+    // What Lexi cannot read has no text and no groups either, and is not empty.
+    let is_other = |f: &Field| {
+        let old = f.origin.0.and_then(|i| read.fields.get(i));
+        old.is_some_and(|f| f.value.is_none() && f.groups.is_empty())
+    };
+    to.fields.retain(|f| {
+        let is_empty = f
+            .value
+            .as_deref()
+            .map_or(f.groups.is_empty(), str::is_empty);
+        !is_empty || (f.value.is_none() && is_other(f)) || is_there(&read.fields, f, f.origin)
+    });
     to
 }
 
@@ -364,6 +433,56 @@ pub fn with_yaml_relationships(text: &str, to: &[Relationship]) -> Result<String
     }
 }
 
+/// The project's own kinds of names in the text of a `lexi.yaml`.
+///
+/// # Errors
+/// The text or the entry cannot be read.
+pub fn yaml_name_kinds(text: &str) -> Result<Vec<NameKind>, HeaderProblem> {
+    let yaml = Yaml::parse(text)?;
+    let Some(entry) = yaml.find(&yaml.root(), NAME_KINDS)? else {
+        return Ok(Vec::new());
+    };
+    let kind = |item: &[Entry], origin| {
+        let filled = |key| Some(yaml.text(item, key)?.filter(|t| !t.is_empty()));
+        Some(NameKind {
+            name: filled("name")??,
+            usage: filled("use")?,
+            pattern: filled("pattern")?,
+            entries: filled("for")?,
+            origin,
+        })
+    };
+    yaml.records_of(entry, kind)
+        .ok_or(HeaderProblem::NotEntries)
+}
+
+/// The text of a `lexi.yaml` with these kinds of names, which come from what was read there.
+///
+/// # Errors
+/// The text cannot be read, or not changed without changing something else in it.
+pub fn with_yaml_name_kinds(text: &str, to: &[NameKind]) -> Result<String, HeaderProblem> {
+    let read = yaml_name_kinds(text)?;
+    if read == to {
+        return Ok(text.to_owned());
+    }
+    let known = |k: &NameKind| {
+        [
+            Known::text("name", Some(&k.name)),
+            Known::text("use", k.usage.as_deref()),
+            Known::text("pattern", k.pattern.as_deref()),
+            Known::text("for", k.entries.as_deref()),
+        ]
+    };
+    let (body, tail) = split_end(text);
+    let body = set_items(&body, NAME_KINDS, &read, to, |k| k.origin, known)?;
+    let written = format!("{body}{tail}");
+    if yaml_name_kinds(&written).as_deref() == Ok(to) {
+        Ok(written)
+    } else {
+        Err(HeaderProblem::NotWritable)
+    }
+}
+
 /// `None` in these functions means that an entry has another form than expected.
 impl Yaml<'_> {
     fn read_into(&self, to: &mut Metadata, entry: MetadataEntry) -> Option<()> {
@@ -393,32 +512,57 @@ impl Yaml<'_> {
             }
             MetadataEntry::Links => {
                 to.links = self.records_of(found, |item, origin| {
-                    let kind = self.text(item, "kind")?.filter(|k| !k.is_empty());
-                    Some(Link::read(self.text(item, "to")??, kind, origin))
+                    let filled = |key| Some(self.text(item, key)?.filter(|t| !t.is_empty()));
+                    let to = self.text(item, "to")??;
+                    Some(Link::read(to, filled("kind")?, filled("note")?, origin))
                 })?;
             }
             MetadataEntry::Fields => {
-                let mut fields: Vec<Field> = Vec::new();
-                for (i, entry) in self.mapping(found.value)?.into_iter().enumerate() {
-                    let name = self.text_at(entry.key)?;
-                    if fields.iter().any(|f| f.name == name) {
-                        return None;
+                let mut fields = self.fields(found.value)?;
+                for (field, entry) in fields.iter_mut().zip(self.mapping(found.value)?) {
+                    if field.value.is_none() {
+                        field.groups = self.groups(entry.value).unwrap_or_default();
                     }
-                    let value = if self.is_null(entry) {
-                        Some("")
-                    } else {
-                        self.text_at(entry.value)
-                    };
-                    fields.push(Field {
-                        name: name.to_owned(),
-                        value: value.map(str::to_owned),
-                        origin: Origin(Some(i)),
-                    });
                 }
                 to.fields = fields;
             }
         }
         Some(())
+    }
+
+    /// The entries of the mapping at `i`, those that are texts with their value.
+    fn fields(&self, i: usize) -> Option<Vec<Field>> {
+        let mut fields: Vec<Field> = Vec::new();
+        for (i, entry) in self.mapping(i)?.into_iter().enumerate() {
+            let name = self.text_at(entry.key)?;
+            if fields.iter().any(|f| f.name == name) {
+                return None;
+            }
+            let value = if self.is_null(entry) {
+                Some("")
+            } else {
+                self.text_at(entry.value)
+            };
+            fields.push(Field {
+                name: name.to_owned(),
+                value: value.map(str::to_owned),
+                groups: Vec::new(),
+                origin: Origin(Some(i)),
+            });
+        }
+        Some(fields)
+    }
+
+    /// The groups in the list at `i`, if it is one of nothing else.
+    fn groups(&self, i: usize) -> Option<Vec<Group>> {
+        let items = self.items(i)?.into_iter().enumerate();
+        let group = |(i, item)| {
+            Some(Group {
+                fields: self.fields(item)?,
+                origin: Origin(Some(i)),
+            })
+        };
+        items.map(group).collect()
     }
 
     /// A list of texts, or a single one. Empty ones do not count.

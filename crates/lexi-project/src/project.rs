@@ -28,26 +28,42 @@ pub const FORMAT: u32 = 1;
 
 pub const PUBLICATIONS: &str = "Publications";
 pub const ARCHIVE: &str = "Archive";
+pub const RESEARCH: &str = "Research";
+/// The name of the Compendium, unless the project has another one for it.
+pub const COMPENDIUM: &str = "Compendium";
 
-/// The folders every project has, in the order they are shown, each with the fixed
-/// folders in it.
-pub(crate) const FIXED: &[Fixed] = &[
-    Fixed(PUBLICATIONS, &[]),
-    Fixed(
-        "Compendium",
-        &[
-            Fixed("Settings", &[]),
-            Fixed("Characters", &[Fixed("Major", &[]), Fixed("Minor", &[])]),
-            Fixed("Organizations", &[]),
-            Fixed("Systems", &[]),
-            Fixed("Themes", &[]),
-        ],
-    ),
-    Fixed("Research", &[]),
-    Fixed(ARCHIVE, &[]),
+/// A folder every project has, with the fixed folders in it.
+#[derive(Clone, Copy)]
+pub(crate) struct Fixed<'a>(pub(crate) &'a str, pub(crate) &'static [Fixed<'static>]);
+
+/// The folders in the Compendium, in the order they are shown.
+const ENTRIES: &[Fixed] = &[
+    Fixed("Settings", &[Fixed("Places", &[]), Fixed("Periods", &[])]),
+    Fixed("Characters", &[Fixed("Major", &[]), Fixed("Minor", &[])]),
+    Fixed("Organizations", &[]),
+    Fixed("Systems", &[]),
+    Fixed("Themes", &[]),
 ];
 
-pub(crate) struct Fixed(pub(crate) &'static str, pub(crate) &'static [Fixed]);
+/// The fixed folders at the top of a project, in the order they are shown.
+fn fixed_folders(compendium: &str) -> [Fixed<'_>; 4] {
+    [
+        Fixed(PUBLICATIONS, &[]),
+        Fixed(compendium, ENTRIES),
+        Fixed(RESEARCH, &[]),
+        Fixed(ARCHIVE, &[]),
+    ]
+}
+
+/// Whether the Compendium can have this name (ADR-0019).
+#[must_use]
+pub fn can_be_compendium(name: &str) -> bool {
+    const OTHERS: [&str; 5] = [PUBLICATIONS, RESEARCH, ARCHIVE, PROJECT_FILE, FOLDER_FILE];
+    !name.trim().is_empty()
+        && disk_name(name) == name
+        && !name.starts_with('.')
+        && !OTHERS.iter().any(|other| same_name(name, other))
+}
 
 /// How much of a file is searched for its title.
 const MAX_HEADER: usize = 1 << 20;
@@ -101,6 +117,7 @@ pub struct Project {
     name: String,
     readable: bool,
     style: HeaderStyle,
+    compendium: String,
     pub(crate) links: Links,
 }
 
@@ -230,7 +247,12 @@ impl Project {
             Ok(Some(Value::Text(name))) if !name.trim().is_empty() => Some(name),
             _ => None,
         };
+        let compendium = match settings.get("compendium") {
+            Ok(Some(Value::Text(name))) if can_be_compendium(&name) => name,
+            _ => COMPENDIUM.to_owned(),
+        };
         Ok(Self {
+            compendium,
             name: name.unwrap_or_else(|| {
                 let folder = root.file_name().unwrap_or(root.as_os_str());
                 folder.to_string_lossy().into_owned()
@@ -265,6 +287,16 @@ impl Project {
         &self.name
     }
 
+    /// What the Compendium is called in this project (ADR-0019).
+    #[must_use]
+    pub fn compendium(&self) -> &str {
+        &self.compendium
+    }
+
+    pub(crate) fn fixed(&self) -> [Fixed<'_>; 4] {
+        fixed_folders(&self.compendium)
+    }
+
     /// Whether `lexi.yaml` could be understood. If not, Lexi does not write to it.
     #[must_use]
     pub fn is_readable(&self) -> bool {
@@ -285,14 +317,7 @@ impl Project {
     /// [`ProjectError::BadValue`], [`ProjectError::Damaged`] or why the file could not be
     /// written. Nothing has changed then.
     pub fn set_style(&mut self, changes: &[(Setting, Option<&str>)]) -> Result<(), ProjectError> {
-        const TRIES: usize = 3;
-        let path = self.root.join(PROJECT_FILE);
-        for left in (0..TRIES).rev() {
-            let mut settings = Settings::read(&path)?;
-            if !settings.exists() {
-                return Err(ProjectError::NotAProject);
-            }
-            let before = settings.clone();
+        self.change_settings(|settings| {
             let mut style = settings.style().style;
             for (setting, value) in changes {
                 match value {
@@ -303,24 +328,55 @@ impl Project {
             }
             settings
                 .set_style(&style)
-                .map_err(|_| ProjectError::Damaged)?;
-            if settings != before {
-                match settings.write(&path) {
-                    Err(FileError::Changed) if left > 0 => continue,
-                    written => written?,
-                }
+                .map_err(|_| ProjectError::Damaged)
+        })?;
+        self.style = self.settings()?.style();
+        Ok(())
+    }
+
+    /// What `lexi.yaml` says now.
+    pub(crate) fn settings(&self) -> Result<Settings, FileError> {
+        Settings::read(&self.root.join(PROJECT_FILE))
+    }
+
+    /// Changes `lexi.yaml`. If another program changes it meanwhile, it is done again.
+    pub(crate) fn change_settings(
+        &self,
+        change: impl Fn(&mut Settings) -> Result<(), ProjectError>,
+    ) -> Result<(), ProjectError> {
+        const TRIES: usize = 3;
+        for left in (0..TRIES).rev() {
+            let mut settings = self.settings()?;
+            if !settings.exists() {
+                return Err(ProjectError::NotAProject);
             }
-            self.style = settings.style();
-            break;
+            let before = settings.clone();
+            change(&mut settings)?;
+            if settings == before {
+                break;
+            }
+            match settings.write(&self.root.join(PROJECT_FILE)) {
+                Err(FileError::Changed) if left > 0 => {}
+                written => return Ok(written?),
+            }
         }
         Ok(())
+    }
+
+    /// Writes the name of the Compendium, without touching its folder.
+    pub(crate) fn set_compendium(&self, name: &str) -> Result<(), ProjectError> {
+        let value = (name != COMPENDIUM).then(|| Value::Text(name.to_owned()));
+        self.change_settings(|settings| {
+            let set = settings.set("compendium", value.as_ref());
+            set.map_err(|_| ProjectError::Damaged)
+        })
     }
 
     /// Reads the whole tree. What cannot be read is marked in it, so that one bad
     /// folder does not hide the others.
     #[must_use]
     pub fn tree(&self) -> Folder {
-        read_folder(&self.root, "", FIXED, false, true).0
+        read_folder(&self.root, "", &self.fixed(), false, true).0
     }
 }
 
@@ -365,7 +421,7 @@ fn make_project(
     }
 
     made.folder(root.to_owned())?;
-    make_fixed(root, FIXED, made)?;
+    make_fixed(root, &fixed_folders(COMPENDIUM), made)?;
     let mut first = None;
     if let Some(manuscript) = manuscript {
         const FILE: &str = "Chapter 1.md";

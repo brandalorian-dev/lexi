@@ -5,6 +5,7 @@
 use std::fmt::Write;
 
 use lexi_core::markdown::{HeaderMetadata, HeaderProblem, HeaderStyle, RawKind};
+use lexi_core::metadata::Field;
 use lexi_core::{
     Block, BlockContent, BlockKind, Coverage, Format, Marks, Metadata, ParagraphSetting,
     SelectionState, Style,
@@ -141,7 +142,8 @@ fn problem_name(problem: Option<&HeaderProblem>) -> &'static str {
 }
 
 /// Appends what a file says about itself as a JSON object:
-/// `{"summary","tags":[texts],"keywords":[texts],"links":[{"target","kind"}],
+/// `{"summary","tags":[texts],"keywords":[texts],"names":[{"name","kind"}],
+/// "links":[{"target","kind"}],"fields":[{"name","value"}],
 /// "unusable":[entries],"problem":"invalid"|"notEntries"|null}`. The entries have their names
 /// in the header.
 pub fn metadata(out: &mut String, metadata: &Metadata, header: &HeaderMetadata) {
@@ -151,19 +153,23 @@ pub fn metadata(out: &mut String, metadata: &Metadata, header: &HeaderMetadata) 
     strings(out, &metadata.tags);
     out.push_str(",\"keywords\":");
     strings(out, &metadata.keywords);
-    out.push_str(",\"links\":[");
-    for (i, link) in metadata.links.iter().enumerate() {
-        out.push_str(if i > 0 {
-            ",{\"target\":"
-        } else {
-            "{\"target\":"
-        });
-        string(out, link.target());
-        out.push_str(",\"kind\":");
-        string_or_null(out, link.kind.as_deref());
-        out.push('}');
-    }
-    out.push_str("],\"unusable\":");
+    out.push_str(",\"names\":");
+    let names = metadata.names.iter();
+    pairs(
+        out,
+        ["name", "kind"],
+        names.map(|n| [n.name.as_deref(), n.kind.as_deref()]),
+    );
+    out.push_str(",\"links\":");
+    let links = metadata.links.iter();
+    pairs(
+        out,
+        ["target", "kind", "note"],
+        links.map(|l| [Some(l.target()), l.kind.as_deref(), l.note.as_deref()]),
+    );
+    out.push_str(",\"fields\":");
+    fields(out, &metadata.fields);
+    out.push_str(",\"unusable\":");
     let unusable = header.unusable.iter().map(|e| e.key().to_owned());
     strings(out, &unusable.collect::<Vec<_>>());
     let _ = write!(
@@ -171,6 +177,44 @@ pub fn metadata(out: &mut String, metadata: &Metadata, header: &HeaderMetadata) 
         ",\"problem\":{}}}",
         problem_name(header.problem.as_ref())
     );
+}
+
+/// Appends a list of objects that have two texts, or null for one.
+/// Each with its groups, which have fields too.
+fn fields(out: &mut String, all: &[Field]) {
+    out.push('[');
+    for (i, field) in all.iter().enumerate() {
+        out.push_str(if i > 0 { "," } else { "" });
+        out.push_str("{\"name\":");
+        string(out, &field.name);
+        out.push_str(",\"value\":");
+        string_or_null(out, field.value.as_deref());
+        out.push_str(",\"groups\":[");
+        for (i, group) in field.groups.iter().enumerate() {
+            out.push_str(if i > 0 { "," } else { "" });
+            fields(out, &group.fields);
+        }
+        out.push_str("]}");
+    }
+    out.push(']');
+}
+
+fn pairs<'a, const N: usize>(
+    out: &mut String,
+    keys: [&str; N],
+    items: impl Iterator<Item = [Option<&'a str>; N]>,
+) {
+    out.push('[');
+    for (i, values) in items.enumerate() {
+        out.push_str(if i > 0 { ",{" } else { "{" });
+        for (k, value) in values.into_iter().enumerate() {
+            let comma = if k > 0 { "," } else { "" };
+            let _ = write!(out, "{comma}\"{}\":", keys[k]);
+            string_or_null(out, value);
+        }
+        out.push('}');
+    }
+    out.push(']');
 }
 
 /// Appends the style of a file, with `defaults` for what it does not set, as a JSON object:

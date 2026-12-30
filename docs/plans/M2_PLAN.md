@@ -1,6 +1,6 @@
 # M2 plan: Editor
 
-Status: **closed** by the owner on 2026-12-24. The checks by hand in WSL and the budgets passed; the chapter had not been reported by then and is carried over (section 5.6). Reviewed by the owner on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 done (#18), checked by hand on Linux; its file dialogs are not yet checked on Windows (deferred, section 4). Step 3 done (#19). Step 4 done (#20). Step 5 done (#21). Step 6 done (#22). Step 7 done (#23). Step 8 done (#24). Step 9 done (#25). Step 10 done (#26). Step 11 done (#27): [M2_GATE.md](M2_GATE.md) is the guide for its checks. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
+Status: **closed** by the owner on 2026-12-24. The checks by hand in WSL and the budgets passed; the chapter had not been reported by then and is carried over (section 5.6). Reviewed by the owner on 2026-12-21, questions answered (section 7). Step 1 done (#17); its Windows check by hand passed. Step 2 done (#18), checked by hand on Linux; its file dialogs are not yet checked on Windows (deferred, section 4). Step 3 done (#19). Step 4 done (#20). Step 5 done (#21). Step 6 done (#22). Step 7 done (#23). Step 8 done (#24). Step 9 done (#25). Step 10 done (#26). Step 11 done (#27): [M2_GATE.md](../gates/M2_GATE.md) is the guide for its checks. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4 and 5.
 
 ## 1. Goal
 
@@ -309,7 +309,7 @@ Until then CI covers Windows: it builds the app and runs the input tests and the
 - input methods with what M2 added, and the zoom keys on a German keyboard (see below);
 - the budgets on the owner's machine.
 
-The steps for all of these are ready in [M2_GATE.md](M2_GATE.md), parts C and D.
+The steps for all of these are ready in [M2_GATE.md](../gates/M2_GATE.md), parts C and D.
 
 **Checks by hand in other languages wait until M5** (owner's decision, 2026-12-24): rows I1 to I3 (shortcuts, Tab and scene breaks while an input method is on) and S5 (zoom keys on a German keyboard, Windows only). Until then the input tests in CI replay the events of Japanese input on both systems, also for Tab and next to a raw block; Korean and real input methods are not covered. M1's own rows for input methods and dead keys (5, 5b and 6) passed in WSL during step 11.
 
@@ -325,8 +325,8 @@ The owner writes a full chapter in Lexi over real writing sessions: typing new t
 
 Both in WSL; on Windows they wait for a later milestone (section 4).
 
-- The M1 checklist ([M1_GATE.md](M1_GATE.md), rows 1–9 and 5b), to show that nothing in input broke.
-- The M2 checklist ([M2_GATE.md](M2_GATE.md) section 1), in the same form, with rows for each of: toolbar and shortcuts, style, raw blocks, the clipboard to and from Word or LibreOffice, typing aids, find and replace, open and save.
+- The M1 checklist ([M1_GATE.md](../gates/M1_GATE.md), rows 1–9 and 5b), to show that nothing in input broke.
+- The M2 checklist ([M2_GATE.md](../gates/M2_GATE.md) section 1), in the same form, with rows for each of: toolbar and shortcuts, style, raw blocks, the clipboard to and from Word or LibreOffice, typing aids, find and replace, open and save.
 
 ### 5.3 Budgets
 

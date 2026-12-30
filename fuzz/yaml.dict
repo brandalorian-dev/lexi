@@ -65,3 +65,9 @@
 "relationships:\x0a  - name: a\x0a    other: "
 "[{name: a, x: 1}]"
 "- "
+# Groups, notes, kinds of names and the name of the Compendium (ADR-0019).
+"fields:\x0a  a:\x0a    - b: c\x0a      d: e\x0a"
+"    note: "
+"name_kinds:\x0a  - name: a\x0a    pattern: \"{b}\"\x0a"
+"    use: in front\x0a    for: characters\x0a"
+"compendium: Lore\x0a"

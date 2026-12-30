@@ -678,6 +678,22 @@ export class EditorView implements DocumentPage {
     return this.panelCommand(run);
   }
 
+  /** Whether the page lacks one of these headings, each with its level. */
+  lacksHeadings(headings: ReadonlyArray<readonly [number, string]>): boolean {
+    if (headings.length === 0) return false;
+    try {
+      return this.editor?.lacksHeadings(Uint8Array.from(headings, ([l]) => l), headings.map(([, t]) => t)) ?? false;
+    } catch (error) {
+      console.error("lexi: the headings could not be read", error);
+      return false;
+    }
+  }
+
+  /** Adds those that it lacks at its end. Returns why that was not possible, if so. */
+  addHeadings(headings: ReadonlyArray<readonly [number, string]>): string | null {
+    return this.panelCommand((ed, t0) => ed.addHeadings(Uint8Array.from(headings, ([l]) => l), headings.map(([, t]) => t), t0));
+  }
+
   /** The files that the links in the text name. */
   textLinks(): string[] {
     try {

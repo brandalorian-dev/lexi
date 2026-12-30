@@ -109,6 +109,16 @@ export interface HeaderLink {
   /** As in `[[…]]`. */
   target: string;
   kind: string | null;
+  note: string | null;
+}
+
+/** One of the fields of an entry, or of a group in one. */
+export interface FieldData {
+  name: string;
+  /** Null if it is no text. Lexi keeps it. */
+  value: string | null;
+  /** What it holds instead of a text, such as outfits (ADR-0019). */
+  groups: FieldData[][];
 }
 
 /** What a file says about itself (ADR-0018), as far as the interface shows it. */
@@ -116,7 +126,10 @@ export interface MetadataData {
   summary: string | null;
   tags: string[];
   keywords: string[];
+  /** One without a name is the first, which is that of the file (ADR-0018). */
+  names: Array<{ name: string | null; kind: string | null }>;
   links: HeaderLink[];
+  fields: FieldData[];
   /** Entries whose form in the file Lexi cannot use. They stay as they are. */
   unusable: string[];
   /** Why the header can be neither read nor changed, if so. */

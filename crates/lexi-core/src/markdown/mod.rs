@@ -29,7 +29,8 @@ use crate::style::Style;
 pub use header::{HeaderProblem, HeaderStyle, with_yaml_style, yaml_style};
 pub use links::{TextLink, differs_in_links, links, same_but_title, with_links, with_targets};
 pub use metadata::{
-    HeaderMetadata, with_yaml_metadata, with_yaml_relationships, yaml_metadata, yaml_relationships,
+    HeaderMetadata, with_yaml_metadata, with_yaml_name_kinds, with_yaml_relationships,
+    yaml_metadata, yaml_name_kinds, yaml_relationships,
 };
 pub use raw::RawKind;
 pub use saved::{link_target_is_writable, saved_form};

@@ -5,6 +5,7 @@
   import {
     ARCHIVE,
     CLOSE_PROJECT,
+    SETTINGS,
     DELETE,
     isAvailable,
     MOVE_TO,
@@ -172,7 +173,7 @@
       menu.close();
       return;
     }
-    const groups = [[NEW_PROJECT, OPEN_PROJECT, CLOSE_PROJECT].map((command) => entry(command))];
+    const groups = [[NEW_PROJECT, OPEN_PROJECT, CLOSE_PROJECT].map((command) => entry(command)), [entry(SETTINGS)]];
     if (project) groups.unshift(newEntries());
     const box = menuButton?.getBoundingClientRect();
     if (box) void menu.open(groups, box.left, box.bottom);

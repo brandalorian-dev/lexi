@@ -88,6 +88,7 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
     toggleTypingAids: vi.fn(),
     toggleDebugPanel,
     showAbout: vi.fn(),
+    showSettings: vi.fn(),
   };
   const send = (e: KeyPress, place: KeyPlace | boolean = "page"): boolean =>
     handleKey(e, COMMANDS, context, place === true ? "page" : place === false ? "elsewhere" : place);
