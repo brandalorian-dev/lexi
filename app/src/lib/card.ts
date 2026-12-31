@@ -13,6 +13,7 @@ export interface CardData {
   /** Null for a file that is no entry. */
   readonly form: FormKey | null;
   readonly summary: string | null;
+  readonly tags: readonly string[];
   readonly names: readonly NameEntry[];
   /** Without what is in groups. */
   readonly fields: readonly FieldData[];

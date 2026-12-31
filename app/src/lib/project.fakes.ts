@@ -5,11 +5,11 @@ import type { ProjectItem, ProjectStyle } from "./project";
 export const NO_STYLE: ProjectStyle = { settings: {}, unusable: [], problem: null };
 
 export function text(path: string, name = path.replace(/^.*\/|\.md$/g, "")): ProjectItem {
-  return { name, path, kind: "text", fixed: false, items: [], tags: [], problems: [] };
+  return { name, path, kind: "text", fixed: false, items: [], summary: null, tags: [], problems: [] };
 }
 
 export function folder(path: string, items: readonly ProjectItem[] = [], fixed = false): ProjectItem {
-  return { name: path.replace(/^.*\//, ""), path, kind: "folder", fixed, items, tags: [], problems: [] };
+  return { name: path.replace(/^.*\//, ""), path, kind: "folder", fixed, items, summary: null, tags: [], problems: [] };
 }
 
 export function sampleItems(): ProjectItem[] {

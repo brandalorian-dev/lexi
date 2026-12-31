@@ -1,14 +1,16 @@
-//! Changing what a file that is not open says about itself (M4_PLAN 3.5).
+//! Changing what a folder, or a file that is not open, says about itself (M4_PLAN 3.5, 3.10).
 
 use lexi_core::Metadata;
 use lexi_core::markdown::{metadata_of, with_metadata};
 use lexi_core::metadata::Bond;
+use serde::{Deserialize, Serialize};
 
 use super::links::Kept;
-use super::{Done, OperationError, Result, TRIES, before_change};
+use super::{Done, OperationError, Result, TRIES, Undo, before_change, folder_file, is_folder};
 use crate::file::{self, Expect, FileError};
 use crate::index::{Index, Target};
 use crate::project::{Project, text_stem};
+use crate::settings::Settings;
 
 /// What happens to links in a header.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,7 +21,82 @@ pub enum LinkChange<'a> {
     Note(&'a str),
 }
 
+/// What a card can change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AboutChange<'a> {
+    Summary(&'a str),
+    Tags(&'a [String]),
+}
+
+/// What a folder said about itself before one of these was changed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct AboutBefore {
+    folder: String,
+    said: Said,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum Said {
+    Summary(Option<String>),
+    Tags(Vec<String>),
+}
+
 impl Project {
+    /// Changes the abstract or the tags of a folder, or of a file that is not open.
+    ///
+    /// # Errors
+    /// As for [`change_metadata`](Self::change_metadata), or [`OperationError::Damaged`] if
+    /// the `folder.yaml` cannot be changed.
+    pub fn change_about(&self, path: &str, change: AboutChange) -> Result<Done> {
+        let put = |m: &mut Metadata| match change {
+            AboutChange::Summary(text) => m.put_summary(text),
+            AboutChange::Tags(tags) => m.put_tags(tags),
+        };
+        if !is_folder(&self.on_disk(path)?) {
+            return self.change_metadata(path, put);
+        }
+        let before = self.about(path)?;
+        self.edit_about(path, put)?;
+        if self.about(path)? == before {
+            return Ok(Done::default());
+        }
+        let said = match change {
+            AboutChange::Summary(_) => Said::Summary(before.summary),
+            AboutChange::Tags(_) => Said::Tags(before.tags),
+        };
+        Ok(Done {
+            undo: Some(Undo::of_about(AboutBefore {
+                folder: path.to_owned(),
+                said,
+            })),
+            ..Done::default()
+        })
+    }
+
+    pub(super) fn about_back(&self, before: &AboutBefore) -> Result<Done> {
+        self.folder(&before.folder)?;
+        self.edit_about(&before.folder, |m| match &before.said {
+            Said::Summary(text) => m.summary.clone_from(text),
+            Said::Tags(tags) => m.tags.clone_from(tags),
+        })?;
+        Ok(Done::default())
+    }
+
+    /// What a folder says about itself.
+    fn about(&self, path: &str) -> Result<Metadata> {
+        let settings = Settings::read(&folder_file(&self.folder(path)?))?;
+        Ok(settings.metadata().metadata)
+    }
+
+    pub(super) fn edit_about(&self, folder: &str, change: impl Fn(&mut Metadata)) -> Result<()> {
+        self.edit_folder_file(folder, |settings| {
+            let mut metadata = settings.metadata().metadata;
+            change(&mut metadata);
+            let set = settings.set_metadata(&metadata);
+            set.map_err(|_| OperationError::Damaged)
+        })
+    }
+
     /// Changes the metadata in the header of a Markdown file. If another program writes the
     /// file meanwhile, `change` is called again with what it says then. [`Done::moved`] has
     /// the file at its place, unless nothing had to change.
@@ -48,7 +125,7 @@ impl Project {
                 written => {
                     let version = written?.as_str().to_owned();
                     done.moved.push((path.to_owned(), path.to_owned()));
-                    done.undo = Some(super::Undo::of_text(Kept {
+                    done.undo = Some(Undo::of_text(Kept {
                         path: path.to_owned(),
                         version,
                         text: before,

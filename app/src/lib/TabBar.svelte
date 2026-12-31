@@ -20,8 +20,8 @@
   interface Props {
     tabs: readonly TabState[];
     active: TabState | null;
-    /** What a file is called. */
-    nameOf: (file: TabState["file"]) => string;
+    /** What a tab is called: a view after its file or folder. */
+    labelOf: (tab: TabState) => string;
     onshow: (id: number) => void;
     onclose: (id: number) => void;
     /** Makes a temporary tab one that stays. */
@@ -42,7 +42,7 @@
   let {
     tabs,
     active,
-    nameOf,
+    labelOf,
     onshow,
     onclose,
     onkeep,
@@ -84,11 +84,6 @@
     else if (box.right > around.right) row.scrollLeft += box.right - around.right;
   });
 
-  /** What a tab is called: a view after its file. */
-  function labelOf({ file, view }: TabState): string {
-    return view ? `${nameOf(file)} · Details` : nameOf(file);
-  }
-
   /** What is wrong with a file, in words. */
   function trouble({ file }: TabState): string {
     if (file.conflict === "changed") return "changed by another program, not being saved";
@@ -102,7 +97,7 @@
   }
 
   function tooltip(tab: TabState): string {
-    return [tab.file.path ?? tab.file.name, trouble(tab)].filter(Boolean).join("\n");
+    return [tab.folder ?? tab.file.path ?? tab.file.name, trouble(tab)].filter(Boolean).join("\n");
   }
 
   /** The focus stays in the page, and the middle button does not start scrolling. */

@@ -17,6 +17,8 @@ export interface ProjectItem {
   readonly kind: ItemKind;
   /** One of the folders every project has. */
   readonly fixed: boolean;
+  /** Its abstract, if it is a folder that has one. */
+  readonly summary: string | null;
   /** Those of a folder. */
   readonly tags: readonly string[];
   readonly items: readonly ProjectItem[];
@@ -122,6 +124,7 @@ export function keepItems(old: readonly ProjectItem[], now: readonly ProjectItem
       item.name === was.name &&
       item.kind === was.kind &&
       item.fixed === was.fixed &&
+      item.summary === was.summary &&
       item.tags.join("\n") === was.tags.join("\n") &&
       item.problems.join() === was.problems.join();
     return isSame ? was : { ...item, items };
@@ -138,7 +141,7 @@ export function filesIn(items: readonly ProjectItem[]): string[] {
  * One of the project's folders. On disk its name can be in other upper or lower case, it
  * can be a link that Lexi does not follow, and a file can have taken its name.
  */
-function fixedFolder(items: readonly ProjectItem[], name: FixedName): ProjectItem | undefined {
+export function fixedFolder(items: readonly ProjectItem[], name: FixedName): ProjectItem | undefined {
   return items.find((i) => i.fixed && i.kind === "folder" && i.path.toLowerCase() === name.toLowerCase());
 }
 
@@ -401,13 +404,13 @@ export interface MoveTo {
 }
 
 /** The items in a folder that can be moved, by their places. The fixed ones are in front of them. */
-function movableIn(items: readonly ProjectItem[], folder: string): string[] {
+export function movableIn(items: readonly ProjectItem[], folder: string): string[] {
   const inside = folder === "" ? items : (findItem(items, folder)?.items ?? []);
   return inside.filter((i) => !i.fixed).map((i) => i.path);
 }
 
 /** Puts `moved` in front of the item number `index` in a folder. Null if that changes nothing. */
-function moveInFront(
+export function moveInFront(
   items: readonly ProjectItem[],
   moved: readonly string[],
   folder: string,

@@ -10,6 +10,7 @@ const MARA: CardData = {
   file,
   form: "major",
   summary: " Keeps the light. ",
+  tags: [],
   names: [
     { name: "Mara Voss", kind: "full name", after: null, until: "Book 1" },
     { name: "Mara Teal", kind: "full name", after: "Book 1", until: null },

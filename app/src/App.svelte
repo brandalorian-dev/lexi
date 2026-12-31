@@ -40,7 +40,7 @@
   import PickingNotice from "./lib/PickingNotice.svelte";
   import PaneEdge from "./lib/PaneEdge.svelte";
   import { focusFirst, goToPane, isDisplayed, type Pane } from "./lib/panes";
-  import { findItem, leftNotice, placeIn, type LinksLeft, type ProjectItem } from "./lib/project";
+  import { canOpen, findItem, fullPath, leftNotice, placeIn, parentOf, type LinksLeft, type ProjectItem } from "./lib/project";
   import { tauriProjects } from "./lib/projectBackend";
   import { NO_PROJECTS, Projects, type ProjectsState } from "./lib/projects";
   import { forgetCopy, foundCopies, tauriCopies, type FoundCopy } from "./lib/recovery";
@@ -51,6 +51,8 @@
   import SettingsDialog from "./lib/SettingsDialog.svelte";
   import StartScreen from "./lib/StartScreen.svelte";
   import type { Lookup } from "./lib/details";
+  import Cards from "./lib/Cards.svelte";
+  import FolderPanel from "./lib/FolderPanel.svelte";
   import DetailsPanel from "./lib/DetailsPanel.svelte";
   import ViewPage from "./lib/ViewPage.svelte";
   import { FILE_PANEL, focusIsKept, typesOn } from "./lib/editor/fields";
@@ -112,7 +114,9 @@
   const isSplit = (state: TabsState): boolean => state.halves[1].tabs.length > 0;
   const split = $derived(isSplit(tabsState));
   /** The file that is shown, if there is one. */
-  const shownFile = $derived(tabsState.active?.file ?? null);
+  const shownFile = $derived(fileIn(tabsState.active));
+  /** The place in the project of the folder whose cards show, if cards do. */
+  const cardsOf = $derived(folderPlace(tabsState.active));
   /** The page with its text, unless a view shows in its place. */
   const textView = $derived(tabsState.active?.view === null ? view : undefined);
   let projects: Projects | undefined = $state.raw();
@@ -159,8 +163,10 @@
     },
     get viewed() {
       const { active } = tabsState;
-      const document = active?.view ? tabs?.documentOf(active.id) : undefined;
-      if (!document || !active) return undefined;
+      if (!active?.view) return undefined;
+      const document = tabs?.documentOf(active.id);
+      const focus = (): void => focusView(active.half);
+      if (!document) return { hasDocument: false, canUndo: false, canRedo: false, undo: focus, redo: focus, focus };
       void changes;
       const step = (run: () => boolean): void => {
         // A value still being typed is the last change.
@@ -168,9 +174,10 @@
         // First, or the page of the other half would take the focus if it shows the text.
         enterView(active.half);
         // What was undone in the text shows there.
-        if (run()) void tabs?.showDetails(active.id);
+        if (run()) void tabs?.showTextOf(active.id);
       };
       return {
+        hasDocument: true,
         // Asked only when needed: every command for the file looks at `viewed`.
         get canUndo() {
           return document.canUndo;
@@ -180,7 +187,7 @@
         },
         undo: () => step(() => document.undo()),
         redo: () => step(() => document.redo()),
-        focus: () => focusView(active.half),
+        focus,
       };
     },
     get file() {
@@ -200,7 +207,7 @@
         closeTab: goOn(() => t.closeTab()),
         nextTab: goOn(() => t.nextTab()),
         previousTab: goOn(() => t.previousTab()),
-        canMoveAcross: shownFile !== null && t.canMoveAcross(),
+        canMoveAcross: tabsState.active !== null && t.canMoveAcross(),
         moveAcross: goOn(() => t.moveAcross()),
         showDetails: (across?: boolean) => goOn(() => t.showDetails(undefined, across))(),
       };
@@ -237,6 +244,14 @@
         restore: () => p.restore(),
         remove: () => p.remove(),
         sort: () => p.sort(),
+        get canShowCards() {
+          return p.canShowCards;
+        },
+        showCards: () => p.showCards(),
+        get canEditAbstract() {
+          return p.canEditAbstract;
+        },
+        editAbstract: () => p.editAbstract(),
         canUndo: projectsState.last !== null,
         // The button goes, so its focus must go somewhere. A click leaves the focus alone.
         undo: () => p.undo(document.activeElement !== undoButton),
@@ -309,8 +324,45 @@
   /** Puts the focus in what the half that is used shows, if anything. */
   function focusShown(): void {
     if (textView) textView.focus();
-    else if (shownFile) focusView(tabsState.half);
+    else if (tabsState.active) focusView(tabsState.half);
   }
+
+  // Cards (M4_PLAN section 3.10)
+
+  /** What the Information pane is about while cards show: the selected one, or their folder. */
+  const cardChosen = $derived.by((): ProjectItem | "several" | null => {
+    if (cardsOf === null) return null;
+    const items = projectsState.project?.items ?? [];
+    const [path, ...more] = [...projectsState.selection.items].filter((p) => parentOf(p) === cardsOf);
+    return more.length > 0 ? "several" : findItem(items, path ?? cardsOf);
+  });
+  /** The file on disk whose document is to be open behind the cards. */
+  const behind = $derived.by((): string | null => {
+    const { project } = projectsState;
+    if (!project || !cardChosen || cardChosen === "several" || !canOpen(cardChosen)) return null;
+    return fullPath(project.root, cardChosen.path);
+  });
+  /** Not while the user only passes by with the arrow keys. */
+  const ATTACH_MS = 120;
+  const cardsTab = $derived(cardsOf === null ? null : (tabsState.active?.id ?? null));
+  const attached = $derived(cardsOf === null ? null : (tabsState.active?.file.path ?? null));
+  $effect(() => {
+    const [id, path] = [cardsTab, behind];
+    if (id === null || attached === path) return;
+    let timer = setTimeout(async function attach() {
+      // What is being typed stays: beside the cards it is about the new one already.
+      const isDone = await tabs?.attach(id, path);
+      // Another command was running.
+      if (isDone === false) timer = setTimeout(attach, ATTACH_MS);
+    }, ATTACH_MS);
+    return () => clearTimeout(timer);
+  });
+
+  /** What the status bar names: of cards the selected one, without waiting until its file is open. */
+  const statusPath = $derived.by((): string => {
+    if (cardsOf !== null) return cardChosen === null || cardChosen === "several" ? cardsOf : cardChosen.path;
+    return shownFile ? (shownPath ?? "Not saved to a file yet") : "No file is open";
+  });
 
   // The layout (M3_PLAN section 3.8)
 
@@ -414,7 +466,7 @@
   }
 
   const tabBar = {
-    nameOf,
+    labelOf,
     onshow: (id: number) => {
       projects?.dismissMessage();
       void tabs?.show(id);
@@ -491,7 +543,7 @@
       (state) => {
         const before = tabsState;
         const uncover = before.picking && !state.picking;
-        const switched = HALVES.filter((h) => before.halves[h].active?.id !== state.halves[h].active?.id);
+        const switched = HALVES.filter((h) => shows(before.halves[h].active) !== shows(state.halves[h].active));
         // In focus mode the page of the half that is used has all the room.
         const resizes = isSplit(before) !== isSplit(state) || (focusMode && before.half !== state.half);
         if (resizes) changeLayout(() => (tabsState = state));
@@ -527,7 +579,7 @@
         const styled = projectsState.project !== state.project;
         projectsState = state;
         if (styled) opened.restyle();
-        if (isAsking) showTree();
+        if (isAsking && state.naming?.at === "tree") showTree();
       },
       (question) => renameDialog.ask(question),
     );
@@ -556,6 +608,9 @@
     for (const v of views ?? []) v.typingAids = settings.typingAids;
   });
 
+  /** What a half shows, as one value. */
+  const shows = (tab: TabState | null): string => (tab ? `${tab.id}:${tab.folder ?? ""}` : "");
+
   /** Each on its own, so that none hides that a file is not being saved. */
   function messagesOf(half: HalfName) {
     const isUsed = tabsState.half === half;
@@ -564,6 +619,27 @@
       { from: "project", text: isUsed ? projectsState.message : null, dismiss: () => projects?.dismissMessage() },
       { from: "file", text: (isUsed ? tabsState.message : null) ?? ofFile, dismiss: () => tabs?.dismissMessage() },
     ].filter((m) => m.text);
+  }
+
+  /** What a tab is called: a view after its file or folder. */
+  function labelOf(tab: TabState): string {
+    if (tab.folder !== null) return `${folderName(tab)} · Cards`;
+    return tab.view ? `${nameOf(tab.file)} · Details` : nameOf(tab.file);
+  }
+
+  /** The file of a tab: of cards that of the selected one, once it is open. */
+  function fileIn(tab: TabState | null): FileState | null {
+    return tab && (tab.folder === null || tab.file.path !== null) ? tab.file : null;
+  }
+
+  function folderPlace(tab: TabState | null): string | null {
+    const { project } = projectsState;
+    return project && tab && tab.folder !== null ? placeIn(project.root, tab.folder) : null;
+  }
+
+  function folderName(tab: TabState): string {
+    const place = folderPlace(tab) ?? "";
+    return findItem(projectsState.project?.items ?? [], place)?.name ?? place.replace(/^.*\//, "");
   }
 
   /** What a file is called: in a project as the Explorer shows it. */
@@ -578,7 +654,13 @@
   }
 
   const title = $derived(
-    windowTitle(shownFile && { ...shownFile, name: nameOf(shownFile) }, projectsState.project?.name),
+    windowTitle(
+      tabsState.active && {
+        dirty: shownFile?.dirty ?? false,
+        name: tabsState.active.folder === null ? nameOf(tabsState.active.file) : labelOf(tabsState.active),
+      },
+      projectsState.project?.name,
+    ),
   );
   $effect(() => {
     document.title = title;
@@ -643,6 +725,10 @@
         .onCloseRequested(async (e) => {
           // A value being typed for the project is taken even if no file shows.
           view?.commitField();
+          if (projects && !(await projects.mayLeave())) {
+            e.preventDefault();
+            return;
+          }
           if (tabs && !(await tabs.mayClose(async () => projects?.keep()))) e.preventDefault();
         })
         .then((s) => (stopClose = s), console.error);
@@ -762,6 +848,11 @@
       context={commandContext}
       onselect={(path, how) => projects?.select(path, how)}
       ontoggle={(path) => projects?.toggle(path)}
+      oncards={(path) => {
+        projects?.goOnIn("tree");
+        void projects?.showCardsOf(path);
+      }}
+      onuse={() => projects?.goOnIn("tree")}
       onopen={(item, stays) => void projects?.openItem(item, stays)}
       onname={(name, away) => void projects?.finishNaming(name, away)}
       oncancelname={(away) => projects?.cancelNaming(away)}
@@ -813,9 +904,43 @@
           </div>
         {/if}
         {const shown = $derived(tabsState.halves[half].active)}
-        {#if shown?.view}
+        {#if shown?.folder}
+          {const folder = $derived(folderPlace(shown) ?? "")}
+          {#key shows(shown)}
+            <ViewPage id={shows(shown)} label={`Cards of ${folderName(shown)}`} wide>
+              <Cards
+                projects={projectsState}
+                context={commandContext}
+                {folder}
+                used={tabsState.half === half}
+                path={projectPlace(shown.file)}
+                document={shown.file.path === null ? undefined : tabs?.documentOf(shown.id)}
+                {indexed}
+                readCards={async (paths) => (await projects?.readCards(paths)) ?? []}
+                onselect={(path, how) => projects?.selectCard(path, how)}
+                onopen={(item) => void projects?.openItem(item, true)}
+                onfolder={(path) => {
+                  projects?.goOnIn("cards");
+                  void projects?.showCardsOf(path);
+                }}
+                onname={(name, away) => void projects?.finishNaming(name, away)}
+                oncancelname={(away) => projects?.cancelNaming(away)}
+                onabout={async (path, change) => (await projects?.setAbout(path, change)) ?? null}
+                onendabstract={(away) => projects?.endAbstract(away)}
+                onlost={(path, message) => projects?.lost(path, message)}
+                ongiveup={(path) => projects?.giveUp(path)}
+                ontypedname={(name) => projects?.typed(name)}
+                onhide={(folder, shown) => projects?.hideCards(folder, shown)}
+                onuse={() => projects?.goOnIn("cards")}
+                onmenu={(open) => projects?.holdSelection(open)}
+                ondrag={(dragging) => projects?.holdSelection(dragging)}
+                ondrop={(to) => void projects?.moveTo(to)}
+              />
+            </ViewPage>
+          {/key}
+        {:else if shown?.view}
           {#key shown.id}
-            <ViewPage tab={shown.id} label={`Details of ${nameOf(shown.file)}`}>
+            <ViewPage id={shows(shown)} label={`Details of ${nameOf(shown.file)}`}>
               <div class="view-head">
                 <h2>{nameOf(shown.file)}</h2>
                 <button type="button" title={DETAILS.keys[0]} onclick={() => void tabs?.showDetails(shown.id)}>Show the text</button>
@@ -899,6 +1024,23 @@
         {:else}
           <p class="muted">Open a project to see its moments.</p>
         {/if}
+      {:else if cardsOf !== null}
+        {#if cardChosen === "several"}
+          <p class="muted">Several cards are selected.</p>
+        {:else if cardChosen?.kind === "folder"}
+          {#key cardChosen.path}
+            <FolderPanel
+              folder={cardChosen}
+              onabout={async (path, change) => (await projects?.setAbout(path, change)) ?? null}
+              onlost={(path, message) => projects?.lost(path, message)}
+              ongiveup={(path) => projects?.giveUp(path)}
+            />
+          {/key}
+        {:else if cardChosen && !canOpen(cardChosen)}
+          <p class="muted">Lexi cannot open this kind of file yet.</p>
+        {:else if tabsState.active && shownPlace !== null && shownPlace === cardChosen?.path}
+          {#key shownPlace}{@render details(tabsState.active, "details")}{/key}
+        {/if}
       {:else if tabsState.active?.view}
         <p class="muted">The details of this file show in its tab.</p>
       {:else if tabsState.active}
@@ -922,7 +1064,7 @@
 
   <footer class="status-bar">
     <span class="path" title={shownFile?.path}>
-      {shownFile ? (shownPath ?? "Not saved to a file yet") : "No file is open"}{shownFile?.dirty ? " · Unsaved changes" : ""}
+      {statusPath}{shownFile?.dirty && (cardsOf === null || shownPath === statusPath) ? " · Unsaved changes" : ""}
     </span>
     <!-- All always there, so that screen readers notice when something comes in. -->
     <span class="news" role="status">{shownFile?.news ? NEWS[shownFile.news] : ""}</span>

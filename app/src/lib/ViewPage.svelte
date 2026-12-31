@@ -1,6 +1,6 @@
 <script lang="ts" module>
-  /** Where each view was scrolled to when another tab took its place, by its tab. */
-  const places = new Map<number, number>();
+  /** Where each view was scrolled to when another tab took its place, by what it shows. */
+  const places = new Map<string, number>();
 </script>
 
 <script lang="ts">
@@ -9,12 +9,15 @@
   import { onMount, type Snippet } from "svelte";
 
   interface Props {
-    tab: number;
+    /** What it shows, in which tab. */
+    id: string;
     label: string;
+    /** It takes all the room there is. */
+    wide?: boolean;
     children: Snippet;
   }
 
-  let { tab, label, children }: Props = $props();
+  let { id, label, wide = false, children }: Props = $props();
 
   let page: HTMLElement;
 
@@ -24,8 +27,8 @@
   onMount(() => {
     const desk = page.closest<HTMLElement>(".desk");
     if (!desk) return;
-    const id = tab;
-    let wanted = places.get(id) ?? 0;
+    const place = id;
+    let wanted = places.get(place) ?? 0;
     const settle = (): void => {
       wanted = -1;
     };
@@ -34,9 +37,12 @@
       if (wanted < 0) return;
       desk.scrollTop = wanted;
       if (desk.scrollTop >= wanted - 1 && wanted > 0) settle();
+      // What has the focus shows, wherever that place is.
+      const focused = document.activeElement;
+      if (focused !== page && page.contains(focused)) focused?.scrollIntoView({ block: "nearest" });
     };
     const onScroll = (): void => {
-      if (wanted < 0 && page.isConnected) places.set(id, desk.scrollTop);
+      if (wanted < 0 && page.isConnected) places.set(place, desk.scrollTop);
     };
     comeBack();
     const grown = new ResizeObserver(comeBack);
@@ -54,7 +60,7 @@
   });
 </script>
 
-<div class="view" role="region" aria-label={label} tabindex="-1" data-view data-file-panel bind:this={page}>
+<div class={["view", { wide }]} role="region" aria-label={label} tabindex="-1" data-view data-file-panel bind:this={page}>
   {@render children()}
 </div>
 
@@ -69,5 +75,9 @@
     background: var(--paper);
     border: 1px solid var(--border);
     outline: none;
+  }
+
+  .wide {
+    max-width: none;
   }
 </style>

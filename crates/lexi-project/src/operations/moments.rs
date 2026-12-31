@@ -1,6 +1,5 @@
 //! The moments of a project: their list in `lexi.yaml` and what has them (ADR-0019).
 
-use lexi_core::Metadata;
 use lexi_core::markdown::{metadata_of, unread_moment, with_moment};
 use lexi_core::metadata::{EARLIER, same_moment};
 use lexi_core::yaml::Value;
@@ -160,7 +159,7 @@ impl Project {
         }
         self.folder(path)?;
         let before = self.folder_tags(path)?;
-        self.edit_tags(path, |m| m.set_moment(moment, &list))?;
+        self.edit_about(path, |m| m.set_moment(moment, &list))?;
         let changed = self.folder_tags(path)? != before;
         Ok(Done {
             undo: changed.then(|| {
@@ -289,7 +288,7 @@ impl Project {
             }
         }
         for (path, tags) in folders {
-            match self.edit_tags(path, |m| m.rename_tag(from, to)) {
+            match self.edit_about(path, |m| m.rename_tag(from, to)) {
                 Ok(()) => before.folders.push((path.to_owned(), tags.to_vec())),
                 Err(_) if done.notices.contains(&Notice::Moments(path.to_owned())) => {}
                 Err(_) => done.notices.push(Notice::Moments(path.to_owned())),
@@ -317,15 +316,6 @@ impl Project {
     fn folder_tags(&self, path: &str) -> Result<Vec<String>> {
         let settings = crate::settings::Settings::read(&super::folder_file(&self.folder(path)?))?;
         Ok(settings.metadata().metadata.tags)
-    }
-
-    fn edit_tags(&self, folder: &str, change: impl Fn(&mut Metadata)) -> Result<()> {
-        self.edit_folder_file(folder, |settings| {
-            let mut metadata = settings.metadata().metadata;
-            change(&mut metadata);
-            let set = settings.set_metadata(&metadata);
-            set.map_err(|_| OperationError::Damaged)
-        })
     }
 
     pub(super) fn moments_back(&self, before: &Before) -> Result<Done> {
@@ -369,7 +359,7 @@ impl Project {
         for (path, tags) in &before.folders {
             let set = self
                 .folder(path)
-                .and_then(|_| self.edit_tags(path, |m| m.tags.clone_from(tags)));
+                .and_then(|_| self.edit_about(path, |m| m.tags.clone_from(tags)));
             if let Err(e) = set {
                 if before.names.is_none() {
                     return Err(e);

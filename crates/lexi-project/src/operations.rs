@@ -35,7 +35,7 @@ mod rework;
 mod undo;
 
 pub(crate) use links::Links;
-pub use metadata::LinkChange;
+pub use metadata::{AboutChange, LinkChange};
 pub use moments::MomentChange;
 pub use rework::{Action, EntryChange, GroupChange, LinksTo, NameChange, Reworded, Work};
 pub use undo::Undo;
@@ -1258,6 +1258,8 @@ use tests::before_change;
 
 #[cfg(test)]
 mod links_tests;
+#[cfg(test)]
+mod metadata_tests;
 #[cfg(test)]
 mod moments_tests;
 #[cfg(test)]

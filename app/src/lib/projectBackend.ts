@@ -41,6 +41,7 @@ export const tauriProjects: ProjectBackend = {
   lookAtMoments: (root) => call("look_at_moments", { root }),
   changeMoments: (root, change) => call("change_moments", { root, change }),
   setMoment: (root, path, moment) => call("set_moment", { root, path, moment }),
+  changeAbout: (root, path, change) => call("change_about", { root, path, change }),
   addNameKind: (root, path, { name, usage, pattern }) => call("add_name_kind", { root, path, name, usage, pattern }),
   lookAtCompendiumName: (root, name) => call("look_at_compendium_name", { root, name }),
   renameCompendium: (root, name, names) => call("rename_compendium", { root, name, names }),

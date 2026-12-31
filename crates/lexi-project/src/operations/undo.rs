@@ -43,6 +43,9 @@ pub struct Undo {
     /// For an operation that has changed nothing but moments.
     #[serde(default)]
     moments: Option<super::moments::Before>,
+    /// For an operation that has only changed what a folder says about itself.
+    #[serde(default)]
+    pub(super) about: Option<super::metadata::AboutBefore>,
     /// What has happened to links and headers besides, the other way round.
     #[serde(default)]
     pub(super) work: Option<super::rework::Work>,
@@ -71,6 +74,13 @@ impl Undo {
         }
     }
 
+    pub(super) fn of_about(before: super::metadata::AboutBefore) -> Self {
+        Self {
+            about: Some(before),
+            ..Self::empty()
+        }
+    }
+
     pub(super) fn empty() -> Self {
         Self {
             items: Vec::new(),
@@ -82,6 +92,7 @@ impl Undo {
             changed: None,
             compendium: None,
             moments: None,
+            about: None,
             work: None,
         }
     }
@@ -200,6 +211,9 @@ impl Project {
         }
         if let Some(moments) = &undo.moments {
             return self.moments_back(moments);
+        }
+        if let Some(about) = &undo.about {
+            return self.about_back(about);
         }
         let steps: Vec<_> = undo
             .items

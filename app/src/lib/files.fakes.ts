@@ -1,5 +1,6 @@
 // Stand-ins for a document and the disk, for the tests of files.ts and tabs.ts.
 
+import type { AboutChange } from "./cards";
 import type { Bond, LinkChange } from "./details";
 import type { StyleValues } from "./engine";
 import { FileError, type Expect, type FileBackend, type LinkChanges, type MomentNames, type Rework } from "./files";
@@ -87,6 +88,12 @@ export class FakeView implements TabDocument {
   setMoment(moment: string | null, _moments: readonly string[]): string | null {
     if (this.text.startsWith("locked")) return "it is locked";
     this.type(moment === null ? "" : `@${moment};`);
+    return null;
+  }
+  /** The abstract stands in the text as "~A storm~". */
+  setAbout(change: AboutChange): string | null {
+    if (this.text.startsWith("locked")) return "it is locked";
+    this.type("summary" in change ? `~${change.summary}~` : `#${change.tags.join("#")}`);
     return null;
   }
   followMoment([from, to]: MomentNames): void {

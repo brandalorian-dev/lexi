@@ -112,6 +112,7 @@ fn main() {
             moments::look_at_moments,
             moments::change_moments,
             moments::set_moment,
+            details::change_about,
             projects::rename_compendium,
             projects::startup,
             projects::open_project,
