@@ -19,7 +19,25 @@ export interface Marks {
   italic: boolean;
   underline: boolean;
   strikethrough: boolean;
+  /** What a link to a file says in its brackets. */
   link: string | null;
+  /** Where a link to the web leads. No text has both. */
+  web: WebLink | null;
+}
+
+export interface WebLink {
+  address: string;
+  /** Empty if there is none. */
+  title: string;
+}
+
+/** A link in the text of a block, over all the formatting in it. */
+export interface TextLink {
+  block: number;
+  start: number;
+  end: number;
+  link: string | null;
+  web: WebLink | null;
 }
 
 /** A formatted range of a block's text. Text outside every run is unformatted. */
@@ -259,6 +277,16 @@ export function selectionState(editor: Editor): SelectionState {
 export function selection(editor: Editor): SelectionData {
   const [ab = 0, ao = 0, hb = 0, ho = 0] = editor.selection();
   return { anchor: { block: ab, offset: ao }, head: { block: hb, offset: ho } };
+}
+
+/** The link at a place in the text, or the one that ends there. */
+export function linkAt(editor: Editor, { block, offset }: Position): TextLink | null {
+  return JSON.parse(editor.linkAt(block, offset)) as TextLink | null;
+}
+
+/** The first link that the selection touches, or the one at the caret. */
+export function selectedLink(editor: Editor): TextLink | null {
+  return JSON.parse(editor.selectedLink()) as TextLink | null;
 }
 
 export function setSelection(editor: Editor, sel: SelectionData): void {

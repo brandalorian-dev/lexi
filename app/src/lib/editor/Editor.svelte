@@ -225,6 +225,28 @@
     color: var(--accent);
   }
 
+  .editor :global(.link.web) {
+    text-decoration: underline dotted;
+    text-underline-offset: 0.15em;
+  }
+
+  /* One that leads nowhere, or to several files. */
+  .editor :global(.link.nowhere),
+  .editor :global(.link.unclear) {
+    color: var(--muted);
+    text-decoration: underline dashed;
+    text-underline-offset: 0.15em;
+  }
+
+  .editor :global(.link.unclear) {
+    color: var(--accent);
+  }
+
+  /* While Ctrl is held. */
+  .editor:global(.following) :global(.link) {
+    cursor: pointer;
+  }
+
   .caret {
     position: absolute;
     width: 2px;

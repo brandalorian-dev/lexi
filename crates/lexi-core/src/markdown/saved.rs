@@ -1,6 +1,7 @@
 //! The saved form (ADR-0010): what an edited block becomes before it is written.
 
 use crate::block::{BlockContent, BlockKind};
+use crate::error::ModelError;
 use crate::marks::Run;
 
 /// The block reduced to what Markdown can store.
@@ -8,8 +9,9 @@ use crate::marks::Run;
 /// In text blocks, spaces and tabs at the start and end, and on either side of a
 /// line break, are removed, and several line breaks in a row become one. Links
 /// whose target cannot be written in a wikilink lose the link but keep their
-/// text. A paragraph or block quote that is only [`BLANK`] is an empty one. Scene
-/// breaks and raw blocks are returned unchanged.
+/// text, and so do links to a web address that have no words or cannot be written. A
+/// paragraph or block quote that is only [`BLANK`] is an empty one. Scene breaks and raw
+/// blocks are returned unchanged.
 pub fn saved_form(content: &BlockContent) -> BlockContent {
     if !content.kind().is_text() {
         return content.clone();
@@ -33,15 +35,40 @@ pub fn saved_form(content: &BlockContent) -> BlockContent {
             {
                 marks.link = None;
             }
+            marks.web.take_if(|to| !to.is_writable());
             Run::new(map[r.start], map[r.end], marks)
         })
         .collect();
     let saved = BlockContent::new(content.kind(), out)
         .and_then(|c| c.with_runs(runs))
+        .and_then(without_wordless)
         .and_then(|c| c.with_format(content.format().clone()));
     // The reduced block is always valid; keep the original rather than lose text
     // if that ever turns out wrong.
     saved.unwrap_or_else(|_| content.clone())
+}
+
+/// Whether nothing of these words of a link would show.
+pub(super) fn is_wordless(words: &str) -> bool {
+    words.trim().is_empty()
+}
+
+/// The block without links to web addresses that have no words.
+fn without_wordless(content: BlockContent) -> Result<BlockContent, ModelError> {
+    let mut runs = content.runs().to_vec();
+    let mut dropped = false;
+    for link in runs.chunk_by_mut(|a, b| a.end == b.start && a.marks.web == b.marks.web) {
+        let words = &content.text()[link[0].start..link[link.len() - 1].end];
+        if link[0].marks.web.is_some() && is_wordless(words) {
+            link.iter_mut().for_each(|run| run.marks.web = None);
+            dropped = true;
+        }
+    }
+    if dropped {
+        content.with_runs(runs)
+    } else {
+        Ok(content)
+    }
 }
 
 /// The text of an empty paragraph in a file (ADR-0013), written `&nbsp;`: Markdown has no
@@ -118,6 +145,7 @@ mod tests {
     use super::*;
     use crate::block::Align;
     use crate::marks::Marks;
+    use crate::marks::Web;
 
     fn para(text: &str) -> BlockContent {
         BlockContent::paragraph(text).unwrap()
@@ -164,6 +192,37 @@ mod tests {
         let saved = saved_form(&block);
         assert_eq!(saved.text(), "a b\nc");
         assert_eq!(saved.runs(), &[Run::new(2, 5, Marks::bold())]);
+    }
+
+    #[test]
+    fn links_to_the_web_need_words_and_an_address() {
+        let web = |address: &str| Marks {
+            web: Some(Web {
+                address: address.into(),
+                title: String::new(),
+            }),
+            ..Marks::default()
+        };
+        let good = Run::new(4, 5, web("https://a"));
+        let block = para("a \u{a0}b").with_runs(vec![
+            Run::new(0, 1, web("a.md")),
+            Run::new(1, 4, web("https://a")),
+            good.clone(),
+        ]);
+        // The spaces belong to the link that has a word.
+        let runs = [Run::new(1, 5, web("https://a"))];
+        assert_eq!(saved_form(&block.unwrap()).runs(), runs);
+        let alone = vec![Run::new(1, 4, web("https://b")), good.clone()];
+        let block = para("a \u{a0}b").with_runs(alone).unwrap();
+        assert_eq!(saved_form(&block).runs(), [good]);
+        // Only the link goes, and not the other formatting with it.
+        let odd = Marks {
+            bold: true,
+            ..web("https://a\0")
+        };
+        let block = para("a").with_runs(vec![Run::new(0, 1, odd)]).unwrap();
+        let runs = [Run::new(0, 1, Marks::bold())];
+        assert_eq!(saved_form(&block).runs(), runs);
     }
 
     #[test]

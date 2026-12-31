@@ -21,6 +21,13 @@ export interface CommandView {
   setAlign(align: Align): void;
   insertSceneBreak(): void;
   selectAll(): void;
+  /** Whether the caret or the selection is in a link. */
+  readonly isInLink: boolean;
+  followLink(): void;
+  /** Shows what the link leads to. */
+  showLink(): void;
+  /** Takes the links in the selection away. Their words stay. */
+  removeLinks(): void;
   /** Whether there is something to copy or cut. */
   readonly canCopy: boolean;
   copy(): void;
@@ -104,6 +111,8 @@ export interface CommandContext {
   /** The Explorer, while a project is open. */
   readonly explorer: CommandExplorer | undefined;
   readonly layout: CommandLayout;
+  /** Asks what the selected words are to lead to, or a new link at the caret. */
+  linkTo(): void;
   /** Pastes what is on the clipboard, without its formatting if `plain`. */
   paste(plain: boolean): void;
   zoom(change: ZoomChange): void;
@@ -390,6 +399,39 @@ export const INSERT_COMMANDS: readonly Command[] = [
   },
 ];
 
+function linkCommand(name: "followLink" | "showLink" | "removeLinks", label: string, keys: readonly string[]): Command {
+  return {
+    name,
+    label,
+    keys,
+    scope: "page",
+    once: true,
+    // Another page may show, or the focus is there already.
+    movesFocus: true,
+    run: ({ view }) => view?.[name](),
+    isAvailable: ({ view }) => view?.isInLink ?? false,
+  };
+}
+
+export const LINK_TO: Command = {
+  name: "linkTo",
+  label: "Link to…",
+  keys: ["Ctrl+K"],
+  scope: "page",
+  once: true,
+  movesFocus: true,
+  run: (context) => context.linkTo(),
+  isAvailable: hasText,
+};
+
+/** In the right-click menu of the page. */
+export const LINK_COMMANDS: readonly Command[] = [
+  LINK_TO,
+  linkCommand("followLink", "Follow link", ["Alt+Enter"]),
+  linkCommand("showLink", "About this link", ["Ctrl+Shift+K"]),
+  linkCommand("removeLinks", "Remove link", []),
+];
+
 export const FIND: Command = {
   name: "find",
   label: "Find",
@@ -592,6 +634,7 @@ export const COMMANDS: readonly Command[] = [
   ...MARK_COMMANDS,
   ...ALIGN_COMMANDS,
   ...INSERT_COMMANDS,
+  ...LINK_COMMANDS,
   ...CLIPBOARD_COMMANDS,
   SELECT_ALL,
   FIND,

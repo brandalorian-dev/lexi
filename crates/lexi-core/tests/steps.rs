@@ -9,7 +9,7 @@
 
 use lexi_core::{
     Bias, BlockContent, BlockKind, Document, Format, Marks, Position, Run, Selection, Step,
-    Transaction,
+    Transaction, Web,
 };
 use proptest::prelude::*;
 
@@ -51,6 +51,10 @@ fn marks(bits: u8) -> Marks {
         underline: bits & 4 != 0,
         strikethrough: bits & 8 != 0,
         link: (bits & 16 != 0).then(|| format!("Target {}", (bits >> 5) % 2)),
+        web: (bits & 144 == 128).then(|| Web {
+            address: format!("https://{}", (bits >> 5) % 2),
+            title: String::new(),
+        }),
     }
 }
 

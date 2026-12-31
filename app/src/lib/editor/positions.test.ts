@@ -4,7 +4,7 @@ import type { BlockData, Run } from "../engine";
 import { toDomPoint, toEnginePosition, toEngineRange } from "./positions";
 import { domText, renderBlock } from "./render";
 
-const plain = { bold: false, italic: false, underline: false, strikethrough: false, link: null };
+const plain = { bold: false, italic: false, underline: false, strikethrough: false, link: null, web: null };
 
 function block(id: number, text: string, runs: Partial<Run>[] = [], kind: BlockData["kind"] = "paragraph"): BlockData {
   return {

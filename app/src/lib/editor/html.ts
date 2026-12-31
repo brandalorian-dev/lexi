@@ -29,7 +29,7 @@ function escape(text: string): string {
 
 /** The text of a block cut into pieces of the same formatting. */
 function pieces(block: BlockContent): Array<{ text: string; marks: Marks }> {
-  const plain: Marks = { bold: false, italic: false, underline: false, strikethrough: false, link: null };
+  const plain: Marks = { bold: false, italic: false, underline: false, strikethrough: false, link: null, web: null };
   const out: Array<{ text: string; marks: Marks }> = [];
   let at = 0;
   for (const run of block.runs) {
@@ -50,6 +50,10 @@ function inline(block: BlockContent): string {
       if (marks.italic) piece = `<i>${piece}</i>`;
       if (marks.bold) piece = `<b>${piece}</b>`;
       if (marks.link !== null) piece = `<span ${LINK}="${escape(marks.link)}">${piece}</span>`;
+      if (marks.web) {
+        const { address, title } = marks.web;
+        piece = `<a href="${escape(address)}"${title && ` title="${escape(title)}"`}>${piece}</a>`;
+      }
       return piece;
     })
     .join("");
@@ -156,6 +160,7 @@ const START: Context = {
   underline: false,
   strikethrough: false,
   link: null,
+  web: null,
   align: "left",
   quote: false,
   level: 0,
@@ -169,7 +174,9 @@ function sameMarks(a: Marks, b: Marks): boolean {
     a.italic === b.italic &&
     a.underline === b.underline &&
     a.strikethrough === b.strikethrough &&
-    a.link === b.link
+    a.link === b.link &&
+    a.web?.address === b.web?.address &&
+    a.web?.title === b.web?.title
   );
 }
 
@@ -300,7 +307,10 @@ class Reader {
     const lines = style.textDecorationLine || style.textDecoration;
     c.underline ||= lines ? lines.includes("underline") : tag === "u";
     c.strikethrough ||= lines ? lines.includes("line-through") : /^(s|strike|del)$/.test(tag);
-    if (tag === "a" && el.hasAttribute("href")) c.linked = true;
+    const address = tag === "a" ? el.getAttribute("href") : null;
+    // A web page is full of links that the writer never chose.
+    if (address !== null && this.own) c.web = { address, title: el.getAttribute("title") ?? "" };
+    else if (address !== null) c.linked = true;
     if (c.linked) c.underline = false;
     // Those of other programs are not taken: the writer never chose them (ADR-0016).
     const settings = this.own ? el.getAttribute(SETTINGS) : null;
@@ -368,9 +378,9 @@ class Reader {
     if (/\S$/.test(block.text) && /^\S/.test(text)) this.seams.push(start);
     block.text += text;
     this.looseSpace = false;
-    const { bold, italic, underline, strikethrough, link } = context;
-    const marks: Marks = { bold, italic, underline, strikethrough, link };
-    if (!(bold || italic || underline || strikethrough || link !== null)) return;
+    const { bold, italic, underline, strikethrough, link, web } = context;
+    const marks: Marks = { bold, italic, underline, strikethrough, link, web };
+    if (!(bold || italic || underline || strikethrough || link !== null || web)) return;
     const last = block.runs[block.runs.length - 1];
     if (last && last.end === start && sameMarks(last, marks)) last.end = block.text.length;
     else block.runs.push({ start, end: block.text.length, ...marks });
@@ -583,7 +593,8 @@ export function toFragment(blocks: readonly BlockContent[]): Fragment {
     fragment.startBlock(block.kind, block.level, block.align);
     for (const [name, value] of Object.entries(block.settings ?? {})) fragment.setSetting(name, value ?? "");
     for (const { text, marks } of pieces(block)) {
-      const { bold, italic, underline, strikethrough, link } = marks;
+      const { bold, italic, underline, strikethrough, link, web } = marks;
+      if (web) fragment.leadToWeb(web.address, web.title);
       fragment.addText(text, bold, italic, underline, strikethrough, link);
     }
   }

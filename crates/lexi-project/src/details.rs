@@ -620,7 +620,8 @@ impl Index {
     }
 
     /// The entries of the Compendium with a name or a keyword that has `query` in it. Those
-    /// that begin with it come first, then those in which a word does. Only those of the types
+    /// that are just that come first, then those that begin with it, and then those in which a
+    /// word does. Only those of the types
     /// that are `wanted` count.
     #[must_use]
     pub fn find_entries(
@@ -629,29 +630,56 @@ impl Index {
         limit: usize,
         wanted: impl Fn(EntryType) -> bool,
     ) -> Vec<Found> {
-        let query = folded(query.trim());
-        if query.is_empty() {
+        if query.trim().is_empty() {
             return Vec::new();
         }
-        let fits = |text: &str| -> Option<u8> {
-            let text = folded(text);
-            let mut before = text.match_indices(&*query).map(|(i, _)| &text[..i]);
-            let first = before.next()?;
-            let begins_word = |b: &str| b.ends_with(|c: char| !c.is_alphanumeric());
-            Some(if first.is_empty() {
-                0
-            } else if begins_word(first) || before.any(begins_word) {
-                2
-            } else {
-                4
-            })
-        };
-        let mut found: Vec<(u8, Found)> = Vec::new();
-        let is_wanted = |f: &&Listed| {
+        let is_wanted = |f: &Listed| {
             let form = self.form_of(&f.path);
             form.is_some_and(|form| wanted(form.entry_type()))
         };
-        for file in self.files().filter(is_wanted) {
+        let found = self.fitting(query, is_wanted).into_iter();
+        found.take(limit).map(|(_, f)| f).collect()
+    }
+
+    /// The Markdown files that fit what the user types for a link in the text, except those in
+    /// the Archive: entries of the Compendium first, and of the others some if there are any.
+    /// Without a query all fit.
+    #[must_use]
+    pub fn find_files(&self, query: &str, limit: usize) -> Vec<Found> {
+        /// So many of the others show at least, if they fit.
+        const OTHERS: usize = 3;
+        let is_wanted = |f: &Listed| f.is_text && self.group_of(&f.path) != Group::Archive;
+        let found = self.fitting(query, is_wanted).into_iter();
+        let is_entry = |(_, f): &(u8, Found)| self.form_of(&f.file.path).is_some();
+        let (mut entries, others): (Vec<_>, Vec<_>) = found.partition(is_entry);
+        entries.truncate(limit - others.len().min(OTHERS).min(limit));
+        let all = entries.into_iter().chain(others);
+        all.take(limit).map(|(_, f)| f).collect()
+    }
+
+    /// The files that are wanted with a name or a keyword that has `query` in it, the best
+    /// first, each with its rank.
+    fn fitting(&self, query: &str, is_wanted: impl Fn(&Listed) -> bool) -> Vec<(u8, Found)> {
+        // As typed, an apostrophe can be a straight or a curly one.
+        let plain = |text: &str| folded(text).replace(['\u{2018}', '\u{2019}'], "'");
+        let query = plain(query.trim());
+        let fits = |text: &str| -> Option<u8> {
+            let text = plain(text);
+            let mut before = text.match_indices(&*query).map(|(i, _)| &text[..i]);
+            let first = before.next()?;
+            let begins_word = |b: &str| b.ends_with(|c: char| !c.is_alphanumeric());
+            Some(if text == query {
+                0
+            } else if first.is_empty() {
+                2
+            } else if begins_word(first) || before.any(begins_word) {
+                4
+            } else {
+                6
+            })
+        };
+        let mut found: Vec<(u8, Found)> = Vec::new();
+        for file in self.files().filter(|f| is_wanted(f)) {
             let own = fits(file.shown_name()).map(|rank| (rank, None));
             let metadata = self.contents(&file.path).map(|c| &c.header.metadata);
             let names = metadata.into_iter().flat_map(|m| &m.names);
@@ -664,7 +692,7 @@ impl Index {
             }
         }
         found.sort_by_key(|(rank, _)| *rank);
-        found.into_iter().take(limit).map(|(_, f)| f).collect()
+        found
     }
 }
 

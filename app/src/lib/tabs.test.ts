@@ -137,6 +137,29 @@ describe("the two halves", () => {
     expect(t.row()).toBe("[a.md] Untitled | b.md [c.md]");
   });
 
+  it("show a file next to the text, which keeps the focus", async () => {
+    const t = setup();
+    await t.open("a");
+    await t.tabs.openBeside("/b.md");
+    expect(t.row()).toBe("[a.md] | [~b.md]");
+    expect(t.state().half).toBe(0);
+    expect(texts(t)).toEqual(["text of a", "text of b"]);
+    // It takes the place of the temporary one.
+    await t.tabs.openBeside("/c.md");
+    expect(t.row()).toBe("[a.md] | [~c.md]");
+    // One that is open stays where it is, in either half, and as it is.
+    await t.open("b");
+    expect(t.row()).toBe("a.md [b.md] | [~c.md]");
+    await t.tabs.openBeside("/a.md");
+    expect(t.row()).toBe("[a.md] b.md | [~c.md]");
+    await t.tabs.openBeside("/c.md");
+    expect(t.row()).toBe("[a.md] b.md | [~c.md]");
+    expect(t.state().half).toBe(0);
+    await t.tabs.openBeside("/gone.md");
+    expect(t.state().message).toContain("gone.md could not be opened");
+    expect(t.state().half).toBe(0);
+  });
+
   it("have a file only once", async () => {
     const t = setup();
     await t.open("a");

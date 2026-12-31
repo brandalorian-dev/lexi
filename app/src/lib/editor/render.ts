@@ -39,6 +39,26 @@ export function isAtomic(el: Element): boolean {
   return el.getAttribute("data-atomic") === "true";
 }
 
+/** On what is in a link: what it says in its brackets, or its web address. */
+export const LINK_ATTR = "data-link";
+
+/** What is wrong with a link: no file has the name, or several do. */
+export type LinkTrouble = "nowhere" | "unclear";
+
+/** By what the links say; the others lead to a file, or that is not known yet. */
+export type LinkTroubles = ReadonlyMap<string, LinkTrouble>;
+
+export const NO_TROUBLES: LinkTroubles = new Map();
+
+/** Lets everything that is in links in an element show whether they lead somewhere. */
+export function markLinks(el: ParentNode, troubles: LinkTroubles): void {
+  for (const link of el.querySelectorAll(`.link:not(.web)[${LINK_ATTR}]`)) {
+    const trouble = troubles.get(link.getAttribute(LINK_ATTR) ?? "");
+    link.classList.toggle("nowhere", trouble === "nowhere");
+    link.classList.toggle("unclear", trouble === "unclear");
+  }
+}
+
 export function blockId(el: Element): number {
   return Number(el.getAttribute(BLOCK_ATTR));
 }
@@ -49,9 +69,11 @@ function span(doc: Document, text: string, run: Run): HTMLElement {
   if (run.italic) el.classList.add("i");
   if (run.underline) el.classList.add("u");
   if (run.strikethrough) el.classList.add("s");
-  if (run.link !== null) {
+  const to = run.link ?? run.web?.address;
+  if (to !== undefined) {
     el.classList.add("link");
-    el.title = run.link;
+    if (run.web) el.classList.add("web");
+    el.setAttribute(LINK_ATTR, to);
   }
   el.textContent = text;
   return el;

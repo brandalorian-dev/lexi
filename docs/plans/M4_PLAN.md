@@ -1,6 +1,6 @@
 # M4 plan: Compendium and linking (0.2)
 
-Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Steps 1 to 5 done (ADR-0018 and ADR-0019 accepted on 2026-12-29). Links follow their files since step 3, and the Information pane shows them since step 4. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Steps 1 to 6 done (ADR-0018 and ADR-0019 accepted on 2026-12-29). Links follow their files since step 3, the Information pane shows them since step 4, and they are written and followed in the text since step 6. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -262,7 +262,7 @@ The rest is Claude's proposal:
 - **A new moment** can be made wherever one is chosen. It comes at the end of the list.
 - **Folders and scenes** are found by name in the tab, with the folder that they are in. Entries of the Compendium and what is in the Archive are not offered. A file that is open is changed in its document, so that this is a step of undo there; anything else is undone in the status bar.
 - **Another name for a moment** goes into open documents with their undo history, so that an earlier step does not bring the old name back.
-- **Not yet here:** the scene's card and Details that show its characters as of its moment (D18) come in step 6.
+- **Characters as of the moment of a scene** (D18) came with step 6 (3.7).
 - **Speed:** the details of the entry that 212 files link to show within 59 ms (limit 100 ms), and the other budgets still hold. How long the tab and another name for a moment take in the large sample project has not been measured.
 - **Tests:** property tests and the fuzz targets `metadata` and `project` cover the history, the times and all changes of moments; the window suite `moments` goes through the tab and a profile.
 
@@ -277,6 +277,24 @@ The rest is Claude's proposal:
 - **Editing:** text typed at either end of a link does not belong to it, as now. "Remove link" keeps the words.
 - **Web addresses** `[text](https://…)`: until now a paragraph with one is a block that cannot be edited. It becomes a link in the text that keeps its address, which ADR-0010 planned for M4. Lexi does not open it; that comes with Research (M7).
 - **The risk is in typing:** the list opens while the user writes, so input methods and both webviews get tests of their own (ADR-0011).
+
+**As built in step 6** (choices are Claude's unless the plan above or the profiles say otherwise):
+
+- **The list** has up to eight files, and if some fit that are no entries, up to three places are theirs. One with exactly the name that was typed comes first. Without a name typed it shows the first ones. The file itself and those in the Archive are not offered. If another name or a keyword of an entry fits, the link shows that: "Red Sparrow" for the file Mara Voss.
+- **`[[Mara Voss#Youth|her]]`** can be typed whole. The part after `#` and the words behind `|` are kept when a file is chosen, and typing `]]` makes the link without the list, also one that leads nowhere yet.
+- **The keys** are the list's while it is open: the arrows, Enter or Tab, and Escape. An input method keeps its own keys. If Enter comes before the search is done, it takes the first file that is found, and the user can go on writing meanwhile. Smart punctuation leaves what is typed there alone.
+- **What is typed is ordinary text** until something is chosen, so nothing depends on the order of the events (ADR-0011). The link takes its place in one step of undo.
+- **"Link to…"** is Ctrl+K, with a button in the toolbar and in the right-click menu. With the caret in a link it changes where that leads. It takes a web address too, and so does the list after `[[`, where a `|` ends the address and begins the words. In a text that is in no project it takes only web addresses.
+- **A new entry** from the list is made without opening it, so that the user can go on writing. It is not offered if an entry has exactly that name.
+- **Following** is Ctrl+click or Alt+Enter. The user stays in the text with the link, and the file shows beside it. With `#Youth` it shows that heading. In focus mode, that mode ends. A file that Lexi cannot show, such as a picture, gets its card instead.
+- **A link that leads nowhere** is gray with a dashed line. Following it asks for a folder, those of the Compendium first, and opens the new file beside the text. One for which several files fit has a dashed line; following it asks which is meant, and the link then names that file.
+- **The card** comes after half a second, or with Ctrl+Shift+K. For an entry it has the filled fields of the first two sections of its form, six at most. It goes with the next key, when the mouse leaves the link and when the page scrolls.
+- **As of the moment of the scene** (D18): the card says so, with the full name and the fields of then. Details of a scene has a short line for each character it links to: age and occupation, or else the role.
+- **Web addresses** have a dotted line. The card shows the address and says that Lexi does not open it. Links in what is pasted from other programs stay plain words, because a web page is full of links that the writer never chose.
+- **Text typed inside a link** now belongs to it. At both ends it still does not.
+- **Where:** `app/src/lib/editor/linking.ts` tells what happens in the page, `TextLinks.svelte` does the rest for both halves, with `links.ts` for the list and `card.ts` for the card.
+- **Tests:** the window suite `textlinks` runs in both halves, also with an input method that sends no start. The fuzz targets `read`, `settle`, `paste` and `links` have web addresses. By fuzzing, one fault was found: an address with a character that Markdown cannot say took the other formatting of its paragraph along. The app could not get there.
+- **Speed:** the list shows within 26 ms and each letter typed in it within 20 ms (limit 50 ms), in the large sample project with a release build in WSL. Two others are at their limit of 100 ms, and not because of this step, since `main` before it measures about the same. Of four moves of a folder of 40 or 200 files, the first takes 91 to 112 ms (before: 87 to 123) and the others 60 to 84. Renaming a file with text that is not saved yet took 83 to 100 ms, and once 120 (before: 85 to 107).
 
 ### 3.8 Keywords in the text (step 7)
 

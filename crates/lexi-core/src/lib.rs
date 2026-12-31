@@ -50,12 +50,12 @@ pub mod yaml;
 pub use block::{Align, Block, BlockContent, BlockId, BlockKind};
 pub use document::Document;
 pub use editor::{
-    Changes, Coverage, Editor, GROUP_PAUSE_MS, HISTORY_LIMIT, MarkKind, ParagraphState,
+    Changes, Coverage, Editor, GROUP_PAUSE_MS, HISTORY_LIMIT, LinkAt, MarkKind, ParagraphState,
     SelectionState, clean_text,
 };
 pub use error::ModelError;
 pub use format::{Format, ParagraphSetting};
-pub use marks::{Marks, Run, normalize_runs};
+pub use marks::{Marks, Run, Web, normalize_runs};
 pub use metadata::Metadata;
 pub use position::{Position, Selection};
 pub use relink::{Relink, link_name};

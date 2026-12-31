@@ -50,7 +50,7 @@ describe("engine", () => {
     setSelection(ed, { anchor: { block: id, offset: 1 }, head: { block: id, offset: 4 } });
     ed.toggleMark("bold", 100);
     expect(blocks(ed)[0]!.runs).toEqual([
-      { start: 1, end: 4, bold: true, italic: false, underline: false, strikethrough: false, link: null },
+      { start: 1, end: 4, bold: true, italic: false, underline: false, strikethrough: false, link: null, web: null },
     ]);
     // Text typed over the selection keeps its formatting.
     expect(typingMarks(ed).bold).toBe(true);

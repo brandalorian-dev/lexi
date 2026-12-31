@@ -39,6 +39,7 @@
     type RelationRow,
     type RowGroup,
   } from "./details";
+  import { lineOf, type CardData } from "./card";
   import type { EditorView } from "./editor/view";
   import type { HeaderLink, MetadataData } from "./engine";
   import "./details.css";
@@ -64,6 +65,9 @@
     lookUp: (path: string, targets: readonly string[]) => Promise<Lookup | null>;
     /** Finds entries of these types, or of all if there are none. */
     findEntries: (query: string, types: readonly EntryType[]) => Promise<FoundEntry[]>;
+    readCards: (paths: readonly string[]) => Promise<CardData[]>;
+    /** When a scene takes place, or null for now. */
+    moment: string | null;
     onopen: (path: string, across: boolean) => void;
     /**
      * Changes the links of one kind and time to the file at `to`, in the header of the file at
@@ -86,7 +90,7 @@
     onmoment: (name: string) => Promise<string | false | null>;
   }
 
-  let { view, metadata, revision, path, indexed, lookUp, findEntries, onopen, onlinks, onkind, onnamekind, onnamechange, onrankchange, onrename, moments, onmoment }: Props = $props();
+  let { view, metadata, revision, path, indexed, lookUp, findEntries, readCards, moment, onopen, onlinks, onkind, onnamekind, onnamechange, onrankchange, onrename, moments, onmoment }: Props = $props();
 
   type WordEntry = "tags" | "keywords";
 
@@ -253,6 +257,29 @@
   /** The groups that show all their files. */
   let whole: ReadonlySet<string> = $state.raw(new Set<string>());
 
+  // The characters of a scene, as they are when it takes place (docs/profiles/character.md, D18)
+
+  let cards: readonly CardData[] = $state.raw([]);
+  /** The files of those that show, as one value that changes only when they do. */
+  const characters = $derived.by(() => {
+    if (form) return "[]";
+    const rows = links?.to.find(({ group }) => group === "characters")?.rows ?? [];
+    return JSON.stringify((whole.has("to characters") ? rows : rows.slice(0, SHOWN)).map((r) => r.file.path));
+  });
+  const lines = $derived(new Map(cards.map((card) => [card.file.path, lineOf(card, moment, moments)])));
+
+  $effect(() => {
+    void indexed;
+    const paths = JSON.parse(characters) as string[];
+    let isOver = false;
+    (paths.length === 0 ? Promise.resolve([]) : readCards(paths))
+      .then((read) => {
+        if (!isOver) cards = read;
+      })
+      .catch((error: unknown) => console.error("lexi: the characters could not be read", error));
+    return () => (isOver = true);
+  });
+
   function open(e: MouseEvent, file: ProjectFile): void {
     onopen(file.path, e.ctrlKey || e.metaKey);
   }
@@ -382,6 +409,7 @@
       {#each whole.has(`${side} ${group}`) ? rows : rows.slice(0, SHOWN) as row (row.file.path)}
         <li>
           {@render name(row.file)}
+          {#if side === "to" && lines.get(row.file.path)}<span class="note">{lines.get(row.file.path)}</span>{/if}
           {const when = $derived([...row.times, ...row.otherTimes].map(timesText).find((t) => t !== ""))}
           {#if when}<span class="note">{when}</span>{/if}
           {#if isAssigned(row)}
@@ -570,6 +598,9 @@
         note={(entry) => (assigned.has(entry.file.path) ? " · linked" : "")}
         onpick={(entry) => void link(entry, null)}
       />
+      {#if moment !== null && cards.length > 0}
+        <p class="note">The characters are as of {moment}, when this takes place.</p>
+      {/if}
       {@render groups("to", links.to)}
       {#if links.lost.length > 0}
         <h4>Not found</h4>

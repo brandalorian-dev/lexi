@@ -7,7 +7,7 @@ use std::fmt::Write;
 use lexi_core::markdown::{HeaderMetadata, HeaderProblem, HeaderStyle, RawKind};
 use lexi_core::metadata::{Field, Times};
 use lexi_core::{
-    Block, BlockContent, BlockKind, Coverage, Format, Marks, Metadata, ParagraphSetting,
+    Block, BlockContent, BlockKind, Coverage, Format, LinkAt, Marks, Metadata, ParagraphSetting,
     SelectionState, Style,
 };
 
@@ -68,6 +68,34 @@ fn mark_fields(out: &mut String, marks: &Marks) {
         Some(target) => string(out, target),
         None => out.push_str("null"),
     }
+    out.push_str(",\"web\":");
+    match &marks.web {
+        Some(web) => {
+            out.push_str("{\"address\":");
+            string(out, &web.address);
+            out.push_str(",\"title\":");
+            string(out, &web.title);
+            out.push('}');
+        }
+        None => out.push_str("null"),
+    }
+}
+
+/// Appends a link in the text as a JSON object: `{"block","start","end",marks...}`, or null.
+/// `start` and `end` are UTF-16 offsets in `text`, that of its block.
+pub fn link(out: &mut String, link: Option<&LinkAt>, text: &str) {
+    let Some(link) = link else {
+        out.push_str("null");
+        return;
+    };
+    let (start, end) = (to_utf16(text, link.start), to_utf16(text, link.end));
+    let _ = write!(
+        out,
+        "{{\"block\":{},\"start\":{start},\"end\":{end},",
+        link.block.0
+    );
+    mark_fields(out, &link.to);
+    out.push('}');
 }
 
 /// Appends `marks` as a JSON object.
@@ -397,7 +425,7 @@ mod tests {
             concat!(
                 r#"{"id":1,"kind":"heading","level":2,"align":"left","text":"é🙂x","runs":["#,
                 r#"{"start":1,"end":4,"bold":true,"italic":false,"underline":false,"#,
-                r#""strikethrough":false,"link":null}]}"#
+                r#""strikethrough":false,"link":null,"web":null}]}"#
             )
         );
     }

@@ -2,13 +2,24 @@
 //! interface, so that the package needs no JSON parser.
 
 use lexi_core::markdown;
-use lexi_core::{Align, BlockContent, BlockKind, Marks, ParagraphSetting, Run, clean_text};
+use lexi_core::{Align, BlockContent, BlockKind, Marks, ParagraphSetting, Run, Web, clean_text};
 
 use crate::session::Result;
 
 #[derive(Default)]
 pub struct Fragment {
     blocks: Vec<BlockContent>,
+    /// Where the text added next leads.
+    web: Option<Web>,
+}
+
+/// A link to a web address on one line each.
+pub fn web(address: &str, title: &str) -> Web {
+    let line = |text: &str| clean_text(text).replace('\n', " ").trim().to_owned();
+    Web {
+        address: line(address),
+        title: line(title),
+    }
 }
 
 impl Fragment {
@@ -45,8 +56,17 @@ impl Fragment {
         format.set(setting, value) && last.set_format(format).is_ok()
     }
 
+    /// The text added next leads to a web address, if it is one.
+    pub fn lead_to_web(&mut self, address: &str, title: &str) {
+        self.web = Some(web(address, title)).filter(|w| Web::is_address(&w.address));
+    }
+
     /// Adds formatted text at the end of the last block.
-    pub fn add_text(&mut self, text: &str, marks: Marks) -> Result<()> {
+    pub fn add_text(&mut self, text: &str, mut marks: Marks) -> Result<()> {
+        let web = self.web.take();
+        if !marks.is_link() {
+            marks.web = web;
+        }
         let last = self
             .blocks
             .pop_if(|b| b.kind().is_text())
@@ -116,6 +136,16 @@ mod tests {
         assert_eq!(format, "right; indent: -1in; line-spacing: 2");
         f.start_block("heading", 1, "left").unwrap();
         assert!(!f.set_setting("indent", "1in"));
+        f.lead_to_web(" https://a\nb ", "c");
+        f.add_text("x", Marks::none()).unwrap();
+        f.lead_to_web("javascript:a", "");
+        f.add_text("y", Marks::none()).unwrap();
+        let web = web("https://a b", "c");
+        let web = Marks {
+            web: Some(web),
+            ..Marks::none()
+        };
+        assert_eq!(f.blocks()[3].runs(), [Run::new(0, 1, web)]);
         assert!(f.start_block("heading", 9, "left").is_err());
         assert!(f.start_block("shape", 0, "left").is_err());
     }

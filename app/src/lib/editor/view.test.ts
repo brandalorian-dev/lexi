@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Editor, loadEngineFromBytes, selection, styleFrom, type FindQuery } from "../engine";
 import { OpenDocument } from "./document";
+import { HOVER_MS, type PageLinks } from "./linking";
 import { EditorView, NO_STATS, type ViewStats } from "./view";
 
 let host: HTMLElement;
@@ -263,6 +264,235 @@ describe("the view", () => {
   });
 });
 
+describe("links in the text", () => {
+  /** What the page has told of, in order. */
+  let told: string[];
+  let keys: string[];
+  /** The card is to go. */
+  let left: boolean;
+  const input = (data: string, inputType = "insertText"): void => {
+    for (const char of inputType === "insertText" ? data : [data]) {
+      const e = new InputEvent("beforeinput", { inputType, data: char, bubbles: true, cancelable: true });
+      e.getTargetRanges = () => [];
+      host.dispatchEvent(e);
+    }
+  };
+  const press = (key: string, more: KeyboardEventInit = {}): boolean => {
+    const e = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...more });
+    host.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  const links = (hasFiles = true): PageLinks => ({
+    hasFiles,
+    queried(q) {
+      const text = q ? `${q.name}${q.place}${q.words === null ? "" : `|${q.words}`}` : "closed";
+      // The page can say the same once more when the webview tells of the caret.
+      if (told.at(-1) !== text) told.push(text);
+    },
+    key: (key) => keys.includes(key),
+    follow: ({ link, web }) => told.push(`follow ${link ?? web?.address}`),
+    hovered: ({ link, web }) => told.push(`card ${link ?? web?.address}`),
+    left: () => (left = true),
+  });
+  const put = (to: string, words: string): void => {
+    const spot = view.linkSpot;
+    if (spot) view.putLink(spot, to, words);
+  };
+
+  beforeEach(() => {
+    told = [];
+    keys = ["Enter", "Escape", "ArrowDown", "Tab"];
+    view.links = links();
+    view.load("");
+    host.focus();
+    told = [];
+  });
+
+  it("begin with two brackets, and what is typed looks for a file", () => {
+    input("a [");
+    expect(told).toEqual([]);
+    input("[Ma");
+    expect(told).toEqual(["", "M", "Ma"]);
+    expect(view.linkSpot).toMatchObject({ start: 2, end: 6, text: "[[Ma" });
+    put("Mara Voss", "Mara Voss");
+    expect(told.at(-1)).toBe("closed");
+    expect(view.linkSpot).toBeNull();
+    // What follows does not belong to the link.
+    input(" b");
+    expect(view.markdown()).toBe("a [[Mara Voss]] b\n");
+    view.undo();
+    view.undo();
+    expect(view.markdown()).toBe("a \\[\\[Ma\n");
+    // The brackets are typed long since.
+    expect(told.at(-1)).toBe("closed");
+  });
+
+  it("take a place and words, and leave quotes as they are typed", () => {
+    input("[[Mara's#Youth|the \"girl\"");
+    expect(told.at(-1)).toBe("Mara's#Youth|the \"girl\"");
+  });
+
+  it("open no list where there are no files, and none for brackets that the caret comes to", () => {
+    view.links = links(false);
+    input("[[M");
+    expect(told).toEqual([]);
+    view.links = links();
+    press("ArrowLeft");
+    view.paste({ html: "", text: "[[Ma" });
+    expect(told).toEqual([]);
+  });
+
+  it("end the list with Escape, a line break, or without the brackets, and keep the text", () => {
+    input("[[M");
+    expect(press("Escape")).toBe(true);
+    input("a");
+    expect(told).toEqual(["", "M", "closed"]);
+    expect(view.linkSpot).toBeNull();
+    input(" [[");
+    input("", "insertParagraph");
+    expect(told.at(-1)).toBe("closed");
+    input("[[");
+    input("", "deleteContentBackward");
+    expect(told.at(-1)).toBe("closed");
+    expect(view.markdown()).toBe("\\[\\[Ma \\[\\[\n\n\\[\n");
+  });
+
+  it("give the list its keys, except those of an input method or with others held", () => {
+    expect(press("ArrowDown")).toBe(false);
+    input("[[M");
+    expect(press("ArrowDown")).toBe(true);
+    expect(press("ArrowDown", { shiftKey: true })).toBe(false);
+    expect(press("Enter", { isComposing: true })).toBe(false);
+    expect(press("Enter", { keyCode: 229 })).toBe(false);
+    expect(press("Enter")).toBe(true);
+    // Held down until the list has gone.
+    keys = [];
+    expect(press("Enter", { repeat: true })).toBe(true);
+    // The list has nothing to choose.
+    expect(press("Enter")).toBe(false);
+  });
+
+  it("are made by typing both ends, as one step of their own", async () => {
+    input("[[Mara#Youth|her]]!");
+    await Promise.resolve();
+    expect(view.markdown()).toBe("[[Mara#Youth|her]]!\n");
+    view.load("");
+    input("a [[Mara#Youth|her]]");
+    await Promise.resolve();
+    expect(view.markdown()).toBe("a [[Mara#Youth|her]]\n");
+    view.undo();
+    expect(view.markdown()).toBe("a \\[\\[Mara#Youth\\|her\\]\\]\n");
+    // Nothing that a link could say.
+    input(" [[]]");
+    await Promise.resolve();
+    expect(view.markdown()).toContain("\\[\\[\\]\\]");
+  });
+
+  it("come where they were chosen, and the caret stays where the user writes by then", () => {
+    input("a [[Ma");
+    const spot = view.linkSpot!;
+    expect(press("Enter")).toBe(true);
+    expect(told.at(-1)).toBe("closed");
+    input(" b");
+    expect(told.at(-1)).toBe("closed");
+    view.putLink(spot, "Mara Voss", "Mara Voss");
+    input("c");
+    expect(view.markdown()).toBe("a [[Mara Voss]] bc\n");
+    view.load("");
+    input("[[Ma");
+    const above = view.linkSpot!;
+    press("Escape");
+    input("", "insertParagraph");
+    input("b");
+    view.putLink(above, "Mara", "Mara");
+    input("c");
+    expect(view.markdown()).toBe("[[Mara]]\n\nbc\n");
+  });
+
+  it("are not put where the text has changed meanwhile", () => {
+    input("[[Ma");
+    const spot = view.linkSpot!;
+    input("r");
+    view.selectAll();
+    view.paste({ html: "", text: "[[Xa" });
+    view.putLink(spot, "Mara", "Mara");
+    expect(view.markdown()).toBe("\\[\\[Xa\n");
+  });
+
+  it("keep the selected words, change at the caret, and go without them", () => {
+    view.load("one\n");
+    view.selectAll();
+    expect(view.selectedName).toBe("one");
+    view.linkTo("Mara", "Mara");
+    expect(view.markdown()).toBe("[[Mara|one]]\n");
+    press("End");
+    expect(view.isInLink).toBe(true);
+    view.linkTo("https://a.example", "");
+    expect(view.markdown()).toBe("[one](https://a.example)\n");
+    view.followLink();
+    view.showLink();
+    expect(told.filter((t) => /^(follow|card)/.test(t))).toEqual(["follow https://a.example", "card https://a.example"]);
+    view.removeLinks();
+    expect(view.markdown()).toBe("one\n");
+    expect(view.isInLink).toBe(false);
+  });
+
+  it("show in the page which lead nowhere, also when it is drawn again", () => {
+    view.load("[[Ada]] [[Tom|**t**o]] [[Mara]] [w](https://a.example)\n");
+    const marked = (name: string): string[] => Array.from(host.querySelectorAll(`.${name}`), (el) => el.textContent ?? "");
+    expect(view.linkTargets()).toEqual(["Ada", "Tom", "Mara"]);
+    view.setLinkTroubles(new Map([["Ada", "nowhere"], ["Tom", "unclear"]]));
+    expect([marked("nowhere"), marked("unclear"), marked("web")]).toEqual([["Ada"], ["t", "o"], ["w"]]);
+    input("x");
+    expect([marked("nowhere"), marked("unclear")]).toEqual([["Ada"], ["t", "o"]]);
+    view.setLinkTroubles(new Map());
+    expect(marked("nowhere")).toEqual([]);
+  });
+
+  it("are followed by a click with Ctrl, which leaves the caret alone", () => {
+    view.load("[[Ada]] b\n");
+    host.focus();
+    const link = host.querySelector(".link")!;
+    const mouse = (type: string, ctrlKey: boolean): boolean => {
+      const e = new MouseEvent(type, { bubbles: true, cancelable: true, ctrlKey, button: 0 });
+      link.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    told = [];
+    expect(mouse("mousedown", false)).toBe(false);
+    mouse("click", false);
+    expect(told).toEqual([]);
+    expect(mouse("mousedown", true)).toBe(true);
+    mouse("click", true);
+    expect(told.at(-1)).toBe("follow Ada");
+  });
+
+  it("show their card once the mouse rests on them", () => {
+    vi.useFakeTimers();
+    try {
+      view.load("[[Ada]] b\n");
+      const move = (target: Element): boolean => target.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+      const link = host.querySelector(".link")!;
+      told = [];
+      move(link);
+      vi.advanceTimersByTime(HOVER_MS - 1);
+      expect(told).not.toContain("card Ada");
+      move(link);
+      vi.advanceTimersByTime(1);
+      expect(told).toEqual(["card Ada"]);
+      left = false;
+      press("a");
+      expect(left).toBe(true);
+      move(link);
+      move(host);
+      vi.advanceTimersByTime(HOVER_MS);
+      expect(told).toEqual(["card Ada"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("several documents", () => {
   const blocks = (): string[] => Array.from(host.children, (el) => el.textContent ?? "");
 
@@ -296,6 +526,24 @@ describe("several documents", () => {
     expect(view.findable).toBe("changed");
     view.undo();
     expect(blocks()).toEqual(["one"]);
+    second.destroy();
+  });
+
+  it("come back with their caret in a page that has the focus and keeps it", () => {
+    const first = new OpenDocument("one\n\ntwo\n");
+    const second = new OpenDocument("three\n");
+    view.show(first);
+    host.focus();
+    const id = Number(view.blockElements().at(-1)!.dataset.blockId);
+    first.editor!.setSelection(id, 3, id, 3);
+    view.show(second);
+    view.show(first, false);
+    // As the webview tells of its selection.
+    document.dispatchEvent(new Event("selectionchange"));
+    const sel = document.getSelection()!;
+    expect(host.lastElementChild!.contains(sel.anchorNode)).toBe(true);
+    view.paste({ html: "", text: "!" });
+    expect(first.markdown()).toBe("one\n\ntwo!\n");
     second.destroy();
   });
 

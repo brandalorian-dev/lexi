@@ -57,6 +57,8 @@
   import { NO_TABS, Tabs, type Half as HalfName, type TabsState } from "./lib/tabs";
   import { THEME_PREFERENCES, type ThemePreference } from "./lib/theme";
   import { themeState } from "./lib/themeState.svelte";
+  import TextLinks from "./lib/TextLinks.svelte";
+  import { momentOf } from "./lib/moments";
   import Toolbar from "./lib/Toolbar.svelte";
   import { wordsText } from "./lib/words";
 
@@ -123,6 +125,7 @@
   let dismissButton: HTMLButtonElement | undefined = $state();
   let linksButton: HTMLButtonElement | undefined = $state();
   let leaveButton: HTMLButtonElement | undefined = $state();
+  let textLinks: TextLinks;
   let toolbar: Toolbar;
   let contextMenu: ContextMenu;
   let findBar: FindBar;
@@ -190,7 +193,11 @@
         rename: () => p.rename(),
         moveTo: () => {
           const { names, folders, move } = p.moving;
-          moveDialog.open(names, folders, (folder) => void move(folder));
+          const run = (folder: string): null => {
+            void move(folder);
+            return null;
+          };
+          moveDialog.open({ title: `Move ${names} to…`, button: "Move", folders, run });
         },
         moveUp: () => p.step("up"),
         moveDown: () => p.step("down"),
@@ -222,6 +229,7 @@
       togglePane: (pane) => showPane(pane, !settings.panes[pane].shown),
       goToPane: nextPane,
     },
+    linkTo: () => textLinks.linkTo(),
     paste: (plain) => void pasteFromClipboard(plain),
     zoom: (change) => settings.changeZoom(change),
     find: (replace) => void findBar.open(replace),
@@ -382,6 +390,13 @@
   });
   /** Where the file is: in the project from its folder on, the whole path if it is elsewhere. */
   const shownPath = $derived(shownPlace ?? shownFile?.path ?? null);
+
+  /** When the shown scene takes place. */
+  const shownMoment = $derived(
+    shownPlace === null || !projectsState.project
+      ? null
+      : momentOf(shownPlace, stats.metadata?.tags ?? [], projectsState.project.items, projectsState.project.moments),
+  );
 
   const lookUpLinks = async (path: string, targets: readonly string[]): Promise<Lookup | null> =>
     (await projects?.lookUp(path, targets)) ?? null;
@@ -787,6 +802,8 @@
             {indexed}
             lookUp={lookUpLinks}
             findEntries={async (query, types) => (await projects?.findEntries(query, types)) ?? []}
+            readCards={async (paths) => (await projects?.readCards(paths)) ?? []}
+            moment={shownMoment}
             onopen={(path, across) => void projects?.openAt(path, across)}
             onlinks={(from, to, bond, change) => void projects?.changeLinks(from, to, bond, change)}
             moments={projectsState.project?.moments ?? []}
@@ -906,6 +923,18 @@
 />
 <AboutDialog bind:this={aboutDialog} version={engine} onclosed={() => shownFile && view?.focus()} />
 <SettingsDialog bind:this={settingsDialog} {projects} project={projectsState.project} onclosed={() => shownFile && view?.focus()} />
+<TextLinks
+  bind:this={textLinks}
+  {views}
+  stats={allStats}
+  tabs={tabsState}
+  project={projectsState.project}
+  {projects}
+  {indexed}
+  ask={(question) => askDialog.ask(question)}
+  askFolder={(asked) => moveDialog.open(asked)}
+  onfollow={() => setFocusMode(false)}
+/>
 <ContextMenu bind:this={contextMenu} context={commandContext} />
 {#if tabsState.picking || projectsState.picking}
   <PickingNotice />

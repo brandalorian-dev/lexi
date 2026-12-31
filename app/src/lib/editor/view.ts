@@ -16,6 +16,8 @@
 
 import {
   fileStyle,
+  linkAt,
+  selectedLink,
   selection,
   selectionState,
   setSelection,
@@ -32,6 +34,7 @@ import {
   type ParagraphSetting,
   type StyleData,
   type StyleSetting,
+  type TextLink,
   type WordCount,
 } from "../engine";
 import { atomicMouseDown, rightMouseDown, selectAll, touchesAtomic } from "./atomic";
@@ -42,10 +45,11 @@ import type { ViewCore } from "./core";
 import { OpenDocument, type DocumentPage, type Place } from "./document";
 import { Finder, type Direction, type FindState } from "./find";
 import { beforeInput, keyDown } from "./input";
+import { Linking, type Box, type LinkSpot, type PageLinks } from "./linking";
 import { MarkingLayer, type Span } from "./marking";
 import { Page } from "./page";
-import { blockId, fontName, isAtomic, isLowSurrogate } from "./render";
-import { readDomSelection, syncDomSelection } from "./selection";
+import { blockId, fontName, isAtomic, isLowSurrogate, type LinkTroubles } from "./render";
+import { readDomSelection, samePosition, syncDomSelection } from "./selection";
 import type { CaretPlace } from "./timing";
 
 export interface ViewStats {
@@ -117,6 +121,7 @@ export class EditorView implements DocumentPage {
   private readonly core: ViewCore;
   private readonly finder: Finder;
   private readonly marking: MarkingLayer;
+  private readonly linking: Linking;
   /** The page gets the focus from here, not from the keyboard or the mouse. */
   private takingFocus = false;
   private loads = 0;
@@ -151,13 +156,24 @@ export class EditorView implements DocumentPage {
     this.composition = new Composition(core);
     this.finder = new Finder(core);
     this.marking = new MarkingLayer(this.page, () => this.shownPart());
+    this.linking = new Linking(core, () => this.composing, (spot, to, words) => this.putLink(spot, to, words));
 
     this.listen(host, "beforeinput", (e) => beforeInput(core, this.composition, e as InputEvent));
     this.listen(host, "keydown", (e) => {
-      if (this.isStrayEnter(e as KeyboardEvent)) e.preventDefault();
+      if (this.linking.keyDown(e as KeyboardEvent)) {
+        e.preventDefault();
+        // Its repeats would add paragraphs behind the link.
+        this.enterStartedHere = false;
+      } else if (this.isStrayEnter(e as KeyboardEvent)) e.preventDefault();
       else keyDown(core, this.composition, e as KeyboardEvent);
     });
     this.listen(host, "mousedown", (e) => {
+      if (this.linking.mouseDown(e as MouseEvent)) {
+        // The caret stays where it is.
+        e.preventDefault();
+        if (document.activeElement !== host) this.focus();
+        return;
+      }
       this.caret.hint = { pointerY: (e as MouseEvent).clientY };
       this.caret.column = null;
       this.rightPressed = (e as MouseEvent).button === 2;
@@ -168,6 +184,13 @@ export class EditorView implements DocumentPage {
       if (!this.composing && atomicMouseDown(core, e as MouseEvent)) return;
       this.page.pressed = true;
     });
+    this.listen(host, "click", (e) => this.linking.click(e as MouseEvent));
+    this.listen(host, "mousemove", (e) => this.linking.mouseMove(e as MouseEvent));
+    this.listen(host, "mouseleave", () => this.linking.leave());
+    this.listen(window, "keyup", (e) => {
+      if ((e as KeyboardEvent).key === "Control") this.linking.showFollowing(false);
+    });
+    this.listen(window, "blur", () => this.linking.showFollowing(false));
     this.listen(document, "mouseup", () => this.onMouseUp());
     // On the document: where two scene breaks or raw blocks meet, Chromium sees no caret
     // and sends these to the body.
@@ -215,6 +238,9 @@ export class EditorView implements DocumentPage {
     });
     const onScroll = (): void => {
       this.marking.refresh();
+      this.linking.leave();
+      // The list goes along with the text.
+      this.linking.update();
       this.lastPlace = this.placeNow();
     };
     document.addEventListener("scroll", onScroll, { capture: true, passive: true });
@@ -241,8 +267,10 @@ export class EditorView implements DocumentPage {
       takeFocus: () => this.takeFocus(),
       run: (t0, command) => this.run(t0, command),
       type: (text, t0) => {
-        if (this.typingAids) this.editor?.typeText(text, t0);
+        // The name of a file is looked for as it is typed.
+        if (this.typingAids && !this.linking.isOpen) this.editor?.typeText(text, t0);
         else this.editor?.insertText(text, t0);
+        this.linking.typed(text);
       },
       updateCaret: () => this.updateCaret(),
     };
@@ -257,6 +285,8 @@ export class EditorView implements DocumentPage {
     const old = this.document;
     if (next === (old ?? null)) return;
     const t0 = performance.now();
+    this.linking.leave();
+    this.linking.close();
     if (old) {
       try {
         if (this.composing) this.composition.finish();
@@ -295,6 +325,7 @@ export class EditorView implements DocumentPage {
       if (focuses) this.focus();
       else {
         this.dropSelection();
+        this.keepFocus();
         this.updateCaret();
       }
     } catch (error) {
@@ -311,6 +342,11 @@ export class EditorView implements DocumentPage {
   private dropSelection(): void {
     const sel = document.getSelection();
     if (document.activeElement !== this.host && sel && this.host.contains(sel.anchorNode)) sel.removeAllRanges();
+  }
+
+  /** A page that has the focus already keeps it, and needs the selection of its new text. */
+  private keepFocus(): void {
+    if (document.activeElement === this.host && this.editor) syncDomSelection(this.editor, this.page);
   }
 
   /** Puts the caret and the place where a document was left before Lexi was closed. */
@@ -545,7 +581,11 @@ export class EditorView implements DocumentPage {
     if (document.activeElement === this.host) syncDomSelection(ed, this.page);
     this.updateCaret();
     const pane = scrollPane(this.host);
-    const box = this.page.range(sel.head.block, [sel.anchor.offset, sel.head.offset])?.getBoundingClientRect();
+    // An empty range has no box in every webview.
+    const shown = samePosition(sel.anchor, sel.head)
+      ? this.page.element(sel.head.block)
+      : this.page.range(sel.head.block, [sel.anchor.offset, sel.head.offset]);
+    const box = shown?.getBoundingClientRect();
     if (!pane || !box) return;
     const { top, bottom } = this.shownPart();
     // Not at the very edge, so that what is around it can be read.
@@ -636,6 +676,124 @@ export class EditorView implements DocumentPage {
     const shown = this.caret.hidden && head !== undefined ? this.page.element(head) : this.caret.element;
     const box = (shown ?? this.host).getBoundingClientRect();
     return { x: box.left, y: Math.min(box.bottom, window.innerHeight) };
+  }
+
+  // Links (linking.ts)
+
+  /** What the interface does about them. */
+  set links(links: PageLinks | null) {
+    this.linking.links = links;
+  }
+
+  /** The brackets with what is typed after them, while the list for them is open. */
+  get linkSpot(): LinkSpot | null {
+    return this.linking.spot;
+  }
+
+  /** Whether the caret or the selection is in a link. */
+  get isInLink(): boolean {
+    return this.linking.here !== null;
+  }
+
+  /** The selected text, if it is in one line and could be the name of a file. */
+  get selectedName(): string {
+    const text = this.editor?.selectedText() ?? "";
+    return /^[^#|[\]\\\n]{1,80}$/.test(text) ? text.trim() : "";
+  }
+
+  /** Follows the link at the caret, as a click with Ctrl does. */
+  followLink(): void {
+    this.linking.followHere();
+  }
+
+  /** Shows the card of the link at the caret. */
+  showLink(): void {
+    this.linking.showHere();
+  }
+
+  /**
+   * Puts a link in the place of a part of the text, if that is still there. `to` is what it
+   * says in its brackets, or a web address. If the user has gone on writing, the caret stays
+   * where it is in the text.
+   */
+  putLink({ block, start, end, text }: LinkSpot, to: string, words: string): void {
+    if (this.page.block(block)?.text.slice(start, end) !== text) return;
+    this.linking.close();
+    this.command((ed, t0) => {
+      const before = selection(ed);
+      ed.insertLink(block, start, end, to, words, t0);
+      const by = selection(ed).head.offset - end;
+      const now = (p: Position): Position => (p.block === block && p.offset >= end ? { block, offset: p.offset + by } : p);
+      const isInside = (p: Position): boolean => p.block === block && p.offset > start && p.offset < end;
+      if (isInside(before.anchor) || isInside(before.head)) return;
+      setSelection(ed, { anchor: now(before.anchor), head: now(before.head) });
+    });
+  }
+
+  /**
+   * Lets the selected text be a link, or the link at the caret lead there. If there is
+   * neither, a link that shows `words` comes to the caret.
+   */
+  linkTo(to: string, words: string): void {
+    this.command((ed, t0) => {
+      const { anchor, head } = selection(ed);
+      const link = samePosition(anchor, head) ? selectedLink(ed) : null;
+      if (link) this.relink(ed, link, to, t0);
+      else if (samePosition(anchor, head)) ed.insertLink(head.block, head.offset, head.offset, to, words, t0);
+      else ed.linkSelection(to, t0);
+    });
+  }
+
+  /** Lets a link say something else in its brackets, if it is still there. */
+  setLinkTarget(link: TextLink, to: string): void {
+    this.command((ed, t0) => {
+      const now = linkAt(ed, { block: link.block, offset: link.start });
+      if (now?.start === link.start && now.link === link.link) this.relink(ed, now, to, t0);
+    });
+  }
+
+  private relink(ed: Editor, { block, start, end }: TextLink, to: string, t0: number): void {
+    const before = selection(ed);
+    setSelection(ed, { anchor: { block, offset: start }, head: { block, offset: end } });
+    ed.linkSelection(to, t0);
+    setSelection(ed, before);
+  }
+
+  /** Takes links away. Their words stay. */
+  removeLinks(): void {
+    this.command((ed, t0) => ed.removeLinks(t0));
+  }
+
+  /** What the links to files in the page say. */
+  linkTargets(): string[] {
+    return this.page.linkTargets();
+  }
+
+  /** Lets the links show which of them lead nowhere. */
+  setLinkTroubles(troubles: LinkTroubles): void {
+    this.page.setTroubles(troubles);
+  }
+
+  /** Goes to a heading, such as `#Youth`. Returns whether there is one. */
+  showHeading(place: string): boolean {
+    const wanted = (place.split("#").at(-1) ?? "").trim().toLowerCase();
+    const heading = this.page.blockElements().map((el) => this.page.block(blockId(el)));
+    const found = heading.find((b) => b?.kind === "heading" && b.text.trim().toLowerCase() === wanted);
+    if (!found || wanted === "") return false;
+    const at = { block: found.id, offset: 0 };
+    this.showSelection({ anchor: at, head: at });
+    return true;
+  }
+
+  /** Where something about the selection can show. */
+  get selectionBox(): Box {
+    const ed = this.editor;
+    const s = ed && selection(ed);
+    const [from, to] = s ? this.page.inOrder(s.anchor, s.head) : [];
+    const end = from && to ? { block: from.block, offset: from.block === to.block ? to.offset : this.page.endOf(from.block).offset } : from;
+    const range = from && end && !samePosition(from, end) ? this.page.range(from.block, [from.offset, end.offset]) : null;
+    const shown = this.caret.hidden && from ? this.page.element(from.block) : this.caret.element;
+    return (range ?? shown ?? this.host).getBoundingClientRect();
   }
 
   insertSceneBreak(): void {
@@ -830,6 +988,7 @@ export class EditorView implements DocumentPage {
     for (const stop of this.cleanup) stop();
     this.caret.destroy();
     this.marking.destroy();
+    this.linking.destroy();
     this.composition.reset();
     this.document?.destroy();
   }
@@ -868,7 +1027,7 @@ export class EditorView implements DocumentPage {
 
   /**
    * Whether this is Enter still held down from a toolbar button or a dialog that gave
-   * the page the focus: its repeats would replace the selection.
+   * the page the focus, or from the list of links: its repeats would replace the selection.
    */
   private isStrayEnter(e: KeyboardEvent): boolean {
     if (e.key !== "Enter") return false;
@@ -912,6 +1071,7 @@ export class EditorView implements DocumentPage {
     this.selected = this.editor ? selectionState(this.editor) : null;
     this.found = this.editor ? this.finder.state() : null;
     this.counted = this.editor ? words(this.editor) : null;
+    this.linking.update();
     // The page may have been drawn anew, or another match selected.
     this.marking.refresh();
     this.emitStats();

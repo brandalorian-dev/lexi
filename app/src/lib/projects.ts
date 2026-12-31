@@ -48,7 +48,8 @@ import {
   type Selection,
   type StyleChanges,
 } from "./project";
-import { sameBond, type Bond, type EntryType, type FoundEntry, type LinkChange, type Lookup } from "./details";
+import type { CardData, LinkLook } from "./card";
+import { sameBond, type Bond, type EntryType, type FoundEntry, type LinkChange, type LinkTarget, type Lookup } from "./details";
 import type { HeaderLink } from "./engine";
 import type { MomentChange, MomentUse } from "./moments";
 import { rowsOf as nameRowsOf, type NameEntry, type NameRow, type NewNameKind } from "./names";
@@ -119,6 +120,15 @@ export interface ProjectBackend {
   /** The entries of the Compendium that fit what was typed, the best first. */
   /** Those of these types, or of all if there are none. */
   findEntries(root: string, query: string, types: readonly EntryType[]): Promise<FoundEntry[]>;
+  /** The files for a link in the text that fit what was typed, entries first. All fit an empty text. */
+  findFiles(root: string, query: string): Promise<FoundEntry[]>;
+  /** Where links with these targets lead. Null if the project is not open. */
+  whereLinksLead(root: string, targets: readonly string[]): Promise<LinkTarget[] | null>;
+  lookAtLink(root: string, target: string): Promise<LinkLook | null>;
+  /** What files say about themselves, without those that are not there. */
+  readCards(root: string, paths: readonly string[]): Promise<CardData[]>;
+  /** What to write in a link to a file, or null if no link can lead there. */
+  linkTargetFor(root: string, path: string): Promise<string | null>;
   /**
    * Changes the links of one kind and time to the file `to`, in the header of a file that is not
    * open.
@@ -178,6 +188,7 @@ export interface LinkedDocument {
 export interface ProjectTabs {
   newFile(): Promise<void>;
   openNamed(path: string, temporary?: boolean, across?: boolean): Promise<void>;
+  openBeside(path: string): Promise<void>;
   restore(records: TabRecords): Promise<void>;
   records(): TabRecords;
   closeAll(before: () => void): Promise<boolean>;
@@ -1268,6 +1279,66 @@ export class Projects {
   async findEntries(query: string, types: readonly EntryType[]): Promise<FoundEntry[]> {
     const { project } = this.state;
     return project ? this.backend.findEntries(project.root, query, types) : [];
+  }
+
+  // Links in the text (links.ts)
+
+  async findFiles(query: string): Promise<FoundEntry[]> {
+    const { project } = this.state;
+    return project ? this.backend.findFiles(project.root, query) : [];
+  }
+
+  async whereLinksLead(targets: readonly string[]): Promise<LinkTarget[] | null> {
+    const { project } = this.state;
+    return project && this.backend.whereLinksLead(project.root, targets);
+  }
+
+  async lookAtLink(target: string): Promise<LinkLook | null> {
+    const { project } = this.state;
+    return project && this.backend.lookAtLink(project.root, target);
+  }
+
+  async readCards(paths: readonly string[]): Promise<CardData[]> {
+    const { project } = this.state;
+    return project ? this.backend.readCards(project.root, paths) : [];
+  }
+
+  async linkTargetFor(path: string): Promise<string | null> {
+    const { project } = this.state;
+    return project && this.backend.linkTargetFor(project.root, path);
+  }
+
+  /** Makes a file for a link, without opening it. Returns why it could not, if so. */
+  async makeFile(folder: string, name: string): Promise<{ path: string; target: string | null } | string> {
+    let result: { path: string; target: string | null } | string = "The project is no longer open.";
+    const root = this.state.project?.root;
+    while (this.busy) await this.free;
+    if (root === undefined || this.state.project?.root !== root) return result;
+    await this.command(async () => {
+      try {
+        const place: NewPlace = { folder, after: null };
+        const done = await this.change([], (root, _, names) => this.backend.createFile(root, place, name, names));
+        const path = done?.moved[0]?.[1];
+        if (path === undefined) result = "The file could not be made.";
+        else result = { path, target: await this.backend.linkTargetFor(root, path) };
+      } catch (error) {
+        const exists = error instanceof FileError && error.kind === "exists";
+        result = exists ? "There is something with this name in that folder already." : because("The file could not be made", error);
+      }
+    });
+    return result;
+  }
+
+  /** Shows the file that a link leads to, next to the text with the link. */
+  openBeside(path: string): Promise<void> {
+    const { project } = this.state;
+    const item = findItem(project?.items ?? [], path);
+    this.dismissMessage();
+    if (!project || !item || !canOpen(item)) return Promise.resolve();
+    this.opening = this.opening.then(async () => {
+      if (this.state.project?.root === project.root) await this.tabs.openBeside(fullPath(project.root, path));
+    });
+    return this.opening;
   }
 
   /**

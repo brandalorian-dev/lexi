@@ -257,5 +257,16 @@ describe("pasted HTML", () => {
     ed.pasteBlocks(toFragment(fromHtml('<pre data-lexi="raw">just text</pre>')), 0);
     expect((JSON.parse(ed.blocks()) as BlockContent[])[0]?.kind).toBe("paragraph");
     expect(read('<span data-lexi-link="A">x</span>')).toEqual(["x"]);
+    const page = fromHtml('<a href="https://a.example" title="A">x</a>');
+    expect(page[0]?.runs).toEqual([]);
+  });
+
+  it("keeps the web addresses of links that Lexi copied, which other programs see too", () => {
+    const text = 'See [the *tides*](https://a.example/?a=1&b=2 "Of \\"May\\"") and [[Mara|her]].\n';
+    expect(throughClipboard(text)).toBe(text);
+    const ed = Editor.fromMarkdown("[a](https://a.example)\n");
+    const [block] = JSON.parse(ed.blocks()) as Array<BlockContent & { id: number }>;
+    ed.setSelection(block!.id, 0, block!.id, 1);
+    expect(toHtml(selectedBlocks(ed))).toContain('<a href="https://a.example">a</a>');
   });
 });

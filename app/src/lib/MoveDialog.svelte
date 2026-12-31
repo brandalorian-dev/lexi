@@ -1,17 +1,22 @@
 <script lang="ts">
-  // "Move to…": moves the selected items to another folder without the mouse (M3_PLAN
-  // section 3.5). The field keeps the focus; the arrow keys go through the folders.
+  // Asks for a folder: "Move to…" moves the selected items without the mouse (M3_PLAN
+  // section 3.5), and a link can make a file in one (M4_PLAN 3.7). The field keeps the focus;
+  // the arrow keys go through the folders.
   import { tick } from "svelte";
-  import type { Destination } from "./project";
+  import type { Destination, FolderQuestion } from "./project";
 
   let dialog: HTMLDialogElement;
   let list: HTMLDivElement | undefined = $state();
   let typed = $state("");
   let folders: readonly Destination[] = $state.raw([]);
-  /** What is to be moved, in words. */
-  let what = $state("");
+  let title = $state("");
+  let button = $state("");
+  let error = $state("");
   let chosen: string | null = $state(null);
-  let move: (folder: string) => void = () => {};
+  /** What the folder is for is being done. */
+  let busy = $state(false);
+  let run: FolderQuestion["run"] = () => null;
+  let closed: () => void = () => {};
 
   const wanted = $derived(typed.trim().toLowerCase());
   const shown = $derived(folders.filter((f) => f.name.toLowerCase().includes(wanted)));
@@ -21,23 +26,30 @@
     usable.find((f) => f.path === chosen) ?? (wanted === "" ? undefined : usable[0]),
   );
 
-  /** `onmove` gets the folder that the user chose. */
-  export function open(items: string, destinations: readonly Destination[], onmove: (folder: string) => void): void {
+  export function open(asked: FolderQuestion): void {
     if (dialog.open) return;
-    what = items;
-    folders = destinations;
-    move = onmove;
+    ({ title, button, folders, run } = asked);
+    closed = asked.onclosed ?? (() => {});
     typed = "";
-    chosen = null;
+    error = "";
+    chosen = asked.chosen ?? null;
     dialog.showModal();
+    void tick().then(() => list?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }));
   }
 
-  function submit(e: Event): void {
+  async function submit(e: Event): Promise<void> {
     e.preventDefault();
-    if (!active) return;
-    const { path } = active;
-    dialog.close();
-    move(path);
+    if (!active || busy) return;
+    busy = true;
+    try {
+      error = (await run(active.path)) ?? "";
+    } catch (e) {
+      console.error("lexi: the folder could not be used", e);
+      error = "Something went wrong. Try again, or cancel.";
+    } finally {
+      busy = false;
+    }
+    if (error === "") dialog.close();
   }
 
   function onKeyDown(e: KeyboardEvent): void {
@@ -52,9 +64,16 @@
   const idOf = (folder: Destination): string => `destination-${folders.indexOf(folder)}`;
 </script>
 
-<dialog bind:this={dialog} aria-labelledby="move-title">
+<dialog
+  bind:this={dialog}
+  aria-labelledby="move-title"
+  oncancel={(e) => {
+    if (busy) e.preventDefault();
+  }}
+  onclose={() => closed()}
+>
   <form onsubmit={submit}>
-    <h2 id="move-title">Move {what} to…</h2>
+    <h2 id="move-title">{title}</h2>
     <!-- svelte-ignore a11y_autofocus -->
     <input
       role="combobox"
@@ -97,9 +116,10 @@
         <p class="more">No folder has this in its name.</p>
       {/each}
     </div>
+    {#if error}<p class="error" role="alert">{error}</p>{/if}
     <div class="choices">
-      <button type="submit" disabled={!active}>Move</button>
-      <button type="button" onclick={() => dialog.close()}>Cancel</button>
+      <button type="submit" disabled={!active || busy}>{button}</button>
+      <button type="button" disabled={busy} onclick={() => dialog.close()}>Cancel</button>
     </div>
   </form>
 </dialog>
@@ -167,6 +187,12 @@
     margin-left: 0.6rem;
     font-size: 0.85rem;
     opacity: 0.7;
+  }
+
+  .error {
+    margin: 0;
+    color: #b3261e;
+    font-size: 0.85rem;
   }
 
   .choices {

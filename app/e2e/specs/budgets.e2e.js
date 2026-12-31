@@ -94,6 +94,7 @@ async function time(event, wanted, args, act) {
         details: (name) =>
           document.querySelector(".half.current [role=tab][aria-selected=true]")?.textContent.includes(name) &&
           document.querySelectorAll(".details .links li").length >= 20,
+        list: () => document.querySelector("#link-list:not([aria-busy=true]) [role=option]") !== null,
         order: (place, next) =>
           Boolean(at(place) && at(next) && at(place).compareDocumentPosition(at(next)) & Node.DOCUMENT_POSITION_FOLLOWING),
       }[wanted];
@@ -221,6 +222,25 @@ async function renameLinked() {
   log(`Rename an entry that ${count} files link to with its linked words, and undo it (2 s)`, times);
 }
 
+/** Opens the list of files for a link in a chapter, and types a name in it. */
+async function linkInText() {
+  const folder = "Publications/Novel 1/Part 1";
+  await openFolders(folder);
+  await (await find(`${folder}/${filesOf(folder)[0]}`)).click();
+  await browser.pause(500);
+  await editor().click();
+  const opened = [];
+  const typed = [];
+  for (const name of ["mar", "the"]) {
+    await type("[");
+    opened.push(await time("[", "list", [], () => type("[")));
+    for (const letter of name) typed.push(await time(letter, "list", [], () => type(letter)));
+    await press(Key.Escape);
+  }
+  log("The list of files after two brackets (50 ms)", opened);
+  log("Each letter typed in it (50 ms)", typed);
+}
+
 async function reopen(count) {
   await $('button[aria-label="Project menu"]').click();
   await $('//*[@role="menuitem"][span="Close project"]').click();
@@ -322,6 +342,8 @@ async function measure(part, novels) {
     await openFolders("");
     await measure(3, NOVELS);
     await openDetails();
+    // Before the right clicks, after which Shift does nothing.
+    await linkInText();
     await renameLinked();
     console.log(["", "Lexi budgets (logged, not checked):", ...report, ""].join("\n"));
   });

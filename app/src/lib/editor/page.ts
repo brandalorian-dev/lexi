@@ -3,7 +3,7 @@
 import { blocks, takeChanges, type BlockData, type Changes, type Editor, type Position } from "../engine";
 import type { Span } from "./marking";
 import { toDomPoint, type DomPoint } from "./positions";
-import { BLOCK_ATTR, blockId, domText, isAtomic, renderBlock } from "./render";
+import { BLOCK_ATTR, blockId, domText, isAtomic, LINK_ATTR, markLinks, NO_TROUBLES, renderBlock, type LinkTroubles } from "./render";
 
 /** The elements of a document that is not shown. */
 export interface Drawing {
@@ -23,6 +23,7 @@ export class Page {
   private data = new Map<number, BlockData>();
   /** The DOM lost a block element; redraw everything at the next change. */
   private rebuildPending = false;
+  private troubles = NO_TROUBLES;
   /** The mouse was pressed in the page since the view last set the selection. */
   pressed = false;
 
@@ -125,13 +126,31 @@ export class Page {
     return follows ? [a, b] : [b, a];
   }
 
+  /** What the links to files say, each once. */
+  linkTargets(): string[] {
+    const links = this.host.querySelectorAll(`.link:not(.web)[${LINK_ATTR}]`);
+    return [...new Set(Array.from(links, (link) => link.getAttribute(LINK_ATTR) ?? ""))];
+  }
+
+  /** Lets the links show which of them lead nowhere. */
+  setTroubles(troubles: LinkTroubles): void {
+    this.troubles = troubles;
+    markLinks(this.host, troubles);
+  }
+
+  private render(block: BlockData): HTMLElement {
+    const el = renderBlock(document, block);
+    if (this.troubles.size > 0) markLinks(el, this.troubles);
+    return el;
+  }
+
   /** Draws every block from the engine, replacing whatever the host holds. */
   renderAll(ed: Editor): void {
     this.host.replaceChildren();
     this.elements.clear();
     this.data.clear();
     for (const block of blocks(ed)) {
-      const el = renderBlock(document, block);
+      const el = this.render(block);
       this.elements.set(block.id, el);
       this.data.set(block.id, block);
       this.host.append(el);
@@ -147,6 +166,7 @@ export class Page {
     this.elements = new Map();
     this.data = new Map();
     this.rebuildPending = false;
+    this.troubles = NO_TROUBLES;
     return { nodes, elements, data, rebuildPending };
   }
 
@@ -171,7 +191,7 @@ export class Page {
       this.data.delete(id);
     }
     for (const block of changes.updated) {
-      const el = renderBlock(document, block);
+      const el = this.render(block);
       const old = this.elements.get(block.id);
       this.data.set(block.id, block);
       if (old && isSameText(old, el)) {
@@ -200,7 +220,7 @@ export class Page {
     const block = this.data.get(id);
     const old = this.elements.get(id);
     if (!block || !old) return;
-    const el = renderBlock(document, block);
+    const el = this.render(block);
     old.replaceWith(el);
     this.elements.set(id, el);
   }

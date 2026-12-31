@@ -242,7 +242,7 @@ describe("The right-click menu", () => {
     await rightClick("p.block");
     // The selection is still there, and the page takes the focus back.
     expect(await selectedText()).toBe("ab cd");
-    expect(await usable()).toEqual(["Cut", "Copy", "Paste", "Paste as plain text", "Select all"]);
+    expect(await usable()).toEqual(["Cut", "Copy", "Paste", "Paste as plain text", "Link to…", "Select all"]);
     await item("Copy").click();
     expect(await usable()).toBeNull();
     await press(Key.ArrowRight);
@@ -264,7 +264,7 @@ describe("The right-click menu", () => {
   it("puts the caret where it opens, unless the text there is selected", async () => {
     await $("button=Sample").click();
     await rightClick("p.block");
-    expect(await usable()).toEqual(["Paste", "Paste as plain text", "Select all"]);
+    expect(await usable()).toEqual(["Paste", "Paste as plain text", "Link to…", "Select all"]);
     await press(Key.Escape);
     expect(await usable()).toBeNull();
     expect(await editor().isFocused()).toBe(true);
@@ -297,7 +297,7 @@ describe("The right-click menu", () => {
     await press(Key.ArrowLeft, { shift: true, times: 3 });
     await $("#style-size").click();
     await rightClick("p.block + p.block");
-    expect(await usable()).toEqual(["Cut", "Copy", "Paste", "Paste as plain text", "Select all"]);
+    expect(await usable()).toEqual(["Cut", "Copy", "Paste", "Paste as plain text", "Link to…", "Select all"]);
     await item("Cut").click();
     await expectMarkdown("word\n\n&nbsp;\n");
   });

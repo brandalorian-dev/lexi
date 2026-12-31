@@ -167,6 +167,31 @@ export type MomentChange =
   /** With the moment that takes its place, if it is used. */
   | { readonly remove: readonly [name: string, instead: string | null] };
 
+/**
+ * When a scene takes place: by its own tag, or else that of the nearest folder it is in
+ * (M4_PLAN D17). Null if none of them says.
+ */
+export function momentOf(
+  path: string,
+  tags: readonly string[],
+  items: readonly ProjectItem[],
+  moments: readonly string[],
+): string | null {
+  const momentIn = (tags: readonly string[]): string | null => {
+    const tag = tags.find((tag) => placeOf(tag, moments) !== null);
+    if (tag === undefined) return null;
+    return moments[placeOf(tag, moments) ?? -1] ?? EARLIER;
+  };
+  let found: string | null = null;
+  let inside = items;
+  for (;;) {
+    const folder = inside.find((i) => i.kind === "folder" && path.startsWith(`${i.path}/`));
+    if (!folder) return momentIn(tags) ?? found;
+    found = momentIn(folder.tags) ?? found;
+    inside = folder.items;
+  }
+}
+
 /** The folders of the project whose tag says that they take place at a moment. */
 export function foldersAt(items: readonly ProjectItem[], moment: string): ProjectItem[] {
   return items.flatMap((item) => {

@@ -501,6 +501,8 @@ describe("Style", () => {
       expect(Math.abs((await top()) - place)).toBeLessThan(0.1);
       if (key === Key.F11) expect(await width()).toBeGreaterThan(narrow);
     }
+    // In the right half the Explorer was hidden before. Not to be kept for the suites after this one.
+    await browser.execute(() => localStorage.removeItem("lexi.pane.explorer"));
     await press("0", { ctrl: true });
   });
 });
