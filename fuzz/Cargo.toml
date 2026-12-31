@@ -65,6 +65,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "keywords"
+path = "fuzz_targets/keywords.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "entries"
 path = "fuzz_targets/entries.rs"
 test = false
