@@ -149,6 +149,23 @@ export function cardStep(lines: ReadonlyArray<readonly string[]>, at: string | n
 
 // Dragging
 
+export interface Box {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+/** What is nearest to the mouse. What stands beside it comes before what is above or below, however far away. */
+export function nearestTo<T extends { readonly box: Box }>(all: readonly T[], x: number, y: number): T | null {
+  const away = (at: number, from: number, to: number): number => Math.max(from - at, 0, at - to);
+  const beside = all.filter(({ box }) => box.top <= y && y <= box.bottom);
+  const far = ({ box }: T): number => away(x, box.left, box.right) + 10 * away(y, box.top, box.bottom);
+  let nearest: T | null = null;
+  for (const one of beside.length > 0 ? beside : all) if (!nearest || far(one) < far(nearest)) nearest = one;
+  return nearest;
+}
+
 /** Where dragged cards would land. */
 export interface CardDrop {
   readonly to: MoveTo;
@@ -158,8 +175,13 @@ export interface CardDrop {
   readonly side: "before" | "after" | "end" | null;
 }
 
-/** Into a folder: one of those on the cards, or one of the path above them. */
-export function dropInto(moved: readonly string[], folder: string): CardDrop | null {
+/**
+ * Into a folder: one of those on the cards, or one of the path above them. Not into one that is
+ * archived, as in the tree: Lexi would forget where the items came from.
+ */
+export function dropInto(items: readonly ProjectItem[], moved: readonly string[], folder: string): CardDrop | null {
+  const archive = fixedFolder(items, "Archive");
+  if (archive && folder !== archive.path && isIn(folder, archive.path)) return null;
   const isMoved = moved.some((m) => isIn(folder, m));
   if (isMoved || moved.every((m) => parentOf(m) === folder)) return null;
   return { to: { folder, place: null }, path: folder, side: null };
@@ -184,7 +206,7 @@ export function headDropAt(items: readonly ProjectItem[], moved: readonly string
     const to = moveInFront(items, moved, folder, movableIn(items, folder).indexOf(path));
     return to && { to, path, side: "before" };
   }
-  if (!isOpen || item.items.length === 0 || hasNoPlaces(items, moved, path)) return dropInto(moved, path);
+  if (!isOpen || item.items.length === 0 || hasNoPlaces(items, moved, path)) return dropInto(items, moved, path);
   const to = moveInFront(items, moved, path, 0);
   return to && { to, path, side: null };
 }
@@ -206,7 +228,7 @@ export function cardDropAt(items: readonly ProjectItem[], moved: readonly string
   if (!item) return null;
   if (hasNoPlaces(items, moved, parentOf(path))) return null;
   const isMiddle = part >= 0.25 && part <= 0.75;
-  if (item.fixed || (item.kind === "folder" && isMiddle)) return item.kind === "folder" ? dropInto(moved, path) : null;
+  if (item.fixed || (item.kind === "folder" && isMiddle)) return item.kind === "folder" ? dropInto(items, moved, path) : null;
   const folder = parentOf(path);
   const side = part < 0.5 ? "before" : "after";
   const to = moveInFront(items, moved, folder, movableIn(items, folder).indexOf(path) + (side === "after" ? 1 : 0));

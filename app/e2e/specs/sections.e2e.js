@@ -105,6 +105,27 @@ describe("Everything in a folder as cards", () => {
     await become(plain, "start end One Two(b1)");
     await toggle("One");
     await become(plain, "start end One(a1 a2 Deep(d)) Two(b1)");
+    // The keys go on from the heading.
+    await become(onCard, "One");
+    await press(Key.ArrowDown);
+    await become(outline, "start end One([a1] a2 Deep(d)) Two(b1)");
+    await become(onCard, "a1");
+  });
+
+  it("takes a card dropped in the empty end of a row into that row", async () => {
+    // The row must be in sight.
+    await card("start").click();
+    const at = async (element) => ({ ...(await element.getLocation()), ...(await element.getSize()) });
+    const [from, last, below] = [await at(card("start")), await at(card("end")), await at(card("One"))];
+    // Far to the right, and just above the lower edge: the next heading is nearer to it.
+    const to = { x: Math.round(below.x + below.width - 20), y: Math.round(last.y + last.height - 8) };
+    const mouse = browser.action("pointer", { id: "mouse", parameters: { pointerType: "mouse" } });
+    const middle = { x: Math.round(from.x + from.width / 2), y: Math.round(from.y + from.height / 2) };
+    await mouse.move(middle).down().move({ x: middle.x + 3, y: middle.y + 6, duration: 30 }).move({ ...to, duration: 100 }).perform(true);
+    await become(target, "after end");
+    await press(Key.Escape);
+    await letGo();
+    await become(target, null);
   });
 
   it("has keys that go from section to section", async () => {
@@ -173,6 +194,10 @@ describe("Everything in a folder as cards", () => {
     await card("start").click();
     await tag("night").click();
     await become(plain, "One(Deep(d)) Last(b1)");
+    // A range takes the cards, not the headings around them with what does not show.
+    await card("d").click();
+    await press(Key.End, { shift: true });
+    await become(outline, "One(Deep([d])) Last([b1])");
     await tag("sea").click();
     await become(plain, "");
     await tag("night").click();

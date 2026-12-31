@@ -10,6 +10,7 @@ import {
   hasTag,
   headDropAt,
   isCardOf,
+  nearestTo,
   openSections,
   showsInside,
   tagsOn,
@@ -120,6 +121,26 @@ describe("sections", () => {
     expect(headDropAt(items, [PART], PART, 0.9, true)).toBeNull();
     expect(endDropAt(items, [PART], PART)).toBeNull();
     expect(endDropAt(items, [START], "Archive")).toBeNull();
+    // In a folder there Lexi would forget where a file came from.
+    const old = folder("Archive/Old", [text("Archive/Old/x.md")]);
+    const tree = [folder("Archive", [text("Archive/a.md"), old], true)];
+    for (const isOpen of [true, false]) {
+      expect([0.1, 0.6].map((part) => headDropAt(tree, ["Archive/a.md"], old.path, part, isOpen))).toEqual([null, null]);
+    }
+    expect(dropInto(tree, ["Archive/a.md"], old.path)).toBeNull();
+    expect(dropInto(tree, ["Archive/Old/x.md"], "Archive")).toMatchObject({ to: { folder: "Archive" } });
+  });
+});
+
+describe("what is nearest to the mouse", () => {
+  const at = (name: string, left: number, right: number, top: number, bottom: number) => ({ name, box: { left, right, top, bottom } });
+  const all = [at("One", 0, 1000, 0, 60), at("a", 20, 260, 75, 180), at("Two", 0, 1000, 195, 255), at("b", 20, 260, 270, 375), at("c", 275, 515, 270, 375)];
+  const near = (x: number, y: number): string | undefined => nearestTo(all, x, y)?.name;
+
+  it("is the card in the same row, however far away it is", () => {
+    expect([near(660, 165), near(900, 80), near(900, 300), near(100, 300)]).toEqual(["a", "a", "c", "b"]);
+    expect([near(660, 30), near(660, 190), near(300, 500)]).toEqual(["One", "Two", "c"]);
+    expect(nearestTo([], 1, 1)).toBeNull();
   });
 });
 
@@ -138,9 +159,9 @@ describe("dragging cards", () => {
   it("puts them into the folder of a card, or into one of the path", () => {
     expect(cardDropAt(items, [START, END], PART, 0.5)).toEqual({ to: { folder: PART, place: null }, path: PART, side: null });
     expect(cardDropAt(items, [PART], PART, 0.5)).toBeNull();
-    expect(dropInto([START], "Publications")).toEqual({ to: { folder: "Publications", place: null }, path: "Publications", side: null });
-    expect(dropInto([START], ONE)).toBeNull();
-    expect(dropInto([PART], PART)).toBeNull();
+    expect(dropInto(items, [START], "Publications")).toEqual({ to: { folder: "Publications", place: null }, path: "Publications", side: null });
+    expect(dropInto(items, [START], ONE)).toBeNull();
+    expect(dropInto(items, [PART], PART)).toBeNull();
   });
 
   it("gives nothing a place beside a fixed folder, or in the Archive", () => {

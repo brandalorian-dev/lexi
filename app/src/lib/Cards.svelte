@@ -17,6 +17,7 @@
     hasTag,
     headDropAt,
     isSameAbout,
+    nearestTo,
     NO_ABOUT,
     showsInside,
     tagsOn,
@@ -66,8 +67,11 @@
     onlost: (path: string, message: string) => void;
     /** An abstract that could not be saved is given up, or is saved in the open document. */
     ongiveup: (path: string) => void;
-    /** Only these cards of the folder show; no other one stays selected. */
-    onhide: (folder: string, shown: ReadonlySet<string>) => void;
+    /**
+     * Only these cards of the folder show; no other one stays selected. `around`: the headings
+     * among them that show only because of a card below them.
+     */
+    onhide: (folder: string, shown: ReadonlySet<string>, around: ReadonlySet<string>) => void;
     /** The user goes on in the cards. */
     onuse: () => void;
     onmenu: (open: boolean) => void;
@@ -201,8 +205,12 @@
   const tags = $derived(tagsOn(items.map((i) => aboutFor(i.path))));
   /** The chosen ones that a card still has. */
   const chosen = $derived(wanted.filter((tag) => hasTag(tags.map((t) => t.tag), tag)));
-  /** The items that have them, with the sections they are in; null for all. */
-  const fitting = $derived(chosen.length === 0 ? null : withSections(items.filter((i) => fits(aboutFor(i.path), chosen)).map((i) => i.path), folder));
+  /** The items that have them; null for all. */
+  const having = $derived(chosen.length === 0 ? null : new Set(items.filter((i) => fits(aboutFor(i.path), chosen)).map((i) => i.path)));
+  /** With the sections they are in. */
+  const fitting = $derived(having && withSections(having, folder));
+  const aroundIn = (shown: Iterable<string>): Set<string> =>
+    new Set(having && whole ? [...shown].filter((p) => !having.has(p) && items.some((i) => i.path === p && i.kind === "folder")) : []);
   /** With what the user selects or makes after choosing the tags: they must see what a command is about. */
   const visible = $derived.by(() => {
     if (!fitting) return null;
@@ -227,12 +235,14 @@
   $effect(() => {
     if (!used) return;
     const [place, all] = [folder, new Set(paths)];
-    untrack(() => onhide(place, all));
+    const around = aroundIn(all);
+    untrack(() => onhide(place, all, around));
   });
 
   function choose(tag: string): void {
     wanted = hasTag(chosen, tag) ? chosen.filter((t) => !hasTag([tag], t)) : [...chosen, tag];
-    onhide(folder, fitting ?? new Set(items.map((i) => i.path)));
+    const left = fitting ?? new Set(items.map((i) => i.path));
+    onhide(folder, left, aroundIn(left));
   }
 
   // The focus
@@ -324,6 +334,12 @@
     if (to === null) return;
     onselect(to, e.shiftKey ? "range" : e.ctrlKey ? "go" : "alone");
     void tick().then(() => cardAt(to)?.focus());
+  }
+
+  /** With the mouse. The keys go on from the heading, not from its button. */
+  function toggleSection(path: string): void {
+    onsection(path);
+    cardAt(path)?.focus({ preventScroll: true });
   }
 
   /** The button of the mouse that was pressed last. */
@@ -429,17 +445,11 @@
     const under = document.elementFromPoint(x, y);
     if (!grid || !tree || !dragged || !under || !page.closest(".pane")?.contains(under)) return null;
     const crumb = under.closest<HTMLElement>("[data-crumb]")?.dataset.crumb;
-    if (crumb !== undefined) return dropInto(dragged, crumb);
+    if (crumb !== undefined) return dropInto(tree, dragged, crumb);
     if (y < grid.getBoundingClientRect().top) return null;
     // Between two cards, or behind the last one, it is the nearest.
-    let nearest: { at: HTMLElement; box: DOMRect; far: number } | null = null;
-    for (const card of grid.querySelectorAll<HTMLElement>("[data-card], [data-end]")) {
-      const box = card.getBoundingClientRect();
-      const away = (at: number, from: number, to: number): number => Math.max(from - at, 0, at - to);
-      // A card in the same row comes before one that is nearer in another.
-      const far = away(x, box.left, box.right) + 10 * away(y, box.top, box.bottom);
-      if (!nearest || far < nearest.far) nearest = { at: card, box, far };
-    }
+    const all = Array.from(grid.querySelectorAll<HTMLElement>("[data-card], [data-end]"), (at) => ({ at, box: at.getBoundingClientRect() }));
+    const nearest = nearestTo(all, x, y);
     if (!nearest) return null;
     const { at, box } = nearest;
     const { card: path, end } = at.dataset;
@@ -548,7 +558,7 @@
             aria-expanded={isOpen(item)}
             aria-label={`Section ${item.name}`}
             title={`${isOpen(item) ? "Close" : "Open"} the section (Space)`}
-            onclick={() => onsection(item.path)}
+            onclick={() => toggleSection(item.path)}
             ><svg viewBox="0 0 16 16" aria-hidden="true"><path d={isOpen(item) ? "M4 6l4 4 4-4" : "M6 4l4 4-4 4"} /></svg></button
           >
         {/if}

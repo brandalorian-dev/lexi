@@ -453,7 +453,7 @@ export class Projects {
   private typedName: string | null = null;
   private isLeaving = false;
   /** The cards of a folder that show, which can be fewer than there are. */
-  private visible: { readonly folder: string; readonly paths: ReadonlySet<string> } | null = null;
+  private visible: { readonly folder: string; readonly paths: ReadonlySet<string>; readonly around: ReadonlySet<string> } | null = null;
   /** Changes of the project's style, one after the other. */
   private styling: Promise<unknown> = Promise.resolve();
 
@@ -771,15 +771,19 @@ export class Projects {
   selectCard(path: string, how: Selecting = "alone"): void {
     this.selects++;
     this.set({ inCards: true });
-    const { around } = this;
-    const selection = selecting(selectionIn(this.state.selection, around), how, path, around);
+    const { around, visible } = this;
+    const old = selectionIn(this.state.selection, around);
+    // A range leaves out the headings that show only for a card below them: with them it would
+    // take the cards of their sections that do not show.
+    const isMeant = (p: string): boolean => p === path || p === old.anchor || visible?.folder !== this.cards || !visible.around.has(p);
+    const selection = selecting(old, how, path, around.filter((r) => r.item && isMeant(r.item.path)));
     // What does not show in the tree cannot be selected.
     this.set({ open: this.withOpen([path, ...selection.items].flatMap(foldersAbove)), selection });
   }
 
-  /** Only these cards of a folder show. No other one stays selected. */
-  hideCards(folder: string, shown: ReadonlySet<string>): void {
-    this.visible = { folder, paths: shown };
+  /** Only these cards of a folder show. No other one stays selected. `around`: headings that show only for a card below them. */
+  hideCards(folder: string, shown: ReadonlySet<string>, around: ReadonlySet<string> = new Set()): void {
+    this.visible = { folder, paths: shown, around };
     const { selection } = this.state;
     const isLeft = (path: string): boolean => !isCardOf(folder, path, this.state.sections) || shown.has(path);
     const kept = (path: string | null): string | null => (path !== null && isLeft(path) ? path : null);
@@ -1178,6 +1182,11 @@ export class Projects {
     this.set({ open, selection: selectionIn(before, this.rows(this.state.project, open)) });
   }
 
+  /** Selects what is new, unless its section among the cards was closed meanwhile. */
+  private revealMade(path: string, where: Naming["at"]): void {
+    if (where === "tree" || this.isCard(path)) this.reveal(path);
+  }
+
   private reveal(path: string): void {
     const { selection: old } = this.state;
     const selection = this.held ? old : selecting(old, "alone", path, []);
@@ -1303,14 +1312,14 @@ export class Projects {
         if (where === "tree") await this.tabs.openNamed(fullPath(project.root, path));
         else {
           // The cards stay.
-          this.reveal(path);
+          this.revealMade(path, where);
           if (!away) this.focusTree();
         }
       } else {
         const path = this.made(await this.backend.createFolder(project.root, place, name));
         // First, or the cards would say that there is no such card to select.
         await this.refresh();
-        if (path !== null && !isGone && this.selects === selects) this.reveal(path);
+        if (path !== null && !isGone && this.selects === selects) this.revealMade(path, where);
         if (!away && this.selects === selects) this.focusTree();
       }
     } catch (error) {

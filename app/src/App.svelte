@@ -933,7 +933,7 @@
                 onlost={(path, message) => projects?.lost(path, message)}
                 ongiveup={(path) => projects?.giveUp(path)}
                 ontypedname={(name) => projects?.typed(name)}
-                onhide={(folder, shown) => projects?.hideCards(folder, shown)}
+                onhide={(folder, shown, around) => projects?.hideCards(folder, shown, around)}
                 onuse={() => projects?.goOnIn("cards")}
                 onmenu={(open) => projects?.holdSelection(open)}
                 ondrag={(dragging) => projects?.holdSelection(dragging)}

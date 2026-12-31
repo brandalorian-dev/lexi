@@ -1977,6 +1977,35 @@ describe("the cards of a folder", () => {
     expect(t.state().sections).toEqual({ whole: false, closed: new Set() });
   });
 
+  it("are selected without the headings that show only for them", async () => {
+    const t = await cards("Publications");
+    t.p.showWhole(true);
+    t.p.hideCards("Publications", new Set([ONE, START, PART, IN]), new Set([ONE, PART]));
+    t.p.selectCard(START);
+    t.p.selectCard(IN, "range");
+    expect(t.selected()).toEqual([START, IN]);
+    // The one that the user clicks counts.
+    t.p.selectCard(PART, "range");
+    expect(t.selected()).toEqual([START, PART]);
+  });
+
+  it("keep the heading selected when its section closes while a new card is made", async () => {
+    const t = await cards();
+    t.p.showWhole(true);
+    for (const what of ["file", "folder"] as const) {
+      t.p.selectCard(PART);
+      if (what === "file") await t.p.newFile();
+      else t.p.newFolder();
+      const making = t.p.finishNaming(`New ${what}`, true);
+      t.p.toggleSection(PART);
+      await making;
+      expect(t.item(PART).items.map((i) => i.name)).toContain(`New ${what}`);
+      expect(t.selected()).toEqual([PART]);
+      expect(t.p.possible.rename).toBe(true);
+      expect(t.state().sections.closed.has(PART)).toBe(true);
+    }
+  });
+
   it("come back around a text that was opened from a section", async () => {
     const t = await cards();
     t.p.showWhole(true);
