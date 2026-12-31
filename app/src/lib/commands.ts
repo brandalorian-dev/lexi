@@ -88,6 +88,16 @@ export interface CommandFile {
   /** Whether the shown tab can go to the other half of the window. */
   readonly canMoveAcross: boolean;
   moveAcross(): Promise<void>;
+  /** Shows the details of the shown file in a tab of their own; from there, its text. */
+  showDetails(across?: boolean): Promise<void>;
+}
+
+/** What the commands need from a document of which something else than the text shows. */
+export interface CommandViewed {
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
+  undo(): void;
+  redo(): void;
 }
 
 /** What the commands need from the layout of the window. */
@@ -105,6 +115,8 @@ export interface CommandLayout {
 export interface CommandContext {
   /** The editor view, while it shows a document. */
   readonly view: CommandView | undefined;
+  /** The document of the view that shows in place of a page, if one does. */
+  readonly viewed?: CommandViewed | undefined;
   /** What is on at the selection, once the engine has loaded. */
   readonly selection: SelectionState | null;
   /** The tabs, once the engine has loaded. */
@@ -208,7 +220,7 @@ function align(name: string, label: string, key: string, value: Align): Command 
 }
 
 /** `needsFile`: it is about the document that is shown. */
-function fileCommand(name: Exclude<keyof CommandFile, "canMoveAcross" | "moveAcross">, label: string, key: string, needsFile = true): Command {
+function fileCommand(name: Exclude<keyof CommandFile, "canMoveAcross" | "moveAcross" | "showDetails">, label: string, key: string, needsFile = true): Command {
   return {
     name,
     label,
@@ -216,7 +228,7 @@ function fileCommand(name: Exclude<keyof CommandFile, "canMoveAcross" | "moveAcr
     scope: "window",
     once: name !== "nextTab" && name !== "previousTab",
     run: ({ file }) => void file?.[name](),
-    isAvailable: ({ file, view }) => file !== undefined && (!needsFile || view !== undefined),
+    isAvailable: ({ file, view, viewed }) => file !== undefined && (!needsFile || (view ?? viewed) !== undefined),
   };
 }
 
@@ -246,9 +258,21 @@ export const MOVE_ACROSS: Command = {
   isAvailable: ({ file, layout }) => (file?.canMoveAcross ?? false) && !layout.focusMode,
 };
 
+/** The button for it is in the Information pane. */
+export const DETAILS: Command = {
+  name: "details",
+  label: "Details in a tab",
+  keys: ["Shift+F9"],
+  scope: "window",
+  once: true,
+  run: ({ file }) => void file?.showDetails(),
+  isAvailable: ({ file, view, viewed, layout }) => file !== undefined && (view ?? viewed) !== undefined && !layout.focusMode,
+};
+
 export const TAB_COMMANDS: readonly Command[] = [
   CLOSE_TAB,
   MOVE_ACROSS,
+  DETAILS,
   fileCommand("nextTab", "Next tab", "Ctrl+Tab", false),
   fileCommand("previousTab", "Previous tab", "Ctrl+Shift+Tab", false),
 ];
@@ -359,16 +383,16 @@ export const HISTORY_COMMANDS: readonly Command[] = [
     label: "Undo",
     keys: ["Ctrl+Z"],
     scope: "document",
-    run: ({ view }) => view?.undo(),
-    isAvailable: ({ selection }) => selection?.canUndo ?? false,
+    run: ({ view, viewed }) => (view ?? viewed)?.undo(),
+    isAvailable: ({ selection, viewed }) => (selection ?? viewed)?.canUndo ?? false,
   },
   {
     name: "redo",
     label: "Redo",
     keys: ["Ctrl+Y", "Ctrl+Shift+Z"],
     scope: "document",
-    run: ({ view }) => view?.redo(),
-    isAvailable: ({ selection }) => selection?.canRedo ?? false,
+    run: ({ view, viewed }) => (view ?? viewed)?.redo(),
+    isAvailable: ({ selection, viewed }) => (selection ?? viewed)?.canRedo ?? false,
   },
 ];
 

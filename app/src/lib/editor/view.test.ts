@@ -80,7 +80,7 @@ describe("what a file says about itself", () => {
     const doc = new OpenDocument(text);
     view.show(doc);
     expect(stats.metadata).toMatchObject({ summary: null, tags: ["a"], links: [], problem: null });
-    expect(view.textLinks()).toEqual(["Mara", "Tom"]);
+    expect(doc.textLinks()).toEqual(["Mara", "Tom"]);
     const { metadata } = stats;
     view.paste({ html: "", text: "x" });
     // The same one, so that nothing is worked out again for a key press.
@@ -112,6 +112,55 @@ describe("what a file says about itself", () => {
     view.show(doc);
     for (let i = 0; i < 8; i++) view.undo();
     expect(view.markdown()).toBe(text.replaceAll("[[Mara]]", "[[Nora|Mara]]"));
+  });
+
+  it("tells of its changes, and undoes them without a page", () => {
+    const doc = new OpenDocument("one\n\ntwo\n");
+    view.show(doc);
+    view.placeCaret("end");
+    view.paste({ html: "", text: "!" });
+    view.show(null);
+    let told = 0;
+    const stop = doc.watch(() => told++);
+    const headings = [[2, "Youth"]] as const;
+    expect(doc.lacksHeadings(headings)).toBe(true);
+    expect(doc.addHeadings(headings)).toBeNull();
+    expect(doc.lacksHeadings(headings)).toBe(false);
+    expect(doc.changeMetadata((ed, now) => ed.setSummary("x", now))).toBeNull();
+    expect(told).toBe(2);
+    // Only what the user cannot see in a view has to be shown.
+    expect(doc.undo()).toBe(false);
+    expect(doc.metadata?.summary).toBeNull();
+    expect(doc.undo()).toBe(true);
+    expect(doc.markdown()).toBe("one\n\ntwo!\n");
+    view.show(doc);
+    expect(host.textContent).toContain("two!");
+    expect(host.textContent).not.toContain("Youth");
+    view.show(null);
+    expect([doc.undo(), doc.canUndo, doc.undo()]).toEqual([true, false, false]);
+    expect(doc.spot?.caret.block).toBe(1);
+    expect(doc.redo()).toBe(true);
+    stop();
+    const before = told;
+    doc.redo();
+    expect(told).toBe(before);
+  });
+
+  it("takes a value from a field of its panels without a page, and from no other", () => {
+    const doc = new OpenDocument("one\n");
+    const panel = document.createElement("div");
+    panel.dataset.typesOn = "";
+    const field = panel.appendChild(document.createElement("input"));
+    document.body.append(panel);
+    let taken = 0;
+    field.addEventListener("change", () => taken++);
+    field.focus();
+    doc.commitField();
+    expect(taken).toBe(0);
+    doc.watch(() => {}, panel);
+    doc.commitField();
+    expect(taken).toBe(1);
+    panel.remove();
   });
 
   it("says why it cannot change", () => {

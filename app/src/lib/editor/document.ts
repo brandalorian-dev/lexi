@@ -10,6 +10,7 @@ import {
   selection,
   setDefaults,
   takeChanges,
+  type Changes,
   type MetadataData,
   type StyleData,
   type StyleValues,
@@ -17,13 +18,14 @@ import {
 import { bondTexts, type Bond, type LinkChange } from "../details";
 import type { DocumentView, LinkChanges, MomentNames, Rework } from "../files";
 import { followSpot, type Spot } from "../session";
+import { commitField } from "./fields";
 import type { Drawing } from "./page";
 import { BLOCK_ATTR, blockId } from "./render";
 
 /** What a document needs from the page that shows it. */
 export interface DocumentPage extends Pick<
   DocumentView,
-  "composing" | "finishComposition" | "commitField" | "focus" | "returnFocus"
+  "composing" | "finishComposition" | "focus" | "returnFocus"
 > {
   /** The document has another text since `t0`: draws it. */
   loaded(t0: number): void;
@@ -35,10 +37,33 @@ export interface DocumentPage extends Pick<
   relinked(): void;
   /** Changes what the file says about itself. Returns why that was not possible, if so. */
   changeMetadata(run: (editor: Editor, now: number) => void): string | null;
+  undo(): void;
+  redo(): void;
   /** The blocks as they show, in order, and where the reader is. */
   blockElements(): HTMLElement[];
   placeNow(): Place | null;
 }
+
+/** What the details of a file need from its document, whether a page shows its text or not. */
+export interface DetailedDocument {
+  readonly metadata: MetadataData | null;
+  readonly revision: number;
+  /** Tells of each change, until the returned function is called. `panel`: its fields change the document. */
+  watch(changed: () => void, panel?: HTMLElement): () => void;
+  /** An input method is writing in the text. */
+  readonly composing: boolean;
+  finishComposition(): Promise<void>;
+  /** One undo step. Returns why that was not possible, if so. */
+  changeMetadata(run: (editor: Editor, now: number) => void): string | null;
+  /** The files that the links in the text name. */
+  textLinks(): string[];
+  /** Whether the text lacks one of these headings, each with its level. */
+  lacksHeadings(headings: Headings): boolean;
+  /** Adds those that it lacks at its end. */
+  addHeadings(headings: Headings): string | null;
+}
+
+export type Headings = ReadonlyArray<readonly [level: number, text: string]>;
 
 /** Where the reader is: the block at the top of the window and how much of it is above. */
 export interface Place {
@@ -48,6 +73,9 @@ export interface Place {
   gap: number;
 }
 
+/** How far from the top of the window the caret comes after undo in a text that did not show. */
+const CARET_GAP = 96;
+
 /** Counted for all documents together, so that a revision also tells them apart. */
 let revisions = 0;
 
@@ -56,7 +84,7 @@ function contents(editor: Editor): string[] {
   return blocks(editor).map((block) => JSON.stringify({ ...block, id: 0 }));
 }
 
-export class OpenDocument implements DocumentView {
+export class OpenDocument implements DocumentView, DetailedDocument {
   editor: Editor | undefined;
   /** Increases with every change; no other document has the same number. */
   revision = 0;
@@ -68,6 +96,8 @@ export class OpenDocument implements DocumentView {
   style: StyleData | null = null;
   /** What the file says about itself, once somebody has asked. */
   private about: MetadataData | null = null;
+  /** What wants to hear of each change, with the panel that it is for. */
+  private readonly watchers = new Set<{ readonly changed: () => void; readonly panel: HTMLElement | undefined }>();
   /** The style for what the file does not set. */
   private defaults: StyleValues = {};
   /** The page elements and the place while the document is not shown. */
@@ -204,8 +234,15 @@ export class OpenDocument implements DocumentView {
     this.about = null;
     this.changed();
     if (this.page) this.page.relinked();
-    else if (takeChanges(editor).updated.length > 0 && this.drawing) {
-      // It is drawn afresh when it shows.
+    else this.drawLater(takeChanges(editor), spot);
+    return true;
+  }
+
+  /** After a change without a page. Returns whether the text has changed: it is drawn afresh when it shows. */
+  private drawLater(changes: Changes, spot: Spot | null): boolean {
+    if (changes.style) this.style = null;
+    if (changes.updated.length === 0 && changes.removed.length === 0 && changes.order === null) return false;
+    if (this.drawing) {
       this.drawing = null;
       this.place = null;
       this.comingBack = spot;
@@ -235,7 +272,7 @@ export class OpenDocument implements DocumentView {
    * that was not possible, if so.
    */
   changeLinks(targets: readonly string[], bond: Bond, to: LinkChange): string | null {
-    return this.changeHeader((editor, now) => {
+    return this.changeMetadata((editor, now) => {
       if ("note" in to) editor.setNote([...targets], bondTexts(bond), to.note, now);
       else editor.changeLinks([...targets], bondTexts(bond), to.into ? bondTexts(to.into) : undefined, now);
     });
@@ -243,24 +280,96 @@ export class OpenDocument implements DocumentView {
 
   /** Lets the file take place at one of the moments of the project, or at none. */
   setMoment(moment: string | null, moments: readonly string[]): string | null {
-    return this.changeHeader((editor, now) => editor.setMoment(moment ?? undefined, [...moments], now));
+    return this.changeMetadata((editor, now) => editor.setMoment(moment ?? undefined, [...moments], now));
   }
 
   /** That is one undo step, whether a page shows the document or not. */
-  private changeHeader(change: (editor: Editor, now: number) => void): string | null {
+  changeMetadata(change: (editor: Editor, now: number) => void): string | null {
     if (this.page) return this.page.changeMetadata(change);
-    const { editor } = this;
+    const { editor, spot } = this;
     if (!editor) return null;
     try {
       change(editor, performance.now());
     } catch (error) {
       return error instanceof Error ? error.message : String(error);
     }
-    takeChanges(editor);
+    this.drawLater(takeChanges(editor), spot);
     this.metadataChanged();
     this.changed();
     this.onChange?.();
     return null;
+  }
+
+  textLinks(): string[] {
+    try {
+      return this.editor?.textLinks() ?? [];
+    } catch (error) {
+      console.error("lexi: the links could not be read", error);
+      return [];
+    }
+  }
+
+  lacksHeadings(headings: Headings): boolean {
+    if (headings.length === 0) return false;
+    try {
+      return this.editor?.lacksHeadings(Uint8Array.from(headings, ([l]) => l), headings.map(([, t]) => t)) ?? false;
+    } catch (error) {
+      console.error("lexi: the headings could not be read", error);
+      return false;
+    }
+  }
+
+  addHeadings(headings: Headings): string | null {
+    return this.changeMetadata((ed, now) =>
+      ed.addHeadings(Uint8Array.from(headings, ([l]) => l), headings.map(([, t]) => t), now),
+    );
+  }
+
+  watch(changed: () => void, panel?: HTMLElement): () => void {
+    const watcher = { changed, panel };
+    this.watchers.add(watcher);
+    return () => this.watchers.delete(watcher);
+  }
+
+  // Undo for a view, where the text does not show
+
+  get canUndo(): boolean {
+    return this.editor?.canUndo() ?? false;
+  }
+
+  get canRedo(): boolean {
+    return this.editor?.canRedo() ?? false;
+  }
+
+  /** Returns whether that changed the text and no page shows it, so that the user must be shown. */
+  undo(): boolean {
+    if (!this.page) return this.step((editor) => editor.undo());
+    this.page.undo();
+    return false;
+  }
+
+  redo(): boolean {
+    if (!this.page) return this.step((editor) => editor.redo());
+    this.page.redo();
+    return false;
+  }
+
+  private step(run: (editor: Editor) => boolean): boolean {
+    const { editor } = this;
+    if (!editor || !run(editor)) return false;
+    const isInText = this.drawLater(takeChanges(editor), null);
+    // The page then opens where the change is.
+    if (isInText) this.comingBack = this.spotOfCaret(editor);
+    this.metadataChanged();
+    this.changed();
+    this.onChange?.();
+    return isInText;
+  }
+
+  private spotOfCaret(editor: Editor): Spot | null {
+    const { head } = selection(editor);
+    const block = blocks(editor).findIndex((b) => b.id === head.block);
+    return block < 0 ? null : { caret: { block, offset: head.offset }, top: { block, part: 0, gap: CARET_GAP } };
   }
 
   linkNames(): string[] {
@@ -303,6 +412,7 @@ export class OpenDocument implements DocumentView {
 
   changed(): void {
     this.revision = ++revisions;
+    for (const { changed } of this.watchers) changed();
   }
 
   get composing(): boolean {
@@ -314,7 +424,8 @@ export class OpenDocument implements DocumentView {
   }
 
   commitField(): void {
-    this.page?.commitField();
+    const field = document.activeElement;
+    if (this.page || [...this.watchers].some(({ panel }) => panel?.contains(field))) commitField();
   }
 
   focus(): void {
@@ -327,6 +438,7 @@ export class OpenDocument implements DocumentView {
 
   destroy(): void {
     this.onChange = null;
+    this.watchers.clear();
     this.drawing = null;
     this.free();
   }

@@ -1,6 +1,6 @@
 # M4 plan: Compendium and linking (0.2)
 
-Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Steps 1 to 7 done (ADR-0018 and ADR-0019 accepted on 2026-12-29). Links follow their files since step 3, the Information pane shows them since step 4, and they are written and followed in the text since step 6. The names and keywords of entries are underlined since step 7. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Steps 1 to 8 done (ADR-0018 and ADR-0019 accepted on 2026-12-29). Links follow their files since step 3, the Information pane shows them since step 4, and they are written and followed in the text since step 6. The names and keywords of entries are underlined since step 7, and the details of a file can have a tab of their own since step 8. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -333,6 +333,16 @@ Today a tab always holds a text with its file. From this step on it can also hol
 - **Views** open, close, move to the other half and come back with the project like other tabs. They have nothing to save, so none of the questions about unsaved text concern them.
 - **The Information viewer** is Details in a tab, with more room (owner's decision of 2026-12-19). A button in the pane opens it. For an entry with a long form, the text can stand in one half and the form in the other.
 - **The risk:** as in step 3 of M3, this changes how tabs are built. The existing suites must pass unchanged.
+
+As built in step 8 (all of it Claude's decisions, unless noted):
+
+- **One document for each file.** A view shows the document of its file, the same one as the tab with the text. So both always say the same, and share their undo history. The tab with the text can be closed while a view of it is open: the document then stays behind the view, where it is saved, followed, restored after a crash and asked about like any other. Only the last tab that shows it lets it go.
+- **To open it:** the button "Details in a tab" at the top of Details, or Shift+F9. With Ctrl the button opens it in the other half. From the view, the button "Show the text" or the same key goes back to the text. The tab is called "Mara Voss · Details", and a file has only one.
+- **The pane next to it:** while the view is the tab in use, Details in the pane only says that they show there, instead of the same form twice. While the text is in use in the other half, both show, and a change in one shows in the other.
+- **The focus** goes to the view itself and not into a field, so that no key changes something by chance. The commands for the text (formatting, find, links) are off in a view. Save, the commands for tabs, and undo work. If undo changes the text, which does not show there, Lexi goes to the text at that place.
+- **It comes back** with the project, also where the text had no tab, and at its place when the user goes to another tab and returns. A version of Lexi that does not know views opens the text instead.
+- **For step 9:** `Tabs` has the kinds of views in `ViewKind`. All of them show a file so far; the cards of a folder will be the first without one.
+- **Tests:** `views.e2e.js`, and the last parts of `tabs.test.ts` and `session.test.ts`. The existing window suites passed unchanged.
 
 ### 3.10 Outline viewer (steps 9 and 10)
 

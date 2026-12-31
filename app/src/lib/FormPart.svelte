@@ -10,6 +10,9 @@
   import { hasPast } from "./moments";
   import { RANK_FIELDS, RANKS, type RankChange } from "./renaming";
   import { loadFolded, saveFolded } from "./settings";
+  import { panelIds } from "./panelIds";
+
+  const id = panelIds();
 
   interface Props {
     form: EntryForm;
@@ -111,8 +114,8 @@
     return set(name, text, before);
   }
 
-  const fieldId = (name: string): string => `details-field-${name}`;
-  const groupId = (field: string, at: number, name: string): string => `details-group-${field}-${at}-${name}`;
+  const fieldId = (name: string): string => id(`field-${name}`);
+  const groupId = (field: string, at: number, name: string): string => id(`group-${field}-${at}-${name}`);
 
   /** The field with this name, whatever its capitals; one that is there already goes first. */
   function fieldCalled(name: string): string | undefined {
@@ -149,7 +152,7 @@
   async function startRenaming(name: string): Promise<void> {
     renaming = name;
     await tick();
-    const input = document.getElementById("details-rename") as HTMLInputElement | null;
+    const input = document.getElementById(id("rename")) as HTMLInputElement | null;
     input?.focus();
     input?.select();
   }
@@ -263,7 +266,7 @@
     });
     unfolded = new Set(shown.filter((key) => key !== null));
     await tick();
-    document.getElementById(`details-add-${field}`)?.focus();
+    document.getElementById(id(`add-${field}`))?.focus();
   }
 
   /** The fields of a group: those of the form, and what else it has. */
@@ -344,7 +347,7 @@
       {/each}
     </ul>
     {#if places.length === 0 || places.at(-1) !== null}
-      <button type="button" class="more" id={`details-add-${groups.field}`} disabled={groupsLocked} onclick={() => void addGroup(groups)}>
+      <button type="button" class="more" id={id(`add-${groups.field}`)} disabled={groupsLocked} onclick={() => void addGroup(groups)}>
         + {groups.one}
       </button>
     {/if}
@@ -378,7 +381,7 @@
       <div class="head">
         {#if renaming === name}
           <input
-            id="details-rename"
+            id={id("rename")}
             type="text"
             aria-label={`Another name for the field ${name}`}
             autocomplete="off"
@@ -413,11 +416,11 @@
     </div>
   {/each}
   <input
-    id="details-new-field"
+    id={id("new-field")}
     type="text"
     aria-label="Add a field"
     placeholder={form.key === "minor" ? "Add a field, such as Age" : "Add a field of your own"}
-    list="details-field-names"
+    list={id("field-names")}
     autocomplete="off"
     {disabled}
     bind:this={newField}
@@ -428,7 +431,7 @@
     }}
     onchange={(e) => void addField(e.currentTarget)}
   />
-  <datalist id="details-field-names">
+  <datalist id={id("field-names")}>
     {#each more as name (name)}<option value={name}></option>{/each}
   </datalist>
 </div>

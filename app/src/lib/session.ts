@@ -26,6 +26,9 @@ export function followSpot(spot: Spot, before: readonly string[], after: readonl
   return { caret: follow(spot.caret), top: spot.top && follow(spot.top) };
 }
 
+/** What a tab can show of a file besides its text: what it says about itself. */
+export type ViewKind = "details";
+
 export interface TabRecord {
   /** The file on disk. */
   readonly path: string;
@@ -33,6 +36,8 @@ export interface TabRecord {
   readonly half: 0 | 1;
   readonly temporary: boolean;
   readonly spot: Spot | null;
+  /** Left out for the text. */
+  readonly view?: ViewKind;
 }
 
 export interface TabRecords {
@@ -96,7 +101,13 @@ export function readSession(value: unknown, root: string): Session | null {
   return {
     tabs: read
       .filter((t): t is Fields & { path: string } => typeof t.path === "string")
-      .map((t) => ({ path: t.path, half: t.half === 1 ? 1 : 0, temporary: t.temporary === true, spot: readSpot(t.spot) })),
+      .map((t) => ({
+        path: t.path,
+        half: t.half === 1 ? 1 : 0,
+        temporary: t.temporary === true,
+        spot: readSpot(t.spot),
+        ...(t.view === "details" && { view: t.view }),
+      })),
     active: typeof active === "number" ? active : -1,
     beside: typeof beside === "number" ? beside : -1,
     folders: folders.filter((f): f is string => typeof f === "string"),

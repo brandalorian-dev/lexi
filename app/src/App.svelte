@@ -8,6 +8,7 @@
   import { readClipboard } from "./lib/clipboardBackend";
   import {
     ABOUT,
+    DETAILS,
     SETTINGS,
     COMMANDS,
     FILE_COMMANDS,
@@ -51,10 +52,12 @@
   import StartScreen from "./lib/StartScreen.svelte";
   import type { Lookup } from "./lib/details";
   import DetailsPanel from "./lib/DetailsPanel.svelte";
+  import ViewPage from "./lib/ViewPage.svelte";
+  import { focusIsKept, typesOn } from "./lib/editor/fields";
   import MomentsPanel from "./lib/MomentsPanel.svelte";
   import StylePanel from "./lib/StylePanel.svelte";
   import { indexAt } from "./lib/TabBar.svelte";
-  import { NO_TABS, Tabs, type Half as HalfName, type TabsState } from "./lib/tabs";
+  import { NO_TABS, Tabs, type Half as HalfName, type TabState, type TabsState } from "./lib/tabs";
   import { THEME_PREFERENCES, type ThemePreference } from "./lib/theme";
   import { themeState } from "./lib/themeState.svelte";
   import TextLinks from "./lib/TextLinks.svelte";
@@ -110,6 +113,8 @@
   const split = $derived(isSplit(tabsState));
   /** The file that is shown, if there is one. */
   const shownFile = $derived(tabsState.active?.file ?? null);
+  /** The page with its text, unless a view shows in its place. */
+  const textView = $derived(tabsState.active?.view === null ? view : undefined);
   let projects: Projects | undefined = $state.raw();
   let projectsState: ProjectsState = $state.raw(NO_PROJECTS);
   /** What was named at start has been opened, or nothing was. */
@@ -150,7 +155,23 @@
 
   const commandContext: CommandContext = {
     get view() {
-      return shownFile ? view : undefined;
+      return textView;
+    },
+    get viewed() {
+      const { active } = tabsState;
+      const document = active?.view ? tabs?.documentOf(active.id) : undefined;
+      if (!document || !active) return undefined;
+      void changes;
+      // What was undone in the text shows there.
+      const undone = (isInText: boolean): void => {
+        if (isInText) void tabs?.showDetails(active.id);
+      };
+      return {
+        canUndo: document.canUndo,
+        canRedo: document.canRedo,
+        undo: () => undone(document.undo()),
+        redo: () => undone(document.redo()),
+      };
     },
     get file() {
       if (!tabs || !projects) return undefined;
@@ -171,6 +192,7 @@
         previousTab: goOn(() => t.previousTab()),
         canMoveAcross: shownFile !== null && t.canMoveAcross(),
         moveAcross: goOn(() => t.moveAcross()),
+        showDetails: (across?: boolean) => goOn(() => t.showDetails(undefined, across))(),
       };
     },
     get projects() {
@@ -248,6 +270,34 @@
     showSettings: () => settingsDialog.open(),
   };
 
+  // Views (M4_PLAN section 3.9)
+
+  /** Goes up with each change of a document that a view shows in the half that is used. */
+  let changes = $state(0);
+  $effect(() => {
+    const { active } = tabsState;
+    const document = active?.view ? tabs?.documentOf(active.id) : undefined;
+    let count = 0;
+    return document?.watch(() => (changes = ++count));
+  });
+
+  const viewIn = (half: HalfName): HTMLElement | null =>
+    mainPane.querySelector<HTMLElement>(`[data-half="${half}"] [data-view]`);
+
+  /** Puts the focus in the view of a half. Unless it is new there, a field may keep it. */
+  function focusView(half: HalfName, isNew = false): void {
+    const shown = viewIn(half);
+    const now = document.activeElement;
+    if (!isNew && (shown?.contains(now) || focusIsKept() || typesOn(now))) return;
+    shown?.focus({ preventScroll: true });
+  }
+
+  /** Puts the focus in what the half that is used shows, if anything. */
+  function focusShown(): void {
+    if (textView) textView.focus();
+    else if (shownFile) focusView(tabsState.half);
+  }
+
   // The layout (M3_PLAN section 3.8)
 
   /** Changes what shows around the page, or how wide it is. The reader stays where they are. */
@@ -262,7 +312,7 @@
     // What had the focus may have gone, and nothing else has taken it.
     const isGone = (e: Element | null): boolean => e === null || !isDisplayed(e);
     const now = document.activeElement;
-    if (shownFile && isGone(focused) && (now === document.body || isGone(now))) view?.focus();
+    if (isGone(focused) && (now === document.body || isGone(now))) focusShown();
   }
 
   function showPane(name: PaneName, shown: boolean): void {
@@ -302,8 +352,10 @@
         element,
         focus() {
           tabs?.use(half);
-          if (!tabsState.halves[half].active || !views) return focusFirst(element, "button");
-          views[half].focus();
+          const { active } = tabsState.halves[half];
+          if (!active || !views) return focusFirst(element, "button");
+          if (active.view) viewIn(half)?.focus();
+          else views[half].focus();
           return true;
         },
       };
@@ -386,21 +438,14 @@
     return project !== null && (path === null || placeIn(project.root, path) !== null);
   }
 
-  /** The place of the file in the project, if it is in it. */
-  const shownPlace = $derived.by(() => {
-    const path = shownFile?.path ?? null;
+  /** The place of a file in the project, if it is in it. */
+  function projectPlace(file: FileState | null): string | null {
     const { project } = projectsState;
-    return project && path !== null ? placeIn(project.root, path) : null;
-  });
+    return project && file && file.path !== null ? placeIn(project.root, file.path) : null;
+  }
+  const shownPlace = $derived(projectPlace(shownFile));
   /** Where the file is: in the project from its folder on, the whole path if it is elsewhere. */
   const shownPath = $derived(shownPlace ?? shownFile?.path ?? null);
-
-  /** When the shown scene takes place. */
-  const shownMoment = $derived(
-    shownPlace === null || !projectsState.project
-      ? null
-      : momentOf(shownPlace, stats.metadata?.tags ?? [], projectsState.project.items, projectsState.project.moments),
-  );
 
   const lookUpLinks = async (path: string, targets: readonly string[]): Promise<Lookup | null> =>
     (await projects?.lookUp(path, targets)) ?? null;
@@ -454,6 +499,7 @@
           })
         : undefined,
       defaultsFor,
+      focusView,
     );
     views = ready;
     tabs = opened;
@@ -612,6 +658,32 @@
   onfocus={() => projects?.windowFocused()}
 />
 
+{#snippet details(tab: TabState, ids: string)}
+  {const shown = $derived(tabs?.documentOf(tab.id))}
+  {#if shown && projects}
+    <DetailsPanel
+      document={shown}
+      {ids}
+      path={projectPlace(tab.file)}
+      {indexed}
+      lookUp={lookUpLinks}
+      findEntries={async (query, types) => (await projects?.findEntries(query, types)) ?? []}
+      lookAtMentions={async (path) => (await projects?.lookAtMentions(path)) ?? null}
+      readCards={async (paths) => (await projects?.readCards(paths)) ?? []}
+      momentOf={(path, tags) => momentOf(path, tags, projectsState.project?.items ?? [], projectsState.project?.moments ?? [])}
+      onopen={(path, across) => void projects?.openAt(path, across)}
+      onlinks={(from, to, bond, change) => void projects?.changeLinks(from, to, bond, change)}
+      moments={projectsState.project?.moments ?? []}
+      onmoment={async (name) => (projects ? projects.changeMoments({ add: name }) : null)}
+      onkind={async (name, other) => (await projects?.addRelationship(name, other)) ?? null}
+      onnamekind={async (path, kind) => (await projects?.addNameKind(path, kind)) ?? null}
+      onrename={async (path, name, names) => (projects ? projects.renameEntry(path, name, names) : false)}
+      onnamechange={async (path, before, next) => (projects ? projects.changeNames(path, before, next) : "unasked")}
+      onrankchange={async (path, change) => (projects ? projects.changeRank(path, change) : "unasked")}
+    />
+  {/if}
+{/snippet}
+
 <div class={["shell", focusMode && "focused"]} style:grid-template-columns={focusMode ? undefined : columns}>
   <header class="header">
     <div class="file-commands">
@@ -721,6 +793,18 @@
             <DebugPanel {view} {stats} file={tabs} fileState={shownFile ?? NO_FILE} shown={debugShown} />
           </div>
         {/if}
+        {const shown = $derived(tabsState.halves[half].active)}
+        {#if shown?.view}
+          {#key shown.id}
+            <ViewPage tab={shown.id} label={`Details of ${nameOf(shown.file)}`}>
+              <div class="view-head">
+                <h2>{nameOf(shown.file)}</h2>
+                <button type="button" title={DETAILS.keys[0]} onclick={() => void tabs?.showDetails(shown.id)}>Show the text</button>
+              </div>
+              {@render details(shown, `view-${half}`)}
+            </ViewPage>
+          {/key}
+        {/if}
         {#if started && half === 0 && !projectsState.project && tabsState.tabs.length === 0}
           <StartScreen
             projects={projectsState}
@@ -774,7 +858,7 @@
     <div id="information-part" role="tabpanel" aria-labelledby={`information-${settings.information}`}>
       {#if settings.information === "style"}
         <StylePanel
-          view={shownFile ? view : undefined}
+          view={textView}
           {style}
           {paragraphs}
           follows={shownFile !== null && isInProject(shownFile.path)}
@@ -796,30 +880,21 @@
         {:else}
           <p class="muted">Open a project to see its moments.</p>
         {/if}
-      {:else if shownFile && view && projects}
-        {#key tabsState.active?.id}
-          <DetailsPanel
-            {view}
-            metadata={stats.metadata}
-            revision={stats.revision}
-            path={shownPlace}
-            {indexed}
-            lookUp={lookUpLinks}
-            findEntries={async (query, types) => (await projects?.findEntries(query, types)) ?? []}
-            lookAtMentions={async (path) => (await projects?.lookAtMentions(path)) ?? null}
-            readCards={async (paths) => (await projects?.readCards(paths)) ?? []}
-            moment={shownMoment}
-            onopen={(path, across) => void projects?.openAt(path, across)}
-            onlinks={(from, to, bond, change) => void projects?.changeLinks(from, to, bond, change)}
-            moments={projectsState.project?.moments ?? []}
-            onmoment={async (name) => (projects ? projects.changeMoments({ add: name }) : null)}
-            onkind={async (name, other) => (await projects?.addRelationship(name, other)) ?? null}
-            onnamekind={async (path, kind) => (await projects?.addNameKind(path, kind)) ?? null}
-            onrename={async (path, name, names) => (projects ? projects.renameEntry(path, name, names) : false)}
-            onnamechange={async (path, before, next) => (projects ? projects.changeNames(path, before, next) : "unasked")}
-            onrankchange={async (path, change) => (projects ? projects.changeRank(path, change) : "unasked")}
-          />
-        {/key}
+      {:else if tabsState.active?.view}
+        <p class="muted">The details of this file show in its tab.</p>
+      {:else if tabsState.active}
+        <!-- With the mouse, the key for the other half works as it does for files. -->
+        <button
+          type="button"
+          class="in-tab"
+          title={`${DETAILS.keys[0]}. With Ctrl, in the other half of the window`}
+          disabled={!isAvailable(DETAILS, commandContext)}
+          onclick={(e) => {
+            if (e.ctrlKey || e.metaKey) void commandContext.file?.showDetails(true);
+            else DETAILS.run(commandContext);
+          }}>{DETAILS.label}</button
+        >
+        {#key tabsState.active.id}{@render details(tabsState.active, "details")}{/key}
       {:else}
         <p class="muted">Open a file to see what it says about itself.</p>
       {/if}
@@ -924,10 +999,10 @@
   ask={(question) => askDialog.ask(question)}
   onrestore={restore}
   onforget={(copy) => forgetCopy(copy.key)}
-  onclosed={() => shownFile && view?.focus()}
+  onclosed={focusShown}
 />
-<AboutDialog bind:this={aboutDialog} version={engine} onclosed={() => shownFile && view?.focus()} />
-<SettingsDialog bind:this={settingsDialog} {projects} project={projectsState.project} onclosed={() => shownFile && view?.focus()} />
+<AboutDialog bind:this={aboutDialog} version={engine} onclosed={focusShown} />
+<SettingsDialog bind:this={settingsDialog} {projects} project={projectsState.project} onclosed={focusShown} />
 <TextLinks
   bind:this={textLinks}
   {views}
@@ -960,6 +1035,40 @@
 
   .hidden {
     display: none;
+  }
+
+  .in-tab,
+  .view-head button {
+    font: inherit;
+    font-size: 0.8rem;
+    padding: 0.2rem 0.6rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--paper);
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  .in-tab {
+    margin-bottom: 0.9rem;
+  }
+
+  .view-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-bottom: 1rem;
+  }
+
+  .view-head h2 {
+    margin: 0;
+    font-size: 1.3rem;
+    overflow-wrap: anywhere;
+  }
+
+  .view-head button {
+    flex: none;
   }
 
   /* Only the page. The find bar still opens above it. */

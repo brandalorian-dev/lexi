@@ -13,6 +13,8 @@ function setup(defaultsFor?: (path: string | null) => StyleValues) {
   const pages: [FakeView | null, FakeView | null] = [null, null];
   /** Whether each document that the left page has shown was to get the focus. */
   const focuses: boolean[] = [];
+  /** Whether the view was new, each time that one was to get the focus. */
+  const viewFocuses: boolean[] = [];
   let state: TabsState = NO_TABS;
   const tabs = new Tabs<FakeView>(
     [
@@ -38,6 +40,7 @@ function setup(defaultsFor?: (path: string | null) => StyleValues) {
     (s) => (state = s),
     copies,
     defaultsFor,
+    (_half, isNew) => viewFocuses.push(isNew),
   );
   const view = (): FakeView => {
     const shown = pages[state.half];
@@ -57,7 +60,7 @@ function setup(defaultsFor?: (path: string | null) => StyleValues) {
   const open = async (...names: string[]): Promise<void> => {
     for (const name of names) await tabs.openNamed(`/${name}.md`);
   };
-  return { disk, copies, tabs, asked, answers, made, view, row, id, open, state: () => state, page: () => pages[state.half], pages, focuses };
+  return { disk, copies, tabs, asked, answers, made, view, row, id, open, state: () => state, page: () => pages[state.half], pages, focuses, viewFocuses };
 }
 
 beforeEach(() => {
@@ -1344,5 +1347,147 @@ describe("a crash", () => {
     expect(t.row()).toBe("a.md [a.md (restored)]");
     expect(t.view().text).toBe("more of a");
     expect(t.made[0]!.text).toBe("text of a!");
+  });
+});
+
+describe("the details of a file in a tab", () => {
+  /** The rows as `row`, with a + after the name of a view. */
+  const rows = (t: ReturnType<typeof setup>): string =>
+    t
+      .state()
+      .halves.filter((h) => h.tabs.length > 0)
+      .map(({ tabs, active }) =>
+        tabs
+          .map((tab) => tab.file.name.replace(".md", "") + (tab.view ? "+" : ""))
+          .map((name, i) => (tabs[i] === active ? `[${name}]` : name))
+          .join(" "),
+      )
+      .join(" | ");
+  const viewId = (t: ReturnType<typeof setup>): number => t.state().tabs.find((tab) => tab.view)?.id ?? -1;
+
+  it("shows in the place of the page, once for each file", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    await t.tabs.show(t.id("a.md"));
+    await t.tabs.showDetails();
+    expect(rows(t)).toBe("a [a+] b");
+    expect(t.page()).toBeNull();
+    expect(t.state().active?.file.path).toBe("/a.md");
+    expect(t.tabs.documentOf(viewId(t))).toBe(t.made[0]);
+    // From there to the text, and back.
+    await t.tabs.showDetails();
+    expect(rows(t)).toBe("[a] a+ b");
+    expect(t.view().text).toBe("text of a");
+    await t.tabs.showDetails();
+    expect(rows(t)).toBe("a [a+] b");
+  });
+
+  it("opens in the other half, and moves there", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    await t.tabs.showDetails(undefined, true);
+    expect(rows(t)).toBe("a [b] | [b+]");
+    expect(t.pages[0]?.text).toBe("text of b");
+    expect(t.pages[1]).toBeNull();
+    await t.tabs.moveAcross();
+    expect(rows(t)).toBe("a b [b+]");
+    await t.tabs.show(t.id("b.md"));
+    await t.tabs.showDetails(undefined, true);
+    expect(rows(t)).toBe("a [b] | [b+]");
+  });
+
+  it("keeps the document when the tab with its text closes, and saves it", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    await t.tabs.show(t.id("a.md"));
+    await t.tabs.showDetails();
+    await t.tabs.closeTab(t.id("a.md"));
+    expect(rows(t)).toBe("[a+] b");
+    const document = t.made[0]!;
+    expect(document.destroyed).toBe(false);
+    document.type("!");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(t.disk.files.get("/a.md")).toBe("text of a!");
+    // Ctrl+S is for it too.
+    document.type("?");
+    await t.tabs.save();
+    expect(t.disk.files.get("/a.md")).toBe("text of a!?");
+    // Opened again it is the same one.
+    await t.tabs.openNamed("/a.md");
+    expect(t.view()).toBe(document);
+    expect(rows(t)).toBe("a+ [a] b");
+    await t.tabs.closeTab();
+    await t.tabs.closeTab(viewId(t));
+    expect(rows(t)).toBe("[b]");
+    expect(document.destroyed).toBe(true);
+  });
+
+  it("asks before the last tab of a text without a file closes, and shows what it asks about", async () => {
+    const t = setup();
+    await t.tabs.newFile();
+    t.view().type("x");
+    await t.tabs.showDetails();
+    const text = t.state().tabs.find((tab) => !tab.view)!.id;
+    await t.tabs.closeTab(text);
+    expect(t.asked).toHaveLength(0);
+    await t.open("b");
+    t.answers.push(null);
+    await t.tabs.closeTab(viewId(t));
+    expect(t.asked).toHaveLength(1);
+    expect(t.state().active?.view).toBe("details");
+    t.answers.push("discard");
+    await t.tabs.closeTab(viewId(t));
+    expect(rows(t)).toBe("[b]");
+  });
+
+  it("asks when the window closes, though no tab has the text", async () => {
+    const t = setup();
+    await t.tabs.newFile();
+    await t.tabs.showDetails();
+    const document = t.made[0]!;
+    await t.tabs.closeTab(t.state().tabs.find((tab) => !tab.view)!.id);
+    document.type("x");
+    t.answers.push(null);
+    expect(await t.tabs.mayClose()).toBe(false);
+    expect(t.asked).toHaveLength(1);
+  });
+
+  it("follows and closes with its file", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    await t.tabs.show(t.id("a.md"));
+    await t.tabs.showDetails();
+    await t.tabs.closeTab(t.id("a.md"));
+    t.disk.files.delete("/a.md");
+    await t.tabs.relocate(["/a.md"], "/", async () => ({ moves: new Map([["/a.md", null]]), links: [] }), () => {});
+    expect(rows(t)).toBe("[b]");
+    expect(t.made[0]!.destroyed).toBe(true);
+  });
+
+  it("comes back with the project, also without a tab for the text", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    await t.tabs.showDetails(undefined, true);
+    await t.tabs.closeTab(t.id("b.md"));
+    const records = t.tabs.records();
+    expect(records.tabs.map((r) => [r.path, r.half, r.view])).toEqual([
+      ["/a.md", 0, undefined],
+      ["/b.md", 1, "details"],
+    ]);
+    const again = setup();
+    await again.tabs.restore(records);
+    expect(rows(again)).toBe("[a] | [b+]");
+    expect(again.tabs.documentOf(viewId(again))?.text).toBe("text of b");
+    await again.tabs.showDetails();
+    expect(rows(again)).toBe("[a] | b+ [b]");
+  });
+
+  it("gives the focus to the view", async () => {
+    const t = setup();
+    await t.open("a");
+    await t.tabs.showDetails();
+    expect(t.viewFocuses).toEqual([true]);
+    await t.tabs.save();
+    expect(t.viewFocuses).toEqual([true, false]);
   });
 });

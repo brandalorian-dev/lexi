@@ -61,7 +61,7 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
     nextTab: vi.fn(),
     previousTab: vi.fn(),
     canMoveAcross: true,
-    moveAcross: vi.fn(),
+    moveAcross: vi.fn(), showDetails: vi.fn(),
   };
   const toggleDebugPanel = vi.fn();
   const focusToolbar = vi.fn();

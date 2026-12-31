@@ -6,6 +6,10 @@
 // its own. The second one shows only while it has tabs. The commands are about the half that
 // was used last. A file has one tab, in one of them.
 //
+// A tab can also hold a view: the details of a file, with more room (M4_PLAN section 3.9). It
+// shows the document of that file, which there is only once. So a document can be open behind
+// its view without a tab of its own; it is saved, followed and asked about like all others.
+//
 // Nothing here knows Tauri, Svelte or the engine, so the rules are tested without them
 // (tabs.test.ts).
 
@@ -26,7 +30,7 @@ import {
 import { fullPath } from "./project";
 import { NO_COPIES, type Copy, type CopyStore } from "./recovery";
 import type { StyleValues } from "./engine";
-import type { Spot, TabRecord, TabRecords } from "./session";
+import type { Spot, TabRecord, TabRecords, ViewKind } from "./session";
 
 /** What is needed from an open document. */
 export interface TabDocument extends DocumentView {
@@ -52,6 +56,8 @@ export interface TabPage<D> {
 export interface TabState {
   readonly id: number;
   readonly half: Half;
+  /** What it shows of the file, if not its text. */
+  readonly view: ViewKind | null;
   readonly file: FileState;
   /** The next file clicked in the Explorer replaces it. */
   readonly temporary: boolean;
@@ -109,18 +115,31 @@ export interface Relocated {
 /** Of a command that never waits for the user. */
 const BRIEF = { isBrief: true };
 
-interface Tab<D> {
+interface TabBase<D> {
   readonly id: number;
+  /** The document that it shows: of a view that of its file, or else itself. */
+  readonly text: TextTab<D>;
+  half: Half;
+  temporary: boolean;
+}
+
+interface TextTab<D> extends TabBase<D> {
+  readonly view: null;
   readonly document: D;
   readonly file: DocumentFile;
-  half: Half;
   state: FileState;
-  temporary: boolean;
   /** Its file is read when it shows for the first time. This is how it was left. */
   asleep: { spot: Spot | null } | null;
 }
 
+interface ViewTab<D> extends TabBase<D> {
+  readonly view: ViewKind;
+}
+
+type Tab<D> = TextTab<D> | ViewTab<D>;
+
 export class Tabs<D extends TabDocument> {
+  /** Those in the two rows. */
   private tabs: Array<Tab<D>> = [];
   /** What the page of each half shows. */
   private shown: [Tab<D> | null, Tab<D> | null] = [null, null];
@@ -156,12 +175,14 @@ export class Tabs<D extends TabDocument> {
     private readonly copies: CopyStore = NO_COPIES,
     /** The style that a file follows, or a text without one. */
     private readonly defaultsFor: (path: string | null) => StyleValues = () => ({}),
+    /** Puts the focus in the view that a half shows; unless it is `isNew`, a field may keep it. */
+    private readonly focusView: (half: Half, isNew: boolean) => void = () => {},
   ) {}
 
   destroy(): void {
     clearTimeout(this.timer);
     // Not `discard`: nobody has decided about the text.
-    for (const tab of this.tabs) this.release(tab);
+    for (const text of this.texts) this.release(text);
     this.tabs = [];
     this.shown = [null, null];
   }
@@ -169,6 +190,11 @@ export class Tabs<D extends TabDocument> {
   /** The tab that shows in the half that is used. */
   private get active(): Tab<D> | null {
     return this.shown[this.half];
+  }
+
+  /** All open documents, also those that only a view shows. */
+  private get texts(): Array<TextTab<D>> {
+    return [...new Set(this.tabs.map((t) => t.text))];
   }
 
   /** The tabs of a half, in order. */
@@ -241,19 +267,31 @@ export class Tabs<D extends TabDocument> {
   restore({ tabs, active, beside }: TabRecords): Promise<void> {
     return this.command(async () => {
       const identities = await Promise.all(tabs.map((t) => this.backend.identity(t.path)));
-      const added: Array<Tab<D>> = [];
-      const made = tabs.map((record, i) => {
-        const identity = identities[i] ?? record.path;
-        if ([...this.tabs, ...added].some((t) => t.file.has(identity))) return undefined;
-        const tab = this.make(undefined, record.half);
-        tab.file.expect(record.path, identity);
-        tab.asleep = { spot: record.spot };
-        tab.temporary = record.temporary;
-        added.push(tab);
-        return tab;
+      const known = this.texts;
+      const textOf = ({ path, half, spot }: TabRecord, i: number): [TextTab<D>, isNew: boolean] => {
+        const identity = identities[i] ?? path;
+        const open = known.find((t) => t.file.has(identity));
+        if (open) return [open, false];
+        const text = this.make(undefined, half);
+        text.file.expect(path, identity);
+        text.asleep = { spot };
+        known.push(text);
+        return [text, true];
+      };
+      const made: Array<Tab<D> | undefined> = tabs.map((record, i) => {
+        if (record.view) return undefined;
+        const [text, isNew] = textOf(record, i);
+        text.temporary ||= isNew && record.temporary;
+        return isNew ? text : undefined;
       });
+      // Then the views, whose files may have no tab of their own.
+      for (const [i, record] of tabs.entries()) {
+        if (!record.view) continue;
+        const [text] = textOf(record, i);
+        if (![...this.tabs, ...made].some((t) => t !== undefined && t.view === record.view && t.text === text)) made[i] = this.makeView(record.view, text, record.half);
+      }
       // Together: with only some of them a half could be empty, which would close it.
-      this.tabs.push(...added);
+      this.tabs.push(...made.filter((t) => t !== undefined));
       // The one that was used is not among them if it had no file.
       const first = made[active] ?? made[beside] ?? this.tabs[0];
       const second = first && (made.find((t, i) => t && t.half !== first.half && i === beside) ?? this.row(otherThan(first.half))[0]);
@@ -265,12 +303,13 @@ export class Tabs<D extends TabDocument> {
 
   /** The tabs with a file, to restore them later. */
   records(): TabRecords {
-    const named = this.inOrder().filter((t) => t.state.path !== null);
+    const named = this.inOrder().filter((t) => t.text.state.path !== null);
     const record = (tab: Tab<D>): TabRecord => ({
-      path: tab.state.path ?? "",
+      path: tab.text.state.path ?? "",
       half: tab.half,
       temporary: tab.temporary,
-      spot: tab.asleep ? tab.asleep.spot : tab.document.spot,
+      spot: tab.view ? null : tab.asleep ? tab.asleep.spot : tab.document.spot,
+      ...(tab.view && { view: tab.view }),
     });
     const placeOf = (tab: Tab<D> | null): number => (tab ? named.indexOf(tab) : -1);
     return { tabs: named.map(record), active: placeOf(this.active), beside: placeOf(this.shown[otherThan(this.half)]) };
@@ -284,8 +323,8 @@ export class Tabs<D extends TabDocument> {
   /** Opens text that has no file, in place of the shown text if that has none either. */
   openText(text: string): Promise<void> {
     return this.command(async () => {
-      if (this.active?.state.path !== null) await this.addUntitled();
-      await this.active?.file.openText(text);
+      if (this.active?.view !== null || this.active.state.path !== null) await this.addUntitled();
+      await this.active?.text.file.openText(text);
     });
   }
 
@@ -297,7 +336,7 @@ export class Tabs<D extends TabDocument> {
     let isKept = false;
     await this.command(async () => {
       const identity = copy.path === null ? null : await this.backend.identity(copy.path);
-      const open = identity === null ? undefined : this.tabs.find((t) => t.file.has(identity));
+      const open = identity === null ? undefined : this.texts.find((t) => t.file.has(identity));
       if (open && !open.asleep && !open.file.isSafe) {
         // It has been written in since: the text goes beside it, without the file.
         const name = this.freeName(`${copy.name} (restored)`);
@@ -309,10 +348,35 @@ export class Tabs<D extends TabDocument> {
       isKept = await tab.file.restore(copy, async () => {
         if (!open) return this.add(tab);
         tab.asleep = null;
-        await this.activate(tab);
+        await this.showText(tab);
       });
     });
     return isKept;
+  }
+
+  /**
+   * Shows the details of a file, by its tab, in a tab of their own; from there, its text.
+   * `across`: in the half that is not used now.
+   */
+  showDetails(id = this.active?.id, across = false): Promise<void> {
+    return this.command(async () => {
+      const tab = this.find(id);
+      if (!tab) return;
+      if (tab.view) {
+        await this.showText(tab.text);
+        return;
+      }
+      const half = across ? otherThan(tab.half) : tab.half;
+      const open = this.tabs.find((t) => t.view === "details" && t.text === tab);
+      if (!open) await this.add(this.makeView("details", tab, half));
+      else if (across && open.half !== half && this.canMoveAcross(open.id)) await this.moveNow(open);
+      else await this.activate(open);
+    }, BRIEF);
+  }
+
+  /** The document that a tab shows, or whose details it shows. */
+  documentOf(id: number): D | undefined {
+    return this.find(id)?.text.document;
   }
 
   show(id: number): Promise<void> {
@@ -373,7 +437,11 @@ export class Tabs<D extends TabDocument> {
   closeTab(id = this.active?.id): Promise<void> {
     return this.command(async () => {
       const tab = this.find(id);
-      if (!tab || !(await tab.file.mayClose())) return;
+      if (!tab) return;
+      const { text } = tab;
+      // As long as something else shows the document, nothing gets lost.
+      const isLast = this.tabs.every((t) => t === tab || t.text !== text);
+      if (isLast && !(await text.file.mayClose())) return;
       await this.remove(tab);
     });
   }
@@ -388,39 +456,39 @@ export class Tabs<D extends TabDocument> {
       if (!(await this.settleOrResume())) return;
       closed = true;
       before();
-      const { tabs } = this;
+      const { texts } = this;
       this.tabs = [];
       for (const half of [1, 0] as const) {
         this.shown[half] = null;
         this.pages[half].show(null, false);
       }
       this.emit();
-      for (const tab of tabs) this.discard(tab);
+      for (const text of texts) this.discard(text);
     });
     return closed;
   }
 
   save(id = this.active?.id): Promise<void> {
-    return this.command(async () => this.find(id)?.file.save());
+    return this.command(async () => this.find(id)?.text.file.save());
   }
 
   saveAs(id = this.active?.id): Promise<void> {
     return this.command(async () => {
       const tab = this.find(id);
-      const path = tab?.state.path;
-      await tab?.file.saveAs();
-      if (tab && tab.state.path !== path) this.keep(tab.id);
+      const path = tab?.text.state.path;
+      await tab?.text.file.saveAs();
+      if (tab && tab.text.state.path !== path) this.keep(tab.id);
     });
   }
 
   /** Answers a conflict of the shown file that autosave found. */
   resolve(id = this.active?.id): Promise<void> {
-    return this.command(async () => this.find(id)?.file.resolve());
+    return this.command(async () => this.find(id)?.text.file.resolve());
   }
 
   /** Runs `work` with autosave of the shown document and all commands off. */
   undisturbed(work: () => Promise<void>): Promise<void> {
-    return this.command(async () => this.active?.file.undisturbed(work));
+    return this.command(async () => this.active?.text.file.undisturbed(work));
   }
 
   /**
@@ -432,7 +500,7 @@ export class Tabs<D extends TabDocument> {
     await this.command(async () => {
       may = await this.settleOrResume(last);
       // What the user has given up must not come back at the next start.
-      if (may) await Promise.all(this.tabs.map((t) => t.file.dropCopy()));
+      if (may) await Promise.all(this.texts.map((t) => t.file.dropCopy()));
     });
     return may;
   }
@@ -442,10 +510,10 @@ export class Tabs<D extends TabDocument> {
    * something is worked out from what is on disk. The focus stays where it is.
    */
   async saveIn(root: string): Promise<void> {
-    if (this.tabs.every((tab) => tab.asleep || tab.file.isSafe)) return;
+    if (this.texts.every((tab) => tab.asleep || tab.file.isSafe)) return;
     await this.command(async () => {
       const identity = await this.backend.identity(root).catch(() => root);
-      const open = this.tabs.filter((tab) => !tab.asleep && tab.file.within(root, identity) !== null);
+      const open = this.texts.filter((tab) => !tab.asleep && tab.file.within(root, identity) !== null);
       for (const tab of open) await tab.file.saveQuietly();
     }, { focuses: false });
   }
@@ -476,20 +544,20 @@ export class Tabs<D extends TabDocument> {
         this.backend.identity(root).catch(() => root),
         ...paths.map((p) => this.identityOfItem(p)),
       ]);
-      const placeOf = (tab: Tab<D>): { at: string; rest: string } | null => {
+      const placeOf = (tab: TextTab<D>): { at: string; rest: string } | null => {
         for (const [i, at] of paths.entries()) {
           const rest = tab.file.within(at, identities[i] ?? at);
           if (rest !== null) return { at, rest };
         }
         return null;
       };
-      const held: Array<{ tab: Tab<D>; at: string; rest: string }> = [];
-      const linked: Array<Tab<D>> = [];
+      const held: Array<{ tab: TextTab<D>; at: string; rest: string }> = [];
+      const linked: Array<TextTab<D>> = [];
       // Each is read as soon as it is held, so that what another program changes from then on
       // shows, also while the user is asked about the next. None waits for another.
       const reads: Array<Promise<void>> = [];
       try {
-        for (const tab of this.tabs) {
+        for (const tab of this.texts) {
           if (!placeOf(tab)) continue;
           if (!(await tab.file.hold())) return;
           // Asked again: the user may have saved the text as another file.
@@ -500,10 +568,10 @@ export class Tabs<D extends TabDocument> {
           } else tab.file.release();
         }
         // Lexi changes no links in a file outside the project that one in it only leads to.
-        const isOurs = (tab: Tab<D>): boolean => tab.file.isReallyIn(rootIdentity);
-        const isMoving = (tab: Tab<D>): boolean => held.some((h) => h.tab === tab);
+        const isOurs = (tab: TextTab<D>): boolean => tab.file.isReallyIn(rootIdentity);
+        const isMoving = (tab: TextTab<D>): boolean => held.some((h) => h.tab === tab);
         const changing = new Set(changed);
-        for (const tab of this.tabs) {
+        for (const tab of this.texts) {
           const place = tab.file.within(root, rootIdentity);
           if (tab.asleep || isMoving(tab) || place === null || !isOurs(tab)) continue;
           const canChange = changing.has(place) || tab.file.linkNames.length > 0;
@@ -518,7 +586,7 @@ export class Tabs<D extends TabDocument> {
         const ours = new Set(held.filter((h) => isOurs(h.tab)).map((h) => h.tab));
         ran = true;
         const { moves, links, moment = null, along = () => null } = await run([...names]);
-        const gone = new Set<Tab<D>>();
+        const gone = new Set<TextTab<D>>();
         // Read at the same time, and taken over in this order.
         const follow: Array<Promise<() => void>> = [];
         for (const tab of linked) {
@@ -548,7 +616,8 @@ export class Tabs<D extends TabDocument> {
         failure = { error };
       } finally {
         await Promise.all(reads);
-        for (const tab of [...held.map((h) => h.tab), ...linked]) if (this.tabs.includes(tab)) tab.file.release();
+        const open = new Set(this.texts);
+        for (const tab of [...held.map((h) => h.tab), ...linked]) if (open.has(tab)) tab.file.release();
       }
     }, { focuses: false });
     if (failure) throw failure.error;
@@ -571,7 +640,7 @@ export class Tabs<D extends TabDocument> {
         this.lookAfter = false;
         const files = this.appeared;
         // Those not read yet are when they show.
-        for (const tab of this.tabs.filter((t) => !t.asleep)) {
+        for (const tab of this.texts.filter((t) => !t.asleep)) {
           if (!this.busy && (await tab.file.look(files))) continue;
           if (this.busy) {
             // When the command is done.
@@ -600,7 +669,7 @@ export class Tabs<D extends TabDocument> {
    */
   async changeDocument(path: string, change: (document: D) => Promise<string | null>): Promise<string | null | false> {
     const identity = await this.backend.identity(path).catch(() => path);
-    const tab = this.tabs.find((t) => !t.asleep && t.file.within(path, identity) === "");
+    const tab = this.texts.find((t) => !t.asleep && t.file.within(path, identity) === "");
     if (!tab) return false;
     const { revision } = tab.document;
     const error = await change(tab.document);
@@ -632,17 +701,17 @@ export class Tabs<D extends TabDocument> {
   use(half: Half): void {
     if (half === this.half || this.row(half).length === 0) return;
     // A value being typed for the document that was used until now.
-    this.active?.document.commitField();
+    this.active?.text.document.commitField();
     this.half = half;
     this.emit();
   }
 
   /** To call when the style that the files follow may have changed. */
   restyle(): void {
-    for (const tab of this.tabs) this.setDefaults(tab);
+    for (const text of this.texts) this.setDefaults(text);
   }
 
-  private setDefaults({ document, state }: Tab<D>): void {
+  private setDefaults({ document, state }: TextTab<D>): void {
     document.setDefaults(this.defaultsFor(state.path));
   }
 
@@ -650,7 +719,7 @@ export class Tabs<D extends TabDocument> {
     if (this.message !== null) {
       this.message = null;
       this.emit();
-    } else this.active?.file.dismissMessage();
+    } else this.active?.text.file.dismissMessage();
   }
 
   // Opening
@@ -661,7 +730,7 @@ export class Tabs<D extends TabDocument> {
 
   /** The name, with a number if a tab has it already. */
   private freeName(name: string): string {
-    const names = new Set(this.tabs.map((t) => t.state.name));
+    const names = new Set(this.texts.map((t) => t.state.name));
     let free = name;
     for (let n = 2; names.has(free); n++) free = `${name} ${n}`;
     return free;
@@ -671,7 +740,13 @@ export class Tabs<D extends TabDocument> {
   private async openPath(path: string, temporary: boolean, across: boolean | "ifNew" = false): Promise<void> {
     const half = across && this.tabs.length > 0 ? otherThan(this.half) : this.half;
     const identity = await this.backend.identity(path);
-    const open = this.tabs.find((t) => t.file.has(identity));
+    const open = this.texts.find((t) => t.file.has(identity));
+    if (open && !this.tabs.includes(open)) {
+      open.half = half;
+      open.temporary = temporary && !open.state.dirty && !open.state.conflict;
+      await this.showText(open);
+      return;
+    }
     if (open) {
       if (!temporary) this.keep(open.id);
       if (across === true && open.half !== half && this.canMoveAcross(open.id)) await this.moveNow(open);
@@ -690,14 +765,19 @@ export class Tabs<D extends TabDocument> {
     }
   }
 
-  private make(name?: string, half = this.half): Tab<D> {
+  private makeView(view: ViewKind, text: TextTab<D>, half: Half): ViewTab<D> {
+    return { id: ++this.lastId, view, text, half, temporary: false };
+  }
+
+  private make(name?: string, half = this.half): TextTab<D> {
     const document = this.create();
     const file = new DocumentFile(
       document,
       this.backend,
       async (question) => {
-        // The user must see the text that the question is about.
-        await this.activate(tab);
+        // The user must see what the question is about: the text, or its view if that is all.
+        const seen = this.tabs.includes(tab) ? tab : this.tabs.find((t) => t.text === tab);
+        if (this.active?.text !== tab && seen) await this.activate(seen);
         return this.ask(question);
       },
       (state) => {
@@ -707,11 +787,23 @@ export class Tabs<D extends TabDocument> {
         this.emit();
       },
       name,
-      (identity) => this.tabs.some((t) => t !== tab && t.file.has(identity)),
+      (identity) => this.texts.some((t) => t !== tab && t.file.has(identity)),
       (copy) => (copy ? this.copies.keep(tab.id, copy) : this.copies.drop(tab.id)),
     );
     const state = { ...NO_FILE, ...(name !== undefined && { name }) };
-    const tab: Tab<D> = { id: ++this.lastId, half, document, file, state, temporary: false, asleep: null };
+    const tab: TextTab<D> = {
+      id: ++this.lastId,
+      view: null,
+      half,
+      document,
+      file,
+      state,
+      temporary: false,
+      asleep: null,
+      get text() {
+        return tab;
+      },
+    };
     document.onChange = () => file.documentChanged();
     return tab;
   }
@@ -726,18 +818,18 @@ export class Tabs<D extends TabDocument> {
     const row = this.row(tab.half);
     // Asked only now: it may have been written in while the file was read.
     const old = tab.temporary ? row.find((t) => t.temporary) : undefined;
-    const unused = active && tab.state.path !== null && this.isUnused(active) ? active : undefined;
+    const unused = active && tab.text !== active && tab.text.state.path !== null && this.isUnused(active) ? active : undefined;
     const replaced = old ?? unused;
     const beside = replaced ?? active ?? row.at(-1);
     const index = beside ? this.tabs.indexOf(beside) : this.tabs.length - 1;
     this.tabs.splice(replaced ? index : index + 1, replaced ? 1 : 0, tab);
     this.half = tab.half;
     this.display(tab.half, tab);
-    if (replaced) this.discard(replaced);
+    if (replaced) this.letGo(replaced);
   }
 
   private isUnused(tab: Tab<D>): boolean {
-    return tab.state.path === null && tab.file.isSafe && tab.document.markdown() === "";
+    return tab.view === null && tab.state.path === null && tab.file.isSafe && tab.document.markdown() === "";
   }
 
   // Showing
@@ -771,22 +863,35 @@ export class Tabs<D extends TabDocument> {
     return this.bring(tab);
   }
 
+  /** Shows the text of a document, with a tab for it if only a view has shown it so far. */
+  private async showText(text: TextTab<D>): Promise<boolean> {
+    if (this.tabs.includes(text)) return this.activate(text);
+    if (text.asleep) return this.wake(text, () => this.add(text));
+    await this.add(text);
+    return true;
+  }
+
   /** Shows a tab in its half, whichever half is used. */
   private async bring(tab: Tab<D>): Promise<boolean> {
-    if (tab.asleep) return this.wake(tab, tab.asleep.spot);
+    if (tab.text.asleep) {
+      return this.wake(tab.text, async () => {
+        await this.endInput();
+        this.display(tab.half, tab);
+      });
+    }
     await this.endInput();
     this.display(tab.half, tab);
     return true;
   }
 
-  private async wake(tab: Tab<D>, spot: Spot | null): Promise<boolean> {
+  /** Reads the file of a tab, and then lets `show` show it. */
+  private async wake(tab: TextTab<D>, show: () => Promise<void>): Promise<boolean> {
     const path = tab.state.path ?? "";
     try {
       await tab.file.read(path, async () => {
-        if (spot) tab.document.comeBackTo(spot);
-        await this.endInput();
+        if (tab.asleep?.spot) tab.document.comeBackTo(tab.asleep.spot);
         tab.asleep = null;
-        this.display(tab.half, tab);
+        await show();
       });
       return true;
     } catch (error) {
@@ -794,7 +899,7 @@ export class Tabs<D extends TabDocument> {
       this.message = `${fileName(path)} could not be opened: ${reason(error)}`;
       // A drive that is away may come back; a deleted file does not.
       if (error instanceof FileError && error.kind === "missing") {
-        this.tabs = this.tabs.filter((t) => t !== tab);
+        this.tabs = this.tabs.filter((t) => t.text !== tab);
         this.discard(tab);
       }
       this.emit();
@@ -806,7 +911,7 @@ export class Tabs<D extends TabDocument> {
   private async showNear(half: Half, index: number): Promise<void> {
     const row = this.row(half);
     for (const tab of [...row.slice(index), ...row.slice(0, index).reverse()]) {
-      if (!tab.asleep) return this.display(tab.half, tab);
+      if (!tab.text.asleep) return this.display(tab.half, tab);
       // Nothing may be typed into the old document while the file is read.
       this.display(tab.half, null);
       if (await this.bring(tab)) return;
@@ -818,8 +923,8 @@ export class Tabs<D extends TabDocument> {
 
   private display(half: Half, tab: Tab<D> | null): void {
     this.shown[half] = tab;
-    if (tab) this.setDefaults(tab);
-    this.pages[half].show(tab?.document ?? null, half === this.half && !this.leavesFocus);
+    if (tab) this.setDefaults(tab.text);
+    this.pages[half].show(tab && !tab.view ? tab.document : null, half === this.half && !this.leavesFocus);
     this.emit();
   }
 
@@ -834,14 +939,14 @@ export class Tabs<D extends TabDocument> {
       for (const t of tab ? [...this.tabs, tab] : this.tabs) t.half = 0;
       this.shown = [tab, null];
       this.half = 0;
-      this.pages[0].show(tab?.document ?? null, true);
+      this.pages[0].show(tab && !tab.view ? tab.document : null, true);
     }
   }
 
   /** Text that is still being written belongs to the document that is shown now. */
   private async endInput(): Promise<void> {
-    await this.active?.document.finishComposition();
-    this.active?.document.commitField();
+    await this.active?.text.document.finishComposition();
+    this.active?.text.document.commitField();
   }
 
   // Closing
@@ -851,45 +956,50 @@ export class Tabs<D extends TabDocument> {
     this.tabs = this.tabs.filter((t) => t !== tab);
     if (tab === this.shown[tab.half]) await this.showNear(tab.half, index);
     else this.emit();
-    this.discard(tab);
+    this.letGo(tab);
   }
 
-  /** Closes tabs whose files are gone, without asking. */
-  private async removeAll(gone: ReadonlySet<Tab<D>>): Promise<void> {
+  /** To call when a tab is out of its row: its document goes too, unless something shows it. */
+  private letGo({ text }: Tab<D>): void {
+    if (!this.texts.includes(text)) this.discard(text);
+  }
+
+  /** Closes the tabs of files that are gone, without asking. */
+  private async removeAll(gone: ReadonlySet<TextTab<D>>): Promise<void> {
     const places = this.shown.map((shown) => {
       const row = shown ? this.row(shown.half) : [];
-      return { shown, index: row.slice(0, shown ? row.indexOf(shown) : 0).filter((t) => !gone.has(t)).length };
+      return { shown, index: row.slice(0, shown ? row.indexOf(shown) : 0).filter((t) => !gone.has(t.text)).length };
     });
-    this.tabs = this.tabs.filter((t) => !gone.has(t));
+    this.tabs = this.tabs.filter((t) => !gone.has(t.text));
     // The half that is used last, as it gets the focus.
     for (const { shown, index } of this.half === 0 ? places.reverse() : places) {
-      if (shown && gone.has(shown)) await this.showNear(shown.half, index);
+      if (shown && gone.has(shown.text)) await this.showNear(shown.half, index);
     }
     this.emit();
     for (const tab of gone) this.discard(tab);
   }
 
-  private discard(tab: Tab<D>): void {
+  private discard(tab: TextTab<D>): void {
     void tab.file.dropCopy();
     this.release(tab);
   }
 
-  private release(tab: Tab<D>): void {
+  private release(tab: TextTab<D>): void {
     tab.file.destroy();
     tab.document.destroy();
   }
 
   private async settleOrResume(last?: () => Promise<void>): Promise<boolean> {
     const may = await this.settleAll(last);
-    if (!may) for (const tab of this.tabs) tab.file.resume();
+    if (!may) for (const text of this.texts) text.file.resume();
     return may;
   }
 
   private async settleAll(last?: () => Promise<void>): Promise<boolean> {
     /** The user gave these up, as they were then. */
-    const givenUp = new Map<Tab<D>, number>();
-    const isDone = (tab: Tab<D>): boolean => tab.file.isSafe || givenUp.get(tab) === tab.document.revision;
-    let tab = this.tabs[0];
+    const givenUp = new Map<TextTab<D>, number>();
+    const isDone = (tab: TextTab<D>): boolean => tab.file.isSafe || givenUp.get(tab) === tab.document.revision;
+    let tab = this.texts[0];
     for (;;) {
       if (tab) {
         if (!(await tab.file.mayClose())) return false;
@@ -901,7 +1011,7 @@ export class Tabs<D extends TabDocument> {
       // What was started in the shown document meanwhile counts as a change to it.
       await this.endInput();
       // Again if one was written in while another was saved.
-      tab = this.tabs.find((t) => !isDone(t));
+      tab = this.texts.find((t) => !isDone(t));
     }
   }
 
@@ -939,8 +1049,9 @@ export class Tabs<D extends TabDocument> {
       done();
       // Another document is there to be written in. Otherwise the find bar may keep it.
       if (focuses) {
-        if (this.active === shown) shown?.document.returnFocus();
-        else this.active?.document.focus();
+        if (this.active?.view) this.focusView(this.half, this.active !== shown);
+        else if (this.active === shown) shown?.text.document.returnFocus();
+        else this.active?.text.document.focus();
       }
       if (this.lookAfter) void this.look(this.appeared);
     }
@@ -951,7 +1062,10 @@ export class Tabs<D extends TabDocument> {
     // A file may have gone into the project or out of it.
     this.restyle();
     const states = new Map(
-      this.inOrder().map((t): [Tab<D>, TabState] => [t, { id: t.id, half: t.half, file: t.state, temporary: t.temporary }]),
+      this.inOrder().map((t): [Tab<D>, TabState] => [
+        t,
+        { id: t.id, half: t.half, view: t.view, file: t.text.state, temporary: t.temporary },
+      ]),
     );
     const halfState = (half: Half): HalfState => {
       const shown = this.shown[half];
@@ -963,7 +1077,7 @@ export class Tabs<D extends TabDocument> {
       active: halves[this.half].active,
       halves,
       half: this.half,
-      picking: this.picking || this.tabs.some((t) => t.state.picking),
+      picking: this.picking || this.texts.some((t) => t.state.picking),
       message: this.message,
     });
   }
