@@ -9,11 +9,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use lexi_core::Style;
 use lexi_core::markdown::{HeaderProblem, HeaderStyle};
 use lexi_core::metadata::{EARLIER, same_moment};
 use lexi_core::style::Setting;
 use lexi_core::yaml::{self, Value};
+use lexi_core::{Metadata, Style};
 
 use crate::file::{self, Expect, FileError};
 use crate::names::{compare, disk_name, folded, same_name};
@@ -188,7 +188,9 @@ pub struct Folder {
     pub items: Vec<Item>,
     /// The user decides the order, not the names.
     pub own_order: bool,
-    /// The tags in its `folder.yaml`.
+    /// The abstract in its `folder.yaml`.
+    pub summary: Option<String>,
+    /// The tags there.
     pub tags: Vec<String>,
     /// What could not be read, each kind once.
     pub problems: Vec<FolderProblem>,
@@ -545,8 +547,8 @@ pub(crate) fn read_folder(
     let mut title = None;
     if let Some(at) = folder_file {
         match read_folder_file(&entries[at].1.path()) {
-            Ok((read, tags)) => {
-                folder.tags = tags;
+            Ok((read, about)) => {
+                (folder.summary, folder.tags) = (about.summary, about.tags);
                 match read {
                     Ok(read) => (order, title) = read,
                     Err(problem) => folder.add_problem(problem),
@@ -646,11 +648,11 @@ pub(crate) fn moments_in(settings: &Settings) -> Option<Vec<String>> {
 /// The `order` and `title` in a `folder.yaml`.
 type OrderAndTitle = Result<(Option<Vec<String>>, Option<String>), FolderProblem>;
 
-/// Those, and the tags, which can be read also if the order cannot.
-fn read_folder_file(path: &Path) -> Result<(OrderAndTitle, Vec<String>), FolderProblem> {
+/// Those, and what it says about the folder, which can be read also if the order cannot.
+fn read_folder_file(path: &Path) -> Result<(OrderAndTitle, Metadata), FolderProblem> {
     let settings = Settings::read(path).map_err(|_| FolderProblem::Order)?;
-    let tags = settings.metadata().metadata.tags;
-    Ok((order_and_title(&settings), tags))
+    let about = settings.metadata().metadata;
+    Ok((order_and_title(&settings), about))
 }
 
 /// The `order` and `title` in one that is read already.

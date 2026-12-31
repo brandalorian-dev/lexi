@@ -3,7 +3,7 @@
   // tags and links, and for an entry of the Compendium the form with its names, fields,
   // keywords and relationships. Every change is one undo step and is
   // saved with the file. App.svelte makes another one of these for each document.
-  import { tick, untrack } from "svelte";
+  import { untrack } from "svelte";
   import {
     ALWAYS,
     EARLIER,
@@ -26,7 +26,6 @@
     isShowable,
     linksOf,
     otherSide,
-    wordsIn,
     type Bond,
     type EntryType,
     type FileLinks,
@@ -53,6 +52,7 @@
   import { setPanelIds } from "./panelIds";
   import type { NameOutcome } from "./projects";
   import type { RankChange } from "./renaming";
+  import WordsField from "./WordsField.svelte";
   import RelationsPart from "./RelationsPart.svelte";
 
   interface Props {
@@ -229,26 +229,6 @@
 
   function setWords(entry: WordEntry, words: string[]): Promise<boolean> {
     return change(() => shown.changeMetadata((ed, now) => ed.setWords(entry, words, now)));
-  }
-
-  function takeWords(field: HTMLInputElement, entry: WordEntry): void {
-    const added = wordsIn(field.value);
-    if (added.length === 0) return;
-    field.value = "";
-    void setWords(entry, [...(metadata?.[entry] ?? []), ...added]);
-  }
-
-  function onWordKey(e: KeyboardEvent & { currentTarget: HTMLInputElement }, entry: WordEntry): void {
-    if (isInputMethodKey(e) || (e.key !== "Enter" && e.key !== ",")) return;
-    e.preventDefault();
-    takeWords(e.currentTarget, entry);
-  }
-
-  async function dropWord(entry: WordEntry, index: number): Promise<void> {
-    await setWords(entry, (metadata?.[entry] ?? []).filter((_, i) => i !== index));
-    // The button is gone, and would take the focus with it.
-    await tick();
-    document.getElementById(id(entry))?.focus();
   }
 
   // Links
@@ -434,38 +414,6 @@
     return true;
   }
 </script>
-
-{#snippet words(entry: WordEntry, label: string, hint: string)}
-  <div class="part">
-    <label for={id(entry)}>{label}</label>
-    {#if metadata && metadata[entry].length > 0}
-      <ul class="words" aria-label={label}>
-        {#each metadata[entry] as word, i (i)}
-          <li>
-            {word}
-            <button
-              type="button"
-              class="drop"
-              aria-label={`Remove ${word}`}
-              title="Remove"
-              disabled={!isUsable(entry)}
-              onclick={() => dropWord(entry, i)}>×</button
-            >
-          </li>
-        {/each}
-      </ul>
-    {/if}
-    <input
-      id={id(entry)}
-      type="text"
-      placeholder={hint}
-      autocomplete="off"
-      disabled={!isUsable(entry)}
-      onkeydown={(e) => onWordKey(e, entry)}
-      onchange={(e) => takeWords(e.currentTarget, entry)}
-    />
-  </div>
-{/snippet}
 
 {#snippet name(file: ProjectFile)}
   {#if isShowable(file)}
@@ -662,8 +610,24 @@
       ontake={(text) => change(() => shown.changeMetadata((ed, now) => ed.setSummary(text, now)))}
     />
   </div>
-  {#if form}{@render words("keywords", "Keywords", "Add a word that leads here")}{/if}
-  {@render words("tags", "Tags", "Add a tag")}
+  {#if form}
+    <WordsField
+      id={id("keywords")}
+      label="Keywords"
+      hint="Add a word that leads here"
+      words={metadata?.keywords ?? []}
+      disabled={!isUsable("keywords")}
+      onset={(words) => setWords("keywords", words)}
+    />
+  {/if}
+  <WordsField
+    id={id("tags")}
+    label="Tags"
+    hint="Add a tag"
+    words={metadata?.tags ?? []}
+    disabled={!isUsable("tags")}
+    onset={(words) => setWords("tags", words)}
+  />
 
   {#if links}
     <div class="part linked">
@@ -759,24 +723,6 @@
 
   .then {
     margin: 0 0 0.6rem;
-  }
-
-  .words {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.3rem;
-    margin-bottom: 0.35rem;
-  }
-
-  .words li {
-    display: flex;
-    align-items: center;
-    max-width: 100%;
-    overflow-wrap: anywhere;
-    padding-left: 0.45rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background: var(--paper);
   }
 
   .links li {

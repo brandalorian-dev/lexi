@@ -26,11 +26,11 @@ export function followSpot(spot: Spot, before: readonly string[], after: readonl
   return { caret: follow(spot.caret), top: spot.top && follow(spot.top) };
 }
 
-/** What a tab can show of a file besides its text: what it says about itself. */
-export type ViewKind = "details";
+/** What a tab can show besides a text: what a file says about itself, or the cards of a folder. */
+export type ViewKind = "details" | "cards";
 
 export interface TabRecord {
-  /** The file on disk. */
+  /** The file on disk, or the folder whose cards it shows. */
   readonly path: string;
   /** The half of the window it is in. */
   readonly half: 0 | 1;
@@ -106,7 +106,7 @@ export function readSession(value: unknown, root: string): Session | null {
         half: t.half === 1 ? 1 : 0,
         temporary: t.temporary === true,
         spot: readSpot(t.spot),
-        ...(t.view === "details" && { view: t.view }),
+        ...((t.view === "details" || t.view === "cards") && { view: t.view }),
       })),
     active: typeof active === "number" ? active : -1,
     beside: typeof beside === "number" ? beside : -1,

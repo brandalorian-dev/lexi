@@ -55,7 +55,8 @@ pub struct ItemData {
     path: String,
     kind: &'static str,
     fixed: bool,
-    /// Those of a folder.
+    /// Those of a folder, as its abstract is.
+    summary: Option<String>,
     tags: Vec<String>,
     items: Vec<ItemData>,
     problems: Vec<&'static str>,
@@ -80,6 +81,7 @@ impl From<Item> for ItemData {
             path: item.path,
             fixed: item.fixed,
             problems: problems(&folder),
+            summary: folder.summary,
             tags: folder.tags,
             items: folder.items.into_iter().map(Self::from).collect(),
         }

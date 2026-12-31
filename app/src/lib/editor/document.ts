@@ -2,6 +2,7 @@
 // selection, and what the page needs to show it again as it was. It lives as long as its
 // tab; the page (view.ts) shows one document at a time.
 
+import type { AboutChange } from "../cards";
 import {
   blocks,
   Editor,
@@ -281,6 +282,13 @@ export class OpenDocument implements DocumentView, DetailedDocument {
   /** Lets the file take place at one of the moments of the project, or at none. */
   setMoment(moment: string | null, moments: readonly string[]): string | null {
     return this.changeMetadata((editor, now) => editor.setMoment(moment ?? undefined, [...moments], now));
+  }
+
+  /** Its abstract or its tags. */
+  setAbout(change: AboutChange): string | null {
+    return this.changeMetadata((editor, now) =>
+      "summary" in change ? editor.setSummary(change.summary, now) : editor.setWords("tags", [...change.tags], now),
+    );
   }
 
   /** That is one undo step, whether a page shows the document or not. */

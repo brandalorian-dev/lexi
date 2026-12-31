@@ -251,6 +251,20 @@ function setup() {
         if (content !== undefined) disk.files.set(file, `${content}@${moment};`);
         return did(content === undefined ? [] : [[path, path]]);
       }),
+    changeAbout: (root, path, change) =>
+      undoable(root, async () => {
+        const file = `${root}/${path}`;
+        const content = disk.files.get(file);
+        const summary = "summary" in change ? change.summary : "";
+        if (content !== undefined) {
+          disk.files.set(file, `${content}~${summary}~`);
+          return did([[path, path]]);
+        }
+        const into = (of: readonly ProjectItem[]): ProjectItem[] =>
+          of.map((i) => (i.path === path ? { ...i, summary } : { ...i, items: into(i.items) }));
+        projects.set(root, { ...get(root), items: into(get(root).items) });
+        return did([]);
+      }),
     lookAtEntry: async (_root, path) => entries.get(path) ?? null,
     lookAtMembers: async () => [...entries.values()],
     lookAtLinksInto: async (_root, paths) => {
@@ -1801,5 +1815,156 @@ describe("a project in two windows", () => {
     expect(t.state()).toMatchObject({ project: null });
     expect(t.state().message).toMatch(/open in another window/);
     expect(t.row()).toBe("");
+  });
+});
+
+describe("the cards of a folder", () => {
+  const ONE = "Publications/One";
+  const PART = `${ONE}/Part`;
+
+  async function cards(folder = ONE) {
+    const t = setup();
+    await t.p.open("/Saga");
+    await t.p.showCardsOf(folder);
+    t.p.goOnIn("cards");
+    return t;
+  }
+
+  it("show also in the tree, and what was selected in them stays", async () => {
+    const t = setup();
+    await t.p.open("/Saga");
+    t.p.toggle("Publications");
+    t.p.select("Publications");
+    await t.p.showCardsOf(ONE);
+    expect(t.state()).toMatchObject({ cards: ONE, inCards: true });
+    expect([...t.state().open]).toEqual(expect.arrayContaining(["Publications", ONE]));
+    expect(t.selected()).toEqual([ONE]);
+    // The folder itself is not on a card, so no command is about it.
+    expect(t.p.possible.rename).toBe(false);
+    t.p.selectCard(START);
+    expect(t.p.possible.rename).toBe(true);
+    await t.tabs.openNamed(`/Saga/${END}`);
+    expect(t.state()).toMatchObject({ cards: null, inCards: false });
+    t.p.select(START);
+    await t.p.showCards();
+    expect(t.state().cards).toBe(ONE);
+    expect(t.selected()).toEqual([START]);
+  });
+
+  it("lead into a folder and back to its card", async () => {
+    const t = await cards();
+    t.p.selectCard(PART);
+    await t.p.showCards();
+    expect(t.state().cards).toBe(PART);
+    expect(t.selected()).toEqual([PART]);
+    expect(t.p.canShowCards).toBe(false);
+    await t.p.showCardsOf("Publications");
+    expect(t.selected()).toEqual([ONE]);
+    // The key for the cards shows the text of a file.
+    await t.p.showCardsOf(ONE);
+    t.p.selectCard(START);
+    await t.p.showCards();
+    expect(t.view().text).toBe(t.disk.files.get(`/Saga/${START}`));
+  });
+
+  it("are selected among themselves, also if the folder is closed in the tree", async () => {
+    const t = await cards();
+    t.p.selectCard(START);
+    t.p.selectCard(END, "range");
+    expect(t.selected()).toEqual([START, PART, END]);
+    t.p.selectCard(PART, "toggle");
+    expect(t.selected()).toEqual([START, END]);
+    t.p.hideCards(new Set([START]));
+    expect(t.selected()).toEqual([START]);
+    t.p.toggle(ONE);
+    expect(t.selected()).toEqual([]);
+    t.p.selectCard(END, "toggle");
+    expect(t.selected()).toEqual([END]);
+    expect(t.state().open.has(ONE)).toBe(true);
+  });
+
+  it("stay with what is left when some are moved away", async () => {
+    const t = await cards();
+    const { focus } = t.state();
+    t.p.selectCard(START);
+    await t.p.moveTo({ folder: PART, place: null });
+    expect(t.item(PART).items.map((i) => i.name)).toContain("Start");
+    expect(t.selected()).toEqual([PART]);
+    expect(t.state().cards).toBe(ONE);
+    expect(t.state().focus).toBe(focus + 1);
+    await t.p.undo();
+    expect(t.selected()).toEqual([START]);
+    // In their order they stay selected.
+    await t.p.step("down");
+    expect(t.item(ONE).items.map((i) => i.name)).toEqual(["Part", "Start", "End?"]);
+    expect(t.selected()).toEqual([START]);
+  });
+
+  it("get new files behind the selected one, and stay", async () => {
+    const t = await cards();
+    t.p.selectCard(PART);
+    await t.p.newFile();
+    expect(t.state().naming).toMatchObject({ at: "cards", place: { folder: ONE, after: PART } });
+    await t.p.finishNaming("New");
+    expect(t.state().cards).toBe(ONE);
+    expect(t.selected()).toEqual([`${ONE}/New.md`]);
+    t.p.rename();
+    expect(t.state().naming).toMatchObject({ at: "cards" });
+    const { focus } = t.state();
+    t.p.cancelNaming();
+    expect(t.state().focus).toBe(focus + 1);
+    // From the tree the field is there.
+    t.p.goOnIn("tree");
+    t.p.rename();
+    expect(t.state().naming).toMatchObject({ at: "tree" });
+    t.p.cancelNaming();
+    // It goes with the cards.
+    t.p.goOnIn("cards");
+    t.p.rename();
+    await t.tabs.openNamed(`/Saga/${START}`);
+    expect(t.state().naming).toBeNull();
+  });
+
+  it("have abstracts, which can be undone", async () => {
+    const t = await cards();
+    expect(t.p.canEditAbstract).toBe(false);
+    t.p.selectCard(PART);
+    t.p.editAbstract();
+    expect(t.state().writing).toEqual({ path: PART });
+    expect(await t.p.setAbout(PART, { summary: "At sea" })).toBeNull();
+    t.p.endAbstract(false);
+    expect(t.state().writing).toBeNull();
+    expect(t.item(PART).summary).toBe("At sea");
+    expect(t.state().last?.text).toBe("Changed the abstract of Part");
+    expect(t.selected()).toEqual([PART]);
+    await t.p.undo();
+    expect(t.item(PART).summary).toBeNull();
+
+    const before = t.disk.files.get(`/Saga/${START}`);
+    await t.p.setAbout(START, { summary: "A storm" });
+    expect(t.disk.files.get(`/Saga/${START}`)).toBe(`${before}~A storm~`);
+    await t.p.undo();
+    // Of the selected card it goes through its document.
+    t.p.selectCard(START);
+    const id = (t.tabs as unknown as { active: { id: number } }).active.id;
+    await t.tabs.attach(id, `/Saga/${START}`);
+    await t.p.setAbout(START, { summary: "A calm" });
+    expect(t.tabs.documentOf(id)?.text).toBe(`${before}~A calm~`);
+    expect(t.state().last).toBeNull();
+    expect(t.selected()).toEqual([START]);
+  });
+
+  it("take an abstract also while another command runs", async () => {
+    const t = await cards();
+    const { relocate } = t.tabs;
+    let tries = 0;
+    t.tabs.relocate = async (...args) => {
+      if (tries++ === 0) return false;
+      return relocate.apply(t.tabs, args);
+    };
+    const setting = t.p.setAbout(PART, { summary: "Late" });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await setting).toBeNull();
+    expect(t.item(PART).summary).toBe("Late");
   });
 });

@@ -1529,3 +1529,161 @@ describe("the details of a file in a tab", () => {
     expect(t.viewFocuses).toEqual([true, false]);
   });
 });
+
+describe("the cards of a folder", () => {
+  const folders = (t: ReturnType<typeof setup>): string =>
+    t.state().tabs.map((tab) => `${tab.folder ?? tab.file.path}${tab.folder !== null && tab.file.path !== null ? ` (${tab.file.path})` : ""}`).join(", ");
+  const nothing = (): void => {};
+
+  it("have one tab, in which another folder takes their place", async () => {
+    const t = setup();
+    await t.open("a");
+    await t.tabs.showCards("/One");
+    expect(folders(t)).toBe("/a.md, /One");
+    expect(t.state().active).toMatchObject({ view: "cards", folder: "/One", file: { path: null } });
+    expect(t.page()).toBeNull();
+    expect(t.viewFocuses).toEqual([true]);
+    await t.tabs.showCards("/One/Part", true);
+    expect(folders(t)).toBe("/a.md, /One/Part");
+    await t.tabs.show(t.id("a.md"));
+    // From somewhere else a tab that shows the folder is taken.
+    await t.tabs.showCards("/One/Part");
+    expect(folders(t)).toBe("/a.md, /One/Part");
+    await t.tabs.show(t.id("a.md"));
+    await t.tabs.showCards("/Two");
+    expect(folders(t)).toBe("/a.md, /Two, /One/Part");
+    await t.tabs.closeTab();
+    expect(folders(t)).toBe("/a.md, /One/Part");
+  });
+
+  it("take the place of an untitled text that nobody has written in", async () => {
+    const t = setup();
+    await t.tabs.newFile();
+    await t.tabs.showCards("/One");
+    expect(folders(t)).toBe("/One");
+  });
+
+  it("have the document of the selected card behind them, which is saved", async () => {
+    const t = setup();
+    await t.tabs.showCards("/One");
+    const { id } = t.state().active!;
+    expect(await t.tabs.attach(id, "/a.md")).toBe(true);
+    expect(folders(t)).toBe("/One (/a.md)");
+    const a = t.tabs.documentOf(id)!;
+    expect(t.page()).toBeNull();
+    a.type(" more");
+    expect(t.state().active?.file.dirty).toBe(true);
+    await t.tabs.attach(id, "/b.md");
+    expect(folders(t)).toBe("/One (/b.md)");
+    expect(t.disk.files.get("/a.md")).toBe("text of a more");
+    expect(a.destroyed).toBe(true);
+    const b = t.tabs.documentOf(id)!;
+    b.type("!");
+    await t.tabs.attach(id, null);
+    expect(folders(t)).toBe("/One");
+    expect([t.disk.files.get("/b.md"), b.destroyed]).toEqual(["text of b!", true]);
+    // One that is not there is none.
+    expect(await t.tabs.attach(id, "/gone.md")).toBe(true);
+    expect(folders(t)).toBe("/One");
+    expect(t.state().message).toBeNull();
+  });
+
+  it("leave what is being typed alone when that document opens", async () => {
+    const t = setup();
+    await t.tabs.showCards("/One");
+    const { id } = t.state().active!;
+    await t.tabs.attach(id, "/a.md");
+    const commit = vi.spyOn(t.tabs.documentOf(id)!, "commitField");
+    await t.tabs.attach(id, "/b.md");
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it("share a document that has a tab of its own", async () => {
+    const t = setup();
+    await t.open("a");
+    const a = t.view();
+    await t.tabs.showCards("/One");
+    const { id } = t.state().active!;
+    await t.tabs.attach(id, "/a.md");
+    expect(t.tabs.documentOf(id)).toBe(a);
+    await t.tabs.attach(id, "/b.md");
+    expect(a.destroyed).toBe(false);
+    // The text of the card gets a tab, and the cards keep it too.
+    await t.tabs.openNamed("/b.md");
+    expect(folders(t)).toBe("/a.md, /One (/b.md), /b.md");
+    await t.tabs.closeTab();
+    expect(folders(t)).toBe("/a.md, /One (/b.md)");
+    await t.tabs.showDetails();
+    expect(t.state().active).toMatchObject({ view: "details", file: { path: "/b.md" } });
+    await t.tabs.showTextOf(id);
+    expect(t.state().active).toMatchObject({ view: null, file: { path: "/b.md" } });
+  });
+
+  it("leave a tab to a text that cannot be saved", async () => {
+    const t = setup();
+    await t.tabs.showCards("/One");
+    const { id } = t.state().active!;
+    await t.tabs.attach(id, "/a.md");
+    t.tabs.documentOf(id)!.type("!");
+    t.disk.files.set("/a.md", "of another program");
+    await t.tabs.attach(id, "/b.md");
+    expect(folders(t)).toBe("/One (/b.md), /a.md");
+    expect(t.state().tabs[1]?.file).toMatchObject({ dirty: true });
+    // One in which nothing was written goes with its file.
+    t.disk.files.delete("/b.md");
+    await t.tabs.look([]);
+    await t.tabs.attach(id, null);
+    expect(folders(t)).toBe("/One, /a.md");
+  });
+
+  it("save and ask before they close", async () => {
+    const t = setup();
+    await t.tabs.showCards("/One");
+    const { id } = t.state().active!;
+    await t.tabs.attach(id, "/a.md");
+    t.tabs.documentOf(id)!.type("!");
+    await t.tabs.closeTab();
+    expect(t.row()).toBe("");
+    expect(t.disk.files.get("/a.md")).toBe("text of a!");
+    await t.tabs.showCards("/One");
+    await t.tabs.closeTab();
+    expect([t.row(), t.asked]).toEqual(["", []]);
+  });
+
+  it("follow their folder, and close when it is gone", async () => {
+    const t = setup();
+    await t.open("c");
+    await t.tabs.showCards("/One/Part");
+    const { id } = t.state().active!;
+    await t.tabs.attach(id, "/a.md");
+    const move = (from: string, to: string | null) => t.tabs.relocate([from], "/", async () => ({ moves: new Map([[from, to]]), links: [] }), nothing);
+    await move("/On", "/Off");
+    await move("/One", "/Two");
+    expect(folders(t)).toBe("/c.md, /Two/Part (/a.md)");
+    // Its file alone.
+    await move("/a.md", null);
+    expect(folders(t)).toBe("/c.md, /Two/Part");
+    await t.tabs.attach(id, "/b.md");
+    const b = t.tabs.documentOf(id)!;
+    await move("/Two", null);
+    expect(folders(t)).toBe("/c.md");
+    expect(b.destroyed).toBe(true);
+    expect(t.row()).toBe("[c.md]");
+  });
+
+  it("come back in the next session", async () => {
+    const t = setup();
+    await t.open("a");
+    await t.tabs.showCards("/One");
+    await t.tabs.attach(t.state().active!.id, "/b.md");
+    const records = t.tabs.records();
+    expect(records.tabs.map((r) => [r.path, r.view])).toEqual([
+      ["/a.md", undefined],
+      ["/One", "cards"],
+    ]);
+    const next = setup();
+    await next.tabs.restore(records);
+    expect(folders(next)).toBe("/a.md, /One");
+    expect(next.state().active?.folder).toBe("/One");
+  });
+});

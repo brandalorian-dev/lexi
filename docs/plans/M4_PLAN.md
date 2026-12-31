@@ -1,6 +1,6 @@
 # M4 plan: Compendium and linking (0.2)
 
-Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Steps 1 to 8 done (ADR-0018 and ADR-0019 accepted on 2026-12-29). Links follow their files since step 3, the Information pane shows them since step 4, and they are written and followed in the text since step 6. The names and keywords of entries are underlined since step 7, and the details of a file can have a tab of their own since step 8. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Steps 1 to 9 done (ADR-0018 and ADR-0019 accepted on 2026-12-29). Links follow their files since step 3, the Information pane shows them since step 4, and they are written and followed in the text since step 6. The names and keywords of entries are underlined since step 7, the details of a file can have a tab of their own since step 8, and a folder shows as cards since step 9. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -195,7 +195,7 @@ fields:
 - **A click opens a linked file** in a tab that stays, and Ctrl+click opens it in the other half, as links in the text will (Q6).
 - **Long lists:** a group shows 20 files at first, with a button for the rest.
 - **It follows the index,** which now tells the window when something in it has changed. So a link that another file gets shows once that file is saved.
-- **Not yet here:** the abstract and tags of a folder. A folder has no place in this pane until cards show it (steps 9 and 10).
+- **The abstract and tags of a folder** show in this pane since step 9, beside its cards (3.10).
 - **Speed:** in the large sample project, with a release build in WSL, the details of the entry that 212 files link to show 28 to 40 ms after the click on it, together with its text (limit 100 ms).
 
 ### 3.6 Compendium (step 5)
@@ -354,6 +354,22 @@ As built in step 8 (all of it Claude's decisions, unless noted):
 - **Commands** are those of the Explorer: new, rename, move, archive, delete, Alt+Up and Alt+Down.
 - **For all folders,** not only Publications. In the Compendium the cards are an overview of the characters. Where names decide the order, dragging makes it the user's own, as in the Explorer.
 - **Opening a card's text:** Enter or a double click, in the same half. With "Open in the other half" the cards stay beside the text.
+
+**As built in step 9** (choices are Claude's unless the plan above says otherwise):
+
+- **To open them:** the button in the row of a folder while the mouse is over it, "Show as cards" in the right-click menu, or Shift+F8. The key works in the whole window: for the selected folder, or the folder of the selected file. On the cards it shows the text of the selected one, so it goes back and forth. F7 stays free for the spelling of M5.
+- **The tab** is called "Part One · Cards" and comes back with the project. Another folder takes the place of the cards that are in use, instead of a tab for each. Cards follow their folder when it is renamed or moved, and close when it is deleted.
+- **One selection.** The cards and the tree have the same one, and the same commands and menu. The commands are about where the user was last: from the cards never about something that is on no card. Showing the cards of a folder opens it in the tree too. A name is typed on the card, and a new file made from the cards does not open but stays a card.
+- **Keys:** the arrow keys, Home and End, with Shift and Ctrl as in the tree. Enter opens a card, and Backspace goes to the folder around these. That folder's card is selected then.
+- **The abstract** is written on the card with Shift+F2, the pencil on the card, or the menu. Leaving the field or Ctrl+Enter takes it, and Escape gives it up. It is one step to undo: of a file whose document is open in its history, of anything else in the status bar.
+- **The selected card has its document open** behind the cards, 0.12 s after it is selected. So Details beside the cards works as for a text, and Ctrl+Z takes back what was changed there. When another card is selected it is saved and closed. If it cannot be saved, because another program changed the file, it gets a tab of its own.
+- **Folders** have their abstract and tags beside the cards. Without a selected card these are those of the folder that shows.
+- **Tags** above the cards say on how many they are, and choosing one leaves only the cards that have it; with several, those that have all. A click on a tag of a card does the same. What does not show is no longer selected. The choice is not kept.
+- **Dropping:** a line shows the place between two cards, and the middle of a folder's card is the folder itself. The folders in the path above take cards too. The Archive has no order, as in the tree.
+- **On disk** nothing is new: the abstract and tags of folders are those of ADR-0018. `Project::change_about` (`operations/metadata.rs`) changes them, and those of files that are not open.
+- **Speed:** in the large sample project, with a release build in WSL, a folder of 40 files shows as cards, with their abstracts and tags, within 33 ms (limit 100 ms), and one of 200 within 73 ms (limit 300 ms).
+- **Limits:** cards cannot be dragged to the tree or to the other half, and the place in the project itself, around Publications and the others, has no cards.
+- **Tests:** `cards.e2e.js` with a real mouse, `cards.test.ts`, the last parts of `tabs.test.ts` and `projects.test.ts`, and `metadata_tests.rs`.
 
 ## 4. Testing
 

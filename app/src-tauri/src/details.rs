@@ -6,7 +6,7 @@ use lexi_core::metadata::{Bond, Field, Times};
 use lexi_project::details::{EntryType, Form, Group, Rank, Used};
 use lexi_project::index::{Index, Listed, Target};
 use lexi_project::name_kinds::Kind as NameKind;
-use lexi_project::operations::LinkChange;
+use lexi_project::operations::{AboutChange, LinkChange};
 use lexi_project::project::{Project, can_be_compendium};
 use lexi_project::relationships::Kind as Relationship;
 use serde::{Deserialize, Serialize};
@@ -329,6 +329,7 @@ pub struct CardData {
     /// Its form, if it is an entry.
     form: Option<&'static str>,
     summary: Option<String>,
+    tags: Vec<String>,
     names: Vec<NameData>,
     fields: Vec<FieldData>,
     history: Vec<PastData>,
@@ -369,6 +370,7 @@ impl CardData {
                 file,
                 form,
                 summary: None,
+                tags: Vec::new(),
                 names: Vec::new(),
                 fields: Vec::new(),
                 history: Vec::new(),
@@ -378,6 +380,7 @@ impl CardData {
             file,
             form,
             summary: metadata.summary.clone(),
+            tags: metadata.tags.clone(),
             names: metadata.names.iter().cloned().map(NameData::from).collect(),
             fields: fields_of(&metadata.fields),
             history: (metadata.history.iter())
@@ -430,6 +433,33 @@ pub fn read_cards(indexes: State<'_, Indexes>, root: &Path, paths: Vec<String>) 
         cards.collect()
     });
     cards.unwrap_or_default()
+}
+
+/// `AboutChange` in `cards.ts`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AboutData {
+    Summary(String),
+    Tags(Vec<String>),
+}
+
+/// Changes the abstract or the tags of a folder, or of a file that is not open.
+#[tauri::command(async)]
+pub fn change_about(
+    indexes: State<'_, Indexes>,
+    root: &Path,
+    path: &str,
+    change: AboutData,
+) -> Result<DoneData, CommandError> {
+    let change = match &change {
+        AboutData::Summary(text) => AboutChange::Summary(text),
+        AboutData::Tags(tags) => AboutChange::Tags(tags),
+    };
+    let done = {
+        let _operating = indexes.operating(root);
+        Project::open(root)?.change_about(path, change)?
+    };
+    Ok(done.into())
 }
 
 /// What to write in a link so that it leads to the file at `path`, or `None` if no link can.

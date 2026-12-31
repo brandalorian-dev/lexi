@@ -329,7 +329,7 @@ impl Editor {
     /// Sets the "tags" or the "keywords".
     #[wasm_bindgen(js_name = setWords)]
     pub fn set_words(&mut self, entry: &str, words: Vec<String>, now: f64) -> Result<(), JsError> {
-        js(self.session.set_words(entry, words, now))
+        js(self.session.set_words(entry, &words, now))
     }
 
     /// Sets the names of an entry. `from` has the number that each has now, or -1; an empty

@@ -10,6 +10,9 @@
 // shows the document of that file, which there is only once. So a document can be open behind
 // its view without a tab of its own; it is saved, followed and asked about like all others.
 //
+// Or it holds the cards of a folder (section 3.10). The document of the card that is selected
+// is open behind them, for the Information pane and for undo; `attach` says which one that is.
+//
 // Nothing here knows Tauri, Svelte or the engine, so the rules are tested without them
 // (tabs.test.ts).
 
@@ -51,6 +54,8 @@ export type Half = 0 | 1;
 /** The page of a half, which shows one document or none, and puts the focus in it if asked. */
 export interface TabPage<D> {
   show(document: D | null, focuses: boolean): void;
+  /** Applies a value still being typed outside the page (`DocumentView.commitField`). */
+  commitField?(): void;
 }
 
 export interface TabState {
@@ -58,6 +63,9 @@ export interface TabState {
   readonly half: Half;
   /** What it shows of the file, if not its text. */
   readonly view: ViewKind | null;
+  /** The path on disk of the folder whose cards it shows, if it shows cards. */
+  readonly folder: string | null;
+  /** Of cards the file whose card is selected, or `NO_FILE`. */
   readonly file: FileState;
   /** The next file clicked in the Explorer replaces it. */
   readonly temporary: boolean;
@@ -117,14 +125,15 @@ const BRIEF = { isBrief: true };
 
 interface TabBase<D> {
   readonly id: number;
-  /** The document that it shows: of a view that of its file, or else itself. */
-  readonly text: TextTab<D>;
+  /** The document that it shows: of a view that of its file, or else itself. Cards can have none. */
+  readonly text: TextTab<D> | null;
   half: Half;
   temporary: boolean;
 }
 
 interface TextTab<D> extends TabBase<D> {
   readonly view: null;
+  readonly text: TextTab<D>;
   readonly document: D;
   readonly file: DocumentFile;
   state: FileState;
@@ -133,10 +142,25 @@ interface TextTab<D> extends TabBase<D> {
 }
 
 interface ViewTab<D> extends TabBase<D> {
-  readonly view: ViewKind;
+  readonly view: "details";
+  readonly text: TextTab<D>;
 }
 
-type Tab<D> = TextTab<D> | ViewTab<D>;
+interface CardsTab<D> extends TabBase<D> {
+  readonly view: "cards";
+  text: TextTab<D> | null;
+  /** Its path on disk. */
+  folder: string;
+}
+
+type Tab<D> = TextTab<D> | ViewTab<D> | CardsTab<D>;
+
+/** Where a file or folder is after its folder `at`, or itself, has gone to `to`. Null if it is not in it. */
+function pathAfter(path: string, at: string, to: string): string | null {
+  if (path === at) return to;
+  const isInside = path.startsWith(at) && /[\\/]/.test(path.charAt(at.length));
+  return isInside ? to + path.slice(at.length) : null;
+}
 
 export class Tabs<D extends TabDocument> {
   /** Those in the two rows. */
@@ -194,7 +218,7 @@ export class Tabs<D extends TabDocument> {
 
   /** All open documents, also those that only a view shows. */
   private get texts(): Array<TextTab<D>> {
-    return [...new Set(this.tabs.map((t) => t.text))];
+    return [...new Set(this.tabs.flatMap((t) => t.text ?? []))];
   }
 
   /** The tabs of a half, in order. */
@@ -266,7 +290,7 @@ export class Tabs<D extends TabDocument> {
    */
   restore({ tabs, active, beside }: TabRecords): Promise<void> {
     return this.command(async () => {
-      const identities = await Promise.all(tabs.map((t) => this.backend.identity(t.path)));
+      const identities = await Promise.all(tabs.map((t) => (t.view === "cards" ? t.path : this.backend.identity(t.path))));
       const known = this.texts;
       const textOf = ({ path, half, spot }: TabRecord, i: number): [TextTab<D>, isNew: boolean] => {
         const identity = identities[i] ?? path;
@@ -287,8 +311,12 @@ export class Tabs<D extends TabDocument> {
       // Then the views, whose files may have no tab of their own.
       for (const [i, record] of tabs.entries()) {
         if (!record.view) continue;
+        if (record.view === "cards") {
+          made[i] = this.makeCards(record.path, record.half);
+          continue;
+        }
         const [text] = textOf(record, i);
-        if (![...this.tabs, ...made].some((t) => t !== undefined && t.view === record.view && t.text === text)) made[i] = this.makeView(record.view, text, record.half);
+        if (![...this.tabs, ...made].some((t) => t !== undefined && t.view === record.view && t.text === text)) made[i] = this.makeView(text, record.half);
       }
       // Together: with only some of them a half could be empty, which would close it.
       this.tabs.push(...made.filter((t) => t !== undefined));
@@ -303,9 +331,10 @@ export class Tabs<D extends TabDocument> {
 
   /** The tabs with a file, to restore them later. */
   records(): TabRecords {
-    const named = this.inOrder().filter((t) => t.text.state.path !== null);
+    const pathOf = (tab: Tab<D>): string | null => (tab.view === "cards" ? tab.folder : tab.text.state.path);
+    const named = this.inOrder().filter((t) => pathOf(t) !== null);
     const record = (tab: Tab<D>): TabRecord => ({
-      path: tab.text.state.path ?? "",
+      path: pathOf(tab) ?? "",
       half: tab.half,
       temporary: tab.temporary,
       spot: tab.view ? null : tab.asleep ? tab.asleep.spot : tab.document.spot,
@@ -324,7 +353,7 @@ export class Tabs<D extends TabDocument> {
   openText(text: string): Promise<void> {
     return this.command(async () => {
       if (this.active?.view !== null || this.active.state.path !== null) await this.addUntitled();
-      await this.active?.text.file.openText(text);
+      await this.active?.text?.file.openText(text);
     });
   }
 
@@ -362,21 +391,111 @@ export class Tabs<D extends TabDocument> {
     return this.command(async () => {
       const tab = this.find(id);
       if (!tab) return;
-      if (tab.view) {
-        await this.showText(tab.text, tab.half);
+      const { text } = tab;
+      if (!text) return;
+      if (tab.view === "details") {
+        await this.showText(text, tab.half);
         return;
       }
       const half = across ? otherThan(tab.half) : tab.half;
-      const open = this.tabs.find((t) => t.view === "details" && t.text === tab);
-      if (!open) await this.add(this.makeView("details", tab, half));
+      const open = this.tabs.find((t) => t.view === "details" && t.text === text);
+      if (!open) await this.add(this.makeView(text, half));
       else if (across && open.half !== half && this.canMoveAcross(open.id)) await this.moveNow(open);
       else await this.activate(open);
     }, BRIEF);
   }
 
+  /** Shows the text of the document that a view is about. */
+  showTextOf(id: number): Promise<void> {
+    return this.command(async () => {
+      const tab = this.find(id);
+      if (tab?.text) await this.showText(tab.text, tab.half);
+    }, BRIEF);
+  }
+
+  /**
+   * Shows the cards of a folder, by its path on disk: in the tab that has them, or else in the
+   * shown one if that has cards. `isInside`: from the cards themselves, which stay where they are.
+   */
+  showCards(folder: string, isInside = false): Promise<void> {
+    return this.command(async () => {
+      const { active } = this;
+      const cards = (t: Tab<D>): t is CardsTab<D> => t.view === "cards" && t.folder === folder;
+      const open = isInside ? undefined : (this.row(this.half).find(cards) ?? this.tabs.find(cards));
+      if (open) await this.activate(open);
+      else if (active?.view === "cards") {
+        await this.leaveText(active);
+        active.folder = folder;
+        this.emit();
+      } else await this.add(this.makeCards(folder, this.half));
+    }, BRIEF);
+  }
+
+  /**
+   * Opens the document at `path` behind the cards of a tab, or none, in place of the one that
+   * was there. That one is saved. False if another command runs: it is to be tried again.
+   */
+  async attach(id: number, path: string | null): Promise<boolean> {
+    let ran = false;
+    const isAttached = (): boolean => {
+      const tab = this.find(id);
+      return tab?.view !== "cards" || (tab.text?.state.path ?? null) === path;
+    };
+    if (isAttached()) return true;
+    await this.command(async () => {
+      ran = true;
+      const tab = this.find(id);
+      if (tab?.view !== "cards" || isAttached()) return;
+      const text = path === null ? null : await this.openBehind(path, tab.half);
+      if (tab.text === text) return;
+      await this.leaveText(tab);
+      tab.text = text;
+      if (text) this.setDefaults(text);
+      this.emit();
+      // The user may be writing the abstract of the new card already.
+    }, { focuses: false, isBrief: true, endsInput: false });
+    return ran;
+  }
+
+  /** A document without a tab of its own, or the one that is open. Null if it cannot be read. */
+  private async openBehind(path: string, half: Half): Promise<TextTab<D> | null> {
+    const identity = await this.backend.identity(path).catch(() => path);
+    const open = this.texts.find((t) => t.file.has(identity));
+    const nothing = async (): Promise<void> => {};
+    if (open) return !open.asleep || (await this.wake(open, nothing)) ? open : null;
+    const text = this.make(undefined, half);
+    try {
+      await text.file.read(path, nothing);
+      return text;
+    } catch {
+      // Opening the card says why.
+      this.discard(text);
+      return null;
+    }
+  }
+
+  /** Takes the document away from the cards of a tab. What cannot be saved gets a tab of its own. */
+  private async leaveText(tab: CardsTab<D>): Promise<void> {
+    const { text } = tab;
+    if (!text) return;
+    const isShown = this.tabs.some((t) => t !== tab && t.text === text);
+    if (!isShown) await text.file.saveQuietly();
+    tab.text = null;
+    if (isShown) return;
+    // Another program can have deleted a file in which nothing was written.
+    const { state } = text;
+    if (text.file.isSafe || (state.conflict === "missing" && !state.dirty)) {
+      this.discard(text);
+      return;
+    }
+    text.half = tab.half;
+    text.temporary = false;
+    this.tabs.splice(this.tabs.indexOf(tab) + 1, 0, text);
+  }
+
   /** The document that a tab shows, or whose details it shows. */
   documentOf(id: number): D | undefined {
-    return this.find(id)?.text.document;
+    return this.find(id)?.text?.document;
   }
 
   show(id: number): Promise<void> {
@@ -439,6 +558,7 @@ export class Tabs<D extends TabDocument> {
       const tab = this.find(id);
       if (!tab) return;
       const { text } = tab;
+      if (!text) return this.remove(tab);
       // As long as something else shows the document, nothing gets lost.
       const isLast = this.tabs.every((t) => t === tab || t.text !== text);
       if (isLast && !(await text.file.mayClose())) return;
@@ -469,26 +589,28 @@ export class Tabs<D extends TabDocument> {
   }
 
   save(id = this.active?.id): Promise<void> {
-    return this.command(async () => this.find(id)?.text.file.save());
+    return this.command(async () => this.find(id)?.text?.file.save());
   }
 
   saveAs(id = this.active?.id): Promise<void> {
     return this.command(async () => {
       const tab = this.find(id);
-      const path = tab?.text.state.path;
-      await tab?.text.file.saveAs();
-      if (tab && tab.text.state.path !== path) this.keep(tab.id);
+      const text = tab?.text;
+      if (!text) return;
+      const { path } = text.state;
+      await text.file.saveAs();
+      if (text.state.path !== path) this.keep(tab.id);
     });
   }
 
   /** Answers a conflict of the shown file that autosave found. */
   resolve(id = this.active?.id): Promise<void> {
-    return this.command(async () => this.find(id)?.text.file.resolve());
+    return this.command(async () => this.find(id)?.text?.file.resolve());
   }
 
   /** Runs `work` with autosave of the shown document and all commands off. */
   undisturbed(work: () => Promise<void>): Promise<void> {
-    return this.command(async () => this.active?.text.file.undisturbed(work));
+    return this.command(async () => this.active?.text?.file.undisturbed(work));
   }
 
   /**
@@ -609,9 +731,11 @@ export class Tabs<D extends TabDocument> {
         while (open.some((tab) => tab.document.composing)) {
           for (const tab of open) await tab.document.finishComposition();
         }
+        const empty = this.moveCards(moves);
         settled();
         for (const move of moved) move();
-        if (gone.size > 0) await this.removeAll(gone);
+        this.emit();
+        if (gone.size + empty.size > 0) await this.removeAll(gone, empty);
       } catch (error) {
         failure = { error };
       } finally {
@@ -622,6 +746,22 @@ export class Tabs<D extends TabDocument> {
     }, { focuses: false });
     if (failure) throw failure.error;
     return ran;
+  }
+
+  /** Lets cards follow their folders. Returns the tabs whose folder is gone. */
+  private moveCards(moves: Moves): Set<Tab<D>> {
+    const gone = new Set<Tab<D>>();
+    // The nearest first: that is where a folder in another one went.
+    const nearest = [...moves].sort(([a], [b]) => b.length - a.length);
+    for (const tab of this.tabs) {
+      if (tab.view !== "cards") continue;
+      const move = nearest.find(([at]) => pathAfter(tab.folder, at, "") !== null);
+      if (!move) continue;
+      const [at, to] = move;
+      if (to === null) gone.add(tab);
+      else tab.folder = pathAfter(tab.folder, at, to) ?? tab.folder;
+    }
+    return gone;
   }
 
   /**
@@ -701,7 +841,7 @@ export class Tabs<D extends TabDocument> {
   use(half: Half): void {
     if (half === this.half || this.row(half).length === 0) return;
     // A value being typed for the document that was used until now.
-    this.active?.text.document.commitField();
+    this.commitField();
     this.half = half;
     this.emit();
   }
@@ -719,7 +859,7 @@ export class Tabs<D extends TabDocument> {
     if (this.message !== null) {
       this.message = null;
       this.emit();
-    } else this.active?.text.file.dismissMessage();
+    } else this.active?.text?.file.dismissMessage();
   }
 
   // Opening
@@ -764,8 +904,12 @@ export class Tabs<D extends TabDocument> {
     }
   }
 
-  private makeView(view: ViewKind, text: TextTab<D>, half: Half): ViewTab<D> {
-    return { id: ++this.lastId, view, text, half, temporary: false };
+  private makeView(text: TextTab<D>, half: Half): ViewTab<D> {
+    return { id: ++this.lastId, view: "details", text, half, temporary: false };
+  }
+
+  private makeCards(folder: string, half: Half): CardsTab<D> {
+    return { id: ++this.lastId, view: "cards", text: null, folder, half, temporary: false };
   }
 
   private make(name?: string, half = this.half): TextTab<D> {
@@ -818,7 +962,7 @@ export class Tabs<D extends TabDocument> {
     const row = this.row(tab.half);
     // Asked only now: it may have been written in while the file was read.
     const old = tab.temporary ? row.find((t) => t.temporary) : undefined;
-    const unused = active && tab.text !== active && tab.text.state.path !== null && this.isUnused(active) ? active : undefined;
+    const unused = active && tab.text !== active && (tab.view === "cards" || tab.text.state.path !== null) && this.isUnused(active) ? active : undefined;
     const replaced = old ?? unused;
     const beside = replaced ?? active ?? row.at(-1);
     const index = beside ? this.tabs.indexOf(beside) : this.tabs.length - 1;
@@ -875,7 +1019,7 @@ export class Tabs<D extends TabDocument> {
 
   /** Shows a tab in its half, whichever half is used. */
   private async bring(tab: Tab<D>): Promise<boolean> {
-    if (tab.text.asleep) {
+    if (tab.text?.asleep) {
       return this.wake(tab.text, async () => {
         await this.endInput();
         this.display(tab.half, tab);
@@ -913,7 +1057,7 @@ export class Tabs<D extends TabDocument> {
   private async showNear(half: Half, index: number): Promise<void> {
     const row = this.row(half);
     for (const tab of [...row.slice(index), ...row.slice(0, index).reverse()]) {
-      if (!tab.text.asleep) return this.display(tab.half, tab);
+      if (!tab.text?.asleep) return this.display(tab.half, tab);
       // Nothing may be typed into the old document while the file is read.
       this.display(tab.half, null);
       if (await this.bring(tab)) return;
@@ -925,7 +1069,7 @@ export class Tabs<D extends TabDocument> {
 
   private display(half: Half, tab: Tab<D> | null): void {
     this.shown[half] = tab;
-    if (tab) this.setDefaults(tab.text);
+    if (tab?.text) this.setDefaults(tab.text);
     this.pages[half].show(tab && !tab.view ? tab.document : null, half === this.half && !this.leavesFocus);
     this.emit();
   }
@@ -947,8 +1091,15 @@ export class Tabs<D extends TabDocument> {
 
   /** Text that is still being written belongs to the document that is shown now. */
   private async endInput(): Promise<void> {
-    await this.active?.text.document.finishComposition();
-    this.active?.text.document.commitField();
+    await this.active?.text?.document.finishComposition();
+    this.commitField();
+  }
+
+  private commitField(): void {
+    const { active } = this;
+    if (active?.text) active.text.document.commitField();
+    // The abstract of a folder, on its card or beside it.
+    else if (active) this.pages[active.half].commitField?.();
   }
 
   // Closing
@@ -963,22 +1114,27 @@ export class Tabs<D extends TabDocument> {
 
   /** To call when a tab is out of its row: its document goes too, unless something shows it. */
   private letGo({ text }: Tab<D>): void {
-    if (!this.texts.includes(text)) this.discard(text);
+    if (text && !this.texts.includes(text)) this.discard(text);
   }
 
-  /** Closes the tabs of files that are gone, without asking. */
-  private async removeAll(gone: ReadonlySet<TextTab<D>>): Promise<void> {
+  /** Closes the tabs of files that are gone, without asking, and those of `empty`. */
+  private async removeAll(gone: ReadonlySet<TextTab<D>>, empty: ReadonlySet<Tab<D>>): Promise<void> {
+    // The cards of a folder stay when one of its files goes.
+    const behind = this.tabs.flatMap((t) => (t.view === "cards" && t.text && !gone.has(t.text) && empty.has(t) ? t.text : []));
+    for (const tab of this.tabs) if (tab.view === "cards" && tab.text && gone.has(tab.text)) tab.text = null;
+    const isGone = (tab: Tab<D>): boolean => empty.has(tab) || (tab.text !== null && gone.has(tab.text));
     const places = this.shown.map((shown) => {
       const row = shown ? this.row(shown.half) : [];
-      return { shown, index: row.slice(0, shown ? row.indexOf(shown) : 0).filter((t) => !gone.has(t.text)).length };
+      return { shown, index: row.slice(0, shown ? row.indexOf(shown) : 0).filter((t) => !isGone(t)).length };
     });
-    this.tabs = this.tabs.filter((t) => !gone.has(t.text));
+    this.tabs = this.tabs.filter((t) => !isGone(t));
     // The half that is used last, as it gets the focus.
     for (const { shown, index } of this.half === 0 ? places.reverse() : places) {
-      if (shown && gone.has(shown.text)) await this.showNear(shown.half, index);
+      if (shown && isGone(shown)) await this.showNear(shown.half, index);
     }
     this.emit();
     for (const tab of gone) this.discard(tab);
+    for (const text of behind) if (!this.texts.includes(text)) this.discard(text);
   }
 
   private discard(tab: TextTab<D>): void {
@@ -1020,9 +1176,10 @@ export class Tabs<D extends TabDocument> {
   /**
    * `focuses`: the page gets the focus afterwards. `isBrief`: it never waits for the user, so
    * a command given meanwhile runs after it. Without that a key would be lost: the file of a
-   * double click already shows while its second click is still under way.
+   * double click already shows while its second click is still under way. `endsInput`: what is
+   * being typed counts first.
    */
-  private async command(run: () => Promise<void>, { focuses = true, isBrief = false } = {}): Promise<void> {
+  private async command(run: () => Promise<void>, { focuses = true, isBrief = false, endsInput = true } = {}): Promise<void> {
     if (this.brief) {
       if (this.waiting) return;
       this.waiting = true;
@@ -1040,7 +1197,7 @@ export class Tabs<D extends TabDocument> {
         this.message = null;
         this.emit();
       }
-      await this.endInput();
+      if (endsInput) await this.endInput();
       await run();
     } catch (error) {
       this.message = reason(error);
@@ -1052,8 +1209,8 @@ export class Tabs<D extends TabDocument> {
       // Another document is there to be written in. Otherwise the find bar may keep it.
       if (focuses) {
         if (this.active?.view) this.focusView(this.half, this.active !== shown);
-        else if (this.active === shown) shown?.text.document.returnFocus();
-        else this.active?.text.document.focus();
+        else if (this.active === shown) shown?.text?.document.returnFocus();
+        else this.active?.text?.document.focus();
       }
       if (this.lookAfter) void this.look(this.appeared);
     }
@@ -1066,7 +1223,14 @@ export class Tabs<D extends TabDocument> {
     const states = new Map(
       this.inOrder().map((t): [Tab<D>, TabState] => [
         t,
-        { id: t.id, half: t.half, view: t.view, file: t.text.state, temporary: t.temporary },
+        {
+          id: t.id,
+          half: t.half,
+          view: t.view,
+          folder: t.view === "cards" ? t.folder : null,
+          file: t.text?.state ?? NO_FILE,
+          temporary: t.temporary,
+        },
       ]),
     );
     const halfState = (half: Half): HalfState => {

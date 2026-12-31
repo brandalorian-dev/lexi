@@ -64,6 +64,12 @@ export interface CommandExplorer {
   /** Asks, and puts them in the recycle bin. */
   remove(): Promise<void>;
   sort(): Promise<void>;
+  readonly canShowCards: boolean;
+  /** Shows the selected folder as cards, or from there the text of the selected card. */
+  showCards(): Promise<void>;
+  readonly canEditAbstract: boolean;
+  /** Lets the user write the abstract of the selected card. */
+  editAbstract(): void;
   /** Whether there is an operation to undo. */
   readonly canUndo: boolean;
   undo(): Promise<void>;
@@ -94,6 +100,8 @@ export interface CommandFile {
 
 /** What the commands need from a document of which something else than the text shows. */
 export interface CommandViewed {
+  /** Cards have one only while a file is selected. */
+  readonly hasDocument: boolean;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
   /** Both leave the focus in the view, unless the text shows then. */
@@ -230,7 +238,8 @@ function fileCommand(name: Exclude<keyof CommandFile, "canMoveAcross" | "moveAcr
     scope: "window",
     once: name !== "nextTab" && name !== "previousTab",
     run: ({ file }) => void file?.[name](),
-    isAvailable: ({ file, view, viewed }) => file !== undefined && (!needsFile || (view ?? viewed) !== undefined),
+    isAvailable: ({ file, view, viewed }) =>
+      file !== undefined && (!needsFile || view !== undefined || (viewed !== undefined && (name === "closeTab" || viewed.hasDocument))),
   };
 }
 
@@ -268,7 +277,7 @@ export const DETAILS: Command = {
   scope: "window",
   once: true,
   run: ({ file }) => void file?.showDetails(),
-  isAvailable: ({ file, view, viewed, layout }) => file !== undefined && (view ?? viewed) !== undefined && !layout.focusMode,
+  isAvailable: ({ file, view, viewed, layout }) => file !== undefined && (view !== undefined || viewed?.hasDocument === true) && !layout.focusMode,
 };
 
 export const TAB_COMMANDS: readonly Command[] = [
@@ -332,6 +341,30 @@ export const ARCHIVE = explorerCommand("archive", "Move to Archive");
 export const RESTORE = explorerCommand("restore", "Restore from Archive");
 export const DELETE = explorerCommand("remove", "Delete…", ["Delete"]);
 export const SORT = explorerCommand("sort", "Sort by name");
+
+/** Also a button in the row of a folder. */
+export const SHOW_CARDS: Command = {
+  name: "showCards",
+  label: "Show as cards",
+  keys: ["Shift+F8"],
+  scope: "window",
+  once: true,
+  movesFocus: true,
+  run: ({ explorer }) => void explorer?.showCards(),
+  isAvailable: ({ explorer, layout }) => (explorer?.canShowCards ?? false) && !layout.focusMode,
+};
+
+/** On the cards only. */
+export const EDIT_ABSTRACT: Command = {
+  name: "editAbstract",
+  label: "Write the abstract",
+  keys: ["Shift+F2"],
+  scope: "explorer",
+  once: true,
+  movesFocus: true,
+  run: ({ explorer }) => explorer?.editAbstract(),
+  isAvailable: ({ explorer }) => explorer?.canEditAbstract ?? false,
+};
 
 /** In the status bar after an operation. Ctrl+Z is for the text. */
 export const UNDO_OPERATION: Command = {
@@ -664,6 +697,8 @@ export const COMMANDS: readonly Command[] = [
   RESTORE,
   DELETE,
   SORT,
+  SHOW_CARDS,
+  EDIT_ABSTRACT,
   UNDO_OPERATION,
   DISMISS_OPERATION,
   UPDATE_LINKS,

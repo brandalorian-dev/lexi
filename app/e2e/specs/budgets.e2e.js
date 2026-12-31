@@ -94,6 +94,7 @@ async function time(event, wanted, args, act) {
         details: (name) =>
           document.querySelector(".half.current [role=tab][aria-selected=true]")?.textContent.includes(name) &&
           document.querySelectorAll(".details .links li").length >= 20,
+        cards: (count) => document.querySelectorAll("[data-card] .abstract").length === count,
         list: () => document.querySelector("#link-list:not([aria-busy=true]) [role=option]") !== null,
         order: (place, next) =>
           Boolean(at(place) && at(next) && at(place).compareDocumentPosition(at(next)) & Node.DOCUMENT_POSITION_FOLLOWING),
@@ -220,6 +221,49 @@ async function renameLinked() {
   }
   log("Ask what happens to the links to it (100 ms)", questions);
   log(`Rename an entry that ${count} files link to with its linked words, and undo it (2 s)`, times);
+}
+
+/** Shows a folder of 40 files as cards, and one of 200, each file with an abstract and tags. */
+async function openCards() {
+  const folders = [
+    ["Publications/Novel 3/Part 1", "Publications/Novel 3/Part 2"],
+    ["Compendium/Settings", "Publications/Novel 3/Part 2"],
+  ];
+  const about = "abstract: >-\n  The keeper waits for a ship that never comes, and the harbour\n  goes quiet while the storm turns to the island.\ntags: [night, sea]\n";
+  const counts = new Map();
+  for (const folder of new Set(folders.flat())) {
+    const files = fs.readdirSync(path.join(root, folder)).filter((f) => f.endsWith(".md"));
+    counts.set(folder, files.length);
+    for (const file of files) {
+      const place = path.join(root, folder, file);
+      const text = fs.readFileSync(place, "utf8");
+      fs.writeFileSync(place, text.startsWith("---\n") ? `---\n${about}${text.slice(4)}` : `---\n${about}---\n\n${text}`);
+    }
+    await openFolders(path.posix.dirname(folder));
+  }
+  await browser.pause(3_000);
+  const choose = async (folder) => {
+    await (await find(folder)).click();
+    await browser.pause(300);
+  };
+  const showCards = () => press(Key.F8, { shift: true });
+  const show = async (folder) => {
+    await choose(folder);
+    return time("F8", "cards", [counts.get(folder)], showCards);
+  };
+  for (const [folder, other] of folders) {
+    const times = [];
+    await show(other);
+    for (let i = 0; i < 4; i++) {
+      times.push(await show(folder));
+      // Of another number, so that the cards that go are not taken for the new ones.
+      await choose("Publications");
+      await showCards();
+      await browser.pause(500);
+    }
+    const count = counts.get(folder);
+    log(`A folder with ${count} cards (${count > 40 ? 300 : 100} ms)`, times);
+  }
 }
 
 /** Opens the list of files for a link in a chapter, and types a name in it. */
@@ -372,6 +416,7 @@ async function measure(part, novels) {
     // Before the right clicks, after which Shift does nothing.
     await linkInText();
     await typeAmongKeywords();
+    await openCards();
     await renameLinked();
     console.log(["", "Lexi budgets (logged, not checked):", ...report, ""].join("\n"));
   });

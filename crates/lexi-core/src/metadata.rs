@@ -222,6 +222,17 @@ pub struct Metadata {
     pub history: Vec<Past>,
 }
 
+/// The words as they are written, without blank ones and those that are there already.
+fn distinct(words: &[String]) -> Vec<String> {
+    let mut all: Vec<String> = Vec::new();
+    for word in words.iter().map(|w| w.trim()).filter(|w| !w.is_empty()) {
+        if !all.iter().any(|w| w.to_lowercase() == word.to_lowercase()) {
+            all.push(word.to_owned());
+        }
+    }
+    all
+}
+
 impl Metadata {
     /// Lets the links of one bond that are `meant`, by their target, have the bond `into`. They
     /// go without it, and only one of those stays that say the same afterwards.
@@ -439,6 +450,22 @@ impl Metadata {
                 to.clone_into(tag);
             }
         }
+    }
+
+    /// Sets the abstract; one without words goes.
+    pub fn put_summary(&mut self, text: &str) {
+        let text = text.trim_end();
+        self.summary = (!text.is_empty()).then(|| text.to_owned());
+    }
+
+    /// Sets the tags. Of those that are alike only the first stays.
+    pub fn put_tags(&mut self, tags: &[String]) {
+        self.tags = distinct(tags);
+    }
+
+    /// Sets the keywords in the same way.
+    pub fn put_keywords(&mut self, keywords: &[String]) {
+        self.keywords = distinct(keywords);
     }
 
     /// Lets a file or folder take place at a moment, or at none in particular. `moments` are

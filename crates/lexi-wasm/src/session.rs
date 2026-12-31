@@ -304,24 +304,14 @@ impl Session {
 
     /// Sets the abstract, as one undo step; one without words goes.
     pub fn set_summary(&mut self, text: &str, now: f64) -> Result<()> {
-        let text = text.trim_end();
-        self.change_metadata(now, |m| {
-            m.summary = (!text.is_empty()).then(|| text.to_owned());
-        })
+        self.change_metadata(now, |m| m.put_summary(text))
     }
 
     /// Sets the tags, or the keywords. Of those that are alike only the first stays.
-    pub fn set_words(&mut self, entry: &str, words: Vec<String>, now: f64) -> Result<()> {
-        let mut new: Vec<String> = Vec::new();
-        for word in &words {
-            let word = word.trim();
-            if !word.is_empty() && !new.iter().any(|w| w.to_lowercase() == word.to_lowercase()) {
-                new.push(word.to_owned());
-            }
-        }
+    pub fn set_words(&mut self, entry: &str, words: &[String], now: f64) -> Result<()> {
         match entry {
-            "tags" => self.change_metadata(now, |m| m.tags = new),
-            "keywords" => self.change_metadata(now, |m| m.keywords = new),
+            "tags" => self.change_metadata(now, |m| m.put_tags(words)),
+            "keywords" => self.change_metadata(now, |m| m.put_keywords(words)),
             _ => Err(format!("unknown entry {entry:?}")),
         }
     }
@@ -1313,12 +1303,12 @@ mod tests {
         s.set_summary("One\ntwo \n", 0.0).unwrap();
         assert!(s.take_changes_json().ends_with(r#""metadata":true}"#));
         let words = ["b", " a ", "B", ""].map(str::to_owned).to_vec();
-        s.set_words("tags", words.clone(), 0.0).unwrap();
-        s.set_words("keywords", words[1..2].to_vec(), 0.0).unwrap();
+        s.set_words("tags", &words, 0.0).unwrap();
+        s.set_words("keywords", &words[1..2], 0.0).unwrap();
         s.add_link("B", None, 0.0).unwrap();
         s.change_links(&["A".into(), "C".into()], &Bond::default(), None, 0.0)
             .unwrap();
-        assert!(s.set_words("names", Vec::new(), 0.0).is_err());
+        assert!(s.set_words("names", &[], 0.0).is_err());
         let json = s.metadata_json();
         assert!(json.starts_with(
             r#"{"summary":"One\ntwo","tags":["b","a"],"keywords":["a"],"names":[],"links":[{"target":"A","kind":"member of","note":null,"after":null,"until":null},{"target":"B","kind":null,"note":null,"after":null,"until":null}]"#
@@ -1338,7 +1328,7 @@ mod tests {
         assert!(locked.set_summary("a", 0.0).is_err() && !locked.can_undo());
         let mut other = Session::from_markdown("---\ntags:\n  a: b\n---\n");
         assert!(other.metadata_json().contains(r#""unusable":["tags"]"#));
-        assert!(other.set_words("tags", vec!["a".into()], 0.0).is_err());
+        assert!(other.set_words("tags", &["a".into()], 0.0).is_err());
         other.set_summary("a", 0.0).unwrap();
     }
 

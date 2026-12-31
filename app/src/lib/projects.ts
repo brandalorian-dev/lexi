@@ -6,6 +6,7 @@
 // Nothing here knows Tauri, Svelte or the engine, so the rules are tested without them
 // (projects.test.ts).
 
+import { hasAbout, type AboutChange } from "./cards";
 import { fileName, FileError, reason, type Along, type Ask, type FileErrorKind, type LinkChanges } from "./files";
 import {
   canOpen,
@@ -144,6 +145,8 @@ export interface ProjectBackend {
   changeMoments(root: string, change: MomentChange): Promise<Done>;
   /** Lets a folder, or a file that is not open, take place at a moment, or at none. */
   setMoment(root: string, path: string, moment: string | null): Promise<Done>;
+  /** Changes the abstract or the tags of a folder, or of a file that is not open. */
+  changeAbout(root: string, path: string, change: AboutChange): Promise<Done>;
   /** Adds a kind of name for entries of the type of the one at `path`. */
   addNameKind(root: string, path: string, kind: NewNameKind): Promise<void>;
   lookAtCompendiumName(root: string, name: string): Promise<CompendiumChange>;
@@ -187,6 +190,8 @@ export interface LinkedDocument {
   changeLinks(targets: readonly string[], bond: Bond, change: LinkChange): string | null;
   /** Lets it take place at one of the moments of the project, or at none. */
   setMoment(moment: string | null, moments: readonly string[]): string | null;
+  /** Changes its abstract or its tags. */
+  setAbout(change: AboutChange): string | null;
 }
 
 /** What is needed from the tabs. */
@@ -194,6 +199,8 @@ export interface ProjectTabs {
   newFile(): Promise<void>;
   openNamed(path: string, temporary?: boolean, across?: boolean): Promise<void>;
   openBeside(path: string): Promise<void>;
+  /** Shows the cards of a folder, by its path on disk. `isInside`: in place of those that show. */
+  showCards(folder: string, isInside?: boolean): Promise<void>;
   restore(records: TabRecords): Promise<void>;
   records(): TabRecords;
   closeAll(before: () => void): Promise<boolean>;
@@ -219,6 +226,8 @@ export interface Naming {
   readonly what: "file" | "folder" | ProjectItem;
   /** Where the new one goes, or the item is. */
   readonly place: NewPlace;
+  /** Where the field for it is: in the tree, or on the cards. */
+  readonly at: "tree" | "cards";
   readonly error: string | null;
   /** Goes up each time the user asks for it, so that the field takes the focus. */
   readonly asked: number;
@@ -241,7 +250,13 @@ export interface ProjectsState {
   /** The places of the folders that are open in the tree. */
   readonly open: ReadonlySet<string>;
   readonly selection: Selection;
-  /** Goes up when the tree is to take the focus, at the current item. */
+  /** The folder whose cards show in the half of the window that is used, if cards do. */
+  readonly cards: string | null;
+  /** The user goes on in those cards, not in the tree: the commands are about the cards. */
+  readonly inCards: boolean;
+  /** The item whose abstract is being written on its card. */
+  readonly writing: { readonly path: string } | null;
+  /** Goes up when the tree, or the cards, are to take the focus, at the current item. */
   readonly focus: number;
   readonly naming: Naming | null;
   /** The last operation, until the next one. */
@@ -261,6 +276,9 @@ export const NO_PROJECTS: ProjectsState = {
   project: null,
   open: new Set(),
   selection: NOTHING,
+  cards: null,
+  inCards: false,
+  writing: null,
   focus: 0,
   naming: null,
   last: null,
@@ -279,6 +297,10 @@ export const KEEP_AFTER_MS = 1_000;
  * long a file counts as new.
  */
 export const NEW_FOR_MS = 10_000;
+
+/** So often, and so long after each other, what is written on a card is tried while a tab closes. */
+const ABOUT_TRIES = 20;
+const ABOUT_AGAIN_MS = 100;
 
 const UNREADABLE = "The project could not be read again";
 
@@ -409,6 +431,8 @@ export class Projects {
   /** The selection before items in it went away, and what was left of it. */
   private vanished: { before: Selection; left: Selection } | null = null;
   private shownTab: number | null = null;
+  /** What was written last on a card or beside it. */
+  private writingAbout: Promise<unknown> = Promise.resolve();
   /** Changes of the project's style, one after the other. */
   private styling: Promise<unknown> = Promise.resolve();
 
@@ -451,7 +475,7 @@ export class Projects {
   close(): Promise<void> {
     return this.command(async () => {
       if (!this.state.project || !(await this.leave())) return;
-      this.set({ project: null, open: new Set(), selection: NOTHING, naming: null, last: null, left: [] });
+      this.set({ project: null, open: new Set(), selection: NOTHING, cards: null, inCards: false, writing: null, naming: null, last: null, left: [] });
       this.watch(null);
       await this.loadRecent();
     });
@@ -517,6 +541,9 @@ export class Projects {
         project,
         open: new Set(session?.folders ?? foldersOpenAtFirst(project.items)),
         selection: NOTHING,
+        cards: null,
+        inCards: false,
+        writing: null,
         naming: null,
         last: null,
         left: [],
@@ -636,12 +663,163 @@ export class Projects {
   }
 
   private get chosen(): ProjectItem[] {
-    return chosenItems(this.rows(), this.state.selection);
+    const chosen = chosenItems(this.rows(), this.state.selection);
+    // Only what the user sees there.
+    return this.cards === null ? chosen : chosen.filter((i) => parentOf(i.path) === this.cards);
+  }
+
+  /** The folder whose cards the user goes on in, or null for the tree. */
+  private get cards(): string | null {
+    return this.state.inCards ? this.state.cards : null;
+  }
+
+  /** The rows among which the user goes on: those of the tree, or one for each card. */
+  private get around(): Row[] {
+    const { project } = this.state;
+    if (this.cards === null || !project) return this.rows();
+    return rowsOf(findItem(project.items, this.cards)?.items ?? [], new Set());
   }
 
   /** What can be done with the selected items now. */
   get possible(): Possible {
     return possible(this.state.project?.items ?? [], this.chosen);
+  }
+
+  // Cards (cards.ts)
+
+  /** To call when the user goes on in the cards, or in the tree. */
+  goOnIn(place: "tree" | "cards"): void {
+    this.set({ inCards: place === "cards" });
+  }
+
+  /** Selects cards, among those of their folder. */
+  selectCard(path: string, how: Selecting = "alone"): void {
+    this.selects++;
+    const { state } = this;
+    this.set({
+      inCards: true,
+      // What does not show in the tree cannot be selected.
+      open: this.withOpen(foldersAbove(path)),
+      selection: selecting(selectionIn(state.selection, this.around), how, path, this.around),
+    });
+  }
+
+  /** Only what shows stays selected. */
+  hideCards(shown: ReadonlySet<string>): void {
+    const { selection } = this.state;
+    const items = new Set([...selection.items].filter((path) => parentOf(path) !== this.state.cards || shown.has(path)));
+    if (items.size < selection.items.size) this.set({ selection: { ...selection, items } });
+  }
+
+  /** What `showCards` shows: a folder, or from the cards the text of the selected one. */
+  private get shows(): ProjectItem | null {
+    const { chosen } = this;
+    const [item] = chosen;
+    if (!item || chosen.length !== 1) return null;
+    if (item.kind === "folder" || this.cards !== null) return item.kind === "folder" || canOpen(item) ? item : null;
+    return findItem(this.state.project?.items ?? [], parentOf(item.path));
+  }
+
+  get canShowCards(): boolean {
+    return this.shows !== null;
+  }
+
+  /** Shows the cards of the selected folder, or of that of the selected file; on the cards, what the selected one is about. */
+  async showCards(): Promise<void> {
+    const item = this.shows;
+    if (item) await (item.kind === "folder" ? this.showCardsOf(item.path) : this.openItem(item, true));
+  }
+
+  /** Shows the cards of a folder. From the cards of another one, those take its place. */
+  async showCardsOf(folder: string): Promise<void> {
+    const { project } = this.state;
+    if (!project) return;
+    this.dismissMessage();
+    const isInside = this.cards !== null;
+    this.set({ inCards: true });
+    await this.tabs.showCards(fullPath(project.root, folder), isInside);
+  }
+
+  /** The cards of a folder show now. The tree shows it too. */
+  private cardsShown(folder: string, isSameTab: boolean): void {
+    const { selection, cards: before } = this.state;
+    const open = this.withOpen([...foldersAbove(folder), folder]);
+    const isIn = [...selection.items].some((path) => parentOf(path) === folder);
+    if (isIn || this.held) {
+      this.set({ cards: folder, open });
+      return;
+    }
+    // Back from a folder in it, that one's card is selected.
+    const from = isSameTab && before?.startsWith(`${folder}/`) ? before.slice(folder.length + 1).split("/")[0] : undefined;
+    const path = from === undefined ? folder : `${folder}/${from}`;
+    this.set({ cards: folder, open, selection: selecting(selection, "alone", path, []) });
+  }
+
+  get canEditAbstract(): boolean {
+    const [item] = this.chosen;
+    return this.cards !== null && this.chosen.length === 1 && item !== undefined && hasAbout(item);
+  }
+
+  /** Lets the user write the abstract of the selected card on it. */
+  editAbstract(): void {
+    const [item] = this.chosen;
+    if (item && this.canEditAbstract) this.set({ writing: { path: item.path }, naming: null });
+  }
+
+  /** `away`: the user went on with something else, which keeps the focus. */
+  endAbstract(away: boolean): void {
+    if (!this.state.writing) return;
+    this.set({ writing: null });
+    if (!away) this.focusTree();
+  }
+
+  /**
+   * Changes the abstract or the tags of a folder or file: of a file that is open in its
+   * document. Returns why it could not, if so.
+   */
+  setAbout(path: string, change: AboutChange): Promise<string | null> {
+    const changing = this.changeAbout(path, change);
+    this.writingAbout = changing;
+    return changing;
+  }
+
+  /** Until what was written on the cards is where it belongs. */
+  async settled(): Promise<void> {
+    await this.writingAbout;
+  }
+
+  private async changeAbout(path: string, change: AboutChange): Promise<string | null> {
+    const root = this.state.project?.root;
+    let result: string | null = "Lexi is still busy with something else.";
+    for (let tries = 0; tries < ABOUT_TRIES; tries++) {
+      while (this.busy) await this.free;
+      const { project } = this.state;
+      const item = project && findItem(project.items, path);
+      if (!project || !item || project.root !== root) return null;
+      let isDone = false;
+      await this.command(async () => {
+        try {
+          const error = item.kind === "folder" ? false : await this.tabs.changeDocument(fullPath(project.root, path), async (d) => d.setAbout(change));
+          if (error !== false) [result, isDone] = [error, true];
+          else {
+            const what = "summary" in change ? "abstract" : "tags";
+            const done = await this.change(
+              // Nothing in a folder changes.
+              item.kind === "folder" ? [] : [path],
+              (root) => this.backend.changeAbout(root, path, change),
+              () => `Changed the ${what} of ${item.name}`,
+            );
+            if (done) [result, isDone] = [null, true];
+          }
+        } catch (error) {
+          [result, isDone] = [because(`${item.name} could not be changed`, error), true];
+        }
+      });
+      if (isDone) return result;
+      // A tab is just being closed, for example.
+      await new Promise((resolve) => setTimeout(resolve, ABOUT_AGAIN_MS));
+    }
+    return result;
   }
 
   /** Shows the selected file in the half of the window that is not used now. */
@@ -774,9 +952,19 @@ export class Projects {
   tabsChanged({ tabs, active }: TabsState): void {
     const { project } = this.state;
     if (!project) return;
-    const path = active?.file.path ?? null;
+    const folder = active?.folder ? placeIn(project.root, active.folder) : null;
+    // The file of the selected card: the user has selected it, or something else since.
+    const path = active?.folder ? null : (active?.file.path ?? null);
     const isSameTab = active?.id === this.shownTab;
     this.shownTab = active?.id ?? null;
+    if (folder !== null) {
+      if (this.changing) this.set({ cards: folder });
+      else if (folder !== this.state.cards || !isSameTab) this.cardsShown(folder, isSameTab);
+    } else {
+      const { naming, writing } = this.state;
+      this.set({ cards: null, inCards: false, writing: null, naming: naming?.at === "cards" ? null : naming });
+      if (writing) this.keepSoon();
+    }
     if (path !== this.shownPath) {
       const old = this.shownPath;
       this.shownPath = path;
@@ -789,7 +977,7 @@ export class Projects {
         if (!findItem(project.items, place)) void this.refresh();
       }
     }
-    const key = JSON.stringify([active?.id, tabs.map((t) => [t.file.path, t.temporary, t.half, t.view])]);
+    const key = JSON.stringify([active?.id, tabs.map((t) => [t.folder ?? t.file.path, t.temporary, t.half, t.view])]);
     if (key !== this.tabsKey) {
       this.tabsKey = key;
       this.keepSoon();
@@ -841,16 +1029,32 @@ export class Projects {
     if (!project || this.busy) return;
     // Asked again while the field is there: only the focus was lost.
     const going = naming?.what === what ? naming : null;
-    const place = going?.place ?? placeForNew(project.items, selection.current);
+    const place = going?.place ?? this.placeForCard() ?? placeForNew(project.items, this.cards ?? selection.current);
     if (!place) {
       this.set({ message: `There is no manuscript to put a new ${what} in. Select a folder in the project first.` });
       return;
     }
     this.set({
-      naming: { what, place, error: going?.error ?? null, asked: (naming?.asked ?? 0) + 1 },
+      naming: { what, place, at: going?.at ?? this.fieldAt(place.folder), error: going?.error ?? null, asked: (naming?.asked ?? 0) + 1 },
+      writing: null,
       open: this.withOpen([...foldersAbove(place.folder), place.folder]),
       message: null,
     });
+  }
+
+  /** Where a new card goes: behind the selected one. Null if the cards do not lead, or the folder has no order. */
+  private placeForCard(): NewPlace | null {
+    const { project, selection } = this.state;
+    const { cards } = this;
+    if (cards === null || !project) return null;
+    const place = placeForNew(project.items, cards);
+    if (place?.folder !== cards) return null;
+    const isCard = selection.current !== null && parentOf(selection.current) === cards;
+    return { folder: cards, after: isCard ? selection.current : null };
+  }
+
+  private fieldAt(folder: string): Naming["at"] {
+    return this.cards === folder ? "cards" : "tree";
   }
 
   /** Asks in the tree for another name for the selected item. */
@@ -858,14 +1062,14 @@ export class Projects {
     const [item] = this.chosen;
     if (!item || !this.possible.rename || this.busy) return;
     const place = { folder: parentOf(item.path), after: item.path };
-    this.set({ naming: { what: item, place, error: null, asked: (this.state.naming?.asked ?? 0) + 1 }, message: null });
+    this.set({ naming: { what: item, place, at: this.fieldAt(place.folder), error: null, asked: (this.state.naming?.asked ?? 0) + 1 }, writing: null, message: null });
   }
 
   /** `away`: the user went on with something else, which keeps the focus. */
   cancelNaming(away = false): void {
     const { naming } = this.state;
     this.set({ naming: null });
-    if (naming && naming.what !== "file" && !away) this.focusTree();
+    if (naming && (naming.what !== "file" || naming.at === "cards") && !away) this.focusTree();
   }
 
   /**
@@ -878,7 +1082,7 @@ export class Projects {
       if (!project || !naming) return;
       const { selects } = this;
       const name = typed.trim();
-      const { what, place } = naming;
+      const { what, place, at: where } = naming;
       const item = typeof what === "string" ? null : what;
       if (name === "" || name === item?.name) {
         this.cancelNaming(away);
@@ -894,7 +1098,13 @@ export class Projects {
             { naming: null },
           );
           const path = done?.moved[0]?.[1] ?? null;
-          if (path !== null && this.selects === selects) await this.tabs.openNamed(fullPath(project.root, path));
+          if (path === null || this.selects !== selects) return;
+          if (where === "tree") await this.tabs.openNamed(fullPath(project.root, path));
+          else {
+            // The cards stay.
+            this.reveal(path);
+            if (!away) this.focusTree();
+          }
         } else {
           const path = this.made(await this.backend.createFolder(project.root, place, name));
           if (path !== null && this.selects === selects) this.reveal(path);
@@ -1563,6 +1773,8 @@ export class Projects {
     const places = done.moved.map(([, to]) => to);
     const [first = null] = places;
     if (first === null || this.selects !== selects || this.held) return;
+    // On the cards the user goes on with what is still there.
+    if (this.cards !== null && places.some((path) => parentOf(path) !== this.cards)) return;
     this.set({
       open: this.withOpen(places.flatMap(foldersAbove)),
       selection: { items: new Set(places), current: first, anchor: first },
@@ -1771,7 +1983,7 @@ export class Projects {
       // They went somewhere else. What could not is still selected, or else what was next to them.
       const gone = done.moved.map(([from]) => from);
       const left = paths.filter((p) => !gone.includes(p));
-      const neighbour = neighbourOf(this.rows(), paths);
+      const neighbour = neighbourOf(this.around, paths);
       const current = left[0] ?? follow(neighbour);
       const items = new Set(left.length > 0 ? left : current === null ? [] : [current]);
       next = selectionIn({ items, current, anchor: current }, rows);
@@ -1798,6 +2010,7 @@ export class Projects {
     return { ...naming, place: { folder, after: isThere ? after : null } };
   }
 
+  /** The tree or the cards, wherever the user was last. */
   private focusTree(): void {
     this.set({ focus: this.state.focus + 1 });
   }

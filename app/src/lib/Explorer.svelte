@@ -2,27 +2,12 @@
   // The project's tree, left of the page (M3_PLAN sections 3.4 and 3.5). The rules are in
   // project.ts and projects.ts.
   import { tick, untrack } from "svelte";
-  import {
-    ARCHIVE,
-    CLOSE_PROJECT,
-    SETTINGS,
-    DELETE,
-    isAvailable,
-    MOVE_TO,
-    NEW_FILE,
-    NEW_FOLDER,
-    NEW_PROJECT,
-    OPEN_ACROSS,
-    OPEN_PROJECT,
-    RENAME,
-    RESTORE,
-    SORT,
-    type Command,
-    type CommandContext,
-  } from "./commands";
+  import { CLOSE_PROJECT, NEW_PROJECT, OPEN_PROJECT, SETTINGS, SHOW_CARDS, type Command, type CommandContext } from "./commands";
   import { watchDrag } from "./drag";
+  import { itemEntries, menuEntry, newEntries } from "./explorerMenu";
   import type { MenuItem } from "./menu";
   import Menu from "./Menu.svelte";
+  import NameField from "./NameField.svelte";
   import {
     canOpen,
     chosenItems,
@@ -49,6 +34,10 @@
     ontoggle: (path: string) => void;
     /** `stays`: not in the temporary tab. */
     onopen: (item: ProjectItem, stays: boolean) => void;
+    /** Shows the cards of a folder. */
+    oncards: (path: string) => void;
+    /** The user goes on in the tree. */
+    onuse: () => void;
     /** `away`: the user clicked somewhere else, which keeps the focus. */
     onname: (name: string, away: boolean) => void;
     oncancelname: (away: boolean) => void;
@@ -60,16 +49,18 @@
     ondrop: (to: MoveTo) => void;
   }
 
-  let { projects, context, onselect, ontoggle, onopen, onname, oncancelname, onmenu, ondrag, ondrop }: Props = $props();
+  let { projects, context, onselect, ontoggle, onopen, oncards, onuse, onname, oncancelname, onmenu, ondrag, ondrop }: Props = $props();
 
   const project = $derived(projects.project);
   // Each on its own, so that a mere change of the selection leaves the rows alone.
   const items = $derived(project?.items);
   const open = $derived(projects.open);
-  const namingWhat = $derived(projects.naming?.what);
+  /** The field for a name, unless it is on the cards. */
+  const naming = $derived(projects.naming?.at === "tree" ? projects.naming : null);
+  const namingWhat = $derived(naming?.what);
   /** The item that gets another name: the field is in its row. */
   const renamed = $derived(typeof namingWhat === "object" ? namingWhat.path : null);
-  const namingAt = $derived(renamed === null ? projects.naming?.place : null);
+  const namingAt = $derived(renamed === null ? naming?.place : null);
   let lastRows: Row[] = [];
   const rows = $derived.by(() => (lastRows = keepRows(lastRows, items ? rowsOf(items, open, namingAt) : [])));
   const selected = $derived(projects.selection.items);
@@ -150,7 +141,7 @@
 
   const focusAsked = $derived(projects.focus);
   $effect(() => {
-    if (focusAsked === 0) return;
+    if (focusAsked === 0 || untrack(() => projects.inCards)) return;
     void tick().then(() => {
       const row = rowOf(current);
       row?.focus();
@@ -159,14 +150,7 @@
     });
   });
 
-  const entry = (command: Command, label = command.label): MenuItem => ({
-    name: command.name,
-    label,
-    keys: command.keys[0],
-    disabled: !isAvailable(command, context),
-    run: () => command.run(context),
-  });
-  const newEntries = (): MenuItem[] => [entry(NEW_FILE, "New file…"), entry(NEW_FOLDER)];
+  const entry = (command: Command): MenuItem => menuEntry(command, context);
 
   function toggleMenu(): void {
     if (menuShown) {
@@ -174,7 +158,7 @@
       return;
     }
     const groups = [[NEW_PROJECT, OPEN_PROJECT, CLOSE_PROJECT].map((command) => entry(command)), [entry(SETTINGS)]];
-    if (project) groups.unshift(newEntries());
+    if (project) groups.unshift(newEntries(context));
     const box = menuButton?.getBoundingClientRect();
     if (box) void menu.open(groups, box.left, box.bottom);
   }
@@ -192,14 +176,7 @@
     onmenu(true);
     row.focus();
     const box = row.getBoundingClientRect();
-    const groups = [
-      newEntries(),
-      [entry(OPEN_ACROSS)],
-      [entry(RENAME), entry(MOVE_TO), entry(isAvailable(RESTORE, context) ? RESTORE : ARCHIVE)],
-      [entry(DELETE)],
-      [entry(SORT)],
-    ];
-    void itemMenu.open(groups, byMouse ? e.clientX : box.left + 16, byMouse ? e.clientY : box.bottom);
+    void itemMenu.open(itemEntries(context, "tree"), byMouse ? e.clientX : box.left + 16, byMouse ? e.clientY : box.bottom);
   }
 
   /** With Shift, the webview would select text from the page up to here. */
@@ -337,22 +314,6 @@
     }
   }
 
-  function onNameKey(e: KeyboardEvent & { currentTarget: HTMLInputElement }): void {
-    // Enter and Escape may belong to an input method.
-    if (e.isComposing || e.keyCode === 229) return;
-    if (e.key === "Enter") {
-      e.preventDefault();
-      if (!e.repeat) onname(e.currentTarget.value, false);
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      const isFile = namingWhat === "file";
-      oncancelname(false);
-      if (isFile) context.view?.focus();
-    }
-  }
-
-  /** The mouse was pressed just now, which is about to take the focus from a field. */
-  let pressed = false;
   /** The button that was pressed last. */
   let button = 0;
   /** It was the right one just now, so the menu comes from the mouse and not from a key. */
@@ -361,42 +322,13 @@
   function onMouseDown(e: MouseEvent): void {
     button = e.button;
     rightPressed = button === 2;
-    pressed = true;
-    setTimeout(() => (pressed = false), 0);
   }
 
-  /**
-   * A click elsewhere finishes the name, or gives it up if it was refused already. Any other
-   * way to lose the focus (a shortcut, another program) leaves the field as it is.
-   */
-  function onNameBlur(e: FocusEvent & { currentTarget: HTMLInputElement }): void {
-    if (!pressed) return;
-    if (projects.naming?.error) oncancelname(true);
-    else onname(e.currentTarget.value, true);
+  function cancelName(away: boolean): void {
+    const isFile = namingWhat === "file";
+    oncancelname(away);
+    if (isFile && !away) context.view?.focus();
   }
-
-  let nameField: HTMLInputElement | undefined = $state();
-  const asked = $derived(projects.naming?.asked);
-  /** The field that has its name in it already. */
-  let filled: HTMLInputElement | undefined;
-  $effect(() => {
-    if (!asked || !nameField) return;
-    nameField.focus();
-    nameField.scrollIntoView({ block: "nearest" });
-    // The item is another object each time the tree is read. That must not take the focus.
-    const what = untrack(() => namingWhat);
-    if (typeof what !== "object" || filled === nameField) return;
-    filled = nameField;
-    const { name, kind } = what;
-    nameField.value = name;
-    // The ending of a picture stays unless the user changes it.
-    const dot = kind === "other" ? name.lastIndexOf(".") : 0;
-    nameField.setSelectionRange(0, dot > 0 ? dot : name.length);
-  });
-
-  const nameLabel = $derived(
-    typeof namingWhat === "object" ? `New name of ${namingWhat.name}` : `Name of the new ${namingWhat ?? "file"}`,
-  );
 
   function tooltip(item: ProjectItem): string | undefined {
     if (item.problems.length > 0) return problemText(item.problems);
@@ -436,23 +368,30 @@
     <span class="arrow" aria-hidden="true">{row.open === null ? "" : row.open ? "▾" : "▸"}</span>
     <span class="name">{item.name}</span>
     {#if item.problems.length > 0}<span class="mark" aria-hidden="true">!</span>{/if}
+    {#if item.kind === "folder"}
+      <button
+        type="button"
+        class="cards"
+        tabindex="-1"
+        aria-label={`${SHOW_CARDS.label}: ${item.name}`}
+        title={SHOW_CARDS.label}
+        onpointerdown={(e) => e.stopPropagation()}
+        onclick={(e) => {
+          e.stopPropagation();
+          oncards(item.path);
+        }}
+        ondblclick={(e) => e.stopPropagation()}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3h4.5v4H2.5zM9 3h4.5v4H9zM2.5 9h4.5v4H2.5zM9 9h4.5v4H9z" /></svg></button
+      >
+    {/if}
   </div>
 {/snippet}
 
 {#snippet nameRow(level: number)}
-  <div class="naming" style:--level={level} role="none" data-keeps-focus>
-    <input
-      aria-label={nameLabel}
-      aria-invalid={projects.naming?.error != null}
-      aria-describedby="naming-error"
-      placeholder="Name"
-      spellcheck="false"
-      bind:this={nameField}
-      onkeydown={onNameKey}
-      onblur={onNameBlur}
-    />
-    <p id="naming-error" class="problem" role="alert">{projects.naming?.error ?? ""}</p>
-  </div>
+  {#if naming}
+    <div class="name-row" style:--level={level} role="none">
+      <NameField {naming} {onname} oncancel={cancelName} />
+    </div>
+  {/if}
 {/snippet}
 
 <div class="head">
@@ -489,6 +428,7 @@
     data-explorer
     style:--row-height="{ROW_REM}rem"
     bind:this={tree}
+    onfocusin={onuse}
     onkeydown={onKeyDown}
     oncontextmenu={onContextMenu}
   >
@@ -543,8 +483,41 @@
   }
 
   .row,
-  .naming {
+  .name-row {
     padding: 0.15rem 0.5rem 0.15rem calc(0.25rem + (var(--level) - 1) * 0.9rem);
+  }
+
+  .name-row {
+    padding-left: calc(1.35rem + (var(--level) - 1) * 0.9rem);
+  }
+
+  /* Only while the mouse is over the row. */
+  .row .cards {
+    display: none;
+    flex: none;
+    margin-left: auto;
+    padding: 0 0.2rem;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  .row:hover .cards {
+    display: block;
+  }
+
+  .row .cards:hover {
+    color: var(--text);
+  }
+
+  .cards svg {
+    display: block;
+    width: 1rem;
+    height: 1rem;
+    fill: none;
+    stroke: currentColor;
   }
 
   /* All of the same height, also those with a name in another script. */
@@ -627,25 +600,10 @@
     font-weight: bold;
   }
 
-  .naming input {
-    box-sizing: border-box;
-    width: calc(100% - 1.1rem);
-    margin-left: 1.1rem;
-    font: inherit;
-    color: var(--text);
-    background: var(--paper);
-    border: 1px solid var(--accent);
-    border-radius: 4px;
-  }
-
   .problem {
     margin: 0.2rem 0 0.4rem 0;
     font-size: 0.85rem;
     color: #d1242f;
-  }
-
-  .naming .problem {
-    margin: 0 0 0 1.1rem;
   }
 
   .muted {
