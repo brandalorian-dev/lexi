@@ -3,7 +3,7 @@
 // The view with the real engine; needs the package built first (`pnpm wasm`). What
 // depends on a real webview is in app/e2e.
 
-import { bondOf } from "../details";
+import { bondOf, takeNow } from "../details";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -80,7 +80,7 @@ describe("what a file says about itself", () => {
     const doc = new OpenDocument(text);
     view.show(doc);
     expect(stats.metadata).toMatchObject({ summary: null, tags: ["a"], links: [], problem: null });
-    expect(view.textLinks()).toEqual(["Mara", "Tom"]);
+    expect(doc.textLinks()).toEqual(["Mara", "Tom"]);
     const { metadata } = stats;
     view.paste({ html: "", text: "x" });
     // The same one, so that nothing is worked out again for a key press.
@@ -112,6 +112,92 @@ describe("what a file says about itself", () => {
     view.show(doc);
     for (let i = 0; i < 8; i++) view.undo();
     expect(view.markdown()).toBe(text.replaceAll("[[Mara]]", "[[Nora|Mara]]"));
+  });
+
+  it("tells of its changes, and undoes them without a page", () => {
+    const doc = new OpenDocument("one\n\ntwo\n");
+    view.show(doc);
+    view.placeCaret("end");
+    view.paste({ html: "", text: "!" });
+    view.show(null);
+    let told = 0;
+    const stop = doc.watch(() => told++);
+    const headings = [[2, "Youth"]] as const;
+    expect(doc.lacksHeadings(headings)).toBe(true);
+    expect(doc.addHeadings(headings)).toBeNull();
+    expect(doc.lacksHeadings(headings)).toBe(false);
+    expect(doc.changeMetadata((ed, now) => ed.setSummary("x", now))).toBeNull();
+    expect(told).toBe(2);
+    // Only what the user cannot see in a view has to be shown.
+    expect(doc.undo()).toBe(false);
+    expect(doc.metadata?.summary).toBeNull();
+    expect(doc.undo()).toBe(true);
+    expect(doc.markdown()).toBe("one\n\ntwo!\n");
+    view.show(doc);
+    expect(host.textContent).toContain("two!");
+    expect(host.textContent).not.toContain("Youth");
+    view.show(null);
+    expect([doc.undo(), doc.canUndo, doc.undo()]).toEqual([true, false, false]);
+    expect(doc.spot?.caret.block).toBe(1);
+    expect(doc.redo()).toBe(true);
+    stop();
+    const before = told;
+    doc.redo();
+    expect(told).toBe(before);
+  });
+
+  it("has a change of the style shown that is undone without a page", () => {
+    const doc = new OpenDocument("one\n\ntwo\n");
+    view.show(doc);
+    view.placeCaret("end");
+    expect(view.setStyle("size", "14pt")).toBeNull();
+    view.show(null);
+    expect(doc.undo()).toBe(true);
+    expect(doc.spot?.caret.block).toBe(1);
+    view.show(doc);
+    expect(host.style.getPropertyValue("--size")).toBe("12pt");
+    view.show(null);
+    expect(doc.redo()).toBe(true);
+    view.show(doc);
+    expect(host.style.getPropertyValue("--size")).toBe("14pt");
+  });
+
+  it("has nothing to undo after the engine crashed", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const doc = new OpenDocument("one\n");
+    const crash = (): never => {
+      throw new Error("recursive use of an object");
+    };
+    const crashed = (["canUndo", "canRedo", "undo", "redo"] as const).map((name) =>
+      vi.spyOn(Editor.prototype, name).mockImplementation(crash),
+    );
+    expect([doc.canUndo, doc.canRedo, doc.undo(), doc.redo()]).toEqual([false, false, false, false]);
+    for (const spy of crashed) spy.mockRestore();
+  });
+
+  it("takes a value from a field of its panels without a page, and from no other", () => {
+    const doc = new OpenDocument("one\n");
+    const panel = document.createElement("div");
+    panel.dataset.typesOn = "";
+    const field = panel.appendChild(document.createElement("input"));
+    document.body.append(panel);
+    let taken = 0;
+    field.addEventListener("change", () => taken++);
+    field.focus();
+    doc.commitField();
+    expect(taken).toBe(0);
+    doc.watch(() => {}, panel);
+    doc.commitField();
+    expect(taken).toBe(1);
+    // What Enter has taken already is not said again, until something else is typed.
+    takeNow(field);
+    doc.commitField();
+    expect(taken).toBe(2);
+    field.value = "x";
+    field.dispatchEvent(new Event("input"));
+    doc.commitField();
+    expect(taken).toBe(3);
+    panel.remove();
   });
 
   it("says why it cannot change", () => {

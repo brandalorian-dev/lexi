@@ -46,9 +46,10 @@
   /** How long after a change in the project its words are read again. */
   const WORDS_MS = 200;
 
-  /** Where the file in a half is in the project, or null if it is not in it. */
+  /** Where the text in a half is in the project, or null if it is not in it. */
   function pathIn(half: Half): string | null {
-    const path = tabs.halves[half].active?.file.path ?? null;
+    const { active } = tabs.halves[half];
+    const path = active && !active.view ? active.file.path : null;
     return project && path !== null ? placeInProject(project.root, path) : null;
   }
 

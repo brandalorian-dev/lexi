@@ -84,6 +84,11 @@
     else if (box.right > around.right) row.scrollLeft += box.right - around.right;
   });
 
+  /** What a tab is called: a view after its file. */
+  function labelOf({ file, view }: TabState): string {
+    return view ? `${nameOf(file)} · Details` : nameOf(file);
+  }
+
   /** What is wrong with a file, in words. */
   function trouble({ file }: TabState): string {
     if (file.conflict === "changed") return "changed by another program, not being saved";
@@ -93,7 +98,7 @@
 
   function describe(tab: TabState): string {
     const more = trouble(tab) || (tab.file.dirty ? "unsaved changes" : "");
-    return more ? `${nameOf(tab.file)}, ${more}` : nameOf(tab.file);
+    return more ? `${labelOf(tab)}, ${more}` : labelOf(tab);
   }
 
   function tooltip(tab: TabState): string {
@@ -232,12 +237,12 @@
           >
             <span class={["mark", { trouble: trouble(tab) !== "" }]} aria-hidden="true"
               >{trouble(tab) ? "!" : tab.file.dirty ? "●" : ""}</span
-            >{nameOf(tab.file)}</button
+            >{labelOf(tab)}</button
           >
           <button
             type="button"
             class="close"
-            aria-label={`Close ${nameOf(tab.file)}`}
+            aria-label={`Close ${labelOf(tab)}`}
             title={`${CLOSE_TAB.label} (${CLOSE_TAB.keys[0]})`}
             tabindex="-1"
             onpointerdown={(e) => {

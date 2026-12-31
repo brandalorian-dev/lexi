@@ -41,7 +41,7 @@
   } from "./details";
   import { lineOf, type CardData } from "./card";
   import { unlinked, type MentionLook } from "./keywords";
-  import type { EditorView } from "./editor/view";
+  import type { DetailedDocument } from "./editor/document";
   import type { HeaderLink, MetadataData } from "./engine";
   import "./details.css";
   import EntryField from "./EntryField.svelte";
@@ -50,17 +50,19 @@
   import HistoryPart from "./HistoryPart.svelte";
   import { rowsOf, type NameRow, type NewNameKind } from "./names";
   import NamesPart from "./NamesPart.svelte";
+  import { setPanelIds } from "./panelIds";
   import type { NameOutcome } from "./projects";
   import type { RankChange } from "./renaming";
   import RelationsPart from "./RelationsPart.svelte";
 
   interface Props {
-    view: EditorView;
-    metadata: MetadataData | null;
-    /** Goes up with each change of the document. */
-    revision: number;
+    document: DetailedDocument;
+    /** What the ids in it start with. */
+    ids?: string;
     /** The place of the file in the open project, if it is in it. */
     path: string | null;
+    /** What the project calls it. The index says so too, but only a moment after a rename. */
+    called: string | null;
     /** Goes up when something in the index has changed. */
     indexed: number;
     lookUp: (path: string, targets: readonly string[]) => Promise<Lookup | null>;
@@ -69,8 +71,8 @@
     readCards: (paths: readonly string[]) => Promise<CardData[]>;
     /** What the text of a file mentions, and which files mention it. */
     lookAtMentions: (path: string) => Promise<MentionLook | null>;
-    /** When a scene takes place, or null for now. */
-    moment: string | null;
+    /** When a scene with these tags takes place, or null for now. */
+    momentOf: (path: string, tags: readonly string[]) => string | null;
     onopen: (path: string, across: boolean) => void;
     /**
      * Changes the links of one kind and time to the file at `to`, in the header of the file at
@@ -93,7 +95,27 @@
     onmoment: (name: string) => Promise<string | false | null>;
   }
 
-  let { view, metadata, revision, path, indexed, lookUp, findEntries, readCards, lookAtMentions, moment, onopen, onlinks, onkind, onnamekind, onnamechange, onrankchange, onrename, moments, onmoment }: Props = $props();
+  let { document: shown, ids = "details", path, called, indexed, lookUp, findEntries, readCards, lookAtMentions, momentOf, onopen, onlinks, onkind, onnamekind, onnamechange, onrankchange, onrename, moments, onmoment }: Props = $props();
+
+  // svelte-ignore state_referenced_locally
+  const id = setPanelIds(ids);
+  let panel: HTMLElement | undefined = $state();
+
+  // svelte-ignore state_referenced_locally
+  let about: { metadata: MetadataData | null; revision: number } = $state.raw({ metadata: shown.metadata, revision: shown.revision });
+  $effect(() => {
+    const look = (): void => {
+      const { metadata, revision } = shown;
+      about = { metadata, revision };
+    };
+    look();
+    return panel && shown.watch(look, panel);
+  });
+  const metadata = $derived(about.metadata);
+  /** Goes up with each change of the document. */
+  const revision = $derived(about.revision);
+  /** When a scene takes place, or null for now. */
+  const moment = $derived(path === null ? null : momentOf(path, metadata?.tags ?? []));
 
   type WordEntry = "tags" | "keywords";
 
@@ -127,7 +149,7 @@
   /** Runs a change once an input method in the page is done. */
   async function change(run: () => string | null): Promise<boolean> {
     // Waits only if it must: DocumentFile counts on the value being there at once.
-    if (view.composing) await view.finishComposition();
+    if (shown.composing) await shown.finishComposition();
     message = run() ?? "";
     return message === "";
   }
@@ -138,11 +160,12 @@
   // The form of an entry
 
   const form = $derived(known?.lookup.form ?? null);
+  const file = $derived(called ?? known?.lookup.name ?? "");
 
   function setNames(rows: readonly NameRow[]): Promise<boolean> {
     const from = Int32Array.from(rows, (r) => r.from);
     const texts = rows.flatMap((r) => [r.name, r.kind, r.after, r.until, r.underline].map((text) => text ?? ""));
-    return change(() => view.changeMetadata((ed, now) => ed.setNames(from, texts, now)));
+    return change(() => shown.changeMetadata((ed, now) => ed.setNames(from, texts, now)));
   }
 
   // History
@@ -155,13 +178,13 @@
   const fields = $derived(at === null ? (metadata?.fields ?? []) : fieldsAt(metadata?.fields ?? [], history, at, moments));
 
   function setField(name: string, text: string): Promise<boolean> {
-    if (at === null) return change(() => view.changeMetadata((ed, now) => ed.setField(name, text, now)));
+    if (at === null) return change(() => shown.changeMetadata((ed, now) => ed.setField(name, text, now)));
     const past = pastText(name, text, metadata?.fields ?? [], history, at, moments);
     return setPast(at, name, past);
   }
 
   function setPast(until: string, field: string, text: string | null): Promise<boolean> {
-    return change(() => view.changeMetadata((ed, now) => ed.setPast(until, field, text ?? undefined, now)));
+    return change(() => shown.changeMetadata((ed, now) => ed.setPast(until, field, text ?? undefined, now)));
   }
 
   async function addMoment(name: string): Promise<boolean> {
@@ -205,7 +228,7 @@
   // Tags and keywords
 
   function setWords(entry: WordEntry, words: string[]): Promise<boolean> {
-    return change(() => view.changeMetadata((ed, now) => ed.setWords(entry, words, now)));
+    return change(() => shown.changeMetadata((ed, now) => ed.setWords(entry, words, now)));
   }
 
   function takeWords(field: HTMLInputElement, entry: WordEntry): void {
@@ -225,13 +248,13 @@
     await setWords(entry, (metadata?.[entry] ?? []).filter((_, i) => i !== index));
     // The button is gone, and would take the focus with it.
     await tick();
-    document.getElementById(`details-${entry}`)?.focus();
+    document.getElementById(id(entry))?.focus();
   }
 
   // Links
 
   /** The links in the text, as one value that changes only when they do. */
-  let texts = $state(untrack(() => JSON.stringify(view.textLinks())));
+  let texts = $state(untrack(() => JSON.stringify(shown.textLinks())));
   /** The page has not all the headings that one of its type starts with. */
   let lacksHeadings = $state(false);
   const headerLinks = $derived(JSON.stringify(metadata?.links ?? []));
@@ -243,9 +266,9 @@
 
   $effect(() => {
     void revision;
-    const timer = setTimeout(() => (texts = JSON.stringify(view.textLinks())), LINKS_MS);
+    const timer = setTimeout(() => (texts = JSON.stringify(shown.textLinks())), LINKS_MS);
     // Again once the form is known.
-    lacksHeadings = view.lacksHeadings(form?.headings ?? []);
+    lacksHeadings = shown.lacksHeadings(form?.headings ?? []);
     return () => clearTimeout(timer);
   });
 
@@ -341,7 +364,7 @@
 
   function changeOwn(targets: readonly string[], bond: Bond, into: Bond | null): Promise<boolean> {
     return change(() =>
-      view.changeMetadata((ed, now) => ed.changeLinks([...targets], bondTexts(bond), into ? bondTexts(into) : undefined, now)),
+      shown.changeMetadata((ed, now) => ed.changeLinks([...targets], bondTexts(bond), into ? bondTexts(into) : undefined, now)),
     );
   }
 
@@ -372,7 +395,7 @@
       message = `Lexi cannot link to ${file.name}, because its name or that of a folder it is in has a character that links cannot have.`;
       return;
     }
-    await change(() => view.changeMetadata((ed, now) => ed.addLink(target, kind ?? undefined, now)));
+    await change(() => shown.changeMetadata((ed, now) => ed.addLink(target, kind ?? undefined, now)));
   }
 
   // Relationships
@@ -399,7 +422,7 @@
   /** Its note, in the file that has the relationship, or in both. */
   async function noteOn(row: RelationRow, note: string): Promise<void> {
     const set = (): string | null =>
-      view.changeMetadata((ed, now) => ed.setNote([...row.own], bondTexts(bondOf(row.label, row.times)), note, now));
+      shown.changeMetadata((ed, now) => ed.setNote([...row.own], bondTexts(bondOf(row.label, row.times)), note, now));
     if (row.own.length > 0 && !(await change(set))) return;
     if (row.other !== null && path !== null) onlinks(row.file.path, path, bondOf(row.other, row.times), { note });
   }
@@ -414,7 +437,7 @@
 
 {#snippet words(entry: WordEntry, label: string, hint: string)}
   <div class="part">
-    <label for={`details-${entry}`}>{label}</label>
+    <label for={id(entry)}>{label}</label>
     {#if metadata && metadata[entry].length > 0}
       <ul class="words" aria-label={label}>
         {#each metadata[entry] as word, i (i)}
@@ -433,7 +456,7 @@
       </ul>
     {/if}
     <input
-      id={`details-${entry}`}
+      id={id(entry)}
       type="text"
       placeholder={hint}
       autocomplete="off"
@@ -495,6 +518,7 @@
 <section
   class="details"
   aria-label="Details"
+  bind:this={panel}
   data-file-panel
   data-types-on
   data-composing={composing ? "" : undefined}
@@ -523,8 +547,8 @@
 
   {#if form}
     <div class="line as-of">
-      <label for="details-as-of">As of</label>
-      <select id="details-as-of" value={at ?? ""} onchange={(e) => (chosen = e.currentTarget.value || null)}>
+      <label for={id("as-of")}>As of</label>
+      <select id={id("as-of")} value={at ?? ""} onchange={(e) => (chosen = e.currentTarget.value || null)}>
         <option value="">Now</option>
         {#each [EARLIER, ...moments] as moment (moment)}<option value={moment}>{moment}</option>{/each}
       </select>
@@ -539,16 +563,16 @@
       <h3>Names</h3>
       <ul aria-label="Names then">
         {#each names.filter((n) => holdsAt(n, at, moments)) as row (row.from)}
-          <li>{row.name ?? known?.lookup.name} {#if row.kind}<span class="note">{row.kind}</span>{/if}</li>
+          <li>{row.name ?? file} {#if row.kind}<span class="note">{row.kind}</span>{/if}</li>
         {:else}
-          <li>{known?.lookup.name}</li>
+          <li>{file}</li>
         {/each}
       </ul>
     </div>
   {:else if form}
     <NamesPart
       {form}
-      file={known?.lookup.name ?? ""}
+      {file}
       names={metadata?.names ?? []}
       disabled={!isUsable("names")}
       onnames={setNames}
@@ -570,20 +594,20 @@
       onset={setField}
       onkeep={(name, old, until) => setPast(until, name, old)}
       onmoment={addMoment}
-      onrename={(name, to) => change(() => view.changeMetadata((ed, now) => ed.renameField(name, to, now)))}
+      onrename={(name, to) => change(() => shown.changeMetadata((ed, now) => ed.renameField(name, to, now)))}
       ongroup={(field, at, isNew, name, text) =>
         change(() =>
-          view.changeMetadata((ed, now) =>
+          shown.changeMetadata((ed, now) =>
             isNew ? ed.insertGroup(field, at, name, text, now) : ed.setInGroup(field, at, name, text, now),
           ),
         )}
       onrank={changeRank}
-      ondropgroup={(field, at) => change(() => view.changeMetadata((ed, now) => ed.dropGroup(field, at, now)))}
+      ondropgroup={(field, at) => change(() => shown.changeMetadata((ed, now) => ed.dropGroup(field, at, now)))}
       onmessage={(text) => (message = text)}
     />
     {#if lacksHeadings}
       <div class="part">
-        <button type="button" class="button" onclick={() => void change(() => view.addHeadings(form.headings))}>
+        <button type="button" class="button" onclick={() => void change(() => shown.addHeadings(form.headings))}>
           Add headings to the page
         </button>
         <p class="note">{form.headings.map(([, text]) => text).join(", ")}</p>
@@ -612,16 +636,16 @@
   {#if past.length > 0}
     <HistoryPart
       rows={past}
-      file={known?.lookup.name ?? ""}
+      {file}
       {moments}
       disabled={!isUsable("history") || !isUsable("names") || !isUsable("links")}
       {name}
       onshow={(moment) => {
         chosen = moment;
-        document.getElementById("details-as-of")?.focus();
+        document.getElementById(id("as-of"))?.focus();
       }}
       ondropfield={(until, field) => void setPast(until, field, null)}
-      onnote={(until, note) => void change(() => view.changeMetadata((ed, now) => ed.setPastNote(until, note, now)))}
+      onnote={(until, note) => void change(() => shown.changeMetadata((ed, now) => ed.setPastNote(until, note, now)))}
       onname={setNameTimes}
       onrelation={(row, times) => void relate(row, times === null ? null : row.label, times ?? undefined)}
       onmoment={addMoment}
@@ -629,13 +653,13 @@
   {/if}
 
   <div class="part">
-    <label for="details-abstract">Abstract</label>
+    <label for={id("abstract")}>Abstract</label>
     <GrowingField
-      id="details-abstract"
+      id={id("abstract")}
       rows={3}
       text={metadata?.summary ?? ""}
       disabled={!isUsable("abstract")}
-      ontake={(text) => change(() => view.changeMetadata((ed, now) => ed.setSummary(text, now)))}
+      ontake={(text) => change(() => shown.changeMetadata((ed, now) => ed.setSummary(text, now)))}
     />
   </div>
   {#if form}{@render words("keywords", "Keywords", "Add a word that leads here")}{/if}
@@ -646,7 +670,7 @@
       <h3>Links to</h3>
       <EntryField
         bind:this={linkField}
-        id="details-found"
+        id={id("found")}
         label={`Link to an entry of the ${known?.lookup.compendium ?? "Compendium"}`}
         hint="Add a character, place or other entry"
         disabled={!isUsable("links")}

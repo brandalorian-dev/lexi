@@ -15,6 +15,9 @@
   import EntryField from "./EntryField.svelte";
   import { timesText, type Times } from "./moments";
   import WhenPart from "./WhenPart.svelte";
+  import { panelIds } from "./panelIds";
+
+  const id = panelIds();
 
   interface Props {
     rows: readonly RelationRow[];
@@ -100,7 +103,7 @@
     select.value = kind?.name ?? "";
     makes = true;
     await tick();
-    document.getElementById("details-kind-name")?.focus();
+    document.getElementById(id("kind-name"))?.focus();
   }
 
   function onKindKey(e: KeyboardEvent): void {
@@ -205,7 +208,7 @@
   {:else if makes || !kind}
     <div class="make">
       <input
-        id="details-kind-name"
+        id={id("kind-name")}
         type="text"
         aria-label="New kind of relationship"
         placeholder="New kind, such as sworn to"
@@ -232,7 +235,7 @@
       </select>
       <EntryField
         bind:this={field}
-        id="details-related"
+        id={id("related")}
         label="Entry to relate this one to"
         hint="Add an entry"
         {disabled}

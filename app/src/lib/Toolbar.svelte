@@ -57,7 +57,11 @@
   /** Runs a command on the page and goes back to it, as the next key is for the text. */
   async function choose(command: Command): Promise<void> {
     const view = context.view;
-    if (!view) return;
+    if (!view) {
+      // What shows in its place takes the focus itself.
+      if (context.viewed && isAvailable(command, context)) command.run(context);
+      return;
+    }
     if (view.composing) await view.finishComposition();
     if (isAvailable(command, context)) command.run(context);
     if (!command.movesFocus) view.focus();
@@ -102,7 +106,7 @@
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     if (e.key === "Escape") {
       e.preventDefault();
-      context.view?.focus();
+      (context.view ?? context.viewed)?.focus();
       return;
     }
     const controls = Array.from(element.querySelectorAll<HTMLElement>("button:enabled, select:enabled"));

@@ -39,6 +39,9 @@
   import type { NameOutcome } from "./projects";
   import { FORMAL_RANK, offersFor, rankChanges, titleKind } from "./titles";
   import WhenPart from "./WhenPart.svelte";
+  import { panelIds } from "./panelIds";
+
+  const id = panelIds();
 
   interface Props {
     form: EntryForm;
@@ -109,7 +112,7 @@
     const used = form.names.find(([k]) => isSame(k, kind))?.[1] ?? [];
     return offersFor(kind, form.ranks, used);
   };
-  const listId = (kind: string | null): string | undefined => (kind === null ? undefined : `details-names-${kind.replaceAll(" ", "-")}`);
+  const listId = (kind: string | null): string | undefined => (kind === null ? undefined : id(`names-${kind.replaceAll(" ", "-")}`));
   const shownKinds = $derived(
     Array.from(new Set([...main.filter((k) => k !== FULL), ...others.map(({ row }) => row.kind), added].map((k) => k?.toLowerCase()))).filter(
       (k) => k !== undefined,
@@ -138,11 +141,15 @@
     if (await onnames(withKept(rows, { ...replaced, old: offered }, until, context))) replaced = NOTHING_REPLACED;
   }
 
-  /** Takes a field over, and shows again what is so if nothing has changed. */
+  /**
+   * Takes a field over, and shows again what is so if nothing has changed. What the user has
+   * typed there since stays.
+   */
   async function take(field: HTMLInputElement, next: readonly NameRow[], now: () => string): Promise<void> {
+    const taken = field.value;
     await change(next);
     await tick();
-    if (field.isConnected) field.value = now();
+    if (field.isConnected && field.value === taken) field.value = now();
   }
 
   const setMain = (field: HTMLInputElement, kind: string): Promise<void> =>
@@ -185,7 +192,7 @@
     if (value === "new") {
       makes = true;
       await tick();
-      document.getElementById("details-new-name-kind")?.focus();
+      document.getElementById(id("new-name-kind"))?.focus();
       return;
     }
     await addOf(kindCalled(value) ?? { name: value, heading: null, usage: "alone", patterns: [], found: isFound });
@@ -258,7 +265,7 @@
     }
     added = kind.name;
     await tick();
-    document.getElementById("details-new-name")?.focus();
+    document.getElementById(id("new-name"))?.focus();
   }
 
   function onMakeKey(e: KeyboardEvent): void {
@@ -401,9 +408,9 @@
     {/each}
     {#if added !== null}
       <li>
-        <label for="details-new-name">{capital(added)}</label>
+        <label for={id("new-name")}>{capital(added)}</label>
         <input
-          id="details-new-name"
+          id={id("new-name")}
           type="text"
           autocomplete="off"
           spellcheck="false"
@@ -427,7 +434,7 @@
   {#if makes}
     <div class="make">
       <input
-        id="details-new-name-kind"
+        id={id("new-name-kind")}
         type="text"
         aria-label="New kind of name"
         placeholder="New kind, such as house name"
@@ -468,7 +475,7 @@
       <button type="button" class="button" onclick={() => (makes = false)}>Cancel</button>
     </div>
   {:else}
-    <select id="details-add-name" aria-label="Add a name" {disabled} value="" bind:this={adder} onchange={(e) => void add(e.currentTarget)}>
+    <select id={id("add-name")} aria-label="Add a name" {disabled} value="" bind:this={adder} onchange={(e) => void add(e.currentTarget)}>
       <option value="">Add a name…</option>
       {@render kindOptions()}
       <option value="new">New kind…</option>

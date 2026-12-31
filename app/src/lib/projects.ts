@@ -789,7 +789,7 @@ export class Projects {
         if (!findItem(project.items, place)) void this.refresh();
       }
     }
-    const key = JSON.stringify([active?.id, tabs.map((t) => [t.file.path, t.temporary, t.half])]);
+    const key = JSON.stringify([active?.id, tabs.map((t) => [t.file.path, t.temporary, t.half, t.view])]);
     if (key !== this.tabsKey) {
       this.tabsKey = key;
       this.keepSoon();

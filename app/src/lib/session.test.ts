@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { followSpot, type Spot } from "./session";
+import { followSpot, readSession, storedSession, type Session, type Spot } from "./session";
 
 describe("a place in a text that was changed elsewhere", () => {
   const at = (caret: number, top: number | null = null): Spot => ({
@@ -21,5 +21,22 @@ describe("a place in a text that was changed elsewhere", () => {
   it("stays in a changed block, and does not count the same block twice", () => {
     expect(followSpot(at(1), old, ["a", "changed", "c", "d"])).toEqual(at(1));
     expect(followSpot(at(1, 0), ["a", "a"], ["a", "a", "a"])).toEqual(at(1, 0));
+  });
+});
+
+describe("the session of a project", () => {
+  const tab = { half: 0, temporary: false, spot: null } as const;
+
+  it("comes back with its views, and with the text for one that this version does not know", () => {
+    const session: Session = {
+      tabs: [{ ...tab, path: "/p/a.md" }, { ...tab, path: "/p/a.md", half: 1, view: "details" }],
+      active: 0,
+      beside: 1,
+      folders: [],
+    };
+    const stored = JSON.parse(JSON.stringify(storedSession(session, "/p"))) as { tabs: object[] };
+    expect(readSession(stored, "/p")).toEqual(session);
+    stored.tabs[1] = { ...stored.tabs[1], view: "later" };
+    expect(readSession(stored, "/p")).toEqual({ ...session, tabs: [session.tabs[0], { ...tab, path: "/p/a.md", half: 1 }] });
   });
 });

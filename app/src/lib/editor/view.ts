@@ -43,6 +43,7 @@ import { canCopy, copy, paste, type Pasted } from "./clipboard";
 import { Composition } from "./composition";
 import type { ViewCore } from "./core";
 import { OpenDocument, type DocumentPage, type Place } from "./document";
+import { commitField, FILE_PANEL, focusIsKept, typesOn } from "./fields";
 import { Finder, type Direction, type FindState } from "./find";
 import { beforeInput, keyDown } from "./input";
 import { Linking, type Box, type LinkSpot, type PageLinks } from "./linking";
@@ -90,22 +91,6 @@ function scrollPane(el: HTMLElement): HTMLElement | null {
   let pane = el.parentElement;
   while (pane && !/auto|scroll/.test(getComputedStyle(pane).overflowY)) pane = pane.parentElement;
   return pane;
-}
-
-/** The find bar and the field for a new name, which keep the focus while the page changes. */
-const KEEPS_FOCUS = "[data-keeps-focus]";
-/** The parts of the Information pane that change the file. */
-const FILE_PANEL = "[data-file-panel]";
-/** Fields whose value counts without leaving them, so that the user can go on typing there. */
-const TYPES_ON = "[data-types-on]";
-
-function typesOn(element: Element | null): boolean {
-  const isField = element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement;
-  return isField && element.closest(TYPES_ON) !== null;
-}
-
-function focusIsKept(): boolean {
-  return document.activeElement?.closest(KEEPS_FOCUS) != null;
 }
 
 /** Whether an element is the page of one of the halves. */
@@ -513,18 +498,9 @@ export class EditorView implements DocumentPage {
     if (this.composing) this.composition.finish();
   }
 
-  /**
-   * Applies a value still being typed in a field outside the page (the Information pane),
-   * before the document is saved or replaced. A field gives its value when it loses
-   * the focus, which would otherwise be after the next document has opened.
-   */
+  /** Applies a value still being typed in a field outside the page. */
   commitField(): void {
-    const field = document.activeElement;
-    const isField = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
-    if (!isField || focusIsKept()) return;
-    // Text of an input method counts only once the field is left.
-    if (typesOn(field) && !field.closest("[data-composing]")) field.dispatchEvent(new Event("change", { bubbles: true }));
-    else field.blur();
+    commitField();
   }
 
   // Find and replace
@@ -858,32 +834,6 @@ export class EditorView implements DocumentPage {
 
   changeMetadata(run: (ed: Editor, t0: number) => void): string | null {
     return this.panelCommand(run);
-  }
-
-  /** Whether the page lacks one of these headings, each with its level. */
-  lacksHeadings(headings: ReadonlyArray<readonly [number, string]>): boolean {
-    if (headings.length === 0) return false;
-    try {
-      return this.editor?.lacksHeadings(Uint8Array.from(headings, ([l]) => l), headings.map(([, t]) => t)) ?? false;
-    } catch (error) {
-      console.error("lexi: the headings could not be read", error);
-      return false;
-    }
-  }
-
-  /** Adds those that it lacks at its end. Returns why that was not possible, if so. */
-  addHeadings(headings: ReadonlyArray<readonly [number, string]>): string | null {
-    return this.panelCommand((ed, t0) => ed.addHeadings(Uint8Array.from(headings, ([l]) => l), headings.map(([, t]) => t), t0));
-  }
-
-  /** The files that the links in the text name. */
-  textLinks(): string[] {
-    try {
-      return this.editor?.textLinks() ?? [];
-    } catch (error) {
-      console.error("lexi: the links could not be read", error);
-      return [];
-    }
   }
 
   private styleCommand(run: (ed: Editor, t0: number) => void): string | null {

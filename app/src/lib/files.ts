@@ -279,6 +279,8 @@ export class DocumentFile {
     private readonly isOpenElsewhere: (identity: string) => boolean = () => false,
     /** Keeps a copy of the text for after a crash; null removes it. */
     private readonly copy: (copy: Copy | null) => Promise<void> = async () => {},
+    /** Whether the user is in the text, and not in a view of it with the text next to it. */
+    private readonly isUsed: () => boolean = () => true,
   ) {
     this.state = { ...NO_FILE, name };
     this.savedText = view.markdown();
@@ -1070,7 +1072,7 @@ export class DocumentFile {
       this.busy = false;
       // Another document is there to be written in. After saving, though, the next keys are
       // for where the last ones went: from the find bar they would replace the match.
-      if (focuses) {
+      if (focuses && this.isUsed()) {
         if (this.replaced) this.view.focus();
         else this.view.returnFocus();
       }
