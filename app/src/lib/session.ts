@@ -50,28 +50,27 @@ export interface TabRecords {
 
 export interface Session extends TabRecords {
   readonly folders: readonly string[];
+  /** Cards show everything below their folder (`Sections` in cards.ts). */
+  readonly whole: boolean;
+  /** The folders whose sections are closed there. */
+  readonly closed: readonly string[];
 }
 
 /**
  * A session as the backend keeps it. A file of the project is kept by its place in it, as
  * the project can be opened by another path the next time.
  */
-export interface StoredSession {
+export interface StoredSession extends Omit<Session, "tabs"> {
   readonly tabs: ReadonlyArray<Omit<TabRecord, "path"> & ({ place: string } | { path: string })>;
-  readonly active: number;
-  readonly beside: number;
-  readonly folders: readonly string[];
 }
 
-export function storedSession({ tabs, active, beside, folders }: Session, root: string): StoredSession {
+export function storedSession({ tabs, ...rest }: Session, root: string): StoredSession {
   return {
-    tabs: tabs.map(({ path, ...rest }) => {
+    tabs: tabs.map(({ path, ...tab }) => {
       const place = placeIn(root, path);
-      return { ...rest, ...(place === null ? { path } : { place }) };
+      return { ...tab, ...(place === null ? { path } : { place }) };
     }),
-    active,
-    beside,
-    folders,
+    ...rest,
   };
 }
 
@@ -81,6 +80,7 @@ const fieldsOf = (value: unknown): Fields => (typeof value === "object" && value
 const count = (value: unknown): number => (typeof value === "number" && value >= 0 ? Math.floor(value) : 0);
 const size = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) ? value : 0);
 const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+const stringsIn = (values: readonly unknown[]): string[] => values.filter((v) => typeof v === "string");
 
 function readSpot(value: unknown): Spot | null {
   const { caret, top } = fieldsOf(value);
@@ -94,7 +94,7 @@ function readSpot(value: unknown): Spot | null {
 
 /** The session of the project in `root` as it was kept, or null if there is none. */
 export function readSession(value: unknown, root: string): Session | null {
-  const { tabs, active, beside, folders } = fieldsOf(value);
+  const { tabs, active, beside, folders, whole, closed } = fieldsOf(value);
   if (!Array.isArray(folders)) return null;
   const pathOf = ({ place, path }: Fields): unknown => (typeof place === "string" ? fullPath(root, place) : path);
   const read = listOf(tabs).map(fieldsOf).map((t): Fields => ({ ...t, path: pathOf(t) }));
@@ -110,6 +110,8 @@ export function readSession(value: unknown, root: string): Session | null {
       })),
     active: typeof active === "number" ? active : -1,
     beside: typeof beside === "number" ? beside : -1,
-    folders: folders.filter((f): f is string => typeof f === "string"),
+    folders: stringsIn(folders),
+    whole: whole === true,
+    closed: stringsIn(listOf(closed)),
   };
 }

@@ -142,6 +142,10 @@ describe("The words of the Compendium", () => {
       await press(",", { ctrl: true });
       await $("#settings-mention-choice").selectByAttribute("value", choice);
       await press(Key.Escape);
+      // Closing it puts the caret back, a moment later: a key pressed before that can be lost.
+      await $("dialog[open]").waitForExist({ reverse: true });
+      await expect(editor()).toBeFocused();
+      await browser.pause(100);
     };
     await choose("paragraph");
     await become(underlined, "Mara, Tom, Mara");

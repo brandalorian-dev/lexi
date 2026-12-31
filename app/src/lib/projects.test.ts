@@ -1828,6 +1828,7 @@ describe("a project in two windows", () => {
 describe("the cards of a folder", () => {
   const ONE = "Publications/One";
   const PART = `${ONE}/Part`;
+  const IN = `${PART}/In.md`;
 
   async function cards(folder = ONE) {
     const t = setup();
@@ -1903,6 +1904,92 @@ describe("the cards of a folder", () => {
     await t.p.showCardsOf("Publications");
     t.p.selectCard(ONE);
     expect(t.selected()).toEqual([ONE]);
+  });
+
+  it("show everything below the folder, in sections", async () => {
+    const t = await cards();
+    t.p.showWhole(true);
+    t.p.selectCard(START);
+    t.p.selectCard(IN, "range");
+    expect(t.selected()).toEqual([START, PART, IN]);
+    t.p.selectCard(IN);
+    expect(t.p.possible.rename).toBe(true);
+    // A new one goes behind the selected card, or into the section whose heading is selected.
+    await t.p.newFile();
+    expect(t.state().naming).toMatchObject({ at: "cards", place: { folder: PART, after: IN } });
+    t.p.cancelNaming();
+    t.p.selectCard(PART);
+    await t.p.newFile();
+    expect(t.state().naming).toMatchObject({ at: "cards", place: { folder: PART, after: null } });
+    await t.p.finishNaming("Later");
+    expect(t.selected()).toEqual([`${PART}/Later.md`]);
+    expect(t.state().cards).toBe(ONE);
+    // Only what is right in it again: the card of the folder with it is selected.
+    t.p.showWhole(false);
+    expect(t.selected()).toEqual([PART]);
+    // What is selected somewhere else in the tree has nothing to do with it.
+    t.p.goOnIn("tree");
+    t.p.select("Research");
+    t.p.showWhole(true);
+    expect(t.selected()).toEqual(["Research"]);
+  });
+
+  it("go from one section to another, and stay selected", async () => {
+    const t = await cards();
+    t.p.showWhole(true);
+    t.p.selectCard(START);
+    await t.p.moveTo({ folder: PART, place: "first" });
+    expect(t.item(PART).items.map((i) => i.name)).toEqual(["Start", "In"]);
+    expect(t.selected()).toEqual([`${PART}/Start.md`]);
+    await t.p.undo();
+    expect(t.selected()).toEqual([START]);
+    // Into a closed one they are gone from sight.
+    t.p.toggleSection(PART);
+    await t.p.moveTo({ folder: PART, place: null });
+    expect(t.selected()).toEqual([PART]);
+  });
+
+  it("can be closed, which follows the folder and is kept with the project", async () => {
+    const t = await cards();
+    t.p.showWhole(true);
+    t.p.selectCard(IN);
+    t.p.toggleSection(PART);
+    expect(t.selected()).toEqual([PART]);
+    t.p.selectCard(START);
+    t.p.selectCard(END, "range");
+    expect(t.selected()).toEqual([START, PART, END]);
+    // The field for a new name must show.
+    t.p.selectCard(PART);
+    await t.p.newFile();
+    expect(t.state().sections.closed.size).toBe(0);
+    t.p.toggleSection(PART);
+    expect(t.state().naming).toBeNull();
+    t.p.selectCard(PART);
+    t.p.rename();
+    await t.p.finishNaming("Second");
+    expect([...t.state().sections.closed]).toEqual([`${ONE}/Second`]);
+    await t.p.close();
+    expect(t.state().project).toBeNull();
+    await t.p.open("/Saga");
+    expect(t.state().sections).toEqual({ whole: true, closed: new Set([`${ONE}/Second`]) });
+    await t.p.close();
+    await t.p.open("/Other");
+    expect(t.state().sections).toEqual({ whole: false, closed: new Set() });
+  });
+
+  it("come back around a text that was opened from a section", async () => {
+    const t = await cards();
+    t.p.showWhole(true);
+    t.p.selectCard(IN);
+    await t.p.showCards();
+    expect(t.state().cards).toBeNull();
+    t.p.toggleSection(PART);
+    t.p.goOnIn("tree");
+    t.p.select(IN);
+    await t.p.showCards();
+    expect(t.state().cards).toBe(ONE);
+    expect(t.selected()).toEqual([IN]);
+    expect(t.state().sections.closed.size).toBe(0);
   });
 
   it("give up a name or an abstract when others take their place", async () => {

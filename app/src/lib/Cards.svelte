@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The cards of a folder (M4_PLAN section 3.10). The rules are in cards.ts, and what is done with
+  // The cards of a folder, or of everything below it in sections (M4_PLAN section 3.10). The rules are in cards.ts, and what is done with
   // the cards in projects.ts, as for the tree.
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import AbstractField from "./AbstractField.svelte";
@@ -10,12 +10,17 @@
     cardStep,
     crumbsOf,
     dropInto,
+    endDropAt,
+    everythingIn,
     fits,
     hasAbout,
     hasTag,
+    headDropAt,
     isSameAbout,
     NO_ABOUT,
+    showsInside,
     tagsOn,
+    withSections,
     type About,
     type AboutChange,
     type CardDrop,
@@ -25,7 +30,7 @@
   import { itemEntries, newEntries } from "./explorerMenu";
   import Menu from "./Menu.svelte";
   import NameField from "./NameField.svelte";
-  import { canOpen, findItem, problemText, type MoveTo, type ProjectItem, type Selecting } from "./project";
+  import { canOpen, findItem, isIn, problemText, type MoveTo, type ProjectItem, type Selecting } from "./project";
   import type { ProjectsState } from "./projects";
   import type { OpenDocument } from "./editor/document";
 
@@ -46,6 +51,10 @@
     onopen: (item: ProjectItem) => void;
     /** Shows the cards of another folder in place of these. */
     onfolder: (path: string) => void;
+    /** Shows everything below the folder, or only what is right in it. */
+    onwhole: (whole: boolean) => void;
+    /** Closes the section of a folder, or opens it. */
+    onsection: (path: string) => void;
     onname: (name: string, away: boolean) => void;
     oncancelname: (away: boolean) => void;
     /** What has been typed of a name so far. */
@@ -78,6 +87,8 @@
     onselect,
     onopen,
     onfolder,
+    onwhole,
+    onsection,
     onname,
     oncancelname,
     ontypedname,
@@ -96,9 +107,13 @@
   const tree = $derived(projects.project?.items);
   const here = $derived(tree ? findItem(tree, folder) : null);
   const crumbs = $derived(tree ? crumbsOf(tree, folder) : []);
-  const items = $derived(here?.items ?? []);
+  const inside = $derived(here?.items ?? []);
+  const sections = $derived(projects.sections);
+  const { whole, closed } = $derived(sections);
+  /** All that can have a card here, also in closed sections. */
+  const items = $derived(whole ? everythingIn(inside) : inside);
   const selected = $derived(projects.selection.items);
-  const naming = $derived(used && projects.naming?.at === "cards" && projects.naming.place.folder === folder ? projects.naming : null);
+  const naming = $derived(used && projects.naming?.at === "cards" && showsInside(folder, projects.naming.place.folder, sections) ? projects.naming : null);
   const renamed = $derived(typeof naming?.what === "object" ? naming.what.path : null);
   const writing = $derived(used ? (projects.writing?.path ?? null) : null);
 
@@ -186,12 +201,21 @@
   const tags = $derived(tagsOn(items.map((i) => aboutFor(i.path))));
   /** The chosen ones that a card still has. */
   const chosen = $derived(wanted.filter((tag) => hasTag(tags.map((t) => t.tag), tag)));
-  const fitting = $derived(chosen.length === 0 ? items : items.filter((i) => fits(aboutFor(i.path), chosen)));
+  /** The items that have them, with the sections they are in; null for all. */
+  const fitting = $derived(chosen.length === 0 ? null : withSections(items.filter((i) => fits(aboutFor(i.path), chosen)).map((i) => i.path), folder));
   /** With what the user selects or makes after choosing the tags: they must see what a command is about. */
-  const shown = $derived.by(() => {
-    if (chosen.length === 0) return items;
+  const visible = $derived.by(() => {
+    if (!fitting) return null;
     const { current } = projects.selection;
-    return items.filter((i) => selected.has(i.path) || i.path === current || fitting.includes(i));
+    return withSections([...fitting, ...selected, ...(current === null ? [] : [current]), ...(naming ? [naming.place.folder] : [])], folder);
+  });
+  const shownIn = (inside: readonly ProjectItem[]): readonly ProjectItem[] => (visible ? inside.filter((i) => visible.has(i.path)) : inside);
+  const isOpen = (item: ProjectItem): boolean => whole && item.kind === "folder" && !closed.has(item.path);
+  /** From the first to the last. */
+  const shown = $derived.by(() => {
+    const add = (inside: readonly ProjectItem[]): ProjectItem[] =>
+      shownIn(inside).flatMap((item) => (isOpen(item) ? [item, ...add(item.items)] : [item]));
+    return add(inside);
   });
   const paths = $derived(shown.map((i) => i.path));
   /** The card that Tab goes to. */
@@ -208,7 +232,7 @@
 
   function choose(tag: string): void {
     wanted = hasTag(chosen, tag) ? chosen.filter((t) => !hasTag([tag], t)) : [...chosen, tag];
-    onhide(folder, new Set(fitting.map((i) => i.path)));
+    onhide(folder, fitting ?? new Set(items.map((i) => i.path)));
   }
 
   // The focus
@@ -251,11 +275,17 @@
 
   // Walking and selecting. The keys of commands come from the command table.
 
-  /** How many cards stand next to each other. */
-  function columns(): number {
-    const all = Array.from(grid?.querySelectorAll<HTMLElement>("[data-card]") ?? []);
-    const [first] = all;
-    return Math.max(1, all.filter((card) => card.offsetTop === first?.offsetTop).length);
+  /** The cards that stand next to each other. The heading of a section has a line of its own. */
+  function linesNow(): string[][] {
+    const lines: string[][] = [];
+    let last: number | null = null;
+    for (const card of grid?.querySelectorAll<HTMLElement>("[data-card]") ?? []) {
+      const { top } = card.getBoundingClientRect();
+      if (last === null || Math.abs(top - last) > 1) lines.push([]);
+      last = top;
+      lines.at(-1)?.push(card.dataset.card ?? "");
+    }
+    return lines;
   }
 
   function open(item: ProjectItem): void {
@@ -283,7 +313,12 @@
       else if (above) onfolder(above.path);
       return;
     }
-    const to = cardStep(paths, path, e.key, columns());
+    if (whole && item.kind === "folder" && !e.ctrlKey && !e.shiftKey && e.key === " ") {
+      e.preventDefault();
+      if (!e.repeat) onsection(path);
+      return;
+    }
+    const to = cardStep(linesNow(), path, e.key);
     if (to === null && !e.key.startsWith("Arrow")) return;
     e.preventDefault();
     if (to === null) return;
@@ -353,7 +388,7 @@
 
   let dragged: readonly string[] | null = $state.raw(null);
   let drop: CardDrop | null = $state.raw(null);
-  /** The cards stand below each other, so a place is between an upper and a lower one. */
+  /** The cards there stand below each other, so a place is between an upper and a lower one. */
   let stacked = $state(false);
   let cancelDrag: (() => void) | undefined;
   $effect(() => () => cancelDrag?.());
@@ -368,8 +403,9 @@
         const moving = together ? shown.filter((i) => selected.has(i.path)) : [item];
         if (moving.some((i) => i.fixed)) return false;
         onselect(item.path, together ? "go" : "alone");
-        dragged = moving.map((i) => i.path);
-        stacked = columns() === 1;
+        // What is in a folder goes with it.
+        const paths = moving.map((i) => i.path);
+        dragged = paths.filter((p) => !paths.some((other) => other !== p && isIn(p, other)));
         ondrag(true);
         return true;
       },
@@ -396,22 +432,30 @@
     if (crumb !== undefined) return dropInto(dragged, crumb);
     if (y < grid.getBoundingClientRect().top) return null;
     // Between two cards, or behind the last one, it is the nearest.
-    let nearest: { path: string; box: DOMRect; far: number } | null = null;
-    for (const card of grid.querySelectorAll<HTMLElement>("[data-card]")) {
+    let nearest: { at: HTMLElement; box: DOMRect; far: number } | null = null;
+    for (const card of grid.querySelectorAll<HTMLElement>("[data-card], [data-end]")) {
       const box = card.getBoundingClientRect();
       const away = (at: number, from: number, to: number): number => Math.max(from - at, 0, at - to);
       // A card in the same row comes before one that is nearer in another.
       const far = away(x, box.left, box.right) + 10 * away(y, box.top, box.bottom);
-      if (card.dataset.card !== undefined && (!nearest || far < nearest.far)) nearest = { path: card.dataset.card, box, far };
+      if (!nearest || far < nearest.far) nearest = { at: card, box, far };
     }
     if (!nearest) return null;
-    const { path, box } = nearest;
-    return cardDropAt(tree, dragged, path, stacked ? (y - box.top) / box.height : (x - box.left) / box.width);
+    const { at, box } = nearest;
+    const { card: path, end } = at.dataset;
+    if (end !== undefined) return endDropAt(tree, dragged, end);
+    if (path === undefined) return null;
+    const down = (y - box.top) / box.height;
+    const item = findItem(tree, path);
+    if (whole && item?.kind === "folder") return headDropAt(tree, dragged, path, down, isOpen(item));
+    const beside = at.closest(".grid");
+    stacked = beside !== null && !getComputedStyle(beside).gridTemplateColumns.includes(" ");
+    return cardDropAt(tree, dragged, path, stacked ? down : (x - box.left) / box.width);
   }
 
   function dropClass(path: string): string {
-    if (drop?.path !== path) return "";
-    return drop.side ?? "into";
+    if (drop?.path !== path || drop.side === "end") return "";
+    return `${drop.side ?? "into"}${stacked ? " stacked" : ""}`;
   }
 
   let message = $state("");
@@ -447,13 +491,40 @@
   {/if}
 {/snippet}
 
+{#snippet contents(folder: string, inside: readonly ProjectItem[])}
+  {const cards = $derived(shownIn(inside))}
+  {const field = $derived(naming && renamed === null && naming.place.folder === folder ? naming.place : null)}
+  {const isLast = $derived(field !== null && !cards.some((i) => i.path === field.after))}
+  {#each cards as item (item.path)}
+    {#if whole && item.kind === "folder"}
+      <div class="section" role="group" aria-label={item.name}>
+        {@render card(item)}
+        {#if isOpen(item)}
+          <div class="grid" role="presentation">
+            {@render contents(item.path, item.items)}
+          </div>
+        {/if}
+      </div>
+    {:else}
+      {@render card(item)}
+    {/if}
+    {#if field?.after === item.path}{@render newCard()}{/if}
+  {/each}
+  {#if isLast}{@render newCard()}{/if}
+  {#if whole && cards.at(-1)?.kind === "folder"}
+    <!-- Behind the last section, where there would be no card to drop another one beside. -->
+    <div class={["end", { into: drop?.side === "end" && drop.path === folder }]} data-end={folder}></div>
+  {/if}
+{/snippet}
+
 {#snippet card(item: ProjectItem)}
   <!-- Each on its own: a card is only touched when one of them is another for that card. -->
   {const isSelected = $derived(selected.has(item.path))}
   {const about = $derived(aboutFor(item.path))}
   {const dropping = $derived(dropClass(item.path))}
+  {const isHead = $derived(whole && item.kind === "folder")}
   <div
-    class={["card", item.kind, dropping, { selected: isSelected, closed: item.kind !== "folder" && !canOpen(item), dragged: dragged?.includes(item.path) }]}
+    class={["card", item.kind, dropping, { head: isHead, selected: isSelected, closed: item.kind !== "folder" && !canOpen(item), dragged: dragged?.includes(item.path) }]}
     role="option"
     aria-selected={isSelected}
     tabindex={item.path === current ? 0 : -1}
@@ -469,6 +540,18 @@
       <NameField {naming} {onname} oncancel={oncancelname} ontyped={ontypedname} />
     {:else}
       <div class="title">
+        {#if isHead}
+          <button
+            type="button"
+            class="toggle"
+            tabindex="-1"
+            aria-expanded={isOpen(item)}
+            aria-label={`Section ${item.name}`}
+            title={`${isOpen(item) ? "Close" : "Open"} the section (Space)`}
+            onclick={() => onsection(item.path)}
+            ><svg viewBox="0 0 16 16" aria-hidden="true"><path d={isOpen(item) ? "M4 6l4 4 4-4" : "M6 4l4 4-4 4"} /></svg></button
+          >
+        {/if}
         <span class="name">{item.name}</span>
         {#if hasAbout(item) && writing !== item.path}
           <button
@@ -526,8 +609,14 @@
         {/each}
       </div>
     {/if}
+    {#if inside.some((i) => i.kind === "folder")}
+      <div class="switch" role="group" aria-label="What the cards show">
+        <button type="button" aria-pressed={!whole} onclick={() => onwhole(false)}>This folder</button>
+        <button type="button" aria-pressed={whole} onclick={() => onwhole(true)}>Everything in it</button>
+      </div>
+    {/if}
     <div
-      class={["grid", { stacked }]}
+      class="grid"
       role="listbox"
       aria-label={`Cards of ${here.name}`}
       aria-multiselectable="true"
@@ -536,13 +625,7 @@
       bind:this={grid}
       onkeydown={onKeyDown}
     >
-      {#if naming && renamed === null && shown.length === 0}{@render newCard()}{/if}
-      {#each shown as item, i (item.path)}
-        {@render card(item)}
-        {#if naming && renamed === null && (naming.place.after === item.path || ((naming.place.after === null || !paths.includes(naming.place.after)) && i === shown.length - 1))}
-          {@render newCard()}
-        {/if}
-      {/each}
+      {@render contents(folder, inside)}
     </div>
     {#if items.length > 0 && shown.length === 0 && !naming}
       <p class="none">No card has all of these tags.</p>
@@ -596,6 +679,36 @@
   .message {
     margin: 0;
     color: #d1242f;
+  }
+
+  .switch {
+    display: inline-flex;
+    margin-bottom: 0.8rem;
+  }
+
+  .switch button {
+    padding: 0.15rem 0.7rem;
+    border: 1px solid var(--border);
+    background: var(--paper);
+    color: var(--text);
+    font: inherit;
+    font-size: 0.8rem;
+    cursor: pointer;
+  }
+
+  .switch button:first-child {
+    border-radius: 4px 0 0 4px;
+  }
+
+  .switch button:last-child {
+    margin-left: -1px;
+    border-radius: 0 4px 4px 0;
+  }
+
+  .switch button[aria-pressed="true"] {
+    position: relative;
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 22%, var(--paper));
   }
 
   .filter {
@@ -653,6 +766,42 @@
     border-top: 4px solid var(--muted);
   }
 
+  /* A folder with its cards below it, and set in a little. */
+  .section {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+
+  .section > .grid {
+    margin: 0.9rem 0 0 0.4rem;
+    padding-left: 0.9rem;
+    border-left: 2px solid var(--border);
+  }
+
+  .section > .grid:empty {
+    margin-top: 0;
+  }
+
+  .card.head {
+    min-height: 0;
+  }
+
+  .card.head .name {
+    flex: 1;
+    font-size: 1.05rem;
+  }
+
+  .end {
+    grid-column: 1 / -1;
+    height: 0.6rem;
+    margin-top: -0.4rem;
+    border-radius: 3px;
+  }
+
+  .end.into {
+    background: var(--accent);
+  }
+
   .card:hover {
     border-color: var(--muted);
   }
@@ -696,17 +845,17 @@
     right: calc(-0.45rem - 3px);
   }
 
-  .stacked .card:is(.before, .after)::after {
+  .card:is(.stacked, .head):is(.before, .after)::after {
     inset: auto 0;
     width: auto;
     height: 3px;
   }
 
-  .stacked .card.before::after {
+  .card:is(.stacked, .head).before::after {
     top: calc(-0.45rem - 3px);
   }
 
-  .stacked .card.after::after {
+  .card:is(.stacked, .head).after::after {
     bottom: calc(-0.45rem - 3px);
   }
 
@@ -729,6 +878,15 @@
     color: var(--muted);
   }
 
+  .toggle {
+    flex: none;
+    padding: 0.1rem;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+  }
+
   .write {
     flex: none;
     padding: 0.1rem;
@@ -748,7 +906,7 @@
     color: var(--text);
   }
 
-  .write svg {
+  :is(.write, .toggle) svg {
     display: block;
     width: 1rem;
     height: 1rem;

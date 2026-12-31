@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { cardDropAt, cardStep, crumbsOf, dropInto, fits, hasTag, tagsOn } from "./cards";
+import {
+  cardDropAt,
+  cardStep,
+  crumbsOf,
+  dropInto,
+  endDropAt,
+  everythingIn,
+  fits,
+  hasTag,
+  headDropAt,
+  isCardOf,
+  openSections,
+  showsInside,
+  tagsOn,
+  withSections,
+} from "./cards";
 import { folder, sampleItems, text } from "./project.fakes";
 
 const ONE = "Publications/One";
@@ -38,8 +53,8 @@ describe("the tags on the cards", () => {
 
 describe("the keys on the cards", () => {
   // Three in a row, and two in the last one.
-  const paths = ["a", "b", "c", "d", "e"];
-  const from = (at: string | null, key: string): string | null => cardStep(paths, at, key, 3);
+  const lines = [["a", "b", "c"], ["d", "e"]];
+  const from = (at: string | null, key: string): string | null => cardStep(lines, at, key);
 
   it("go along the rows, and from one to the other", () => {
     expect(["a", "c", "e"].map((at) => from(at, "ArrowRight"))).toEqual(["b", "d", null]);
@@ -47,8 +62,64 @@ describe("the keys on the cards", () => {
     expect(["a", "b", "c", "d"].map((at) => from(at, "ArrowDown"))).toEqual(["d", "e", "e", null]);
     expect(["b", "d", "e"].map((at) => from(at, "ArrowUp"))).toEqual([null, "a", "b"]);
     expect([from("c", "Home"), from("c", "End"), from("c", "x")]).toEqual(["a", "e", null]);
-    expect(cardStep([], null, "End", 1)).toBeNull();
+    expect(cardStep([], null, "End")).toBeNull();
     expect([from(null, "ArrowDown"), from(null, "ArrowRight")]).toEqual(["a", "a"]);
+  });
+});
+
+describe("the keys among sections", () => {
+  it("stop at each heading", () => {
+    const lines = [["a", "b"], ["Part"], ["c", "d"], ["Empty"], ["e"]];
+    const go = (key: string, at: string): string | null => cardStep(lines, at, key);
+    expect(["b", "Part", "d", "Empty", "e"].map((at) => go("ArrowDown", at))).toEqual(["Part", "c", "Empty", "e", null]);
+    expect(["Part", "d", "e"].map((at) => go("ArrowUp", at))).toEqual(["a", "Part", "Empty"]);
+    expect(["b", "Part", "d"].map((at) => go("ArrowRight", at))).toEqual(["Part", "c", "Empty"]);
+  });
+});
+
+describe("sections", () => {
+  const IN = `${PART}/In.md`;
+  const [all, closed] = [{ whole: true, closed: new Set<string>() }, { whole: true, closed: new Set([PART]) }];
+
+  it("have a card for everything below the folder, unless they are closed", () => {
+    const paths = ["Publications", ONE, START, PART, IN, "Research"];
+    const among = (folder: string, sections: Parameters<typeof isCardOf>[2]): string[] => paths.filter((p) => isCardOf(folder, p, sections));
+    expect(among(ONE, { whole: false, closed: new Set() })).toEqual([START, PART]);
+    expect(among(ONE, all)).toEqual([START, PART, IN]);
+    expect(among("Publications", closed)).toEqual([ONE, START, PART]);
+    // The folder that shows is no section itself.
+    expect(among(PART, closed)).toEqual([IN]);
+    expect([all, closed].map((s) => showsInside(ONE, PART, s))).toEqual([true, false]);
+    expect(showsInside(ONE, ONE, closed)).toBe(true);
+    expect(showsInside(ONE, PART, { ...all, whole: false })).toBe(false);
+  });
+
+  it("are found in the tree", () => {
+    const inside = sampleItems()[0]!.items;
+    expect(everythingIn(inside).map((i) => i.path)).toEqual([ONE, START, PART, IN, END]);
+    expect([...openSections(inside, closed)]).toEqual([ONE]);
+    expect([...openSections(inside, { ...all, whole: false })]).toEqual([]);
+    expect([...withSections([IN], "Publications")].sort()).toEqual([ONE, PART, IN].sort());
+  });
+
+  it("take cards in front of them, at their start and at their end", () => {
+    const items = sampleItems();
+    expect(headDropAt(items, [END], PART, 0.1, true)).toEqual({ to: { folder: ONE, place: { after: START } }, path: PART, side: "before" });
+    expect(headDropAt(items, [END], PART, 0.6, true)).toEqual({ to: { folder: PART, place: "first" }, path: PART, side: null });
+    expect(headDropAt(items, [END], PART, 0.6, false)).toEqual({ to: { folder: PART, place: null }, path: PART, side: null });
+    expect(headDropAt(items, [IN], PART, 0.6, true)).toBeNull();
+    expect(endDropAt(items, [START], ONE)).toEqual({ to: { folder: ONE, place: { after: END } }, path: ONE, side: "end" });
+    expect(endDropAt(items, [END], ONE)).toBeNull();
+    // From one section straight to a place in another.
+    expect(cardDropAt(items, [START], IN, 0.9)).toEqual({ to: { folder: PART, place: { after: IN } }, path: IN, side: "after" });
+  });
+
+  it("do not go into themselves, nor get an order in the Archive", () => {
+    const items = sampleItems();
+    expect(cardDropAt(items, [PART], IN, 0.1)).toBeNull();
+    expect(headDropAt(items, [PART], PART, 0.9, true)).toBeNull();
+    expect(endDropAt(items, [PART], PART)).toBeNull();
+    expect(endDropAt(items, [START], "Archive")).toBeNull();
   });
 });
 

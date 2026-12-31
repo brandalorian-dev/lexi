@@ -1,6 +1,6 @@
 # M4 plan: Compendium and linking (0.2)
 
-Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Steps 1 to 9 done (ADR-0018 and ADR-0019 accepted on 2026-12-29). Links follow their files since step 3, the Information pane shows them since step 4, and they are written and followed in the text since step 6. The names and keywords of entries are underlined since step 7, the details of a file can have a tab of their own since step 8, and a folder shows as cards since step 9. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Steps 1 to 10 done (ADR-0018 and ADR-0019 accepted on 2026-12-29). Links follow their files since step 3, the Information pane shows them since step 4, and they are written and followed in the text since step 6. The names and keywords of entries are underlined since step 7, the details of a file can have a tab of their own since step 8, and a folder shows as cards since step 9. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -372,6 +372,20 @@ As built in step 8 (all of it Claude's decisions, unless noted):
 - **Speed:** in the large sample project, with a release build in WSL, a folder of 40 files shows as cards, with their abstracts and tags, within 33 ms (limit 100 ms), and one of 200 within 73 ms (limit 300 ms).
 - **Limits:** cards cannot be dragged to the tree or to the other half, and the place in the project itself, around Publications and the others, has no cards.
 - **Tests:** `cards.e2e.js` with a real mouse, `cards.test.ts`, the last parts of `tabs.test.ts` and `projects.test.ts`, and `metadata_tests.rs`.
+
+**As built in step 10** (choices are Claude's unless the plan above says otherwise):
+
+- **The switch** "This folder / Everything in it" is above the cards of each folder that has folders in it. The choice is one for the whole project, for both halves and all cards, and is kept with the open tabs, outside the project's files.
+- **A section** is the card of its folder as a heading, with the cards below it set in a little. So a folder's abstract, tags and name are changed there as on any card, and the commands about folders work. Sections stand where the folder stands in the order, also between two files, and can be in one another.
+- **Closing a section:** the arrow in its heading, or Space on it. What was selected in it gives its place to the heading. Closed sections are kept with the project, follow their folder when it is renamed or moved, and open by themselves when a new file is made in them.
+- **Dropping:** beside a card as before, in any section. On the upper edge of a heading in front of that folder, and on the rest of it at the start of the section, or into it if it is closed or empty. A narrow strip behind the last section takes what goes to the end of the folder around it. A folder goes with all that is in it, and never into itself.
+- **Keys:** the arrow keys go through all sections, and each heading is a line of its own. Alt+Up and Alt+Down stay within the section, as in the tree. Enter or a double click on a heading shows the cards of that folder alone, with the sections in it, and Backspace leads back.
+- **New files** go behind the selected card, or into the section whose heading is selected.
+- **Shift+F8 from a text** goes back to the cards around it that are open in a tab, not only to those of its own folder.
+- **Tags** count in all sections, closed ones too. The headings around a card that has the tag show with it.
+- **Back to one folder:** if the selected card was in a section, that section's folder is selected.
+- **Speed:** in the large sample project, with a release build in WSL, a manuscript of 200 scenes in five sections shows within 132 ms, and the switch takes 107 ms (limit 300 ms). `budgets.e2e.js` now has four parts, as it took longer than one test may.
+- **Tests:** `sections.e2e.js` with a real mouse, and more in `cards.test.ts` and `projects.test.ts`.
 
 ## 4. Testing
 

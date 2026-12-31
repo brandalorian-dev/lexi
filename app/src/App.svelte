@@ -40,7 +40,7 @@
   import PickingNotice from "./lib/PickingNotice.svelte";
   import PaneEdge from "./lib/PaneEdge.svelte";
   import { focusFirst, goToPane, isDisplayed, type Pane } from "./lib/panes";
-  import { canOpen, findItem, fullPath, leftNotice, placeIn, parentOf, type LinksLeft, type ProjectItem } from "./lib/project";
+  import { canOpen, findItem, fullPath, leftNotice, placeIn, type LinksLeft, type ProjectItem } from "./lib/project";
   import { tauriProjects } from "./lib/projectBackend";
   import { NO_PROJECTS, Projects, type ProjectsState } from "./lib/projects";
   import { forgetCopy, foundCopies, tauriCopies, type FoundCopy } from "./lib/recovery";
@@ -52,6 +52,7 @@
   import StartScreen from "./lib/StartScreen.svelte";
   import type { Lookup } from "./lib/details";
   import Cards from "./lib/Cards.svelte";
+  import { isCardOf } from "./lib/cards";
   import FolderPanel from "./lib/FolderPanel.svelte";
   import DetailsPanel from "./lib/DetailsPanel.svelte";
   import ViewPage from "./lib/ViewPage.svelte";
@@ -333,7 +334,7 @@
   const cardChosen = $derived.by((): ProjectItem | "several" | null => {
     if (cardsOf === null) return null;
     const items = projectsState.project?.items ?? [];
-    const [path, ...more] = [...projectsState.selection.items].filter((p) => parentOf(p) === cardsOf);
+    const [path, ...more] = [...projectsState.selection.items].filter((p) => isCardOf(cardsOf, p, projectsState.sections));
     return more.length > 0 ? "several" : findItem(items, path ?? cardsOf);
   });
   /** The file on disk whose document is to be open behind the cards. */
@@ -923,6 +924,8 @@
                   projects?.goOnIn("cards");
                   void projects?.showCardsOf(path);
                 }}
+                onwhole={(whole) => projects?.showWhole(whole)}
+                onsection={(path) => projects?.toggleSection(path)}
                 onname={(name, away) => void projects?.finishNaming(name, away)}
                 oncancelname={(away) => projects?.cancelNaming(away)}
                 onabout={async (path, change) => (await projects?.setAbout(path, change)) ?? null}

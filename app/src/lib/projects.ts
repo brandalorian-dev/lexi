@@ -6,7 +6,7 @@
 // Nothing here knows Tauri, Svelte or the engine, so the rules are tested without them
 // (projects.test.ts).
 
-import { hasAbout, type AboutChange } from "./cards";
+import { hasAbout, isCardOf, openSections, showsInside, type AboutChange, type Sections } from "./cards";
 import { fileName, FileError, reason, type Along, type Ask, type FileErrorKind, type LinkChanges } from "./files";
 import {
   canOpen,
@@ -257,6 +257,8 @@ export interface ProjectsState {
   readonly selection: Selection;
   /** The folder whose cards show in the half of the window that is used, if cards do. */
   readonly cards: string | null;
+  /** Whether cards show everything below their folder, and which sections are closed then. */
+  readonly sections: Sections;
   /** The user goes on in those cards, not in the tree: the commands are about the cards. */
   readonly inCards: boolean;
   /** The item whose abstract is being written on its card. */
@@ -282,6 +284,7 @@ export const NO_PROJECTS: ProjectsState = {
   open: new Set(),
   selection: NOTHING,
   cards: null,
+  sections: { whole: false, closed: new Set() },
   inCards: false,
   writing: null,
   focus: 0,
@@ -563,6 +566,7 @@ export class Projects {
         open: new Set(session?.folders ?? foldersOpenAtFirst(project.items)),
         selection: NOTHING,
         cards: null,
+        sections: { whole: session?.whole ?? false, closed: new Set(session?.closed) },
         inCards: false,
         writing: null,
         naming: null,
@@ -687,7 +691,7 @@ export class Projects {
   private get chosen(): ProjectItem[] {
     const chosen = chosenItems(this.rows(), this.state.selection);
     // Only what the user sees there.
-    return this.cards === null ? chosen : chosen.filter((i) => parentOf(i.path) === this.cards);
+    return this.cards === null ? chosen : chosen.filter((i) => this.isCard(i.path));
   }
 
   /** The folder whose cards the user goes on in, or null for the tree. */
@@ -699,7 +703,8 @@ export class Projects {
   private get around(): Row[] {
     const { project } = this.state;
     if (this.cards === null || !project) return this.rows();
-    const rows = rowsOf(findItem(project.items, this.cards)?.items ?? [], new Set());
+    const items = findItem(project.items, this.cards)?.items ?? [];
+    const rows = rowsOf(items, openSections(items, this.state.sections));
     const { visible } = this;
     return visible?.folder === this.cards ? rows.filter((r) => r.item && visible.paths.has(r.item.path)) : rows;
   }
@@ -716,23 +721,67 @@ export class Projects {
     this.set({ inCards: place === "cards" });
   }
 
+  /** Whether an item has a card among those that show in the half that is used. */
+  private isCard(path: string): boolean {
+    const { cards, sections } = this.state;
+    return cards !== null && isCardOf(cards, path, sections);
+  }
+
+  /** Lets cards show everything below their folder, or only what is right in it. */
+  showWhole(whole: boolean): void {
+    const { cards, sections, selection } = this.state;
+    if (sections.whole === whole) return;
+    this.leaveCardFields();
+    this.set({ sections: { ...sections, whole } });
+    this.keepSoon();
+    const { current } = selection;
+    if (cards === null || !current?.startsWith(`${cards}/`) || this.isCard(current)) return;
+    // The card of the folder that has it.
+    this.select(`${cards}/${current.slice(cards.length + 1).split("/")[0]}`);
+  }
+
+  /** Closes the section of a folder among the cards, or opens it. */
+  toggleSection(path: string): void {
+    const { sections, selection, naming, writing } = this.state;
+    const closed = new Set(sections.closed);
+    const isInside = (p: string | null): boolean => p !== null && p !== path && isIn(p, path);
+    if (!closed.delete(path)) {
+      closed.add(path);
+      // The fields would go on where nobody sees them.
+      if ((naming?.at === "cards" && isIn(naming.place.folder, path)) || isInside(writing?.path ?? null)) this.leaveCardFields();
+      const left = [...selection.items].filter((p) => !isInside(p));
+      const goOn = (p: string | null): string | null => (isInside(p) ? path : p);
+      const items = left.length === 0 && selection.items.size > 0 ? [path] : left;
+      if (left.length < selection.items.size || isInside(selection.current)) {
+        this.set({ selection: { items: new Set(items), current: goOn(selection.current), anchor: goOn(selection.anchor) } });
+      }
+    }
+    this.set({ sections: { ...sections, closed } });
+    this.keepSoon();
+  }
+
+  /** The sections with these folders open. */
+  private withSections(folders: readonly string[]): Sections {
+    const { sections } = this.state;
+    if (!folders.some((f) => sections.closed.has(f))) return sections;
+    return { ...sections, closed: new Set([...sections.closed].filter((f) => !folders.includes(f))) };
+  }
+
   /** Selects cards, among those of their folder. */
   selectCard(path: string, how: Selecting = "alone"): void {
     this.selects++;
-    const { state } = this;
-    this.set({
-      inCards: true,
-      // What does not show in the tree cannot be selected.
-      open: this.withOpen(foldersAbove(path)),
-      selection: selecting(selectionIn(state.selection, this.around), how, path, this.around),
-    });
+    this.set({ inCards: true });
+    const { around } = this;
+    const selection = selecting(selectionIn(this.state.selection, around), how, path, around);
+    // What does not show in the tree cannot be selected.
+    this.set({ open: this.withOpen([path, ...selection.items].flatMap(foldersAbove)), selection });
   }
 
   /** Only these cards of a folder show. No other one stays selected. */
   hideCards(folder: string, shown: ReadonlySet<string>): void {
     this.visible = { folder, paths: shown };
     const { selection } = this.state;
-    const isLeft = (path: string): boolean => parentOf(path) !== folder || shown.has(path);
+    const isLeft = (path: string): boolean => !isCardOf(folder, path, this.state.sections) || shown.has(path);
     const kept = (path: string | null): string | null => (path !== null && isLeft(path) ? path : null);
     const [current, anchor] = [kept(selection.current), kept(selection.anchor)];
     const items = new Set([...selection.items].filter(isLeft));
@@ -757,7 +806,20 @@ export class Projects {
   /** Shows the cards of the selected folder, or of that of the selected file; on the cards, what the selected one is about. */
   async showCards(): Promise<void> {
     const item = this.shows;
-    if (item) await (item.kind === "folder" ? this.showCardsOf(item.path) : this.openItem(item, true));
+    if (!item) return;
+    if (item.kind !== "folder") return this.openItem(item, true);
+    const [chosen] = this.chosen;
+    const shown = this.cards === null && chosen && chosen !== item ? this.cardsWith(chosen.path) : null;
+    if (chosen && shown !== null) this.set({ sections: this.withSections(foldersAbove(chosen.path)) });
+    await this.showCardsOf(shown ?? item.path);
+  }
+
+  /** The folder nearest to a file whose cards are in a tab and have it in a section: the user goes back to them. */
+  private cardsWith(path: string): string | null {
+    const { project, sections } = this.state;
+    if (!project || !sections.whole) return null;
+    const folders = this.tabs.records().tabs.flatMap((t) => (t.view === "cards" ? (placeIn(project.root, t.path) ?? []) : []));
+    return folders.filter((f) => isIn(path, f)).sort((a, b) => b.length - a.length)[0] ?? null;
   }
 
   /** Shows the cards of a folder. From the cards of another one, those take its place. */
@@ -784,15 +846,13 @@ export class Projects {
     this.leaveCardFields();
     const { selection, cards: before } = this.state;
     const open = this.withOpen([...foldersAbove(folder), folder]);
-    const isIn = [...selection.items].some((path) => parentOf(path) === folder);
-    if (isIn || this.held) {
-      this.set({ cards: folder, open });
-      return;
-    }
+    this.set({ cards: folder, open });
+    if (this.held || [...selection.items].some((path) => this.isCard(path))) return;
     // Back from a folder in it, that one's card is selected.
     const from = isSameTab && before?.startsWith(`${folder}/`) ? before.slice(folder.length + 1).split("/")[0] : undefined;
-    const path = from === undefined ? folder : `${folder}/${from}`;
-    this.set({ cards: folder, open, selection: selecting(selection, "alone", path, []) });
+    const inside = from === undefined ? folder : `${folder}/${from}`;
+    const path = before !== null && isSameTab && this.isCard(before) ? before : inside;
+    this.set({ open: this.withOpen(foldersAbove(path)), selection: selecting(selection, "alone", path, []) });
   }
 
   /** The cards with the field for a name or an abstract go. What was typed counts. */
@@ -1154,6 +1214,8 @@ export class Projects {
       return;
     }
     if (!going) this.typedName = null;
+    // The field must show.
+    if (this.cards !== null) this.set({ sections: this.withSections([...foldersAbove(place.folder), place.folder]) });
     this.set({
       naming: { what, place, at: going?.at ?? this.fieldAt(place.folder), error: going?.error ?? null, asked: (naming?.asked ?? 0) + 1 },
       writing: null,
@@ -1169,12 +1231,20 @@ export class Projects {
     if (cards === null || !project) return null;
     const place = placeForNew(project.items, cards);
     if (place?.folder !== cards) return null;
-    const isCard = selection.current !== null && parentOf(selection.current) === cards;
-    return { folder: cards, after: isCard ? selection.current : null };
+    const { current } = selection;
+    if (current === null || !this.isCard(current)) return { folder: cards, after: null };
+    // Into the section whose heading is selected, as in the tree.
+    return this.state.sections.whole ? placeForNew(project.items, current) : { folder: cards, after: current };
+  }
+
+  /** Whether what is right in a folder has cards in the half that is used. */
+  private showsCardsIn(folder: string): boolean {
+    const { cards, sections } = this.state;
+    return cards !== null && showsInside(cards, folder, sections);
   }
 
   private fieldAt(folder: string): Naming["at"] {
-    return this.cards === folder ? "cards" : "tree";
+    return this.cards !== null && this.showsCardsIn(folder) ? "cards" : "tree";
   }
 
   /** Asks in the tree for another name for the selected item. */
@@ -1256,7 +1326,7 @@ export class Projects {
         return;
       }
       const why = exists ? "There is something with this name already." : reason(error);
-      if (isGone || (where === "cards" && this.state.cards !== place.folder)) {
+      if (isGone || (where === "cards" && !this.showsCardsIn(place.folder))) {
         // The user has left those cards, and the field with them.
         this.set({ naming: null, message: `${item ? `${item.name} could not be renamed` : `The ${what} could not be made`}: ${why}` });
         return;
@@ -1910,7 +1980,7 @@ export class Projects {
     const [first = null] = places;
     if (first === null || this.selects !== selects || this.held) return;
     // On the cards the user goes on with what is still there.
-    if (this.cards !== null && places.some((path) => parentOf(path) !== this.cards)) return;
+    if (this.cards !== null && places.some((path) => !this.isCard(path))) return;
     this.set({
       open: this.withOpen(places.flatMap(foldersAbove)),
       selection: { items: new Set(places), current: first, anchor: first },
@@ -2113,7 +2183,8 @@ export class Projects {
   private after(done: Done, paths: readonly string[], project: ProjectData, stays: boolean): Partial<ProjectsState> {
     const follow = (path: string | null): string | null => (path === null ? null : placeAfter(done, path));
     const isPlace = (path: string | null): path is string => path !== null;
-    const { selection, open } = this.state;
+    const { selection, open, sections } = this.state;
+    const closed = sections.closed.size > 0 ? new Set([...sections.closed].map(follow).filter(isPlace)) : sections.closed;
     const folders = new Set([...open].map(follow).filter(isPlace));
     const rows = this.rows(project, folders);
     // All are where they were, such as after a change in the files.
@@ -2135,7 +2206,7 @@ export class Projects {
     const { writing: old } = this.state;
     const written = follow(old?.path ?? null);
     const writing = written === old?.path ? old : written === null ? null : { path: written };
-    return { project, open: folders, selection: next, naming, writing, message: noticeOf(done, project.items) };
+    return { project, open: folders, sections: { ...sections, closed }, selection: next, naming, writing, message: noticeOf(done, project.items) };
   }
 
   /** The field for a name goes along with its item or folder, and goes if that is gone. */
@@ -2169,7 +2240,10 @@ export class Projects {
   // Keeping how it was left
 
   private session(): Session {
-    return { ...this.tabs.records(), folders: [...this.state.open] };
+    const { project, open, sections } = this.state;
+    // A new folder with the name of one that is gone starts open.
+    const closed = [...sections.closed].filter((path) => project && findItem(project.items, path));
+    return { ...this.tabs.records(), folders: [...open], whole: sections.whole, closed };
   }
 
   private keepSoon(): void {
