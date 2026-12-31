@@ -1,6 +1,6 @@
 # M4 plan: Compendium and linking (0.2)
 
-Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Steps 1 to 10 done (ADR-0018 and ADR-0019 accepted on 2026-12-29). Links follow their files since step 3, the Information pane shows them since step 4, and they are written and followed in the text since step 6. The names and keywords of entries are underlined since step 7, the details of a file can have a tab of their own since step 8, and a folder shows as cards since step 9. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Steps 1 to 11 done (ADR-0018 and ADR-0019 accepted on 2026-12-29). Links follow their files since step 3, the Information pane shows them since step 4, and they are written and followed in the text since step 6. The names and keywords of entries are underlined since step 7, the details of a file can have a tab of their own since step 8, and a folder shows as cards since step 9. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -384,7 +384,7 @@ As built in step 8 (all of it Claude's decisions, unless noted):
 - **Shift+F8 from a text** goes back to the cards around it that are open in a tab, not only to those of its own folder.
 - **Tags** count in all sections, closed ones too. The headings around a card that has the tag show with it, and a range of selected cards leaves them out.
 - **Back to one folder:** if the selected card was in a section, that section's folder is selected.
-- **Speed:** in the large sample project, with a release build in WSL, a manuscript of 200 scenes in five sections shows within 132 ms, and the switch takes 107 ms (limit 300 ms). `budgets.e2e.js` now has four parts, as it took longer than one test may.
+- **Speed:** in the large sample project, with a release build in WSL, a manuscript of 200 scenes in five sections and the switch to it stay within the limit of 300 ms (5.2 has the times). `budgets.e2e.js` now has four parts, as it took longer than one test may.
 - **Tests:** `sections.e2e.js` with a real mouse, and more in `cards.test.ts` and `projects.test.ts`.
 
 ## 4. Testing
@@ -396,6 +396,11 @@ As built in step 8 (all of it Claude's decisions, unless noted):
 | Interface | Vitest for the rules of the list, the cards and the pane, without Tauri |
 | Whole app | New suites for Details, links, keywords, views and cards, on both systems in CI. The suites for writing run with links and keywords in the text too |
 | By hand | `docs/gates/M4_GATE.md`, in WSL, with a short part in Windows Sandbox |
+
+**As built in step 11:**
+
+- **Fuzzing:** a new target `keywords` checks that the names found in any text are whole characters, in order, not in links and never the entry's own. `project` now also changes the abstract and tags of files and folders. All ten targets ran for 15 minutes, twice side by side, without a fault.
+- **Fixes:** a test of the Explorer read a new file in the moment in which it is still empty; it waits for the contents now. Nothing had to be fixed in the app.
 
 ## 5. Acceptance (step 12)
 
@@ -416,6 +421,30 @@ Accepted by the owner on 2026-12-29 (Q16), for the large sample project: 2,000 f
 | Where an entry is mentioned in the whole project | 500 ms |
 | A folder with 40 cards; with 200 | 100 ms; 300 ms |
 | A manuscript with 200 scenes, in sections | 300 ms |
+
+**Measured in step 11** on the owner's machine in WSL, with a release build (2026-12-31). Each time is the slowest try, until the page has the result. The index and the mentions were measured in the engine alone, without the window.
+
+| | Limit | Slowest |
+|---|---|---|
+| The index made from nothing (the files are already in memory) | 1 s | 13 ms |
+| Rename an entry that 213 files link to, with its linked words, or undo that | 2 s | 725 ms |
+| The list after `[[` / each letter typed in it | 50 ms | 25 ms / 20 ms |
+| Details of an entry that 212 files link to | 100 ms | 61 ms |
+| All mentions in the project, found for the first time | 500 ms | 27 ms |
+| A folder with 40 cards / with 200 | 100 ms / 300 ms | 35 ms / 84 ms |
+| A manuscript with 200 scenes in sections / the switch to it | 300 ms | 68 ms / 59 ms |
+| A keystroke in 50,000 words with names underlined, without the wait for the next frame | 16 ms | median and 95th percentile 3 ms |
+| Open the project | 1 s | 33 ms |
+| Open a chapter of 5,000 words | 100 ms | 92 ms |
+| Rename an open file | 100 ms | 67 ms |
+| The same with text that is not saved yet | 100 ms | **107 ms** |
+| Reorder a file | 100 ms | 61 ms |
+| Move a folder of 40 or 200 files, or undo that | 100 ms | 92 ms |
+| A file made by another program | 2 s | 302 ms |
+
+The 107 ms came once, in the first such rename after a start; in four other starts the same day it was 89 to 99 ms, and later ones take 82 to 92 ms. Claude left it so: what is left are the safe writes to the disk and reading the project again. The version from before step 8, measured in turns with the one after step 10, takes the same times, so the views and cards made nothing slower.
+
+**On Windows** no limits are agreed. GitHub's machine, with a debug build, takes about 460 ms for a rename and 3 s for that of an entry with 213 links. In the engine alone, with a release build on the owner's Windows, a rename and reading the project again take 160 to 190 ms, and the entry with its links 0.7 to 0.9 s. Nearly all of the first is opening all files of the project twice, once for their titles and once to see whether they have changed, before the operation and again after it; Windows takes far longer than Linux to open a file. More than four threads do not help, and the waits for the disk matter only for the entry with links. Opening each file once for both would save perhaps a third. That is left until the Windows Sandbox shows in step 12 how it feels (Claude's choice).
 
 ## 6. Risks in this milestone
 

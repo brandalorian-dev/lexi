@@ -220,9 +220,9 @@ describe("The Explorer", () => {
   it("says when the Archive cannot keep track of where its items came from", async () => {
     await choose("storm", "Move to Archive");
     const file = path.join(root, "Archive", "folder.yaml");
-    await browser.waitUntil(() => fs.existsSync(file));
+    // A new file is there, empty, a moment before its text is.
+    await browser.waitUntil(() => fs.existsSync(file) && fs.readFileSync(file, "utf8").includes("Publications/Book"));
     const damaged = `order: x\n${fs.readFileSync(file, "utf8")}`;
-    expect(damaged).toContain("Publications/Book");
     fs.writeFileSync(file, damaged);
     await choose("Book", "Rename…");
     await type("novel");

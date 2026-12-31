@@ -15,7 +15,8 @@ use std::sync::OnceLock;
 use lexi_core::metadata::{Times, same_moment};
 use lexi_project::index::{Index, Target, listed};
 use lexi_project::operations::{
-    Action, Done, EntryChange, LinksTo, MomentChange, NameChange, Notice, OperationError, Place,
+    AboutChange, Action, Done, EntryChange, LinksTo, MomentChange, NameChange, Notice,
+    OperationError, Place,
 };
 use lexi_project::project::{Content, Folder, FolderProblem, Project};
 use libfuzzer_sys::arbitrary::{self, Arbitrary};
@@ -165,6 +166,9 @@ enum Op<'a> {
     RenameMoment(u8, u8),
     RemoveMoment(u8, Option<u8>),
     SetMoment(u8, bool, Option<u8>),
+    /// Another abstract, or other tags, of an item or a folder.
+    Summary(u8, bool, &'a str),
+    Tags(u8, bool, [Name<'a>; 2]),
 }
 
 fn moment(i: u8) -> &'static str {
@@ -347,6 +351,25 @@ fn change_entry(
         .ok()
 }
 
+/// Doing it again must change nothing: then it says what was asked for.
+fn about(
+    project: &Project,
+    seen: &Seen,
+    i: u8,
+    is_folder: bool,
+    change: AboutChange,
+) -> Result<Done, OperationError> {
+    let path = if is_folder {
+        seen.folder(i)
+    } else {
+        seen.item(i)
+    };
+    let done = project.change_about(path, change)?;
+    let again = project.change_about(path, change).unwrap();
+    assert!(again.undo.is_none(), "{path}: {change:?} is not kept");
+    Ok(done)
+}
+
 fn run(project: &Project, seen: &Seen, op: &Op) -> Result<Done, OperationError> {
     let moments = |c| project.change_moments(&mut Index::new(project.root()), c);
     let two = |of: &[u8; 2]| of.map(|i| seen.item(i));
@@ -381,6 +404,13 @@ fn run(project: &Project, seen: &Seen, op: &Op) -> Result<Done, OperationError> 
                 seen.item(*i)
             };
             project.set_moment(path, to.map(moment))
+        }
+        Op::Summary(i, is_folder, text) => {
+            about(project, seen, *i, *is_folder, AboutChange::Summary(text))
+        }
+        Op::Tags(i, is_folder, tags) => {
+            let tags: Vec<String> = tags.iter().map(|t| t.text().to_owned()).collect();
+            about(project, seen, *i, *is_folder, AboutChange::Tags(&tags))
         }
     }
 }
