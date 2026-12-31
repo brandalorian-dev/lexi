@@ -2,6 +2,7 @@
 //! `docs/profiles/character.md` section 3.5).
 
 use std::collections::HashMap;
+use std::ops::Range;
 
 use aho_corasick::{AhoCorasick, MatchKind};
 
@@ -121,18 +122,20 @@ impl Keywords {
         if self.is_empty() || !block.kind().is_text() {
             return Vec::new();
         }
-        let mut found = self.find(block.text(), own);
         let links = block.runs().iter().filter(|run| run.marks.is_link());
-        for link in links {
-            found.retain(|m| m.end <= link.start || m.start >= link.end);
-        }
-        found
+        let links: Vec<_> = links.map(|run| run.start..run.end).collect();
+        self.find_outside(block.text(), own, &links)
     }
 
     /// The mentions in a text, in order. They do not overlap: the first one counts, and of
     /// those that begin together the longest.
     pub fn find(&self, text: &str, own: Option<u32>) -> Vec<Mention> {
-        let mut whole = self.wholes(text);
+        self.find_outside(text, own, &[])
+    }
+
+    /// The same without what touches these parts, so that a shorter word next to one counts.
+    fn find_outside(&self, text: &str, own: Option<u32>, but: &[Range<usize>]) -> Vec<Mention> {
+        let mut whole = self.wholes(text, but);
         whole.sort_unstable_by(|(a, x), (b, y)| {
             (a.0.cmp(&b.0))
                 .then_with(|| b.1.cmp(&a.1))
@@ -160,7 +163,7 @@ impl Keywords {
     }
 
     /// The longest mention of each entry from each place where one begins.
-    fn wholes(&self, text: &str) -> Vec<((usize, usize), u32)> {
+    fn wholes(&self, text: &str, but: &[Range<usize>]) -> Vec<((usize, usize), u32)> {
         let Some(machine) = &self.machine else {
             return Vec::new();
         };
@@ -171,6 +174,11 @@ impl Keywords {
             let Some((start, end)) = place.filter(|&(s, e)| stands_alone(text, s, e)) else {
                 continue;
             };
+            // They are in order.
+            let next = but.partition_point(|part| part.end <= start);
+            if but.get(next).is_some_and(|part| part.start < end) {
+                continue;
+            }
             let number = m.pattern().as_usize();
             for word in &self.words[number] {
                 if fits_case(&word.text, &text[start..end]) {
@@ -405,6 +413,27 @@ mod tests {
                 "Guild of Salt=3"
             ]
         );
+    }
+
+    #[test]
+    fn a_link_does_not_take_the_word_next_to_it() {
+        let all = words(&[
+            ("Mara", 1, Name),
+            ("Voss", 1, Name),
+            ("Harbour", 2, Name),
+            ("Harbour Guild", 3, Name),
+        ]);
+        let text = "Mara [[Voss]] of the Harbour [[X|Guild]], and Mara Voss.\n";
+        let document = crate::markdown::read(text).document;
+        let block = &document.blocks()[0];
+        let found = all.find_in(block, None);
+        let shown: Vec<_> = found
+            .iter()
+            .map(|m| (&block.text()[m.start..m.end], &*m.entries))
+            .collect();
+        let expected: [(&str, &[u32]); 3] =
+            [("Mara", &[1]), ("Harbour", &[2]), ("Mara Voss", &[1])];
+        assert_eq!(shown, expected);
     }
 
     #[test]

@@ -5,15 +5,18 @@ import {
   example,
   fileNameFor,
   firstVariant,
+  isUnderlined,
   nameOf,
-  rowOf,
+  replacedBy,
   rowsOf,
   takeApart,
   variants,
   withFileKind,
+  withKept,
   withName,
   withParts,
   withRow,
+  withUnderline,
   type NameContext,
   type NameEntry,
   type NameKind,
@@ -52,11 +55,50 @@ const names = (...all: string[]): NameEntry[] =>
   });
 const show = (rows: readonly NameEntry[]): string[] => rows.map(({ kind, name }) => `${kind ?? "-"}: ${name ?? "."}`);
 
-describe("the row of a name", () => {
-  it("is that of the file for a name that is only implied", () => {
-    expect(rowOf(names("family name: Voss"), "family name", context("Mara"))).toBe(0);
-    expect(rowOf(names("family name: Voss"), "given name", context("Mara"))).toBe(-1);
-    expect(rowOf(names("nickname: Red", "-: ."), "given name", context("Mara"))).toBe(1);
+describe("the underline of a name", () => {
+  const isFound = (kind: string | null): boolean => kind !== "form of address";
+  const is = (rows: readonly NameEntry[], text: string): boolean => isUnderlined(rows, text, "Red", isFound);
+  const turn = (rows: readonly NameEntry[], text: string, on: boolean) => withUnderline(rowsOf(rows), text, "Red", isFound, on);
+  const said = (rows: readonly NameEntry[]): string[] => rows.map((r) => `${r.name ?? "."} ${r.underline ?? "-"}`);
+
+  it("is switched for the name of the file, which can have no row", () => {
+    expect(is([], "Red")).toBe(true);
+    const off = turn([], "Red", false);
+    expect(said(off)).toEqual([". no"]);
+    expect(is(off, "Red")).toBe(false);
+    expect(said(turn([], "Red", true))).toEqual([]);
+  });
+
+  it("is switched in every row with the same text", () => {
+    const rows = names("full name: .", "given name: Red", "family name: Voss");
+    const off = turn([...rows, { name: "Red", kind: "nickname", until: "Book 1" }], "Red", false);
+    expect(said(off)).toEqual([". no", "Red no", "Voss -", "Red no"]);
+    expect(is(off, "Red")).toBe(false);
+    expect(is(off, "Voss")).toBe(true);
+    expect(said(turn(off, "Red", true))).toEqual([". -", "Red -", "Voss -", "Red -"]);
+    // Another name for the file, that is over, does not stand for it.
+    expect(said(turn([{ name: "Red", kind: "nickname", until: "Book 1" }], "Red", false))).toEqual([". no", "Red no"]);
+  });
+
+  it("says so only where the kind does not", () => {
+    const rows = names("form of address: Sire");
+    expect(is(rows, "Sire")).toBe(false);
+    const on = turn(rows, "Sire", true);
+    expect(said(on)).toEqual(["Sire yes"]);
+    expect(said(turn(on, "Sire", false))).toEqual(["Sire -"]);
+  });
+
+  it("stays with a name that is over, and with one that becomes that of the file", () => {
+    const rows = rowsOf([{ name: "Red", kind: "nickname", underline: "no" as const }]);
+    const next = withRow(rows, 0, { name: "Rust", kind: "nickname" }, context("Mara"));
+    const kept = withKept(next, replacedBy(rows, next, context("Mara")), "Book 1", context("Mara"));
+    expect(kept.find((r) => r.name === "Red")).toMatchObject({ until: "Book 1", underline: "no" });
+    const full = rowsOf([{ name: "Mara Voss", kind: "full name", underline: "no" as const }]);
+    expect(withRow(full, 1, { name: "Voss", kind: "family name" }, context("Mara Voss"))[0]).toMatchObject({
+      name: null,
+      kind: "full name",
+      underline: "no",
+    });
   });
 });
 

@@ -338,26 +338,10 @@ impl Editor {
     pub fn set_names(
         &mut self,
         from: Vec<i32>,
-        names: Vec<String>,
-        kinds: Vec<String>,
-        after: Vec<String>,
-        until: Vec<String>,
+        texts: Vec<String>,
         now: f64,
     ) -> Result<(), JsError> {
-        let times = (after, until);
-        js(self.session.set_names(&from, names, kinds, times, now))
-    }
-
-    /// Says whether a name is underlined in texts, or that this goes by its kind. `at` is its
-    /// number, or -1 for the name of the file if that does not stand in the header.
-    #[wasm_bindgen(js_name = setUnderline)]
-    pub fn set_underline(
-        &mut self,
-        at: i32,
-        underline: Option<bool>,
-        now: f64,
-    ) -> Result<(), JsError> {
-        js(self.session.set_underline(at, underline, now))
+        js(self.session.set_names(&from, &texts, now))
     }
 
     /// Fills in a field of the group `at` in a field; an empty one goes.

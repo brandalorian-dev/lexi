@@ -572,6 +572,10 @@ fn knows_the_words_of_the_entries() {
     put(&project, &format!("{major}/Mara Voss.md"), &header);
     let theme = "---\nnames:\n  - name: Loss\n  - name: Grief\n    underline: true\nkeywords: [mourning]\n---\n";
     put(&project, "Compendium/Themes/Sorrow.md", theme);
+    let captain = "---\nnames:\n  - name: Captain\n    kind: formal rank\n---\n";
+    put(&project, &format!("{major}/Captain.md"), captain);
+    let rue = "---\nnames:\n  - name: Rue\n    kind: given name\n    underline: false\n---\n";
+    put(&project, &format!("{major}/Rue.md"), rue);
     put(
         &project,
         &format!("{major}/Tom.md"),
@@ -586,27 +590,31 @@ fn knows_the_words_of_the_entries() {
     let index = index(&project);
     let all = words(&project, &index);
     let names: Vec<_> = all.entries.iter().map(Listed::shown_name).collect();
-    assert_eq!(names, ["Mara Voss", "Tom", "Sorrow"]);
+    assert_eq!(names, ["Captain", "Mara Voss", "Rue", "Tom", "Sorrow"]);
     let shown = all
         .words
         .iter()
         .map(|w| format!("{} {:?} {}", w.entry, w.role, w.text));
     let shown: Vec<_> = shown.collect();
     let expected = [
-        "0 Name Mara Voss",
-        "0 Name Mara",
-        "0 Within Anne",
-        "0 Within A.",
-        "0 Within Red",
+        "0 Name Captain",
         "0 InFront Captain",
-        "0 Name Your Grace",
-        "0 Behind Jr.",
-        "0 Name Sparrow",
-        "0 Name The Keeper",
-        "0 Name the keeper",
-        "1 Within Tom",
-        "2 Name Grief",
-        "2 Name mourning",
+        "1 Name Mara Voss",
+        "1 Name Mara",
+        "1 Within Anne",
+        "1 Within A.",
+        "1 Within Red",
+        "1 InFront Captain",
+        "1 Name Your Grace",
+        "1 Behind Jr.",
+        "1 Name Sparrow",
+        "1 Name The Keeper",
+        "1 Name the keeper",
+        // The file has the same name, and does not underline it all the same.
+        "2 Within Rue",
+        "3 Within Tom",
+        "4 Name Grief",
+        "4 Name mourning",
     ];
     assert_eq!(shown, expected);
 }
@@ -653,4 +661,20 @@ fn knows_which_files_mention_an_entry() {
     let index = index(&project);
     other.set_words(words(&project, &index));
     assert!(!other.read(project.root(), &index.versions(), &|| false));
+}
+
+#[test]
+fn another_kind_of_name_is_a_change() {
+    let (_temp, project) = Temp::project();
+    let mut index = index(&project);
+    index.set_name_kinds(project.own_name_kinds());
+    index.take_changed();
+    index.set_name_kinds(project.own_name_kinds());
+    assert!(!index.take_changed());
+    let group = lexi_project::details::Group::Characters;
+    project
+        .add_name_kind(group, "harbor title", Some("in front"), None)
+        .unwrap();
+    index.set_name_kinds(project.own_name_kinds());
+    assert!(index.take_changed());
 }

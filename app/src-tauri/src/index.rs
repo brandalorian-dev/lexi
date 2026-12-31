@@ -9,9 +9,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
+use lexi_core::metadata::NameKind;
 use lexi_project::index::{Index, Listed, listed};
 use lexi_project::mentions::{Mentions, Words};
-use lexi_project::project::Folder;
+use lexi_project::project::{Folder, Project};
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -67,6 +68,7 @@ struct Tree {
     turn: u64,
     files: Vec<Listed>,
     compendium: String,
+    name_kinds: Vec<NameKind>,
 }
 
 /// An operation on the files of a project. As long as it exists the index opens none of them.
@@ -177,12 +179,12 @@ impl Indexes {
 
 impl Reading {
     /// Brings the index up to date with the tree.
-    /// `compendium` is what the Compendium is called in it.
-    pub fn done(self, tree: &Folder, compendium: &str) {
+    pub fn done(self, tree: &Folder, project: &Project) {
         let tree = Tree {
             turn: self.turn,
             files: listed(tree),
-            compendium: compendium.to_owned(),
+            compendium: project.compendium().to_owned(),
+            name_kinds: project.own_name_kinds(),
         };
         in_background(move || self.project.follow(Some(tree)));
     }
@@ -222,6 +224,7 @@ impl Shared {
             };
             if let Some(tree) = &tree {
                 index.set_compendium(&tree.compendium);
+                index.set_name_kinds(tree.name_kinds.clone());
             }
             let goes_on = || lock(&self.turns).operations == 0;
             let is_done = index.update_while(files, &goes_on).is_some();
@@ -287,8 +290,6 @@ mod tests {
     use std::fs;
     use std::time::Duration;
 
-    use lexi_project::project::Project;
-
     use super::*;
 
     fn wait_for(indexes: &Indexes, what: &str, is_so: impl Fn(&Index) -> bool) {
@@ -321,10 +322,10 @@ mod tests {
         indexes
             .reading(root)
             .unwrap()
-            .done(&project.tree(), "Compendium");
+            .done(&project.tree(), &project);
         let links = |index: &Index| index.links_to(&first).count();
         wait_for(&indexes, "the tree is not there", |i| links(i) == 1);
-        early.done(&old, "Compendium");
+        early.done(&old, &project);
         thread::sleep(Duration::from_millis(100));
         wait_for(&indexes, "an old tree came back", |i| links(i) == 1);
 
@@ -347,7 +348,7 @@ mod tests {
         indexes
             .reading(root)
             .unwrap()
-            .done(&project.tree(), "Compendium");
+            .done(&project.tree(), &project);
         thread::sleep(Duration::from_millis(100));
         wait_for(&indexes, "a file was read", |i| links(i) == 2);
         // One at the same time does not end that.
@@ -386,7 +387,7 @@ mod tests {
             indexes
                 .reading(root)
                 .unwrap()
-                .done(&project.tree(), "Compendium")
+                .done(&project.tree(), &project)
         };
         let wait = |n: u32| {
             for _ in 0..500 {
@@ -415,6 +416,13 @@ mod tests {
         read();
         thread::sleep(Duration::from_millis(100));
         assert_eq!(told.load(Ordering::SeqCst), 2);
+        // The words in texts depend on the kinds of names, which are in no file of the index.
+        let group = lexi_project::details::Group::Characters;
+        project
+            .add_name_kind(group, "harbor title", Some("in front"), None)
+            .unwrap();
+        read();
+        wait(3);
         fs::remove_dir_all(&base).unwrap();
     }
 
@@ -434,7 +442,7 @@ mod tests {
         indexes.open(project.root(), |_| {});
         for i in 0..20 {
             let reading = indexes.reading(project.root()).unwrap();
-            reading.done(&project.tree(), "Compendium");
+            reading.done(&project.tree(), &project);
             thread::sleep(Duration::from_millis(i));
             let _operating = indexes.operating(project.root());
             let done = project.rename(&format!("Research/{i}"), &(i + 1).to_string());
@@ -443,7 +451,7 @@ mod tests {
         indexes
             .reading(project.root())
             .unwrap()
-            .done(&project.tree(), "Compendium");
+            .done(&project.tree(), &project);
         let linked = |i: &Index| i.links_to("Research/20/0.md").count();
         wait_for(&indexes, "the last tree is not there", |i| {
             linked(i) == 400_000

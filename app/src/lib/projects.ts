@@ -1493,6 +1493,8 @@ export class Projects {
     if (!project) return null;
     try {
       await this.backend.addNameKind(project.root, path, kind);
+      // Which names are found in texts depends on it. A watcher does not hear of every drive.
+      void this.diskChanged();
       return null;
     } catch (error) {
       const exists = error instanceof FileError && error.kind === "exists";

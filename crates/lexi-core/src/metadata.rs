@@ -271,10 +271,10 @@ impl Metadata {
         for (from, name) in names {
             let old = match from {
                 Some(at) => match self.names.get(at) {
-                    Some(old) => old.clone(),
+                    Some(old) => Some(old),
                     None => return false,
                 },
-                None => Name::default(),
+                None => None,
             };
             let filled = |text: Option<String>| {
                 let text = text.map(|t| t.trim().to_owned());
@@ -287,32 +287,17 @@ impl Metadata {
                     after: filled(name.times.after),
                     until: filled(name.times.until),
                 },
-                ..old
+                underline: name.underline,
+                origin: old.map(|o| o.origin).unwrap_or_default(),
             };
-            if new.name.is_some() || new.kind.is_some() || new.underline.is_some() {
+            // One that was empty already has something in the file that Lexi does not know.
+            let is_empty = new.name.is_none() && new.kind.is_none() && new.underline.is_none();
+            if !is_empty || old == Some(&new) {
                 all.push(new);
             }
         }
         all.sort_by_key(|n| n.name.is_some());
         self.names = all;
-        true
-    }
-
-    /// Says whether a name is underlined in texts, or with `None` that this goes by its kind.
-    /// `at` is its number, or `None` for the name of the file if it does not stand here yet.
-    /// Returns whether there is such a name.
-    pub fn set_underline(&mut self, at: Option<usize>, underline: Option<bool>) -> bool {
-        let at = match at {
-            Some(at) if at >= self.names.len() => return false,
-            Some(at) => at,
-            None => {
-                self.names.insert(0, Name::default());
-                0
-            }
-        };
-        self.names[at].underline = underline;
-        self.names
-            .retain(|n| n.name.is_some() || n.kind.is_some() || n.underline.is_some());
         true
     }
 

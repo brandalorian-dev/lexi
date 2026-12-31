@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use lexi_core::keywords::{Keyword, Keywords, Role};
 use lexi_core::markdown;
+use lexi_core::metadata::Name;
 
 use crate::details::Group;
 use crate::file::{self, Version};
@@ -23,11 +24,16 @@ pub struct Words {
     pub words: Vec<Keyword>,
 }
 
+/// Whether names of a kind are underlined if they do not say so themselves.
+fn is_found(kind: Option<&Kind>, group: Group) -> bool {
+    kind.map_or(group != Group::Themes, |k| k.found)
+}
+
 /// How a name is found in texts, or `None` if it is not. `underline` is what it says itself.
 /// `kind` is `None` for one without a kind, or of one that is not listed.
 fn role(kind: Option<&Kind>, group: Group, underline: Option<bool>) -> Option<Role> {
     let usage = kind.map_or(Usage::Alone, |k| k.usage);
-    let found = kind.map_or(group != Group::Themes, |k| k.found);
+    let found = is_found(kind, group);
     if underline == Some(true) {
         return Some(Role::Name);
     }
@@ -75,13 +81,28 @@ impl Index {
             };
             let metadata = self.contents(&file.path).map(|c| &c.header.metadata);
             let names = metadata.map_or(&[][..], |m| &m.names);
-            if names.iter().all(|n| n.name.is_some()) {
+            let role_of = |name: &Name| {
+                let kind = name.kind.as_deref().and_then(|k| kinds.get(&folded(k)));
+                role(kind, group, name.underline)
+            };
+            // Without an item of its own the name of the file counts, also where the same name
+            // is a rank. If that one is switched off, so is this: the form shows only that one
+            // (`isUnderlined` in names.ts).
+            let is_on = |name: &Name| {
+                let kind = name.kind.as_deref().and_then(|k| kinds.get(&folded(k)));
+                name.underline.unwrap_or(is_found(kind, group))
+            };
+            let mut same = names
+                .iter()
+                .filter(|n| n.name.as_deref() == Some(file.shown_name()) && n.times.until.is_none())
+                .peekable();
+            let is_off = same.peek().is_some() && !same.any(is_on);
+            if !is_off && names.iter().all(|n| n.name.is_some()) {
                 add(file.shown_name(), role(None, group, None));
             }
             for name in names {
-                let kind = name.kind.as_deref().and_then(|k| kinds.get(&folded(k)));
                 let text = name.name.as_deref().unwrap_or(file.shown_name());
-                add(text, role(kind, group, name.underline));
+                add(text, role_of(name));
             }
             for word in metadata.into_iter().flat_map(|m| &m.keywords) {
                 add(word, Some(Role::Name));

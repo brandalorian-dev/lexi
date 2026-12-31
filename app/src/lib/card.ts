@@ -108,8 +108,7 @@ export function cardForWord(word: string, entries: readonly CardData[], at: stri
   const [first, second] = entries;
   if (!first) return null;
   if (!second) return cardOf(first, at, moments);
-  const lines = entries.map(({ file, form }) => (form === null ? file.name : `${file.name}: ${FORM_NAMES[form].toLowerCase()}`));
-  return { ...EMPTY, title: word, notes: ["Several entries fit. Follow it to choose one.", ...lines] };
+  return { ...EMPTY, title: word, notes: ["Several entries fit. Follow it to choose one.", ...entries.map((e) => e.file.path.replace(/\.md$/i, ""))] };
 }
 
 /** A character in one line, for the list of those in a scene: as of its moment, or now. */

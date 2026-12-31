@@ -54,9 +54,9 @@ describe("the card of a word", () => {
   it("is that of its entry, or lists them", () => {
     expect(cardForWord("Mara", [], null, [])).toBeNull();
     expect(cardForWord("Mara", [MARA], null, MOMENTS)).toEqual(cardOf(MARA, null, MOMENTS));
-    const two = cardForWord("Voss", [MARA, { ...MARA, file: { ...file, name: "Tom" }, form: "minor" }], null, []);
+    const two = cardForWord("Voss", [MARA, { ...MARA, file: { ...file, path: "Compendium/Characters/Minor/Mara.md" }, form: "minor" }], null, []);
     expect(two?.title).toBe("Voss");
-    expect(two?.notes.slice(1)).toEqual(["Mara: major character", "Tom: minor character"]);
+    expect(two?.notes.slice(1)).toEqual(["Compendium/Characters/Major/Mara", "Compendium/Characters/Minor/Mara"]);
   });
 });
 

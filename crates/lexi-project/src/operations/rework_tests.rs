@@ -53,6 +53,7 @@ fn name(from: Option<usize>, name: Option<&str>, kind: &str) -> NameChange {
         from,
         name: name.map(str::to_owned),
         kind: Some(kind.to_owned()),
+        underline: None,
         times: Times::default(),
     }
 }

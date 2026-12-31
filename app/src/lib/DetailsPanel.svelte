@@ -129,11 +129,8 @@
 
   function setNames(rows: readonly NameRow[]): Promise<boolean> {
     const from = Int32Array.from(rows, (r) => r.from);
-    const names = rows.map((r) => r.name ?? "");
-    const kinds = rows.map((r) => r.kind ?? "");
-    const after = rows.map((r) => r.after ?? "");
-    const until = rows.map((r) => r.until ?? "");
-    return change(() => view.changeMetadata((ed, now) => ed.setNames(from, names, kinds, after, until, now)));
+    const texts = rows.flatMap((r) => [r.name, r.kind, r.after, r.until, r.underline].map((text) => text ?? ""));
+    return change(() => view.changeMetadata((ed, now) => ed.setNames(from, texts, now)));
   }
 
   // History
@@ -526,7 +523,6 @@
       names={metadata?.names ?? []}
       disabled={!isUsable("names")}
       onnames={setNames}
-      onunderline={(at, on) => change(() => view.changeMetadata((ed, now) => ed.setUnderline(at, on ?? undefined, now)))}
       onasks={async (before, next) => (path === null ? "unasked" : told(await onnamechange(path, before, next)))}
       onrename={rename}
       onkind={addNameKind}

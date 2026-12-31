@@ -54,7 +54,7 @@ describe("The words of the Compendium", () => {
       path.join(major, "Mara Voss.md"),
       "---\nabstract: Keeps the light\nnames:\n  - name: Mara\n    kind: given name\n  - name: Voss\n    kind: family name\n  - name: Captain\n    kind: formal rank\nkeywords:\n  - keeper\n---\n\nMara and Tom.\n",
     );
-    fs.writeFileSync(path.join(major, "Tom Voss.md"), "---\nnames:\n  - name: Tom\n    kind: given name\n  - name: Voss\n    kind: family name\n---\n");
+    fs.writeFileSync(path.join(major, "Tom Voss.md"), "---\nnames:\n  - name: Tom\n    kind: given name\n  - name: Voss\n    kind: family name\n  - name: Harbormaster\n    kind: guild rank\n---\n");
     await item("start").doubleClick();
     await become(row, "[start]");
     await editor().click();
@@ -127,7 +127,7 @@ describe("The words of the Compendium", () => {
     await clear();
     await type("Voss");
     await press("K", { ctrl: true, shift: true });
-    await become(card, "Voss · Several entries fit. Follow it to choose one. · Mara Voss: major character · Tom Voss: major character");
+    await become(card, "Voss · Several entries fit. Follow it to choose one. · Compendium/Characters/Major/Mara Voss · Compendium/Characters/Major/Tom Voss");
     await press(Key.Enter, { alt: true });
     await $("dialog[open]").waitForDisplayed();
     await $("dialog[open]").$("button=Compendium/Characters/Major/Tom Voss").click();
@@ -159,6 +159,14 @@ describe("The words of the Compendium", () => {
     await become(underlined, "");
     await press(Key.F11);
     await become(underlined, "Tom, Mara, Mara");
+  });
+
+  it("follow the kinds of names of the project", async () => {
+    await clear();
+    await type("Harbormaster and Tom");
+    await become(underlined, "Harbormaster, Tom");
+    fs.appendFileSync(path.join(major, "../../../lexi.yaml"), "name_kinds:\n  - name: guild rank\n    use: in front\n    for: characters\n");
+    await become(underlined, "Tom");
   });
 
   it("are listed in the details, and can become links", async () => {

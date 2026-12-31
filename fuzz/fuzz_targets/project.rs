@@ -330,6 +330,7 @@ fn change_entry(
             from: (how & 16 != 0).then_some(0),
             name: Some(word.to_owned()),
             kind: Some("given name".to_owned()),
+            underline: (how & 32 != 0).then_some(false),
             times: Times::default(),
         }]
     });

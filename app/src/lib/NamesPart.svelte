@@ -17,10 +17,9 @@
     kindGroups,
     MAIN_NAMES,
     nameOf,
-    fileRow,
+    isUnderlined,
     NOTHING_REPLACED,
     replacedBy,
-    rowOf,
     rowsOf,
     takeApart,
     variants,
@@ -29,6 +28,7 @@
     withName,
     withParts,
     withRow,
+    withUnderline,
     type NameContext,
     type NameEntry,
     type NameKind,
@@ -48,11 +48,6 @@
     disabled: boolean;
     /** Takes the names over. Returns whether that was possible. */
     onnames: (rows: readonly NameRow[]) => Promise<boolean>;
-    /**
-     * Says whether the name with this number is underlined in texts, or with null that this goes
-     * by its kind. -1: the name of the file, which has no row yet.
-     */
-    onunderline: (at: number, on: boolean | null) => Promise<boolean>;
     /** Asks what becomes of the links before names change, if there are any, and does it. */
     onasks: (before: readonly NameRow[], next: readonly NameRow[]) => Promise<NameOutcome>;
     /** Gives the file another name, and the names that go with that. */
@@ -63,7 +58,7 @@
     onmoment: (name: string) => Promise<boolean>;
   }
 
-  let { form, file, names, disabled, onnames, onunderline, onasks, onrename, onkind, moments, onmoment }: Props = $props();
+  let { form, file, names, disabled, onnames, onasks, onrename, onkind, moments, onmoment }: Props = $props();
 
   const isCharacter = $derived(form.entry === "character");
   const context: NameContext = $derived({ file, isCharacter, kinds: form.nameKinds, familyFirst: form.familyFirst });
@@ -74,14 +69,7 @@
 
   /** Whether a name of a kind that is not listed, or of none, is underlined in texts. */
   const isFound = $derived(form.entry !== "theme");
-  const isUnderlined = (row: NameEntry | undefined, kind: string | null): boolean =>
-    row?.underline ? row.underline === "yes" : (kindCalled(kind)?.found ?? isFound);
-
-  /** Underlines a name in texts, or not. What its kind says anyway is not written down. */
-  function toggleUnderline(at: number, kind: string | null): void {
-    const next = !isUnderlined(rows[at], kind);
-    void onunderline(at, next === isUnderlined(undefined, kind) ? null : next);
-  }
+  const isKindFound = (kind: string | null): boolean => kindCalled(kind)?.found ?? isFound;
 
   /** The first of each of these has a field of its own that always shows. */
   const main = $derived(isCharacter ? MAIN_NAMES : []);
@@ -306,15 +294,16 @@
   {/each}
 {/snippet}
 
-{#snippet underliner(name: string, at: number, kind: string | null)}
+{#snippet underliner(name: string)}
+  {const isOn = $derived(isUnderlined(rows, name, file, isKindFound))}
   <button
     type="button"
     class="drop underliner"
     aria-label={`Underline ${name} in texts`}
     title="Underline this name in texts"
-    aria-pressed={isUnderlined(rows[at], kind)}
+    aria-pressed={isOn}
     {disabled}
-    onclick={() => toggleUnderline(at, kind)}>U</button
+    onclick={() => void onnames(withUnderline(rows, name, file, isKindFound, !isOn))}>U</button
   >
 {/snippet}
 
@@ -331,7 +320,7 @@
     <div class="line">
       <span class="name" title="The name of the file">{file}</span>
       {@render kindSelect(file, fileKind, null)}
-      {@render underliner(file, fileRow(rows), fileKind)}
+      {@render underliner(file)}
     </div>
   {/if}
   {#each main as kind (kind)}
@@ -349,7 +338,7 @@
         onkeydown={onEnter}
         onchange={(e) => void setMain(e.currentTarget, kind)}
       />
-      {#if text !== ""}{@render underliner(text, rowOf(rows, kind, context), rows[rowOf(rows, kind, context)]?.kind ?? null)}{/if}
+      {#if text !== ""}{@render underliner(text)}{/if}
     </div>
     {#if kind === FULL && text !== ""}
       {@render switcher(kind, text, (name) => void change(withName(rows, kind, name, context)))}
@@ -385,7 +374,7 @@
           onkeydown={onEnter}
           onchange={(e) => void setOther(e.currentTarget, at, row.kind)}
         />
-        {@render underliner(row.name ?? "", at, row.kind)}
+        {@render underliner(row.name ?? "")}
         <button
           type="button"
           class="drop when"

@@ -16,6 +16,7 @@ use lexi_core::link_name;
 use lexi_core::markdown::{
     HeaderMetadata, TextLink, link_target_is_writable, links, metadata_of, unread_links,
 };
+use lexi_core::metadata::NameKind;
 
 use crate::file::{self, FileError, Version};
 use crate::names::folded;
@@ -204,6 +205,8 @@ pub struct Index {
     moved: HashMap<String, Option<String>>,
     /// What the Compendium is called in the project.
     compendium: String,
+    /// The project's own kinds of names.
+    name_kinds: Vec<NameKind>,
     /// See [`take_changed`](Self::take_changed).
     changed: bool,
 }
@@ -224,6 +227,7 @@ impl Index {
             left: Vec::new(),
             moved: HashMap::new(),
             compendium: COMPENDIUM.to_owned(),
+            name_kinds: Vec::new(),
             changed: false,
         }
     }
@@ -235,6 +239,16 @@ impl Index {
     pub fn set_compendium(&mut self, name: &str) {
         if self.compendium != name {
             name.clone_into(&mut self.compendium);
+            self.changed = true;
+        }
+    }
+
+    /// The project's own kinds of names
+    /// ([`Project::own_name_kinds`](crate::project::Project::own_name_kinds)). Only so that
+    /// others hear of a change: which names are found in texts depends on them.
+    pub fn set_name_kinds(&mut self, kinds: Vec<NameKind>) {
+        if self.name_kinds != kinds {
+            self.name_kinds = kinds;
             self.changed = true;
         }
     }

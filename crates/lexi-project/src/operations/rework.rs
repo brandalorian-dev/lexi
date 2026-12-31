@@ -46,6 +46,8 @@ pub struct NameChange {
     pub from: Option<usize>,
     pub name: Option<String>,
     pub kind: Option<String>,
+    /// Whether it is underlined in texts, if that is said.
+    pub underline: Option<bool>,
     pub times: Times,
 }
 
@@ -246,6 +248,7 @@ impl Project {
                     let name = Name {
                         name: n.name,
                         kind: n.kind,
+                        underline: n.underline,
                         times: n.times,
                         ..Name::default()
                     };
