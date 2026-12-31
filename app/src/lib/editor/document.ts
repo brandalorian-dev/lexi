@@ -50,7 +50,7 @@ export interface DetailedDocument {
   readonly metadata: MetadataData | null;
   readonly revision: number;
   /** Tells of each change, until the returned function is called. `panel`: its fields change the document. */
-  watch(changed: () => void, panel?: HTMLElement): () => void;
+  watch(changed: () => void, panel?: Panel): () => void;
   /** An input method is writing in the text. */
   readonly composing: boolean;
   finishComposition(): Promise<void>;
@@ -63,6 +63,9 @@ export interface DetailedDocument {
   /** Adds those that it lacks at its end. */
   addHeadings(headings: Headings): string | null;
 }
+
+/** A part of the window, which may be another element later. */
+export type Panel = Pick<HTMLElement, "contains">;
 
 export type Headings = ReadonlyArray<readonly [level: number, text: string]>;
 
@@ -98,7 +101,7 @@ export class OpenDocument implements DocumentView, DetailedDocument {
   /** What the file says about itself, once somebody has asked. */
   private about: MetadataData | null = null;
   /** What wants to hear of each change, with the panel that it is for. */
-  private readonly watchers = new Set<{ readonly changed: () => void; readonly panel: HTMLElement | undefined }>();
+  private readonly watchers = new Set<{ readonly changed: () => void; readonly panel: Panel | undefined }>();
   /** The style for what the file does not set. */
   private defaults: StyleValues = {};
   /** The page elements and the place while the document is not shown. */
@@ -333,7 +336,7 @@ export class OpenDocument implements DocumentView, DetailedDocument {
     );
   }
 
-  watch(changed: () => void, panel?: HTMLElement): () => void {
+  watch(changed: () => void, panel?: Panel): () => void {
     const watcher = { changed, panel };
     this.watchers.add(watcher);
     return () => this.watchers.delete(watcher);

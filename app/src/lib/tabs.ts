@@ -1090,15 +1090,15 @@ export class Tabs<D extends TabDocument> {
   }
 
   /** Text that is still being written belongs to the document that is shown now. */
-  private async endInput(): Promise<void> {
+  async endInput(): Promise<void> {
     await this.active?.text?.document.finishComposition();
     this.commitField();
   }
 
   private commitField(): void {
     const { active } = this;
-    if (active?.text) active.text.document.commitField();
-    // The abstract of a folder, on its card or beside it.
+    if (active?.text && active.view !== "cards") active.text.document.commitField();
+    // It may be the abstract of a folder, on its card or beside it.
     else if (active) this.pages[active.half].commitField?.();
   }
 

@@ -22,6 +22,9 @@
   let field: HTMLTextAreaElement;
   /** What was taken last, before `text` says so. */
   let taken: string | null = null;
+  /** Whether that worked. */
+  let taking: Promise<boolean> = Promise.resolve(true);
+  let isGone = false;
   let composing = $state(false);
 
   function fit(): void {
@@ -30,29 +33,45 @@
     field.style.height = `${field.scrollHeight + field.offsetHeight - field.clientHeight}px`;
   }
 
-  async function take(value = field.value): Promise<void> {
-    if (value.trimEnd() === (taken ?? text)) return;
+  /** Returns whether what the field says is where it belongs. */
+  function take(value = field.value): Promise<boolean> {
+    const next = value.trimEnd();
+    if (next === taken) return taking;
+    if (taken === null && next === text) return Promise.resolve(true);
     const before = taken;
-    taken = value.trimEnd();
-    if (!(await ontake(value)) && taken === value.trimEnd()) taken = before;
+    taken = next;
+    taking = ontake(value).then((isDone) => {
+      if (!isDone && taken === next) taken = before;
+      // It must not be taken again when the field goes: it may have been undone by then.
+      if (isDone && !isGone && field.value.trimEnd() === next) isWritten = false;
+      return isDone;
+    });
+    return taking;
+  }
+
+  /** Ends only if nothing is lost by that: otherwise the field stays with its text. */
+  async function finish(): Promise<void> {
+    // Another window may have the focus, and then this field gets it back.
+    if ((await take()) && !isGone) onend?.(document.activeElement !== field);
   }
 
   function onKey(e: KeyboardEvent): void {
     if (isInputMethodKey(e)) return;
     if (e.key === "Escape") {
-      field.value = text;
+      field.value = taken ?? text;
+      isWritten = false;
       fit();
     } else if (e.key !== "Enter" || !e.ctrlKey) return;
     e.preventDefault();
     e.stopPropagation();
-    void take();
-    onend?.(false);
+    if (e.key === "Enter") void finish();
+    else onend?.(false);
   }
 
-  function onBlur(): void {
-    void take();
-    // Another window has the focus now, and this field gets it back.
-    if (document.activeElement !== field) onend?.(true);
+  async function onBlur(): Promise<void> {
+    const isDone = await take();
+    // Back in it meanwhile, or only another window has the focus: this field goes on.
+    if (isDone && !isGone && document.activeElement !== field) onend?.(true);
   }
 
   // What another program or an undo has changed.
@@ -62,7 +81,9 @@
     const isUntouched = shown === undefined || field.value.trimEnd() === shown || document.activeElement !== field;
     shown = text;
     taken = null;
-    if (!isUntouched || field.value.trimEnd() === text) return;
+    if (!isUntouched) return;
+    isWritten = false;
+    if (field.value.trimEnd() === text) return;
     field.value = text;
     fit();
   });
@@ -91,6 +112,7 @@
   };
   let isWritten = false;
   onDestroy(() => {
+    isGone = true;
     if (isWritten) void take(value);
   });
 </script>
@@ -107,7 +129,7 @@
     }}
     onkeydown={(e) => {
       onKey(e);
-      if (isWritten) remember();
+      if (isWritten && field) remember();
     }}
     onchange={() => take()}
     onblur={onBlur}

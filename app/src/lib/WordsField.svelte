@@ -17,11 +17,26 @@
 
   let field: HTMLInputElement;
 
+  /** The list with what was changed last, until all of that is done: `words` can be behind it. */
+  let sent: readonly string[] | null = null;
+  let changing = 0;
+
+  async function set(next: string[]): Promise<void> {
+    sent = next;
+    changing++;
+    try {
+      await onset(next);
+      await tick();
+    } finally {
+      if (--changing === 0) sent = null;
+    }
+  }
+
   function take(): void {
     const added = wordsIn(field.value);
     if (added.length === 0) return;
     field.value = "";
-    void onset([...words, ...added]);
+    void set([...(sent ?? words), ...added]);
   }
 
   function onKey(e: KeyboardEvent): void {
@@ -30,8 +45,10 @@
     take();
   }
 
-  async function drop(index: number): Promise<void> {
-    await onset(words.filter((_, i) => i !== index));
+  async function drop(word: string): Promise<void> {
+    const all = sent ?? words;
+    const index = all.indexOf(word);
+    if (index >= 0) await set(all.filter((_, i) => i !== index));
     // The button is gone, and would take the focus with it.
     await tick();
     field?.focus();
@@ -45,7 +62,7 @@
       {#each words as word, i (i)}
         <li>
           {word}
-          <button type="button" class="drop" aria-label={`Remove ${word}`} title="Remove" {disabled} onclick={() => drop(i)}>×</button>
+          <button type="button" class="drop" aria-label={`Remove ${word}`} title="Remove" {disabled} onclick={() => drop(word)}>×</button>
         </li>
       {/each}
     </ul>

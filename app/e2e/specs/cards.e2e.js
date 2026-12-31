@@ -5,7 +5,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { browser, expect, $ } from "@wdio/globals";
+import { browser, expect, $, $$ } from "@wdio/globals";
 import { become, book, choice, field, item, row, tree } from "../explorer.js";
 import { Key, press, showPart, type } from "../helpers.js";
 
@@ -34,6 +34,12 @@ const written = (at, part) =>
     timeout: 10_000,
     timeoutMsg: `${at} never had ${part}`,
   });
+
+/** With a double click, which does not scroll there by itself as a click does. */
+async function openCard(card) {
+  await card.scrollIntoView({ block: "center" });
+  await card.doubleClick();
+}
 
 // One mouse for all steps of a drag, as in move.e2e.js.
 const mouse = () => browser.action("pointer", { id: "mouse", parameters: { pointerType: "mouse" } });
@@ -70,7 +76,13 @@ describe("The cards of a folder", () => {
     fs.writeFileSync(path.join(book, "storm.md"), "---\nabstract: The ship is lost.\ntags:\n  - night\n  - sea\n---\n\nThis is storm.\n");
     fs.writeFileSync(path.join(book, "calm.md"), "---\ntags:\n  - sea\n---\n\nThis is calm.\n");
     await item("Part").waitForDisplayed({ timeout: 10_000 });
-    await showPart("details");
+    // Room for two cards next to each other and three below: the window can be small (in CI on
+    // Windows 1028 by 749), and the mouse must stay in it.
+    await item("start").click();
+    await press("d", { ctrl: true, shift: true });
+    await $("[data-debug] button").waitForDisplayed({ reverse: true });
+    await press(Key.F9);
+    await $("#information-details").waitForDisplayed({ reverse: true });
   });
 
   it("open with the button in the row of the folder", async () => {
@@ -112,7 +124,7 @@ describe("The cards of a folder", () => {
     await letGo();
     await become(async () => (await cards()).replace(/[[\]]/g, ""), "start storm calm Part");
     expect(fs.existsSync(path.join(book, "Part", "end.md"))).toBe(true);
-    await card("Part").doubleClick();
+    await openCard(card("Part"));
     await become(crumbs, "Publications›Book›Part");
     await become(async () => (await cards()).replace(/[[\]]/g, ""), "deep end");
     await dragOver("end", $('[data-crumb="Publications/Book"]'), 0.5);
@@ -125,6 +137,9 @@ describe("The cards of a folder", () => {
   });
 
   it("have keys: to walk, to go in and out, and for the text", async () => {
+    await press(Key.F9);
+    await showPart("details");
+    await card("Part").click();
     await press(Key.Home);
     await become(cards, "[start] storm calm Part end");
     await press(Key.ArrowRight);
@@ -194,6 +209,60 @@ describe("The cards of a folder", () => {
     await type("sea,");
     await written(path.join(book, "Part", "folder.yaml"), "- sea");
     await card("Part").$('[data-tag="sea"]').waitForDisplayed();
+    // Each builds on the one before, however fast they come.
+    await type("one,two,three,");
+    for (const tag of ["one", "two", "three"]) await written(path.join(book, "Part", "folder.yaml"), `- ${tag}`);
+    for (const tag of ["one", "two", "three"]) {
+      await $(`button[aria-label="Remove ${tag}"]`).click();
+      await $(`button[aria-label="Remove ${tag}"]`).waitForExist({ reverse: true });
+    }
+    await card("Part").$('[data-tag="sea"]').waitForDisplayed();
+  });
+
+  it("keep an abstract undone when another card is selected", async () => {
+    const field = () => browser.execute(() => document.getElementById("folder-abstract")?.value ?? null);
+    await $("#folder-abstract").click();
+    await type(" at sea");
+    await card("Part").click();
+    await become(() => abstractOf("Part"), "Far out at sea");
+    await become(last, "Changed the abstract of Part");
+    await undo();
+    await become(field, "Far out");
+    await card("calm").click();
+    await browser.waitUntil(async () => (await field()) === null);
+    await browser.pause(500);
+    expect(await abstractOf("Part")).toBe("Far out");
+    expect(fs.readFileSync(path.join(book, "Part", "folder.yaml"), "utf8")).not.toContain("at sea");
+  });
+
+  it("keep the field of an abstract that cannot be saved", async () => {
+    const [file, good] = [path.join(book, "Part", "folder.yaml"), fs.readFileSync(path.join(book, "Part", "folder.yaml"), "utf8")];
+    await card("Part").click();
+    fs.writeFileSync(file, "order: [\n");
+    await browser.pause(1_000);
+    await press(Key.F2, { shift: true });
+    await type("Kept");
+    await press(Key.Enter, { ctrl: true });
+    await browser.waitUntil(() => browser.execute(() => document.querySelector(".cards .message")?.textContent !== ""));
+    const kept = () => browser.execute(() => document.querySelector("[data-card] textarea")?.value ?? null);
+    expect(await kept()).toContain("Kept");
+    fs.writeFileSync(file, good);
+    await become(() => browser.execute(() => document.getElementById("folder-abstract")?.value), "Far out");
+    await press(Key.Escape);
+    await become(kept, null);
+    await become(() => abstractOf("Part"), "Far out");
+  });
+
+  it("have what is written on them saved with Ctrl+S", async () => {
+    await card("calm").click();
+    await browser.waitUntil(() => browser.execute(() => document.getElementById("details-abstract") !== null));
+    await press(Key.F2, { shift: true });
+    await type("No wind");
+    await press("s", { ctrl: true });
+    await written(path.join(book, "calm.md"), "abstract: No wind");
+    await press(Key.Enter, { ctrl: true });
+    await become(() => abstractOf("calm"), "No wind");
+    await become(onCard, "calm");
   });
 
   it("show only those with a tag", async () => {
@@ -203,6 +272,75 @@ describe("The cards of a folder", () => {
     await become(async () => (await cards()).replace(/[[\]]/g, ""), "storm");
     for (const tag of ["night", "sea"]) await $(`//*[contains(@class,'filter')]/button[starts-with(normalize-space(),'${tag}')]`).click();
     await become(async () => (await cards()).replace(/[[\]]/g, ""), "start storm Part calm end");
+  });
+
+  it("are selected and made among those with a tag", async () => {
+    const tag = (name) => $(`//*[contains(@class,'filter')]/button[starts-with(normalize-space(),'${name}')]`);
+    await card("start").click();
+    await tag("sea").click();
+    await become(cards, "storm Part calm");
+    await card("Part").click();
+    await tag("night").click();
+    await become(cards, "storm");
+    await tag("sea").click();
+    await tag("night").click();
+    await become(cards, "start storm Part calm end");
+    // What does not show between the two is not selected.
+    fs.writeFileSync(path.join(book, "end.md"), "---\ntags: [night]\n---\n\nThis is end.\n");
+    await card("end").$('[data-tag="night"]').waitForDisplayed();
+    await tag("night").click();
+    await become(cards, "storm end");
+    await card("storm").click();
+    await press(Key.ArrowRight, { shift: true });
+    await become(cards, "[storm] [end]");
+    await tag("night").click();
+    await become(cards, "start [storm] Part calm [end]");
+    // A new one shows, although it has no tag, until something else is selected.
+    await tag("night").click();
+    await card("storm").click();
+    await press("n", { ctrl: true });
+    await expect(field()).toBeFocused();
+    await type("untagged");
+    await press(Key.Enter);
+    await become(cards, "storm [untagged] end");
+    await card("end").click();
+    await become(cards, "storm [end]");
+    await tag("night").click();
+    await become(cards, "start storm untagged Part calm [end]");
+    fs.rmSync(path.join(book, "untagged.md"));
+    await become(async () => (await cards()).includes("untagged"), false);
+  });
+
+  it("have a place for a new one when none has all the tags", async () => {
+    const tag = (name) => $(`//*[contains(@class,'filter')]/button[starts-with(normalize-space(),'${name}')]`);
+    const storm = path.join(book, "storm.md");
+    const old = fs.readFileSync(storm, "utf8");
+    fs.writeFileSync(storm, old.replace("  - night\n", ""));
+    await card("storm").$('[data-tag="night"]').waitForExist({ reverse: true });
+    await tag("night").click();
+    await tag("sea").click();
+    await become(cards, "");
+    await expect($("[data-view] .none")).toHaveText("No card has all of these tags.");
+    await press("n", { ctrl: true });
+    await expect($("[data-view] .naming input")).toBeFocused();
+    await press(Key.Escape);
+    await tag("sea").click();
+    await tag("night").click();
+    fs.writeFileSync(storm, old);
+    await card("storm").$('[data-tag="night"]').waitForExist();
+  });
+
+  it("leave the Explorer hidden while a name is typed on them", async () => {
+    const isShown = () => browser.execute(() => document.querySelector("[role=tree]")?.checkVisibility?.() ?? document.querySelector("[role=tree]") !== null);
+    await press(Key.F8);
+    await become(isShown, false);
+    await card("calm").click();
+    await press(Key.F2);
+    await expect($("[data-view] .naming input")).toBeFocused();
+    expect(await isShown()).toBe(false);
+    await press(Key.Escape);
+    await press(Key.F8);
+    await become(isShown, true);
   });
 
   it("are renamed and made on the cards", async () => {
@@ -221,6 +359,84 @@ describe("The cards of a folder", () => {
     await become(cards, "start storm Part quiet [new] end");
     await become(onCard, "new");
     await become(row, "start [Book · Cards]");
+  });
+
+  it("keep to their half when both have cards", async () => {
+    const at = (half, name) => $$(".half")[half].$(`.//*[@data-card][.//span[contains(@class,"name") and normalize-space()="${name}"]]`);
+    const used = () => browser.execute(() => Array.from(document.querySelectorAll(".half")).findIndex((h) => h.contains(document.activeElement)));
+    const fields = () => browser.execute(() => Array.from(document.querySelectorAll(".half"), (h) => h.querySelectorAll("[data-card] textarea").length).join(" "));
+    await openCard(card("storm"));
+    await become(row, "start Book · Cards [storm]");
+    await press(Key.F4);
+    await become(row, "start [Book · Cards] [storm]");
+    await item("Publications").moveTo();
+    await item("Publications").$("button.cards").click();
+    await become(row, "start [Book · Cards] storm [Publications · Cards]");
+
+    // What ends in one half leaves the focus and the selection there.
+    await at(0, "quiet").click();
+    await press(Key.F2, { shift: true });
+    await become(fields, "1 0");
+    await press(Key.Enter, { ctrl: true });
+    await become(fields, "0 0");
+    await browser.pause(300);
+    expect(await used()).toBe(0);
+    await become(onCard, "quiet");
+
+    // The same cards twice.
+    await openCard(at(1, "Book"));
+    await become(row, "start [Book · Cards] storm [Book · Cards]");
+    await at(1, "quiet").click();
+    await press(Key.F2, { shift: true });
+    await become(fields, "0 1");
+    await browser.pause(300);
+    await become(fields, "0 1");
+    await press(Key.Escape);
+    await become(fields, "0 0");
+    expect(await used()).toBe(1);
+    await press("w", { ctrl: true });
+    await press("w", { ctrl: true });
+    await become(row, "start [Book · Cards]");
+  });
+
+  it("show the selected one of many", async () => {
+    const tab = (name) => $(`//*[@data-tab-row]//*[@role="tab"][contains(.,"${name}")]`);
+    const isInSight = () =>
+      browser.execute(() => {
+        const [card, desk] = [document.activeElement?.closest("[data-card]"), document.querySelector(".current .desk")];
+        if (!card || !desk) return "no card";
+        const [a, b] = [card.getBoundingClientRect(), desk.getBoundingClientRect()];
+        return a.top >= b.top - 1 && a.bottom <= b.bottom + 1 && desk.scrollTop > 0;
+      });
+    fs.mkdirSync(path.join(book, "Long"));
+    for (let i = 10; i < 60; i++) {
+      fs.writeFileSync(path.join(book, "Long", `n${i}.md`), `---\nabstract: >-\n  ${"Long words. ".repeat(20)}\n---\n\nText.\n`);
+    }
+    await card("Long").waitForDisplayed();
+    await openCard(card("Long"));
+    await become(crumbs, "Publications›Book›Long");
+    await press(Key.End);
+    await press(Key.Enter);
+    await become(row, "start Long · Cards [n59]");
+    // A tab that is new has no place to come back to.
+    await tab("Long").click();
+    await press("w", { ctrl: true });
+    await tab("n59").click();
+    await become(row, "start [n59]");
+    await press(Key.F8, { shift: true });
+    await become(row, "start n59 [Long · Cards]");
+    await become(onCard, "n59");
+    // The abstracts come in later, and make the cards longer.
+    await browser.pause(700);
+    expect(await isInSight()).toBe(true);
+    await press(Key.Backspace);
+    await become(crumbs, "Publications›Book");
+    await tab("n59").click();
+    await press("w", { ctrl: true });
+    await tab("Book").click();
+    await become(row, "start [Book · Cards]");
+    fs.rmSync(path.join(book, "Long"), { recursive: true });
+    await card("Long").waitForExist({ reverse: true });
   });
 
   it("open a text beside them, and stay when the window opens again", async () => {

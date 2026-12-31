@@ -1,7 +1,7 @@
 <script lang="ts">
   // The cards of a folder (M4_PLAN section 3.10). The rules are in cards.ts, and what is done with
   // the cards in projects.ts, as for the tree.
-  import { onMount, tick, untrack } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import AbstractField from "./AbstractField.svelte";
   import type { CardData } from "./card";
   import {
@@ -23,20 +23,22 @@
   import { EDIT_ABSTRACT, type CommandContext } from "./commands";
   import { watchDrag } from "./drag";
   import { itemEntries, newEntries } from "./explorerMenu";
-  import type { MetadataData } from "./engine";
   import Menu from "./Menu.svelte";
   import NameField from "./NameField.svelte";
   import { canOpen, findItem, problemText, type MoveTo, type ProjectItem, type Selecting } from "./project";
   import type { ProjectsState } from "./projects";
+  import type { OpenDocument } from "./editor/document";
 
   interface Props {
     projects: ProjectsState;
     context: CommandContext;
     /** The place of the folder in the project. */
     folder: string;
+    /** They are in the half of the window that is used. What the user does there is only for these. */
+    used: boolean;
     /** The file of the selected card, once it is open, and its document. */
     path: string | null;
-    document: { readonly metadata: MetadataData | null; watch(run: () => void): () => void } | undefined;
+    document: Pick<OpenDocument, "metadata" | "watch" | "setAbout"> | undefined;
     /** Goes up when something in the index has changed. */
     indexed: number;
     readCards: (paths: readonly string[]) => Promise<CardData[]>;
@@ -49,8 +51,10 @@
     /** Returns why it could not, if so. */
     onabout: (path: string, change: AboutChange) => Promise<string | null>;
     onendabstract: (away: boolean) => void;
-    /** Only these cards show; no other one stays selected. */
-    onhide: (shown: ReadonlySet<string>) => void;
+    /** It could not, and the cards are not there any more to say so. */
+    onlost: (message: string) => void;
+    /** Only these cards of the folder show; no other one stays selected. */
+    onhide: (folder: string, shown: ReadonlySet<string>) => void;
     /** The user goes on in the cards. */
     onuse: () => void;
     onmenu: (open: boolean) => void;
@@ -62,6 +66,7 @@
     projects,
     context,
     folder,
+    used,
     path: openPath,
     document: opened,
     indexed,
@@ -73,6 +78,7 @@
     oncancelname,
     onabout,
     onendabstract,
+    onlost,
     onhide,
     onuse,
     onmenu,
@@ -86,9 +92,9 @@
   const crumbs = $derived(tree ? crumbsOf(tree, folder) : []);
   const items = $derived(here?.items ?? []);
   const selected = $derived(projects.selection.items);
-  const naming = $derived(projects.naming?.at === "cards" && projects.naming.place.folder === folder ? projects.naming : null);
+  const naming = $derived(used && projects.naming?.at === "cards" && projects.naming.place.folder === folder ? projects.naming : null);
   const renamed = $derived(typeof naming?.what === "object" ? naming.what.path : null);
-  const writing = $derived(projects.writing?.path ?? null);
+  const writing = $derived(used ? (projects.writing?.path ?? null) : null);
 
   // What the files say about themselves
 
@@ -148,7 +154,8 @@
       if (live?.path !== path || !isSameAbout(live.about, about)) live = { path, about };
     };
     untrack(look);
-    const stop = shown.watch(look);
+    // Only this card's field is about that document.
+    const stop = shown.watch(look, { contains: (node) => cardAt(path)?.contains(node) ?? false });
     return () => {
       stop();
       // It is saved now, and the index has not read it yet.
@@ -173,7 +180,13 @@
   const tags = $derived(tagsOn(items.map((i) => aboutFor(i.path))));
   /** The chosen ones that a card still has. */
   const chosen = $derived(wanted.filter((tag) => hasTag(tags.map((t) => t.tag), tag)));
-  const shown = $derived(chosen.length === 0 ? items : items.filter((i) => fits(aboutFor(i.path), chosen)));
+  const fitting = $derived(chosen.length === 0 ? items : items.filter((i) => fits(aboutFor(i.path), chosen)));
+  /** With what the user selects or makes after choosing the tags: they must see what a command is about. */
+  const shown = $derived.by(() => {
+    if (chosen.length === 0) return items;
+    const { current } = projects.selection;
+    return items.filter((i) => selected.has(i.path) || i.path === current || fitting.includes(i));
+  });
   const paths = $derived(shown.map((i) => i.path));
   /** The card that Tab goes to. */
   const current = $derived.by(() => {
@@ -181,10 +194,15 @@
     return at !== null && paths.includes(at) ? at : (paths[0] ?? null);
   });
 
-  async function choose(tag: string): Promise<void> {
+  $effect(() => {
+    if (!used) return;
+    const [place, all] = [folder, new Set(paths)];
+    untrack(() => onhide(place, all));
+  });
+
+  function choose(tag: string): void {
     wanted = hasTag(chosen, tag) ? chosen.filter((t) => !hasTag([tag], t)) : [...chosen, tag];
-    await tick();
-    onhide(new Set(paths));
+    onhide(folder, new Set(fitting.map((i) => i.path)));
   }
 
   // The focus
@@ -217,7 +235,7 @@
   $effect(() => {
     const isNew = focusDone !== undefined && focusDone !== focusAsked;
     focusDone = focusAsked;
-    if (isNew) void tick().then(() => projects.inCards && focusCard());
+    if (isNew) void tick().then(() => used && projects.inCards && focusCard());
   });
 
   const goneTo = $derived(projects.selection.current);
@@ -277,7 +295,7 @@
     // WebKitGTK can end a right click with a plain one, which would undo the selection.
     if ((button !== 0 && e.detail > 0) || isField(e.target)) return;
     const tag = e.target instanceof HTMLElement ? e.target.closest<HTMLElement>("[data-tag]")?.dataset.tag : undefined;
-    if (tag !== undefined) void choose(tag);
+    if (tag !== undefined) choose(tag);
     else onselect(path, e.shiftKey ? "range" : e.ctrlKey || e.metaKey ? "toggle" : "alone");
   }
 
@@ -391,10 +409,19 @@
   }
 
   let message = $state("");
+  let isGone = false;
+  onDestroy(() => (isGone = true));
 
   async function takeAbstract(path: string, summary: string): Promise<boolean> {
-    message = (await onabout(path, { summary })) ?? "";
-    const isDone = message === "";
+    // At once, so that saving comes after it.
+    if (path === openPath && opened?.setAbout({ summary }) === null) {
+      message = "";
+      return true;
+    }
+    const error = await onabout(path, { summary });
+    message = error ?? "";
+    if (error !== null && isGone) onlost(error);
+    const isDone = error === null;
     // The tree knows about folders at once.
     if (isDone && live?.path !== path && cards.has(path)) goAhead(path, { ...aboutFor(path), summary: summary.trim() });
     return isDone;
@@ -501,7 +528,7 @@
       bind:this={grid}
       onkeydown={onKeyDown}
     >
-      {#if naming && renamed === null && naming.place.after === null && items.length === 0}{@render newCard()}{/if}
+      {#if naming && renamed === null && shown.length === 0}{@render newCard()}{/if}
       {#each shown as item, i (item.path)}
         {@render card(item)}
         {#if naming && renamed === null && (naming.place.after === item.path || ((naming.place.after === null || !paths.includes(naming.place.after)) && i === shown.length - 1))}
@@ -509,6 +536,9 @@
         {/if}
       {/each}
     </div>
+    {#if items.length > 0 && shown.length === 0 && !naming}
+      <p class="none">No card has all of these tags.</p>
+    {/if}
     {#if items.length === 0 && !naming}
       <p class="none">Nothing is in this folder yet. <kbd>Ctrl+N</kbd> makes a file here.</p>
     {/if}

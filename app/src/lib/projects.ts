@@ -201,6 +201,8 @@ export interface ProjectTabs {
   openBeside(path: string): Promise<void>;
   /** Shows the cards of a folder, by its path on disk. `isInside`: in place of those that show. */
   showCards(folder: string, isInside?: boolean): Promise<void>;
+  /** What is still being typed counts now. */
+  endInput(): Promise<void>;
   restore(records: TabRecords): Promise<void>;
   records(): TabRecords;
   closeAll(before: () => void): Promise<boolean>;
@@ -433,6 +435,11 @@ export class Projects {
   private shownTab: number | null = null;
   /** What was written last on a card or beside it. */
   private writingAbout: Promise<unknown> = Promise.resolve();
+  /** The last change of each abstract and of all tags of an item, until it is made. */
+  private readonly unsettled = new Map<string, Promise<string | null>>();
+  private isLeaving = false;
+  /** The cards of a folder that show, which can be fewer than there are. */
+  private visible: { readonly folder: string; readonly paths: ReadonlySet<string> } | null = null;
   /** Changes of the project's style, one after the other. */
   private styling: Promise<unknown> = Promise.resolve();
 
@@ -459,21 +466,24 @@ export class Projects {
   }
 
   /** Opens a project in place of what is open. `first` is a file in it to show. */
-  open(root: string, first: string | null = null): Promise<void> {
-    return this.command(() => this.openNow(root, first));
+  async open(root: string, first: string | null = null): Promise<void> {
+    if (!(await this.mayLeave())) return;
+    await this.command(() => this.openNow(root, first));
   }
 
   /** Asks for the folder. */
-  pick(): Promise<void> {
-    return this.command(async () => {
+  async pick(): Promise<void> {
+    if (!(await this.mayLeave())) return;
+    await this.command(async () => {
       const root = await this.pickFolder("Open Project");
       if (root !== null) await this.openNow(root, null);
     });
   }
 
   /** Leaves the project, back to the start screen. */
-  close(): Promise<void> {
-    return this.command(async () => {
+  async close(): Promise<void> {
+    if (!(await this.mayLeave())) return;
+    await this.command(async () => {
       if (!this.state.project || !(await this.leave())) return;
       this.set({ project: null, open: new Set(), selection: NOTHING, cards: null, inCards: false, writing: null, naming: null, last: null, left: [] });
       this.watch(null);
@@ -677,7 +687,9 @@ export class Projects {
   private get around(): Row[] {
     const { project } = this.state;
     if (this.cards === null || !project) return this.rows();
-    return rowsOf(findItem(project.items, this.cards)?.items ?? [], new Set());
+    const rows = rowsOf(findItem(project.items, this.cards)?.items ?? [], new Set());
+    const { visible } = this;
+    return visible?.folder === this.cards ? rows.filter((r) => r.item && visible.paths.has(r.item.path)) : rows;
   }
 
   /** What can be done with the selected items now. */
@@ -704,11 +716,17 @@ export class Projects {
     });
   }
 
-  /** Only what shows stays selected. */
-  hideCards(shown: ReadonlySet<string>): void {
+  /** Only these cards of a folder show. No other one stays selected. */
+  hideCards(folder: string, shown: ReadonlySet<string>): void {
+    this.visible = { folder, paths: shown };
     const { selection } = this.state;
-    const items = new Set([...selection.items].filter((path) => parentOf(path) !== this.state.cards || shown.has(path)));
-    if (items.size < selection.items.size) this.set({ selection: { ...selection, items } });
+    const isLeft = (path: string): boolean => parentOf(path) !== folder || shown.has(path);
+    const kept = (path: string | null): string | null => (path !== null && isLeft(path) ? path : null);
+    const [current, anchor] = [kept(selection.current), kept(selection.anchor)];
+    const items = new Set([...selection.items].filter(isLeft));
+    if (items.size < selection.items.size || current !== selection.current || anchor !== selection.anchor) {
+      this.set({ selection: { items, current, anchor } });
+    }
   }
 
   /** What `showCards` shows: a folder, or from the cards the text of the selected one. */
@@ -742,7 +760,9 @@ export class Projects {
 
   /** The cards of a folder show now. The tree shows it too. */
   private cardsShown(folder: string, isSameTab: boolean): void {
-    const { selection, cards: before } = this.state;
+    const { selection, cards: before, naming } = this.state;
+    // The fields on the cards that showed until now are gone.
+    this.set({ writing: null, naming: naming?.at === "cards" ? null : naming });
     const open = this.withOpen([...foldersAbove(folder), folder]);
     const isIn = [...selection.items].some((path) => parentOf(path) === folder);
     if (isIn || this.held) {
@@ -778,24 +798,48 @@ export class Projects {
    * document. Returns why it could not, if so.
    */
   setAbout(path: string, change: AboutChange): Promise<string | null> {
-    const changing = this.changeAbout(path, change);
+    const root = this.state.project?.root;
+    // Its project was left, and the user was asked before that.
+    if (root === undefined) return Promise.resolve(null);
+    // One after the other, so that the last one counts.
+    const changing = this.writingAbout.then(() => this.changeAbout(root, path, change));
     this.writingAbout = changing;
+    const key = JSON.stringify([path, ...Object.keys(change)]);
+    this.unsettled.set(key, changing);
+    void changing.then(() => this.unsettled.get(key) === changing && this.unsettled.delete(key));
     return changing;
   }
 
-  /** Until what was written on the cards is where it belongs. */
-  async settled(): Promise<void> {
-    await this.writingAbout;
+  /**
+   * To call before the project or Lexi is left: what is still being typed about folders and
+   * files is taken. If that fails, the user is asked. False if they would rather stay.
+   */
+  async mayLeave(): Promise<boolean> {
+    if (this.isLeaving) return false;
+    this.isLeaving = true;
+    try {
+      await this.tabs.endInput();
+      const failed = (await Promise.all(this.unsettled.values())).find((error) => error !== null);
+      if (failed === undefined) return true;
+      const choices = [{ id: "leave", label: "Go On Without It" }] as const;
+      return (await this.ask({ title: "Your last change is not saved", text: failed ?? "", choices, careful: true })) === "leave";
+    } finally {
+      this.isLeaving = false;
+    }
   }
 
-  private async changeAbout(path: string, change: AboutChange): Promise<string | null> {
-    const root = this.state.project?.root;
+  /** Says what could not be done where nothing else shows it any more. */
+  say(message: string): void {
+    this.set({ message });
+  }
+
+  private async changeAbout(root: string, path: string, change: AboutChange): Promise<string | null> {
     let result: string | null = "Lexi is still busy with something else.";
     for (let tries = 0; tries < ABOUT_TRIES; tries++) {
       while (this.busy) await this.free;
       const { project } = this.state;
       const item = project && findItem(project.items, path);
-      if (!project || !item || project.root !== root) return null;
+      if (!project || !item || project.root !== root) return `${fileName(path)} is not there any more, so it was not changed.`;
       let isDone = false;
       await this.command(async () => {
         try {
@@ -1124,6 +1168,11 @@ export class Projects {
           return;
         }
         const why = exists ? "There is something with this name already." : reason(error);
+        if (where === "cards" && this.state.cards !== place.folder) {
+          // The user has left those cards, and the field with them.
+          this.set({ naming: null, message: `${item ? `${item.name} could not be renamed` : `The ${what} could not be made`}: ${why}` });
+          return;
+        }
         this.set({ naming: { ...naming, error: why } });
       }
     });

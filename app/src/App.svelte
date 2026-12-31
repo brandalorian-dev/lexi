@@ -580,7 +580,7 @@
         const styled = projectsState.project !== state.project;
         projectsState = state;
         if (styled) opened.restyle();
-        if (isAsking) showTree();
+        if (isAsking && state.naming?.at === "tree") showTree();
       },
       (question) => renameDialog.ask(question),
     );
@@ -726,7 +726,10 @@
         .onCloseRequested(async (e) => {
           // A value being typed for the project is taken even if no file shows.
           view?.commitField();
-          await projects?.settled();
+          if (projects && !(await projects.mayLeave())) {
+            e.preventDefault();
+            return;
+          }
           if (tabs && !(await tabs.mayClose(async () => projects?.keep()))) e.preventDefault();
         })
         .then((s) => (stopClose = s), console.error);
@@ -910,6 +913,7 @@
                 projects={projectsState}
                 context={commandContext}
                 {folder}
+                used={tabsState.half === half}
                 path={projectPlace(shown.file)}
                 document={shown.file.path === null ? undefined : tabs?.documentOf(shown.id)}
                 {indexed}
@@ -924,7 +928,8 @@
                 oncancelname={(away) => projects?.cancelNaming(away)}
                 onabout={async (path, change) => (await projects?.setAbout(path, change)) ?? null}
                 onendabstract={(away) => projects?.endAbstract(away)}
-                onhide={(shown) => projects?.hideCards(shown)}
+                onlost={(message) => projects?.say(message)}
+                onhide={(folder, shown) => projects?.hideCards(folder, shown)}
                 onuse={() => projects?.goOnIn("cards")}
                 onmenu={(open) => projects?.holdSelection(open)}
                 ondrag={(dragging) => projects?.holdSelection(dragging)}
@@ -1023,7 +1028,11 @@
           <p class="muted">Several cards are selected.</p>
         {:else if cardChosen?.kind === "folder"}
           {#key cardChosen.path}
-            <FolderPanel folder={cardChosen} onabout={async (path, change) => (await projects?.setAbout(path, change)) ?? null} />
+            <FolderPanel
+              folder={cardChosen}
+              onabout={async (path, change) => (await projects?.setAbout(path, change)) ?? null}
+              onlost={(message) => projects?.say(message)}
+            />
           {/key}
         {:else if cardChosen && !canOpen(cardChosen)}
           <p class="muted">Lexi cannot open this kind of file yet.</p>

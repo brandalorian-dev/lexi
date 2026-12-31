@@ -37,6 +37,9 @@
       if (wanted < 0) return;
       desk.scrollTop = wanted;
       if (desk.scrollTop >= wanted - 1 && wanted > 0) settle();
+      // What has the focus shows, wherever that place is.
+      const focused = document.activeElement;
+      if (focused !== page && page.contains(focused)) focused?.scrollIntoView({ block: "nearest" });
     };
     const onScroll = (): void => {
       if (wanted < 0 && page.isConnected) places.set(place, desk.scrollTop);

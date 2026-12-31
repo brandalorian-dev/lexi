@@ -415,8 +415,15 @@ describe("links in the header of another file", () => {
     await Promise.all(changes.map((change) => t.p.changeLinks(END, START, bondOf("near"), change)));
     expect(asked).toEqual(changes);
     // Not in another project than the one they were made in.
-    const [opening, change] = [t.p.close(), t.p.changeLinks(END, START, bondOf(null), { into: null })];
-    await Promise.all([opening, change]);
+    let change: Promise<void> | undefined;
+    const { closeAll } = t.tabs;
+    t.tabs.closeAll = (before) => {
+      change = t.p.changeLinks(END, START, bondOf(null), { into: null });
+      return closeAll.call(t.tabs, before);
+    };
+    await t.p.close();
+    expect(change).toBeDefined();
+    await change;
     expect(asked.length).toBe(3);
   });
 
@@ -1874,13 +1881,43 @@ describe("the cards of a folder", () => {
     expect(t.selected()).toEqual([START, PART, END]);
     t.p.selectCard(PART, "toggle");
     expect(t.selected()).toEqual([START, END]);
-    t.p.hideCards(new Set([START]));
+    t.p.hideCards(ONE, new Set([START]));
     expect(t.selected()).toEqual([START]);
     t.p.toggle(ONE);
     expect(t.selected()).toEqual([]);
     t.p.selectCard(END, "toggle");
     expect(t.selected()).toEqual([END]);
     expect(t.state().open.has(ONE)).toBe(true);
+  });
+
+  it("are selected only where they show", async () => {
+    const t = await cards();
+    t.p.hideCards(ONE, new Set([START, END]));
+    t.p.selectCard(START);
+    t.p.selectCard(END, "range");
+    expect(t.selected()).toEqual([START, END]);
+    // With what they go on from.
+    t.p.hideCards(ONE, new Set([START]));
+    expect(t.state().selection).toMatchObject({ current: null, anchor: START });
+    // Those of another folder all show.
+    await t.p.showCardsOf("Publications");
+    t.p.selectCard(ONE);
+    expect(t.selected()).toEqual([ONE]);
+  });
+
+  it("give up a name or an abstract when others take their place", async () => {
+    const t = await cards();
+    t.p.selectCard(PART);
+    await t.p.newFile();
+    await t.p.showCardsOf(PART);
+    expect(t.state().naming).toBeNull();
+    await t.p.newFile();
+    expect(t.state().naming).toMatchObject({ at: "cards", place: { folder: PART } });
+    await t.p.showCardsOf(ONE);
+    t.p.editAbstract();
+    expect(t.state().writing).toEqual({ path: PART });
+    await t.p.showCardsOf(PART);
+    expect(t.state().writing).toBeNull();
   });
 
   it("stay with what is left when some are moved away", async () => {
@@ -1966,5 +2003,53 @@ describe("the cards of a folder", () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(await setting).toBeNull();
     expect(t.item(PART).summary).toBe("Late");
+  });
+
+  it("take one change after the other, also when the first has to wait", async () => {
+    const t = await cards();
+    const { relocate } = t.tabs;
+    let tries = 0;
+    t.tabs.relocate = async (...args) => (tries++ === 0 ? false : relocate.apply(t.tabs, args));
+    const both = [t.p.setAbout(PART, { summary: "First" }), t.p.setAbout(PART, { summary: "Second" })];
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await Promise.all(both)).toEqual([null, null]);
+    expect(t.item(PART).summary).toBe("Second");
+  });
+
+  it("have what is being typed taken before the project is left", async () => {
+    const t = await cards();
+    // The field gives its text when it is asked to.
+    let typed: string | null = "Just now";
+    t.tabs.endInput = async () => {
+      if (typed !== null) void t.p.setAbout(PART, { summary: typed });
+      typed = null;
+    };
+    let summary: string | null | undefined;
+    const { closeAll } = t.tabs;
+    t.tabs.closeAll = (before) => {
+      summary = t.item(PART).summary;
+      return closeAll.call(t.tabs, before);
+    };
+    await t.p.close();
+    expect(summary).toBe("Just now");
+    expect(t.state().project).toBeNull();
+  });
+
+  it("ask before a change is lost that could not be made", async () => {
+    const t = await cards();
+    let isTyped = true;
+    t.tabs.endInput = async () => {
+      if (isTyped) void t.p.setAbout(`${ONE}/Gone`, { summary: "Nowhere" });
+      isTyped = false;
+    };
+    t.answers.push(null, null);
+    await t.p.close();
+    expect(t.state().project).not.toBeNull();
+    isTyped = true;
+    expect(await t.p.mayLeave()).toBe(false);
+    isTyped = true;
+    t.answers.push("leave");
+    await t.p.close();
+    expect(t.state().project).toBeNull();
   });
 });

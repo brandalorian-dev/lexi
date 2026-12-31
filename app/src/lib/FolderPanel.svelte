@@ -1,6 +1,7 @@
 <script lang="ts">
   // What a folder says about itself (M4_PLAN sections 3.1 and 3.10), beside its cards or for the
   // card of a folder. App.svelte makes another one of these for each folder.
+  import { onDestroy } from "svelte";
   import AbstractField from "./AbstractField.svelte";
   import type { AboutChange } from "./cards";
   import "./details.css";
@@ -11,17 +12,23 @@
     folder: ProjectItem;
     /** Returns why it could not, if so. */
     onabout: (path: string, change: AboutChange) => Promise<string | null>;
+    /** It could not, and this is not there any more to say so. */
+    onlost: (message: string) => void;
   }
 
-  let { folder, onabout }: Props = $props();
+  let { folder, onabout, onlost }: Props = $props();
 
   // svelte-ignore state_referenced_locally
   const { path } = folder;
   let message = $state("");
+  let isGone = false;
+  onDestroy(() => (isGone = true));
 
   async function change(what: AboutChange): Promise<boolean> {
-    message = (await onabout(path, what)) ?? "";
-    return message === "";
+    const error = await onabout(path, what);
+    message = error ?? "";
+    if (error !== null && isGone) onlost(error);
+    return error === null;
   }
 </script>
 
