@@ -244,8 +244,8 @@ describe(`Links in the text of the ${page} half`, () => {
     await showPart("details");
     await link("Mara Voss").moveTo();
     await become(card, "Mara Voss · Major character · As of Book 1 · Keeps the light · Age · 24 · Occupation · Harbor master");
-    // The focus is still in the Information pane, and what is typed goes to the page.
-    await type("x");
+    // A key goes to the page in WebKitGTK, and in WebView2 to the tab that was clicked.
+    await press(Key.Shift);
     await become(card, null);
     const details = () => browser.execute(() => document.querySelector('.details ul[aria-label="Characters"] li')?.innerText.replace(/\s+/g, " ").trim() ?? null);
     await become(details, "Mara Voss 24, Harbor master in the text");
@@ -255,7 +255,7 @@ describe(`Links in the text of the ${page} half`, () => {
   it("go from the menu, and their words stay", async () => {
     await link("Mara Voss").click({ button: "right" });
     await choice("Remove link").click();
-    await expectMarkdown("---\ntags:\n  - Book 1\n---\n\nMara Voss came.x\n");
+    await expectMarkdown("---\ntags:\n  - Book 1\n---\n\nMara Voss came.\n");
     expect(await editor().$(".link").isExisting()).toBe(false);
   });
 });

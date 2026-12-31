@@ -51,7 +51,8 @@ describe("Many files", () => {
     await item("many").waitForExist({ timeout: 10_000 });
     await item("many").click();
     await item(name(0)).waitForExist();
-    expect(await room()).toBeGreaterThan(COUNT);
+    // Lexi can have read the folder while the files were still being written.
+    await browser.waitUntil(async () => (await room()) > COUNT, { timeout: 30_000 });
     expect(await inPage()).toBeLessThan(COUNT / 2);
     await expect(item(name(COUNT - 1))).not.toBeExisting();
 
