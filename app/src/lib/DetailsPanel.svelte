@@ -101,6 +101,18 @@
   const LINKS_MS = 300;
   /** How long after a change in the project the mentions are looked up again. */
   const MENTIONS_MS = 200;
+  /**
+   * The links are looked up again so long after something changed in the project. Moving a
+   * folder tells it twice, and what the user has done shows first (M3_PLAN 5.3).
+   */
+  const AGAIN_MS = 100;
+
+  /** Looks at once, or a little later if it is only to see whether something has changed. */
+  function lookSoon(isAgain: boolean, look: () => void): () => void {
+    if (!isAgain) look();
+    const timer = isAgain ? setTimeout(look, AGAIN_MS) : undefined;
+    return () => clearTimeout(timer);
+  }
   /** So many files of a group show at first. A character can be in hundreds of scenes. */
   const SHOWN = 20;
   const ENTRIES = ["abstract", "tags", "keywords", "names", "links", "fields", "history"];
@@ -224,6 +236,8 @@
   let lacksHeadings = $state(false);
   const headerLinks = $derived(JSON.stringify(metadata?.links ?? []));
   let asked = 0;
+  /** What was looked up last, apart from where. */
+  let askedFor = "";
   /** Goes up when the project has another kind of relationship or name. */
   let kindsAdded = $state(0);
 
@@ -237,20 +251,26 @@
 
   $effect(() => {
     void indexed;
-    void kindsAdded;
     const at = path;
     const links = JSON.parse(headerLinks) as HeaderLink[];
     const named = JSON.parse(texts) as string[];
-    const turn = ++asked;
+    const wanted = JSON.stringify([headerLinks, texts, kindsAdded]);
+    const isAgain = wanted === askedFor;
     if (at === null) {
+      asked++;
+      askedFor = "";
       known = null;
       return;
     }
-    lookUp(at, [...links.map((l) => l.target), ...named])
-      .then((lookup) => {
-        if (turn === asked) known = lookup && { links, texts: named, lookup };
-      })
-      .catch((error: unknown) => console.error("lexi: the links could not be looked up", error));
+    askedFor = wanted;
+    return lookSoon(isAgain, () => {
+      const turn = ++asked;
+      lookUp(at, [...links.map((l) => l.target), ...named])
+        .then((lookup) => {
+          if (turn === asked) known = lookup && { links, texts: named, lookup };
+        })
+        .catch((error: unknown) => console.error("lexi: the links could not be looked up", error));
+    });
   });
 
   const links = $derived.by((): FileLinks | null =>
@@ -268,18 +288,27 @@
     const rows = links?.to.find(({ group }) => group === "characters")?.rows ?? [];
     return JSON.stringify((whole.has("to characters") ? rows : rows.slice(0, SHOWN)).map((r) => r.file.path));
   });
+  /** Whose cards were read last. */
+  let cardsFor = "";
   const lines = $derived(new Map(cards.map((card) => [card.file.path, lineOf(card, moment, moments)])));
 
   $effect(() => {
     void indexed;
     const paths = JSON.parse(characters) as string[];
+    const isAgain = characters === cardsFor;
+    cardsFor = characters;
     let isOver = false;
-    (paths.length === 0 ? Promise.resolve([]) : readCards(paths))
-      .then((read) => {
-        if (!isOver) cards = read;
-      })
-      .catch((error: unknown) => console.error("lexi: the characters could not be read", error));
-    return () => (isOver = true);
+    const stop = lookSoon(isAgain, () => {
+      (paths.length === 0 ? Promise.resolve([]) : readCards(paths))
+        .then((read) => {
+          if (!isOver) cards = read;
+        })
+        .catch((error: unknown) => console.error("lexi: the characters could not be read", error));
+    });
+    return () => {
+      isOver = true;
+      stop();
+    };
   });
 
   // Mentions, as in the files on disk: autosave follows soon
