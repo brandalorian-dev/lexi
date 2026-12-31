@@ -84,6 +84,19 @@ const sum = (counts: readonly number[]): number => counts.reduce((a, b) => a + b
 
 export const countWords = ({ words }: LinksInto): number => sum(words.map(([, count]) => count));
 
+/**
+ * The entry as Lexi writes it. Another program or the user may have repeated the name of the file
+ * in the header, as the full or given name; it is that of the file then (ADR-0018), and follows it.
+ */
+export function withOwnName(entry: LinkedEntry): LinkedEntry {
+  const { names, name } = entry;
+  if (entry.entry !== "character" || names.some((n) => n.name === null && isCurrent(n))) return entry;
+  const kind = [FULL, GIVEN].find((k) => names.some((n) => isCurrent(n) && n.name === name && isSame(n.kind, k)));
+  if (kind === undefined) return entry;
+  const at = names.findIndex((n) => isCurrent(n) && n.name === name && isSame(n.kind, kind));
+  return { ...entry, names: names.map((n, i) => (i === at ? { ...n, name: null } : n)) };
+}
+
 export const hasLinks = (into: LinksInto): boolean => countWords(into) + into.relationships + into.assignments > 0;
 
 const counted = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;

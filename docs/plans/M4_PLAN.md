@@ -406,7 +406,13 @@ As built in step 8 (all of it Claude's decisions, unless noted):
 
 ### 5.1 By hand
 
-The owner fills the Compendium of a real project from step 5 on, and links and reorders in it as the steps arrive. Problems are reported as they come up. Then the checklist. Rows in other languages wait until M5 (owner's decision, 2026-12-24).
+The owner fills the Compendium of a real project from step 5 on, and links and reorders in it as the steps arrive. Problems are reported as they come up. Then the checklist, [M4_GATE.md](../gates/M4_GATE.md): only what no test can judge, such as whether something is clear or disturbs writing (owner's request, 2026-12-31). Rows in other languages wait until M5 (owner's decision, 2026-12-24).
+
+**Found while the list was made,** in pictures of all new parts in light and dark (Claude, 2026-12-31), and fixed:
+
+- **A character's file gets another name,** and the header repeats the old one as the full or given name. Lexi does not write that (ADR-0018), but a user or another program can. The window then suggested no change to the other names, so "Correct it everywhere" left the linked words as they were. Now the repeated name counts as that of the file (`withOwnName` in `renaming.ts`).
+- **In a narrow pane** the kinds of the names were cut off, such as "Formal ra". There each kind now has a line of its own, with the name below it.
+- The list of moments in the window for renaming had another font.
 
 ### 5.2 Budgets
 

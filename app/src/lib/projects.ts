@@ -67,6 +67,7 @@ import {
   renaming,
   rowsAfterFile,
   withFile,
+  withOwnName,
   wordPairs,
   type AskNames,
   type EntryAction,
@@ -1440,7 +1441,8 @@ export class Projects {
   }
 
   /** Asks what is to happen to the links when an entry is renamed in the tree. Null if the user cancelled. */
-  private async renameLinked(entry: LinkedEntry, name: string): Promise<Done | null> {
+  private async renameLinked(found: LinkedEntry, name: string): Promise<Done | null> {
+    const entry = withOwnName(found);
     const { path } = entry;
     const plan = renaming(entry, rowsAfterFile(nameRowsOf(entry.names), contextOf(entry), name), name);
     const title = `Rename ${entry.name} to ${name}?`;

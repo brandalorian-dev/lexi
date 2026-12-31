@@ -16,6 +16,12 @@ What works
   Explorer, where you create, rename, reorder, move, archive and delete files
 - Writing: the usual formatting, find and replace in a file, tabs, two files
   side by side, a focus mode and a word count
+- A Compendium: forms for characters, settings, organizations, systems and
+  themes, with several names, relationships, and what changes over the story
+- Links between files, which follow when a file is renamed or moved, and the
+  names of your characters and places underlined in the text
+- A folder or a whole manuscript as cards with abstracts and tags, to reorder
+  by dragging
 - Style: font, size, indents and spacing for a project, a file or single
   paragraphs, such as a letter or a poem
 - Saving by itself, and bringing back unsaved text after a crash
@@ -24,7 +30,8 @@ What works
 What is not finished
 --------------------
 
-- Links between files, and forms for characters, settings and so on
+- Changing a character's name where it is not a link: Lexi says how many it
+  left
 - Search in the whole project, spelling, and earlier versions of a file
 - Export to EPUB, ODT or PDF, and import from Word or ODT
 - Lists, tables and pictures: Lexi shows that they are there and keeps them as

@@ -148,7 +148,7 @@ dependencies = [
 
 [[package]]
 name = "lexi-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "aho-corasick",
  "pulldown-cmark",
@@ -168,7 +168,7 @@ dependencies = [
 
 [[package]]
 name = "lexi-project"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "lexi-core",
  "rustix",
@@ -180,7 +180,7 @@ dependencies = [
 
 [[package]]
 name = "lexi-vocab"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "lexi-project",
  "saphyr-parser",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "lexi-wasm"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "lexi-core",
  "wasm-bindgen",

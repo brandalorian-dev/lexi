@@ -509,6 +509,17 @@
     flex: 0 0 38%;
   }
 
+  /* In a narrow pane neither the kind nor the name could be read beside each other. */
+  .rows {
+    container-type: inline-size;
+  }
+
+  @container (max-width: 22rem) {
+    .rows .kind {
+      flex-basis: 100%;
+    }
+  }
+
   .use {
     display: block;
     margin: -0.1rem 0 0.4rem auto;

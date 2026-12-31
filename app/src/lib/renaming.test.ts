@@ -12,6 +12,7 @@ import {
   rowsAfterFile,
   shownLines,
   withFile,
+  withOwnName,
   wordPairs,
   type LinkedEntry,
   type RankChange,
@@ -75,6 +76,18 @@ describe("another name for the file", () => {
     expect(say).toMatchObject({ Mara: "Nora", Voss: "Hale", "Mara Voss": "Nora Hale" });
     expect(shown.map(([label]) => label)).toEqual(["Full name", "Given name", "Family name"]);
     expect(plan.others).toBe(8);
+  });
+
+  it("follows also where another program has repeated it in the header", () => {
+    const repeated = entry("Mara Voss", MARA.map((n) => (n.name === null ? { ...n, name: "Mara Voss" } : n)), WORDS);
+    expect(withOwnName(repeated).names).toEqual(MARA);
+    expect(correct(withOwnName(repeated), "Nora Voss")).toEqual(correct(entry("Mara Voss", MARA, WORDS), "Nora Voss"));
+    // What it was called once, a nickname, and what is no character stay as they are.
+    for (const names of [[{ name: "Mara Voss", kind: "full name", until: "Book 1" }], [{ name: "Mara Voss", kind: "nickname" }]]) {
+      expect(withOwnName(entry("Mara Voss", names)).names).toBe(names);
+    }
+    const guild = entry("Mara Voss", [{ name: "Mara Voss", kind: "full name" }], {}, { entry: "organization" });
+    expect(withOwnName(guild)).toBe(guild);
   });
 
   it("takes one word as the given name", () => {
