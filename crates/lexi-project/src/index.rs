@@ -277,7 +277,7 @@ impl Index {
         files: Vec<Listed>,
         goes_on: &(dyn Fn() -> bool + Sync),
     ) -> Option<bool> {
-        self.take_moved();
+        let is_connected = self.take_moved();
         let read: Vec<_> = {
             let known = |file: &Listed| {
                 let i = *self.places.by_path.get(&file.path)?;
@@ -291,12 +291,20 @@ impl Index {
                 goes_on().then(|| read(&self.root.join(&file.path), known(file)))
             })
         };
-        let read: Vec<_> = read.into_iter().collect::<Option<_>>()?;
+        let Some(read) = read.into_iter().collect::<Option<Vec<_>>>() else {
+            if !is_connected {
+                self.connect();
+            }
+            return None;
+        };
         let is_same = files == self.places.files
             && (read.iter().zip(&self.entries)).all(|((_, new), e)| *new == e.contents);
         if is_same {
             for (entry, (stamp, _)) in self.entries.iter_mut().zip(read) {
                 entry.stamp = stamp;
+            }
+            if !is_connected {
+                self.connect();
             }
             return Some(false);
         }
@@ -314,7 +322,6 @@ impl Index {
             })
             .collect();
         self.connect();
-        self.left = self.still_left();
         Some(true)
     }
 
@@ -402,7 +409,9 @@ impl Index {
     /// gone. So they do not count as moved by another program. The index has that after the
     /// next [`update`](Self::update), which an operation does not wait for.
     pub(crate) fn moved(&mut self, place: impl Fn(&str) -> Option<String>) {
-        self.take_moved();
+        if !self.take_moved() {
+            self.connect();
+        }
         let files = self.places.files.iter().map(|f| &f.path);
         let known = files.chain(self.left.iter().map(|(_, path)| path));
         let known = known.chain(self.lately.iter().map(|(path, _)| path));
@@ -412,9 +421,13 @@ impl Index {
             .collect();
     }
 
-    fn take_moved(&mut self) {
+    /// Puts the files where Lexi has moved them. Returns whether the links are right: if not,
+    /// [`connect`](Self::connect) has to follow. An update mostly gives the files another order
+    /// and does that itself, and it is most of the work in a large project.
+    #[must_use]
+    fn take_moved(&mut self) -> bool {
         if self.moved.is_empty() {
-            return;
+            return true;
         }
         self.changed = true;
         let moved = std::mem::take(&mut self.moved);
@@ -423,6 +436,7 @@ impl Index {
             None => Some(path.to_owned()),
         };
         let files = std::mem::take(&mut self.places).files.into_iter();
+        let count = self.entries.len();
         let there = files.zip(std::mem::take(&mut self.entries));
         let there = there.filter_map(|(mut file, entry)| {
             file.path = place(&file.path)?;
@@ -433,8 +447,12 @@ impl Index {
         self.entries = entries;
         self.lately.retain_mut(|(path, _)| follow(path, place));
         self.left.retain_mut(|(_, path)| follow(path, place));
-        self.connect();
-        self.left = self.still_left();
+        // The entries name each other by number, which `look_for_moved` needs.
+        let is_connected = self.entries.len() < count;
+        if is_connected {
+            self.connect();
+        }
+        is_connected
     }
 
     /// Reads the files again that have changed on disk. What was made, moved or deleted since
@@ -443,8 +461,10 @@ impl Index {
         self.update(self.places.files.clone())
     }
 
-    /// Works out where all links lead.
+    /// Works out where all links lead, and which of those left behind still lead nowhere.
     fn connect(&mut self) {
+        // Most links say the same as others.
+        let mut known: HashMap<String, (Target, Option<usize>)> = HashMap::new();
         let mut linked_from: Vec<Vec<(usize, LinkPlace)>> = Vec::new();
         linked_from.resize_with(self.entries.len(), Vec::new);
         for i in 0..self.entries.len() {
@@ -457,12 +477,19 @@ impl Index {
             let in_text = in_text.map(|(k, l)| (LinkPlace::Text(k), &*l.target));
             let mut links = Vec::new();
             for (place, target) in in_header.chain(in_text) {
-                let to = self.resolve(target);
-                if let Target::File(path) = &to
-                    && let Some(to) = self.places.by_path.get(path)
-                {
-                    linked_from[*to].push((i, place));
+                if !known.contains_key(target) {
+                    let to = self.resolve(target);
+                    let at = match &to {
+                        Target::File(path) => self.places.by_path.get(path).copied(),
+                        _ => None,
+                    };
+                    known.insert(target.to_owned(), (to, at));
                 }
+                let (to, at) = &known[target];
+                if let Some(at) = at {
+                    linked_from[*at].push((i, place));
+                }
+                let to = to.clone();
                 links.push(Reference { place, to });
             }
             self.entries[i].links = links;
@@ -470,6 +497,7 @@ impl Index {
         for (entry, linked_from) in self.entries.iter_mut().zip(linked_from) {
             entry.linked_from = linked_from;
         }
+        self.left = self.still_left();
     }
 
     /// The files, in the order of the tree.

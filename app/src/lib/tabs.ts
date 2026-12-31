@@ -472,7 +472,10 @@ export class Tabs<D extends TabDocument> {
     let ran = false;
     let failure: { error: unknown } | undefined;
     await this.command(async () => {
-      const identities = await Promise.all(paths.map((p) => this.identityOfItem(p)));
+      const [rootIdentity, ...identities] = await Promise.all([
+        this.backend.identity(root).catch(() => root),
+        ...paths.map((p) => this.identityOfItem(p)),
+      ]);
       const placeOf = (tab: Tab<D>): { at: string; rest: string } | null => {
         for (const [i, at] of paths.entries()) {
           const rest = tab.file.within(at, identities[i] ?? at);
@@ -491,7 +494,6 @@ export class Tabs<D extends TabDocument> {
           if (place) held.push({ tab, ...place });
           else tab.file.release();
         }
-        const rootIdentity = await this.backend.identity(root).catch(() => root);
         // Lexi changes no links in a file outside the project that one in it only leads to.
         const isOurs = (tab: Tab<D>): boolean => tab.file.isReallyIn(rootIdentity);
         const isMoving = (tab: Tab<D>): boolean => held.some((h) => h.tab === tab);
@@ -502,16 +504,18 @@ export class Tabs<D extends TabDocument> {
           const canChange = changing.has(place) || tab.file.linkNames.length > 0;
           if (canChange && (await tab.file.holdForLinks())) linked.push(tab);
         }
+        await Promise.all([...held.map((h) => h.tab), ...linked].map((tab) => tab.file.readHeld()));
         const open = [...held.map((h) => h.tab), ...linked].filter((tab) => !tab.asleep);
         const names = new Set(open.filter(isOurs).flatMap((tab) => tab.file.linkNames));
         const ours = new Set(held.filter((h) => isOurs(h.tab)).map((h) => h.tab));
         ran = true;
         const { moves, links, moment = null, along = () => null } = await run([...names]);
         const gone = new Set<Tab<D>>();
-        const follow: Array<() => void> = [];
+        // Read at the same time, and taken over in this order.
+        const follow: Array<Promise<() => void>> = [];
         for (const tab of linked) {
           const more = along(tab.state.path ?? "");
-          if (links.length > 0 || more) follow.push(await tab.file.followed(null, links, null, more));
+          if (links.length > 0 || more) follow.push(tab.file.followed(null, links, null, more));
         }
         for (const { tab, at, rest } of held) {
           const to = moves.get(at);
@@ -520,16 +524,17 @@ export class Tabs<D extends TabDocument> {
             const now = to === undefined ? null : rest === "" ? to : fullPath(to, rest);
             const names = moment?.isIn(rest === "" ? at : fullPath(at, rest)) ? moment.names : null;
             const more = ours.has(tab) ? along(rest === "" ? at : fullPath(at, rest)) : null;
-            follow.push(await tab.file.followed(now, ours.has(tab) ? links : [], names, more));
+            follow.push(tab.file.followed(now, ours.has(tab) ? links : [], names, more));
           }
         }
+        const moved = await Promise.all(follow);
         // The user goes on writing meanwhile: what an input method has not given yet would be
         // lost when the page is drawn. From here on nothing comes in between.
         while (open.some((tab) => tab.document.composing)) {
           for (const tab of open) await tab.document.finishComposition();
         }
         settled();
-        for (const move of follow) move();
+        for (const move of moved) move();
         if (gone.size > 0) await this.removeAll(gone);
       } catch (error) {
         failure = { error };

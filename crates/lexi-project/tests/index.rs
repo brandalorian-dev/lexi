@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime};
 use lexi_project::details::EntryType;
 use lexi_project::index::{Index, LinkPlace, Listed, Target, listed};
 use lexi_project::mentions::Mentions;
+use lexi_project::operations::{Done, OperationError};
 use lexi_project::project::Project;
 use proptest::prelude::*;
 
@@ -457,14 +458,14 @@ fn change() -> impl Strategy<Value = Change> {
     ]
 }
 
-fn make(project: &Project, change: &Change) {
+fn make(project: &Project, change: &Change) -> Result<Done, OperationError> {
     let files: Vec<String> = listed(&project.tree())
         .into_iter()
         .map(|f| f.path)
         .collect();
     let at = |i: &usize| files.get(i % files.len().max(1)).map(String::as_str);
     // Operations may be refused, as when a name is taken.
-    match change {
+    let done = match change {
         Change::Write(i, text) => {
             put(project, PLACES[*i], text);
             // Long ago, each at another time, so that what has not changed is not read again.
@@ -475,26 +476,38 @@ fn make(project: &Project, change: &Change) {
                 .write(true)
                 .open(project.root().join(PLACES[*i]));
             file.unwrap().set_modified(time).unwrap();
+            None
         }
         Change::Delete(i) => {
             let _ = at(i).map(|p| fs::remove_file(project.root().join(p)));
+            None
         }
-        Change::Rename(i, name) => {
-            let _ = at(i).map(|p| project.rename(p, name));
-        }
+        Change::Rename(i, name) => at(i).map(|p| project.rename(p, name)),
         Change::Move(i, to) => {
             let folder = at(to).and_then(|p| p.rsplit_once('/')).map(|(f, _)| f);
-            let _ = at(i)
+            at(i)
                 .zip(folder)
-                .map(|(p, f)| project.move_items(&[p], f, None));
+                .map(|(p, f)| project.move_items(&[p], f, None))
         }
-        Change::Archive(i) => {
-            let _ = at(i).map(|p| project.archive(&[p]));
-        }
-        Change::Restore(i) => {
-            let _ = at(i).map(|p| project.restore(&[p]));
-        }
-    }
+        Change::Archive(i) => at(i).map(|p| project.archive(&[p])),
+        Change::Restore(i) => at(i).map(|p| Ok(project.restore(&[p]))),
+    };
+    done.unwrap_or_else(|| Ok(Done::default()))
+}
+
+/// Each link leads where it does by what it says.
+fn is_connected(index: &Index) -> bool {
+    index.files().all(|file| {
+        let links = index.links_from(&file.path);
+        links.iter().all(|link| {
+            let contents = index.contents(&file.path).unwrap();
+            let target = match link.place {
+                LinkPlace::Header(k) => contents.header.metadata.links[k].target(),
+                LinkPlace::Text(k) => &contents.links[k].target,
+            };
+            link.to == index.resolve(target)
+        })
+    })
 }
 
 proptest! {
@@ -526,13 +539,24 @@ proptest! {
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(100))]
 
-    /// Kept up to date it is the same as one made afresh.
+    /// Kept up to date it is the same as one made afresh. It is told of some operations, and
+    /// some updates are stopped first.
     #[test]
-    fn follows_all_changes(changes in prop::collection::vec(change(), 1..12)) {
+    fn follows_all_changes(
+        changes in prop::collection::vec((change(), any::<bool>(), any::<bool>()), 1..12),
+    ) {
         let (_temp, project) = Temp::project();
         let mut kept = index(&project);
-        for change in &changes {
-            make(&project, change);
+        for (change, is_told, is_stopped) in &changes {
+            if *is_told {
+                let _ = project.following(&mut kept, &[], |p| make(p, change));
+            } else {
+                let _ = make(&project, change);
+            }
+            if *is_stopped {
+                kept.update_while(listed(&project.tree()), &|| false);
+                prop_assert!(is_connected(&kept));
+            }
             kept.update(listed(&project.tree()));
             let fresh = index(&project);
             prop_assert!(kept.files().eq(fresh.files()));

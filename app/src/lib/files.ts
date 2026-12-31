@@ -496,7 +496,7 @@ export class DocumentFile {
   async hold(): Promise<boolean> {
     if (this.busy || !(await this.mayClose())) return false;
     this.busy = true;
-    await this.readHeld();
+    this.heldText = null;
     return true;
   }
 
@@ -507,8 +507,8 @@ export class DocumentFile {
   async holdForLinks(): Promise<boolean> {
     if (this.busy) return false;
     this.busy = true;
+    this.heldText = null;
     await this.writeQuietly();
-    await this.readHeld();
     return true;
   }
 
@@ -532,8 +532,11 @@ export class DocumentFile {
     }
   }
 
-  private async readHeld(): Promise<void> {
-    this.heldText = null;
+  /**
+   * Reads the text that the held file has before the operation, for `followed`. Apart from
+   * `hold`, so that all files are read at the same time: they are saved one after the other.
+   */
+  async readHeld(): Promise<void> {
     const { path, conflict } = this.state;
     if (path === null || conflict || this.version === null) return;
     const now = await this.backend.read(path).catch(() => null);
@@ -557,10 +560,12 @@ export class DocumentFile {
    * file is read again.
    */
   async followed(to: string | null, links: LinkChanges, moment: MomentNames | null = null, along: Along | null = null): Promise<() => void> {
-    const identity = to === null ? this.identity : await this.backend.identity(to);
     const path = to ?? this.state.path;
     const before = this.heldText;
-    const now = before === null || path === null ? null : await this.backend.read(path).catch(() => null);
+    const [identity, now] = await Promise.all([
+      to === null ? this.identity : this.backend.identity(to),
+      before === null || path === null ? null : this.backend.read(path).catch(() => null),
+    ]);
     return () => {
       this.identity = identity;
       if (path !== null) this.set({ path, name: fileName(path) });
