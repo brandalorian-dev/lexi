@@ -485,14 +485,19 @@ export class Tabs<D extends TabDocument> {
       };
       const held: Array<{ tab: Tab<D>; at: string; rest: string }> = [];
       const linked: Array<Tab<D>> = [];
+      // Each is read as soon as it is held, so that what another program changes from then on
+      // shows, also while the user is asked about the next. None waits for another.
+      const reads: Array<Promise<void>> = [];
       try {
         for (const tab of this.tabs) {
           if (!placeOf(tab)) continue;
           if (!(await tab.file.hold())) return;
           // Asked again: the user may have saved the text as another file.
           const place = placeOf(tab);
-          if (place) held.push({ tab, ...place });
-          else tab.file.release();
+          if (place) {
+            held.push({ tab, ...place });
+            reads.push(tab.file.readHeld());
+          } else tab.file.release();
         }
         // Lexi changes no links in a file outside the project that one in it only leads to.
         const isOurs = (tab: Tab<D>): boolean => tab.file.isReallyIn(rootIdentity);
@@ -502,9 +507,12 @@ export class Tabs<D extends TabDocument> {
           const place = tab.file.within(root, rootIdentity);
           if (tab.asleep || isMoving(tab) || place === null || !isOurs(tab)) continue;
           const canChange = changing.has(place) || tab.file.linkNames.length > 0;
-          if (canChange && (await tab.file.holdForLinks())) linked.push(tab);
+          if (canChange && (await tab.file.holdForLinks())) {
+            linked.push(tab);
+            reads.push(tab.file.readHeld());
+          }
         }
-        await Promise.all([...held.map((h) => h.tab), ...linked].map((tab) => tab.file.readHeld()));
+        await Promise.all(reads);
         const open = [...held.map((h) => h.tab), ...linked].filter((tab) => !tab.asleep);
         const names = new Set(open.filter(isOurs).flatMap((tab) => tab.file.linkNames));
         const ours = new Set(held.filter((h) => isOurs(h.tab)).map((h) => h.tab));
@@ -539,6 +547,7 @@ export class Tabs<D extends TabDocument> {
       } catch (error) {
         failure = { error };
       } finally {
+        await Promise.all(reads);
         for (const tab of [...held.map((h) => h.tab), ...linked]) if (this.tabs.includes(tab)) tab.file.release();
       }
     }, { focuses: false });

@@ -310,6 +310,11 @@ impl Index {
         }
         self.changed = true;
         let places = Places::new(files);
+        // Where links to a file that is gone led shows only once they are connected.
+        let is_gone = |file: &Listed| !places.has(&file.path);
+        if !is_connected && self.places.files.iter().any(is_gone) {
+            self.connect();
+        }
         self.look_for_moved(&places, &read);
         self.places = places;
         self.entries = read

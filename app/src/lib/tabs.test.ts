@@ -800,6 +800,7 @@ describe("operations on open files", () => {
     t.disk.read = async (path) => {
       most = Math.max(most, ++now);
       try {
+        for (let i = 0; i < 20; i++) await Promise.resolve();
         return await read.call(t.disk, path);
       } finally {
         now--;
@@ -819,6 +820,33 @@ describe("operations on open files", () => {
     );
     expect([...counts, most]).toEqual([3, 3]);
     expect(t.state().tabs.map((tab) => tab.file.path)).toEqual(["/x/a.md", "/x/b.md", "/x/c.md"]);
+  });
+
+  it("show what another program changed while the user was asked about the next", async () => {
+    const t = setup();
+    t.disk.files.set("/a.md", "[[y]]");
+    await t.open("a", "b");
+    t.view().type("!");
+    t.disk.files.set("/b.md", "theirs");
+    await t.tabs.show(t.id("a.md"));
+    t.answers.push("discard");
+    const { shift } = t.answers;
+    t.answers.shift = () => {
+      t.disk.files.set("/a.md", "[[y]] of another program");
+      return shift.call(t.answers);
+    };
+    await t.tabs.relocate(
+      ["/a.md", "/b.md"],
+      "/",
+      async () => {
+        t.disk.files.set("/x/a.md", "[[z]] of another program");
+        return { moves: new Map([["/a.md", "/x/a.md"], ["/b.md", null]]), links: [["y", "z"]] };
+      },
+      nothing,
+    );
+    expect(t.asked).toHaveLength(1);
+    expect(t.view().text).toBe("[[z]] of another program");
+    expect(t.state().active?.file).toMatchObject({ path: "/x/a.md", conflict: null, news: "readAgain", dirty: false });
   });
 
   it("follow a file that was opened by another path, and one that was not read yet", async () => {

@@ -702,3 +702,20 @@ fn another_kind_of_name_is_a_change() {
     index.set_name_kinds(project.own_name_kinds());
     assert!(index.take_changed());
 }
+
+#[test]
+fn another_program_moves_a_file_right_after_lexi_has() {
+    let (_temp, project) = Temp::project();
+    put(&project, "Research/X/A.md", "one\n");
+    put(&project, "Research/Y/A.md", "two\n");
+    put(&project, "Research/n.md", "[[A]]\n");
+    let mut index = index(&project);
+    let rename = |p: &Project| p.rename("Research/Y/A.md", "B");
+    project.following(&mut index, &[], rename).unwrap();
+    // The link leads to this one only since then.
+    let at = |name: &str| project.root().join("Research/X").join(name);
+    fs::rename(at("A.md"), at("C.md")).unwrap();
+    index.update(listed(&project.tree()));
+    let left = [("A".to_owned(), "Research/X/C.md".to_owned())];
+    assert_eq!(index.left_behind(), left);
+}

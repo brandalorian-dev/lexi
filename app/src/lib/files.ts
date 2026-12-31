@@ -533,8 +533,9 @@ export class DocumentFile {
   }
 
   /**
-   * Reads the text that the held file has before the operation, for `followed`. Apart from
-   * `hold`, so that all files are read at the same time: they are saved one after the other.
+   * Reads the text that the held file has before the operation, for `followed`. To be
+   * called right after `hold`, which does not wait for it: files are saved one after the
+   * other, but can be read at the same time. It never fails.
    */
   async readHeld(): Promise<void> {
     const { path, conflict } = this.state;
