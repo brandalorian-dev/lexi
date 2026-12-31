@@ -10,6 +10,7 @@ mod files;
 mod fonts;
 mod index;
 mod memory;
+mod mentions;
 mod moments;
 mod projects;
 mod recovery;
@@ -106,6 +107,8 @@ fn main() {
             entries::look_at_links_into,
             entries::count_mentions,
             entries::change_entries,
+            mentions::read_keywords,
+            mentions::look_at_mentions,
             moments::look_at_moments,
             moments::change_moments,
             moments::set_moment,

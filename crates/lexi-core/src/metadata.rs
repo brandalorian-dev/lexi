@@ -298,6 +298,24 @@ impl Metadata {
         true
     }
 
+    /// Says whether a name is underlined in texts, or with `None` that this goes by its kind.
+    /// `at` is its number, or `None` for the name of the file if it does not stand here yet.
+    /// Returns whether there is such a name.
+    pub fn set_underline(&mut self, at: Option<usize>, underline: Option<bool>) -> bool {
+        let at = match at {
+            Some(at) if at >= self.names.len() => return false,
+            Some(at) => at,
+            None => {
+                self.names.insert(0, Name::default());
+                0
+            }
+        };
+        self.names[at].underline = underline;
+        self.names
+            .retain(|n| n.name.is_some() || n.kind.is_some() || n.underline.is_some());
+        true
+    }
+
     /// Sets what a field was until a moment. An empty text says that there was nothing yet;
     /// `None` takes it out of the history. Says whether that is possible: the field can hold
     /// something else there.

@@ -7,6 +7,7 @@
 pub mod details;
 pub mod file;
 pub mod index;
+pub mod mentions;
 pub mod name_kinds;
 pub mod names;
 pub mod operations;

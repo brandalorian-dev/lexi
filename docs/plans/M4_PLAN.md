@@ -1,6 +1,6 @@
 # M4 plan: Compendium and linking (0.2)
 
-Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Steps 1 to 6 done (ADR-0018 and ADR-0019 accepted on 2026-12-29). Links follow their files since step 3, the Information pane shows them since step 4, and they are written and followed in the text since step 6. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
+Status: reviewed by the owner on 2026-12-29, with the questions answered (section 7). Steps 1 to 7 done (ADR-0018 and ADR-0019 accepted on 2026-12-29). Links follow their files since step 3, the Information pane shows them since step 4, and they are written and followed in the text since step 6. The names and keywords of entries are underlined since step 7. Parent: [PROJECT_PLAN.md](PROJECT_PLAN.md), sections 4.4 and 5.
 
 ## 1. Goal
 
@@ -280,7 +280,7 @@ The rest is Claude's proposal:
 
 **As built in step 6** (choices are Claude's unless the plan above or the profiles say otherwise):
 
-- **The list** has up to eight files, and if some fit that are no entries, up to three places are theirs. One with exactly the name that was typed comes first. Without a name typed it shows the first ones. The file itself and those in the Archive are not offered. If another name or a keyword of an entry fits, the link shows that: "Red Sparrow" for the file Mara Voss.
+- **The list** has up to eight files, and if some fit that are no entries, up to three places are theirs. Among entries, and among the others, one with exactly the name that was typed comes first. Without a name typed it shows the first ones. The file itself and those in the Archive are not offered. If another name or a keyword of an entry fits, the link shows that: "Red Sparrow" for the file Mara Voss.
 - **`[[Mara Voss#Youth|her]]`** can be typed whole. The part after `#` and the words behind `|` are kept when a file is chosen, and typing `]]` makes the link without the list, also one that leads nowhere yet.
 - **The keys** are the list's while it is open: the arrows, Enter or Tab, and Escape. An input method keeps its own keys. If Enter comes before the search is done, it takes the first file that is found, and the user can go on writing meanwhile. Smart punctuation leaves what is typed there alone.
 - **What is typed is ordinary text** until something is chosen, so nothing depends on the order of the events (ADR-0011). The link takes its place in one step of undo.
@@ -309,6 +309,21 @@ The rest is Claude's proposal:
 - **The Archive** (Q15): archived entries underline nothing. Links that were kept (3.4) still work, and the card says that the entry is archived.
 - **Mentions:** Details of a file lists the entries its text mentions, and Details of an entry the files that mention it, apart from those that link to it.
 - **How:** matching is in `lexi-core`, with the `aho-corasick` crate (its license is checked before it is added). A keystroke looks again only at the block it changed.
+
+**As built in step 7** (choices are Claude's unless the plan above or the profiles say otherwise):
+
+- **A title** such as "Captain" is found only in front of a name, a suffix only behind one, and they are one mention with it: "Captain Mara Voss, PhD". A middle name, a second family name and a middle initial are found only next to another name. Names that no longer hold are found too, because earlier books have them.
+- **The switch** is a small U next to each name in the form. Off, a name is still found within a longer one: with "Red" switched off, "Red Voss" is still underlined, but "Red" is not. A title that is switched off is left out. The header says `underline` only where that differs from the kind of name.
+- **At the start of a sentence** the first letter can be a capital: "The Queen" for the keyword "the Queen". Lexi does not check that it is the start of one.
+- **Of mentions that overlap** the first one counts, and of those that begin together the longest.
+- **Its look** is the dotted line on the marking layer, in gray. It works in WebKitGTK. A word in a link is not underlined, because the link leads somewhere already.
+- **The setting** has a switch for the underlines and a list for how many. Alt+U switches them too. They show in every file of the project, and in none outside it.
+- **What an underlined word does:** the card, Ctrl+click, Alt+Enter and Ctrl+Shift+K work as for a link. Only words that are underlined do so. If several entries fit, following it asks which is meant. The text stays as it is.
+- **Details** has "Mentioned in the text", each entry with a button that adds it to the links of the file, so a scene gets its characters without searching for them (Q10). Nothing is assigned by itself. "Mentioned in" lists the files that mention an entry. Both go by the files on disk, so they follow a moment after typing.
+- **Not looked into** are blocks that Lexi shows but does not edit, such as lists and tables.
+- **Where:** `keywords.rs` in `lexi-core` finds the words, `mentions.rs` in `lexi-project` collects them from the entries and keeps which file mentions what. `editor/mentions.ts` looks at a block when it is about to show, so opening a long file costs nothing more. `TextLinks.svelte` does what follows, for both halves.
+- **Tests:** the window suite `keywords`, also with an input method that sends no start, and property tests for the matching.
+- **Speed**, in the large sample project with a release build in WSL: all mentions in the 2,000 files are found in 22 ms (limit 500 ms), and only changed files are read again. A keystroke in 50,000 words with underlines takes 3 ms of work, and 2 ms without them. With the wait for the next frame both have a median of 17 ms, which is the rhythm of the display (limit 16 ms). The words are read again 200 ms after a change in the project, so that what the user has done shows first; without that wait, moving a folder took up to 132 ms. With it the first of four moves takes 107 to 111 ms and the others 63 to 96, so the first is still over its limit of 100 ms, as before this step (91 to 112).
 
 ### 3.9 Tabs that show something else (step 8)
 

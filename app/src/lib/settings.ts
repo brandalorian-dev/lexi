@@ -61,6 +61,27 @@ export function saveTypingAids(on: boolean, storage: Pick<Storage, "setItem"> = 
   storage.setItem(TYPING_AIDS_KEY, on ? "on" : "off");
 }
 
+/** Which mentions of an entry are underlined in a text: every one, or its first in each paragraph or file. */
+export const MENTION_CHOICES = ["all", "paragraph", "file"] as const;
+export type MentionChoice = (typeof MENTION_CHOICES)[number];
+
+export interface MentionSetting {
+  readonly choice: MentionChoice;
+  readonly shown: boolean;
+}
+
+const MENTIONS_KEY = "lexi.mentions";
+
+/** Kept as "paragraph", or "paragraph hidden". */
+export function loadMentions(storage: Pick<Storage, "getItem"> = localStorage): MentionSetting {
+  const [choice, hidden] = (storage.getItem(MENTIONS_KEY) ?? "").split(" ");
+  return { choice: MENTION_CHOICES.find((c) => c === choice) ?? "all", shown: hidden !== "hidden" };
+}
+
+export function saveMentions({ choice, shown }: MentionSetting, storage: Pick<Storage, "setItem"> = localStorage): void {
+  storage.setItem(MENTIONS_KEY, `${choice}${shown ? "" : " hidden"}`);
+}
+
 /** The panes beside the page. */
 export type PaneName = "explorer" | "information";
 

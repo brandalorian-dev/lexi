@@ -1,7 +1,7 @@
 // The marking layer (M2_PLAN section 3.9): colours or underlines parts of the text without
 // changing the page elements the engine draws, with the CSS Custom Highlight API. app.css
-// has the look of each kind of mark. Find uses it; keyword links (M4) and spelling (M5)
-// will too.
+// has the look of each kind of mark. Find uses it, and the words of the Compendium
+// (mentions.ts); spelling (M5) will too.
 //
 // The webview has one set of highlights for the whole window. The pages of both halves share
 // it: each layer gives its ranges, and one highlight of each kind has those of all.
@@ -17,8 +17,8 @@ export type Span = readonly [start: number, end: number];
 export type MarkSource = (block: number) => readonly Span[];
 
 /** The kinds of marks, by their names in app.css. A later one is drawn over an earlier. */
-export type MarkKind = "find" | "find-current";
-const ORDER: readonly MarkKind[] = ["find", "find-current"];
+export type MarkKind = "mention" | "find" | "find-current";
+const ORDER: readonly MarkKind[] = ["mention", "find", "find-current"];
 
 /** A block with more marks than this may reach far beyond the screen. */
 const MANY = 100;

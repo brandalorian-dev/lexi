@@ -241,6 +241,33 @@ async function linkInText() {
   log("Each letter typed in it (50 ms)", typed);
 }
 
+/** Types in a text of 50,000 words that is full of names and keywords, with their underlines and without. */
+async function typeAmongKeywords() {
+  const folder = "Publications/Novel 1/Part 1";
+  const texts = filesOf(folder).map((f) => fs.readFileSync(path.join(root, folder, f), "utf8").replace(/^---\n[^]*?\n---\n/, ""));
+  const long = "Compendium/Themes/Long.md";
+  fs.writeFileSync(path.join(root, long), texts.join("\n").split(" ").slice(0, 50_000).join(" "));
+  await openFolders("Compendium/Themes");
+  await browser.waitUntil(() => walk("find", long));
+  await at(long).click();
+  await browser.waitUntil(() => browser.execute(() => document.querySelector(".current .editor").textContent.length > 200_000));
+  await browser.pause(1_500);
+  const count = () => browser.execute(() => CSS.highlights.get("mention")?.size ?? 0);
+  const output = await $('[aria-label="Typing times"]');
+  const timed = async () => {
+    const shown = await count();
+    await $("button=Time typing").click();
+    await browser.waitUntil(async () => !(await output.getText()).startsWith("Timing 500"), { timeout: 280_000, interval: 1_000 });
+    const lines = (await output.getText()).split("\n").slice(-2);
+    report.push(`  A keystroke in 50,000 words, ${shown} underlined near the screen (16 ms)`, ...lines.map((l) => `    ${l}`));
+  };
+  await timed();
+  await press("u", { alt: true });
+  await browser.waitUntil(async () => (await count()) === 0);
+  await timed();
+  await press("u", { alt: true });
+}
+
 async function reopen(count) {
   await $('button[aria-label="Project menu"]').click();
   await $('//*[@role="menuitem"][span="Close project"]').click();
@@ -344,6 +371,7 @@ async function measure(part, novels) {
     await openDetails();
     // Before the right clicks, after which Shift does nothing.
     await linkInText();
+    await typeAmongKeywords();
     await renameLinked();
     console.log(["", "Lexi budgets (logged, not checked):", ...report, ""].join("\n"));
   });

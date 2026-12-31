@@ -186,11 +186,19 @@ pub fn metadata(out: &mut String, metadata: &Metadata, header: &HeaderMetadata) 
     let names = metadata.names.iter();
     pairs(
         out,
-        ["name", "kind", "after", "until"],
+        ["name", "kind", "after", "until", "underline"],
         names.map(|n| {
             let Times { after, until } = &n.times;
             let times = [after.as_deref(), until.as_deref()];
-            [n.name.as_deref(), n.kind.as_deref(), times[0], times[1]]
+            let underline = n.underline.map(|on| if on { "yes" } else { "no" });
+            let [after, until] = times;
+            [
+                n.name.as_deref(),
+                n.kind.as_deref(),
+                after,
+                until,
+                underline,
+            ]
         }),
     );
     out.push_str(",\"links\":");

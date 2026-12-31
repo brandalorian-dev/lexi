@@ -3,9 +3,9 @@
 //
 // Offsets are UTF-16 code units, as the webview counts them. Block ids are numbers.
 
-import init, { Editor, engineVersion, Fragment, initSync, LinkRework } from "./pkg/lexi_wasm.js";
+import init, { Editor, engineVersion, Fragment, initSync, Keywords, LinkRework } from "./pkg/lexi_wasm.js";
 
-export { Editor, engineVersion, Fragment, LinkRework };
+export { Editor, engineVersion, Fragment, Keywords, LinkRework };
 
 /** What a raw block holds, as far as Lexi names it. */
 export type RawKind = "list" | "table" | "code" | "image" | "other";
@@ -156,7 +156,14 @@ export interface MetadataData {
   tags: string[];
   keywords: string[];
   /** One without a name is the first, which is that of the file (ADR-0018). */
-  names: Array<{ name: string | null; kind: string | null; after: string | null; until: string | null }>;
+  names: Array<{
+    name: string | null;
+    kind: string | null;
+    after: string | null;
+    until: string | null;
+    /** Whether it is underlined in texts, if that is said. */
+    underline: "yes" | "no" | null;
+  }>;
   links: HeaderLink[];
   fields: FieldData[];
   history: PastData[];

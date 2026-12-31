@@ -92,7 +92,7 @@ impl EntryData {
     }
 }
 
-fn opened(root: &Path, index: &Index) -> Project {
+pub fn opened(root: &Path, index: &Index) -> Project {
     Project::open(root).unwrap_or_else(|_| Project::unread(root, index.compendium()))
 }
 

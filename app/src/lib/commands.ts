@@ -23,6 +23,8 @@ export interface CommandView {
   selectAll(): void;
   /** Whether the caret or the selection is in a link. */
   readonly isInLink: boolean;
+  /** Whether it is in an underlined word of the Compendium. */
+  readonly isInMention: boolean;
   followLink(): void;
   /** Shows what the link leads to. */
   showLink(): void;
@@ -122,6 +124,9 @@ export interface CommandContext {
   findNext(direction: "next" | "previous"): void;
   /** Whether quotes, dashes and ellipses are improved as they are typed. */
   readonly typingAids: boolean;
+  /** Whether the words of the Compendium are underlined. */
+  readonly mentionsShown: boolean;
+  toggleMentions(): void;
   toggleTypingAids(): void;
   focusToolbar(): void;
   toggleDebugPanel(): void;
@@ -409,7 +414,7 @@ function linkCommand(name: "followLink" | "showLink" | "removeLinks", label: str
     // Another page may show, or the focus is there already.
     movesFocus: true,
     run: ({ view }) => view?.[name](),
-    isAvailable: ({ view }) => view?.isInLink ?? false,
+    isAvailable: ({ view }) => view !== undefined && (view.isInLink || (name !== "removeLinks" && view.isInMention)),
   };
 }
 
@@ -483,6 +488,18 @@ export const TYPING_AIDS: Command = {
   scope: "window",
   run: (context) => context.toggleTypingAids(),
   coverage: ({ typingAids }) => (typingAids ? "all" : "none"),
+};
+
+/** Without a button; the settings have it too. */
+const MENTIONS: Command = {
+  name: "mentions",
+  label: "Underline the names and keywords of the Compendium",
+  keys: ["Alt+U"],
+  scope: "window",
+  once: true,
+  run: (context) => context.toggleMentions(),
+  isAvailable: ({ layout }) => !layout.focusMode,
+  coverage: ({ mentionsShown }) => (mentionsShown ? "all" : "none"),
 };
 
 function paneCommand(pane: PaneName, name: string, label: string, key: string): Command {
@@ -645,6 +662,7 @@ export const COMMANDS: readonly Command[] = [
   ZOOM_RESET,
   ZOOM_IN,
   TYPING_AIDS,
+  MENTIONS,
   ...LAYOUT_COMMANDS,
   LEAVE_FOCUS_MODE,
   goToPane("nextPane", "Next pane", "F6", 1),

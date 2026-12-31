@@ -10,6 +10,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use lexi_project::index::{Index, Listed, listed};
+use lexi_project::mentions::{Mentions, Words};
 use lexi_project::project::Folder;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -37,6 +38,8 @@ struct Shared {
     /// Told when `operations` or `is_read` goes down.
     free: Condvar,
     index: Mutex<Index>,
+    /// Read only when someone asks. To be locked only by who has the turn.
+    mentions: Mutex<Mentions>,
     tell: Tell,
     /// The links left behind that it was told of.
     told: Mutex<Vec<(String, String)>>,
@@ -82,6 +85,7 @@ impl Indexes {
                 turns: Mutex::default(),
                 free: Condvar::new(),
                 index: Mutex::new(Index::new(root)),
+                mentions: Mutex::default(),
                 tell: Box::new(tell),
                 told: Mutex::default(),
             }));
@@ -101,6 +105,32 @@ impl Indexes {
         let project = self.of(root)?;
         let index = lock(&project.index);
         Some(question(&index))
+    }
+
+    /// Asks which entries the files of an open project mention. Those that have changed are read
+    /// first. `words` gives the words of the entries.
+    pub fn ask_mentions<T>(
+        &self,
+        root: &Path,
+        words: impl Fn(&Index) -> Words,
+        question: impl FnOnce(&Index, &Mentions) -> T,
+    ) -> Option<T> {
+        let project = self.of(root)?;
+        loop {
+            let turn = project.turn();
+            let index = lock(&project.index);
+            let (words, files) = (words(&index), index.versions());
+            drop(index);
+            let mut mentions = lock(&project.mentions);
+            mentions.set_words(words);
+            let goes_on = || lock(&project.turns).operations == 0;
+            if mentions.read(&project.root, &files, &goes_on) {
+                let index = lock(&project.index);
+                return Some(question(&index, &mentions));
+            }
+            drop(mentions);
+            drop(turn);
+        }
     }
 
     /// Waits until the index knows what is in the files now, for a question whose answer
@@ -165,22 +195,26 @@ impl Shared {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Waits until files can be read: not while an operation runs or others are read.
+    fn turn(&self) -> Turn<'_> {
+        let mut turns = lock(&self.turns);
+        while turns.operations > 0 || turns.is_read {
+            turns = self.wait(turns);
+        }
+        turns.is_read = true;
+        Turn(self)
+    }
+
     /// Reads what has changed: with the files of a tree, or of those that are known. If an
     /// operation comes, it begins again after that.
     fn follow(&self, tree: Option<Tree>) {
         loop {
-            let mut turns = lock(&self.turns);
-            while turns.operations > 0 || turns.is_read {
-                turns = self.wait(turns);
-            }
+            let turn = self.turn();
             // A tree that was read faster may be there already.
-            if tree.as_ref().is_some_and(|tree| tree.turn <= turns.done) {
+            let done = lock(&self.turns).done;
+            if tree.as_ref().is_some_and(|tree| tree.turn <= done) {
                 return;
             }
-            turns.is_read = true;
-            drop(turns);
-
-            let turn = Turn(self);
             let mut index = lock(&self.index);
             let files = match &tree {
                 Some(tree) => tree.files.clone(),

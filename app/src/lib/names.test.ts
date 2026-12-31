@@ -6,6 +6,7 @@ import {
   fileNameFor,
   firstVariant,
   nameOf,
+  rowOf,
   rowsOf,
   takeApart,
   variants,
@@ -24,6 +25,7 @@ const kind = (name: string, usage: NameKind["usage"] = "alone", ...patterns: str
   heading: null,
   usage,
   patterns,
+  found: true,
 });
 const KINDS = [
   kind("given name"),
@@ -49,6 +51,14 @@ const names = (...all: string[]): NameEntry[] =>
     return { kind: kind === "-" ? null : kind, name: name === "." ? null : name };
   });
 const show = (rows: readonly NameEntry[]): string[] => rows.map(({ kind, name }) => `${kind ?? "-"}: ${name ?? "."}`);
+
+describe("the row of a name", () => {
+  it("is that of the file for a name that is only implied", () => {
+    expect(rowOf(names("family name: Voss"), "family name", context("Mara"))).toBe(0);
+    expect(rowOf(names("family name: Voss"), "given name", context("Mara"))).toBe(-1);
+    expect(rowOf(names("nickname: Red", "-: ."), "given name", context("Mara"))).toBe(1);
+  });
+});
 
 describe("built names", () => {
   it("leave out what is missing, with its space", () => {

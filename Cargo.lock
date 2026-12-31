@@ -1719,6 +1719,7 @@ dependencies = [
 name = "lexi-core"
 version = "0.1.1"
 dependencies = [
+ "aho-corasick",
  "proptest",
  "pulldown-cmark",
  "saphyr-parser",

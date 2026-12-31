@@ -49,6 +49,7 @@ import {
   type StyleChanges,
 } from "./project";
 import type { CardData, LinkLook } from "./card";
+import type { KeywordData, MentionLook } from "./keywords";
 import { sameBond, type Bond, type EntryType, type FoundEntry, type LinkChange, type LinkTarget, type Lookup } from "./details";
 import type { HeaderLink } from "./engine";
 import type { MomentChange, MomentUse } from "./moments";
@@ -127,6 +128,10 @@ export interface ProjectBackend {
   lookAtLink(root: string, target: string): Promise<LinkLook | null>;
   /** What files say about themselves, without those that are not there. */
   readCards(root: string, paths: readonly string[]): Promise<CardData[]>;
+  /** The words that lead to entries. Null if the project is not open. */
+  readKeywords(root: string): Promise<KeywordData | null>;
+  /** What the text of a file mentions, and which files mention it. */
+  lookAtMentions(root: string, path: string): Promise<MentionLook | null>;
   /** What to write in a link to a file, or null if no link can lead there. */
   linkTargetFor(root: string, path: string): Promise<string | null>;
   /**
@@ -1301,6 +1306,16 @@ export class Projects {
   async readCards(paths: readonly string[]): Promise<CardData[]> {
     const { project } = this.state;
     return project ? this.backend.readCards(project.root, paths) : [];
+  }
+
+  async readKeywords(): Promise<KeywordData | null> {
+    const { project } = this.state;
+    return project && this.backend.readKeywords(project.root);
+  }
+
+  async lookAtMentions(path: string): Promise<MentionLook | null> {
+    const { project } = this.state;
+    return project && this.backend.lookAtMentions(project.root, path);
   }
 
   async linkTargetFor(path: string): Promise<string | null> {

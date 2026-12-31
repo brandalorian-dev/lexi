@@ -5,6 +5,7 @@
 use std::fmt::Write;
 
 use lexi_core::find::{Finder, Match, Query};
+use lexi_core::keywords::Keywords;
 use lexi_core::markdown::{self, HeaderProblem, Source};
 use lexi_core::metadata::{Bond, Field, Link, Name, Times};
 use lexi_core::style::Setting;
@@ -361,6 +362,16 @@ impl Session {
         self.change_metadata(now, |m| m.names = metadata.names)
     }
 
+    /// Says whether a name is underlined in texts, or with `None` that this goes by its kind.
+    /// `at` is negative for the name of the file if that has no item yet.
+    pub fn set_underline(&mut self, at: i32, underline: Option<bool>, now: f64) -> Result<()> {
+        let mut metadata = self.editor.document().metadata().clone();
+        if !metadata.set_underline(usize::try_from(at).ok(), underline) {
+            return Err("This name is no longer there.".to_owned());
+        }
+        self.change_metadata(now, |m| m.names = metadata.names)
+    }
+
     /// Fills in a field of an entry; one without text goes.
     pub fn set_field(&mut self, name: &str, text: &str, now: f64) -> Result<()> {
         let (name, text) = (name.trim(), text.trim_end());
@@ -606,6 +617,26 @@ impl Session {
             for m in finder.find_in(block) {
                 out.extend([id_to_js(m.block), utf16(m.start), utf16(m.end)]);
             }
+        }
+        out
+    }
+
+    /// Nothing for a block that is not there.
+    pub fn mentions_in(&self, block: f64, keywords: &Keywords, own: Option<u32>) -> Vec<f64> {
+        let id = id_from_js(block).ok();
+        let Some(block) = id.and_then(|id| self.editor.document().block(id)) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let (mut at, mut at16) = (0, 0);
+        let mut utf16 = |offset: usize| {
+            at16 += to_utf16(&block.text()[at..], offset - at);
+            at = offset;
+            at16 as f64
+        };
+        for m in keywords.find_in(block, own) {
+            out.extend([utf16(m.start), utf16(m.end), m.entries.len() as f64]);
+            out.extend(m.entries.iter().map(|e| f64::from(*e)));
         }
         out
     }
@@ -1330,7 +1361,7 @@ mod tests {
         let json = s.metadata_json();
         assert!(
             json.contains(
-                r#""names":[{"name":"Red","kind":"nickname","after":null,"until":null}]"#
+                r#""names":[{"name":"Red","kind":"nickname","after":null,"until":null,"underline":"no"}]"#
             ),
             "{json}"
         );
@@ -1356,6 +1387,14 @@ mod tests {
                 .is_err()
         );
         assert!(s.set_names(&[], one.clone(), one, none(1), 0.0).is_err());
+
+        // Only what differs from its kind is said, also about the name of the file.
+        s.set_underline(0, None, 0.0).unwrap();
+        s.set_underline(-1, Some(false), 0.0).unwrap();
+        let names = "names:\n  - underline: false\n  - name: Rust\n    kind: nickname\n";
+        assert!(s.markdown().contains(names), "{}", s.markdown());
+        s.set_underline(0, None, 0.0).unwrap();
+        assert!(!s.markdown().contains("underline") && s.set_underline(1, None, 0.0).is_err());
 
         s.set_field("Age", "44", 0.0).unwrap();
         s.set_field(" Role ", "Keeper\nof the light \n", 0.0)
@@ -1446,6 +1485,27 @@ mod tests {
     }
 
     #[test]
+    fn tells_which_entries_a_block_mentions() {
+        use lexi_core::keywords::{Keyword, Role};
+        let s = Session::from_markdown("é😀 Mara and Voss\n\n***\n");
+        let word = |text: &str, entry| Keyword {
+            text: text.to_owned(),
+            entry,
+            role: Role::Name,
+        };
+        let words = Keywords::new([word("Mara", 0), word("Voss", 0), word("Voss", 2)]);
+        let id = |i: usize| id_to_js(s.editor.document().blocks()[i].id());
+        let all = [4.0, 8.0, 1.0, 0.0, 13.0, 17.0, 2.0, 0.0, 2.0];
+        assert_eq!(s.mentions_in(id(0), &words, None), all);
+        assert_eq!(
+            s.mentions_in(id(0), &words, Some(0)),
+            [13.0, 17.0, 1.0, 2.0]
+        );
+        assert!(s.mentions_in(id(1), &words, None).is_empty());
+        assert!(s.mentions_in(99.0, &words, None).is_empty());
+    }
+
+    #[test]
     fn a_history_is_changed_in_steps() {
         let mut s = Session::from_markdown("One\n");
         s.set_field("Age", "31", 0.0).unwrap();
@@ -1458,8 +1518,7 @@ mod tests {
         let json = s.metadata_json();
         let history = r#""history":[{"until":"Book 1","note":"Married","fields":[{"name":"Age","value":"24","groups":[]}]},{"until":"Book 2","note":null,"fields":[{"name":"Secret","value":"","groups":[]}]}]"#;
         assert!(json.contains(history), "{json}");
-        let name =
-            r#""names":[{"name":"Voss","kind":"family name","after":null,"until":"Book 1"}]"#;
+        let name = r#""names":[{"name":"Voss","kind":"family name","after":null,"until":"Book 1","underline":null}]"#;
         assert!(json.contains(name), "{json}");
         // The value from before goes along with a field.
         s.rename_field("Age", "Years", 0.0).unwrap();

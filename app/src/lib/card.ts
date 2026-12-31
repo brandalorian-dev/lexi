@@ -103,6 +103,15 @@ export function cardFor({ link, web }: TextLink, look: LinkLook | null, at: stri
   }
 }
 
+/** The card of a word that names these entries; null if there are none any more. */
+export function cardForWord(word: string, entries: readonly CardData[], at: string | null, moments: readonly string[]): Card | null {
+  const [first, second] = entries;
+  if (!first) return null;
+  if (!second) return cardOf(first, at, moments);
+  const lines = entries.map(({ file, form }) => (form === null ? file.name : `${file.name}: ${FORM_NAMES[form].toLowerCase()}`));
+  return { ...EMPTY, title: word, notes: ["Several entries fit. Follow it to choose one.", ...lines] };
+}
+
 /** A character in one line, for the list of those in a scene: as of its moment, or now. */
 export function lineOf(data: CardData, at: string | null, moments: readonly string[]): string {
   const values = valuesAt(data, at, moments);

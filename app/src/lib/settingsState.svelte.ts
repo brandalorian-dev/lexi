@@ -2,6 +2,7 @@
 
 import {
   loadInformation,
+  loadMentions,
   loadPane,
   loadSplit,
   loadTypingAids,
@@ -9,6 +10,7 @@ import {
   loadZoom,
   nextZoom,
   saveInformation,
+  saveMentions,
   savePane,
   saveSplit,
   saveTypingAids,
@@ -17,6 +19,7 @@ import {
   splitWithin,
   type InformationPart,
   type LengthUnit,
+  type MentionSetting,
   type PaneLayout,
   type PaneName,
   type ZoomChange,
@@ -27,6 +30,8 @@ class SettingsState {
   zoom = $state(loadZoom());
   unit = $state<LengthUnit>(loadUnit());
   typingAids = $state(loadTypingAids());
+  /** The underlines for the words of the Compendium. */
+  mentions: MentionSetting = $state.raw(loadMentions());
 
   panes: Record<PaneName, PaneLayout> = $state({ explorer: loadPane("explorer"), information: loadPane("information") });
 
@@ -44,6 +49,11 @@ class SettingsState {
   toggleTypingAids(): void {
     this.typingAids = !this.typingAids;
     saveTypingAids(this.typingAids);
+  }
+
+  changeMentions(change: Partial<MentionSetting>): void {
+    this.mentions = { ...this.mentions, ...change };
+    saveMentions(this.mentions);
   }
 
   /** `keep`: false while the width is still changing. */

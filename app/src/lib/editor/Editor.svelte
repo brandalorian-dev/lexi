@@ -243,6 +243,7 @@
   }
 
   /* While Ctrl is held. */
+  .editor:global(.following.over-mention),
   .editor:global(.following) :global(.link) {
     cursor: pointer;
   }

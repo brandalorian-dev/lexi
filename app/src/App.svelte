@@ -234,6 +234,10 @@
     zoom: (change) => settings.changeZoom(change),
     find: (replace) => void findBar.open(replace),
     findNext: (direction) => void findBar.next(direction),
+    get mentionsShown() {
+      return settings.mentions.shown;
+    },
+    toggleMentions: () => settings.changeMentions({ shown: !settings.mentions.shown }),
     get typingAids() {
       return settings.typingAids;
     },
@@ -802,6 +806,7 @@
             {indexed}
             lookUp={lookUpLinks}
             findEntries={async (query, types) => (await projects?.findEntries(query, types)) ?? []}
+            lookAtMentions={async (path) => (await projects?.lookAtMentions(path)) ?? null}
             readCards={async (paths) => (await projects?.readCards(paths)) ?? []}
             moment={shownMoment}
             onopen={(path, across) => void projects?.openAt(path, across)}
@@ -931,6 +936,7 @@
   project={projectsState.project}
   {projects}
   {indexed}
+  underlines={settings.mentions.shown && !focusMode ? settings.mentions.choice : null}
   ask={(question) => askDialog.ask(question)}
   askFolder={(asked) => moveDialog.open(asked)}
   onfollow={() => setFocusMode(false)}

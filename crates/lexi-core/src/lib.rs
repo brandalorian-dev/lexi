@@ -34,6 +34,7 @@ mod editor;
 mod error;
 pub mod find;
 mod format;
+pub mod keywords;
 pub mod markdown;
 mod marks;
 pub mod metadata;

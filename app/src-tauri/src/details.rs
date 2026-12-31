@@ -157,6 +157,8 @@ pub struct NameKindData {
     heading: Option<&'static str>,
     usage: &'static str,
     patterns: Vec<String>,
+    /// Names of this kind are underlined in texts, unless one says otherwise.
+    found: bool,
 }
 
 impl From<NameKind> for NameKindData {
@@ -166,6 +168,7 @@ impl From<NameKind> for NameKindData {
             heading: kind.heading,
             usage: kind.usage.key(),
             patterns: kind.patterns,
+            found: kind.found,
         }
     }
 }
@@ -261,11 +264,11 @@ pub fn look_up_links(
 /// `FoundEntry` in `details.ts`.
 #[derive(Debug, Serialize)]
 pub struct FoundData {
-    file: FileData,
+    pub file: FileData,
     /// The other name or the keyword that fits, if the name of the file does not.
-    by: Option<String>,
+    pub by: Option<String>,
     /// What to write in a link to it, or null if no link can lead there.
-    target: Option<String>,
+    pub target: Option<String>,
 }
 
 /// The entries of the Compendium that fit what the user has typed, the best first: those of

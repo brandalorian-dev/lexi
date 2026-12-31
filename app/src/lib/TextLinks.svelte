@@ -1,21 +1,24 @@
 <script lang="ts">
   // What the interface does about the links in the two pages (M4_PLAN section 3.7): the list
-  // for a new one, the card over one, following one, and showing which lead nowhere. The pages
+  // for a new one, the card over one, following one, and showing which lead nowhere. The words of
+  // the Compendium lead to their entries in the same way (section 3.8). The pages
   // tell what happens in them through `PageLinks` (editor/linking.ts).
-  import { untrack } from "svelte";
-  import { cardFor, type Card } from "./card";
-  import { isShowable, type FoundEntry } from "./details";
+  import { tick, untrack } from "svelte";
+  import { cardFor, cardForWord, type Card } from "./card";
+  import { isShowable, type FoundEntry, type ProjectFile } from "./details";
   import type { Box, LinkQuery, LinkSpot, PageLinks } from "./editor/linking";
   import { NO_TROUBLES, type LinkTrouble } from "./editor/render";
   import type { EditorView, ViewStats } from "./editor/view";
-  import type { TextLink } from "./engine";
+  import type { Keywords, TextLink } from "./engine";
   import type { Ask } from "./files";
+  import { keywordsOf } from "./keywords";
   import LinkCard from "./LinkCard.svelte";
   import LinkList from "./LinkList.svelte";
   import { folderToMake, foldersForNew, nameToMake, offersFor, placeIn, queryOf, withPlace, type LinkOffer } from "./links";
   import { momentOf } from "./moments";
   import { placeIn as placeInProject, type FolderQuestion, type ProjectData } from "./project";
   import type { Projects } from "./projects";
+  import type { MentionChoice } from "./settings";
   import type { Half, TabsState } from "./tabs";
 
   interface Props {
@@ -26,18 +29,22 @@
     projects: Projects | undefined;
     /** Goes up when something in the index has changed. */
     indexed: number;
+    /** Which words of the Compendium are underlined, or null for none. */
+    underlines: MentionChoice | null;
     ask: Ask;
     askFolder: (asked: FolderQuestion) => void;
     /** Another file is about to show next to the page. */
     onfollow: () => void;
   }
 
-  let { views, stats, tabs, project, projects, indexed, ask, askFolder, onfollow }: Props = $props();
+  let { views, stats, tabs, project, projects, indexed, underlines, ask, askFolder, onfollow }: Props = $props();
 
   const HALVES = [0, 1] as const;
   const LIST = "link-list";
   /** How long after a change the links in the text are looked at. */
   const LINKS_MS = 300;
+  /** How long after a change in the project its words are read again. */
+  const WORDS_MS = 200;
 
   /** Where the file in a half is in the project, or null if it is not in it. */
   function pathIn(half: Half): string | null {
@@ -210,6 +217,12 @@
     card = null;
   }
 
+  /** When the text in a half takes place, or null for now. */
+  function momentIn(half: Half): string | null {
+    const path = pathIn(half);
+    return path === null ? null : momentOf(path, stats[half].metadata?.tags ?? [], project?.items ?? [], project?.moments ?? []);
+  }
+
   async function showCard(half: Half, link: TextLink, box: Box): Promise<void> {
     if (list) return;
     const turn = ++cards;
@@ -217,13 +230,81 @@
     try {
       const look = link.link !== null && path !== null ? ((await projects?.lookAtLink(link.link)) ?? null) : null;
       if (turn !== cards) return;
-      const moments = project?.moments ?? [];
-      const tags = stats[half].metadata?.tags ?? [];
-      const at = path === null ? null : momentOf(path, tags, project?.items ?? [], moments);
-      card = { card: cardFor(link, look, at, moments), box };
+      card = { card: cardFor(link, look, momentIn(half), project?.moments ?? []), box };
     } catch (error) {
       console.error("lexi: the link could not be looked up", error);
     }
+  }
+
+  // The words of the Compendium
+
+  /** The entries, by the numbers that the words name them with. */
+  let entries: readonly ProjectFile[] = $state.raw([]);
+  let words: Keywords | null = $state.raw(null);
+  /** What they were made from. */
+  let wordsFrom = "null";
+  let readings = 0;
+  const root = $derived(project?.root ?? null);
+
+  async function readWords(): Promise<void> {
+    const turn = ++readings;
+    const data = (await projects?.readKeywords()) ?? null;
+    const from = JSON.stringify(data);
+    if (turn !== readings || from === wordsFrom) return;
+    wordsFrom = from;
+    const old = words;
+    entries = data?.entries ?? [];
+    words = data && keywordsOf(data);
+    // Once the pages have the others.
+    await tick();
+    old?.free();
+  }
+
+  $effect(() => {
+    void [indexed, root, projects];
+    // What the user has just done shows first.
+    const timer = setTimeout(
+      () => void readWords().catch((error: unknown) => console.error("lexi: the words could not be read", error)),
+      WORDS_MS,
+    );
+    return () => clearTimeout(timer);
+  });
+
+  for (const half of HALVES) {
+    const path = $derived(pathIn(half));
+    $effect(() => {
+      const at = entries.findIndex((e) => e.path === path);
+      const own = at < 0 ? undefined : at;
+      const wanted = words && underlines && path !== null ? { words, own, choice: underlines } : null;
+      const view = views?.[half];
+      untrack(() => view?.underline(wanted));
+    });
+  }
+
+  async function showWord(half: Half, numbers: readonly number[], word: string, box: Box): Promise<void> {
+    if (list) return;
+    const turn = ++cards;
+    const read = await projects?.readCards(numbers.flatMap((n) => entries[n]?.path ?? []));
+    const shown = cardForWord(word, read ?? [], momentIn(half), project?.moments ?? []);
+    if (turn === cards && shown) card = { card: shown, box };
+  }
+
+  async function followWord(half: Half, numbers: readonly number[], word: string): Promise<void> {
+    const view = views?.[half];
+    const from = pathIn(half);
+    const files = numbers.flatMap((n) => entries[n] ?? []);
+    if (!view || from === null) return;
+    hideCard();
+    let path = files[0]?.path ?? null;
+    if (files.length > 1) {
+      path = await ask({
+        title: `Which entry is meant by “${word}”?`,
+        text: "Several entries have this name or keyword.",
+        choices: files.map((f) => ({ id: f.path, label: f.path.replace(/\.md$/i, "") })),
+      });
+    }
+    if (path === null) view.focus();
+    else await open(path, "", from, view);
   }
 
   // Following
@@ -318,6 +399,10 @@
       follow: (link, box) =>
         void follow(half, link, box).catch((error: unknown) => console.error("lexi: the link could not be followed", error)),
       hovered: (link, box) => void showCard(half, link, box),
+      followMention: ({ entries }, word) =>
+        void followWord(half, entries, word).catch((error: unknown) => console.error("lexi: the entry could not be opened", error)),
+      hoveredMention: ({ entries }, word, box) =>
+        void showWord(half, entries, word, box).catch((error: unknown) => console.error("lexi: the entry could not be read", error)),
       left: () => untrack(hideCard),
     };
   }

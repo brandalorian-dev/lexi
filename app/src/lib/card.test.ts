@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cardFor, cardOf, lineOf, type CardData, type LinkLook } from "./card";
+import { cardFor, cardForWord, cardOf, lineOf, type CardData, type LinkLook } from "./card";
 import type { ProjectFile } from "./details";
 import type { FieldData, TextLink } from "./engine";
 
@@ -47,6 +47,16 @@ describe("the card of a character", () => {
   it("has the role in one line where there is nothing shorter", () => {
     expect(lineOf({ ...MARA, fields: fields({ Role: "A guard\nat the gate" }), history: [] }, null, [])).toBe("A guard at the gate");
     expect(lineOf({ ...MARA, fields: [], history: [] }, null, [])).toBe("");
+  });
+});
+
+describe("the card of a word", () => {
+  it("is that of its entry, or lists them", () => {
+    expect(cardForWord("Mara", [], null, [])).toBeNull();
+    expect(cardForWord("Mara", [MARA], null, MOMENTS)).toEqual(cardOf(MARA, null, MOMENTS));
+    const two = cardForWord("Voss", [MARA, { ...MARA, file: { ...file, name: "Tom" }, form: "minor" }], null, []);
+    expect(two?.title).toBe("Voss");
+    expect(two?.notes.slice(1)).toEqual(["Mara: major character", "Tom: minor character"]);
   });
 });
 

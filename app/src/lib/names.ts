@@ -9,6 +9,8 @@ export interface NameKind {
   readonly usage: "alone" | "within" | "inFront" | "behind" | "built";
   /** What one that is built can be built from, such as "{given name} {family name}". */
   readonly patterns: readonly string[];
+  /** Whether names of this kind are underlined in texts, unless one says otherwise. */
+  readonly found: boolean;
 }
 
 /** A kind that the user makes for the project. */
@@ -26,6 +28,8 @@ export interface NameEntry {
   /** When it holds, by moments of the project (moments.ts). */
   readonly after?: string | null;
   readonly until?: string | null;
+  /** Whether it is underlined in texts, if that is said. */
+  readonly underline?: "yes" | "no" | null;
 }
 
 /** One as it is to be: `from` is its number in the header now, or -1 if it is new. */
@@ -72,7 +76,7 @@ function partsOf(rows: readonly NameEntry[], { file, isCharacter }: NameContext)
 }
 
 /** Where the name of the file stands, if it does; the file can also have been called something else once. */
-const fileRow = (rows: readonly NameEntry[]): number => rows.findIndex((r) => r.name === null && isCurrent(r));
+export const fileRow = (rows: readonly NameEntry[]): number => rows.findIndex((r) => r.name === null && isCurrent(r));
 
 /** Of what kind the name of the file is. */
 export const fileKind = (rows: readonly NameEntry[]): string | null => rows[fileRow(rows)]?.kind ?? null;
@@ -80,6 +84,12 @@ export const fileKind = (rows: readonly NameEntry[]): string | null => rows[file
 /** The text of the first name of a kind; empty if there is none. */
 export function nameOf(rows: readonly NameEntry[], kind: string, context: NameContext): string {
   return partsOf(rows, context).get(kind.toLowerCase()) ?? "";
+}
+
+/** Which row has the first name of a kind; -1 if there is none, or it is only implied. */
+export function rowOf(rows: readonly NameEntry[], kind: string, context: NameContext): number {
+  const at = rows.findIndex((r) => isCurrent(r) && isSame(r.kind, kind));
+  return at < 0 && nameOf(rows, kind, context) === context.file ? fileRow(rows) : at;
 }
 
 /** Fills a pattern in. Parts that are missing are left out with their space. */

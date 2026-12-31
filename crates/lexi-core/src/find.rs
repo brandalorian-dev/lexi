@@ -102,7 +102,7 @@ fn stands_alone(text: &str, start: usize, end: usize) -> bool {
 
 /// Letters, digits and the accents that follow a letter. An apostrophe is none, so that
 /// the whole word "Anna" is found in "Anna's".
-fn is_word_character(c: char) -> bool {
+pub(crate) fn is_word_character(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || is_accent(c)
 }
 
@@ -113,24 +113,24 @@ fn is_accent(c: char) -> bool {
 
 /// Which characters count as the same.
 #[derive(Clone, Copy, Debug)]
-struct Fold {
-    case: bool,
-    quotes: bool,
-    dashes: bool,
-    dots: bool,
-    spaces: bool,
+pub(crate) struct Fold {
+    pub case: bool,
+    pub quotes: bool,
+    pub dashes: bool,
+    pub dots: bool,
+    pub spaces: bool,
 }
 
 /// Text with characters that count as the same made equal.
-struct Folded<'a> {
-    text: Cow<'a, str>,
+pub(crate) struct Folded<'a> {
+    pub text: Cow<'a, str>,
     /// For each byte of `text`, and its end, the offset in the original text, or `None`
     /// inside a character. Left out if the offsets are the same.
     offsets: Option<Vec<Option<usize>>>,
 }
 
 impl Folded<'_> {
-    fn original(&self, offset: usize) -> Option<usize> {
+    pub fn original(&self, offset: usize) -> Option<usize> {
         match &self.offsets {
             Some(offsets) => offsets[offset],
             None => Some(offset),
@@ -151,7 +151,7 @@ impl Fold {
         }
     }
 
-    fn apply<'a>(&self, text: &'a str) -> Folded<'a> {
+    pub fn apply<'a>(&self, text: &'a str) -> Folded<'a> {
         if text.is_ascii() {
             let text = if self.case && text.bytes().any(|b| b.is_ascii_uppercase()) {
                 Cow::Owned(text.to_ascii_lowercase())
