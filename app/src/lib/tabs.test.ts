@@ -1619,6 +1619,17 @@ describe("the cards of a folder", () => {
     expect(t.state().active).toMatchObject({ view: null, file: { path: "/b.md" } });
   });
 
+  it("leave the message why a file did not open", async () => {
+    const t = setup();
+    await t.tabs.showCards("/One");
+    const { id } = t.state().active!;
+    await t.tabs.openNamed("/none.md");
+    expect(t.state().message).toContain("none.md could not be opened");
+    await t.tabs.attach(id, "/none.md");
+    await t.tabs.attach(id, "/a.md");
+    expect(t.state().message).toContain("none.md could not be opened");
+  });
+
   it("leave a tab to a text that cannot be saved", async () => {
     const t = setup();
     await t.tabs.showCards("/One");

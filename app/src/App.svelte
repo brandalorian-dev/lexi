@@ -350,8 +350,7 @@
     const [id, path] = [cardsTab, behind];
     if (id === null || attached === path) return;
     let timer = setTimeout(async function attach() {
-      // What was typed beside the cards is about the one that was selected.
-      if (informationPane.contains(document.activeElement)) view?.commitField();
+      // What is being typed stays: beside the cards it is about the new one already.
       const isDone = await tabs?.attach(id, path);
       // Another command was running.
       if (isDone === false) timer = setTimeout(attach, ATTACH_MS);
@@ -928,7 +927,9 @@
                 oncancelname={(away) => projects?.cancelNaming(away)}
                 onabout={async (path, change) => (await projects?.setAbout(path, change)) ?? null}
                 onendabstract={(away) => projects?.endAbstract(away)}
-                onlost={(message) => projects?.say(message)}
+                onlost={(path, message) => projects?.lost(path, message)}
+                ongiveup={(path) => projects?.giveUp(path)}
+                ontypedname={(name) => projects?.typed(name)}
                 onhide={(folder, shown) => projects?.hideCards(folder, shown)}
                 onuse={() => projects?.goOnIn("cards")}
                 onmenu={(open) => projects?.holdSelection(open)}
@@ -1031,7 +1032,8 @@
             <FolderPanel
               folder={cardChosen}
               onabout={async (path, change) => (await projects?.setAbout(path, change)) ?? null}
-              onlost={(message) => projects?.say(message)}
+              onlost={(path, message) => projects?.lost(path, message)}
+              ongiveup={(path) => projects?.giveUp(path)}
             />
           {/key}
         {:else if cardChosen && !canOpen(cardChosen)}

@@ -383,6 +383,17 @@ describe("The cards of a folder", () => {
     expect(await used()).toBe(0);
     await become(onCard, "quiet");
 
+    // A name that is being typed counts when the user goes on in the other half.
+    await press("n", { ctrl: true });
+    await expect(field()).toBeFocused();
+    await type("left");
+    await at(1, "Book").click();
+    await browser.waitUntil(() => fs.existsSync(path.join(book, "left.md")));
+    await at(0, "left").waitForDisplayed();
+    expect(await used()).toBe(1);
+    fs.rmSync(path.join(book, "left.md"));
+    await at(0, "left").waitForExist({ reverse: true });
+
     // The same cards twice.
     await openCard(at(1, "Book"));
     await become(row, "start [Book · Cards] storm [Book · Cards]");
@@ -429,6 +440,18 @@ describe("The cards of a folder", () => {
     // The abstracts come in later, and make the cards longer.
     await browser.pause(700);
     expect(await isInSight()).toBe(true);
+    // The page stays where it is while the last abstract gets longer.
+    await press(Key.F2, { shift: true });
+    for (let i = 0; i < 12; i++) await press(Key.Enter);
+    const places = await browser.execute(() => {
+      const [desk, field] = [document.querySelector(".current .desk"), document.querySelector("[data-card] textarea")];
+      desk.scrollTop = desk.scrollHeight;
+      const before = desk.scrollTop;
+      field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      return [before, desk.scrollTop];
+    });
+    expect(places[1]).toBe(places[0]);
+    await press(Key.Escape);
     await press(Key.Backspace);
     await become(crumbs, "Publications›Book");
     await tab("n59").click();
@@ -437,6 +460,24 @@ describe("The cards of a folder", () => {
     await become(row, "start [Book · Cards]");
     fs.rmSync(path.join(book, "Long"), { recursive: true });
     await card("Long").waitForExist({ reverse: true });
+  });
+
+  // From here on with right clicks, after which Shift does nothing.
+
+  it("show a new folder also without the tag that is chosen", async () => {
+    const tag = $("//*[contains(@class,'filter')]/button[starts-with(normalize-space(),'night')]");
+    await tag.click();
+    await become(async () => (await cards()).replace(/[[\]]/g, ""), "storm end");
+    await card("end").click({ button: "right" });
+    await choice("New folder…").click();
+    await expect(field()).toBeFocused();
+    await type("other");
+    await press(Key.Enter);
+    await become(cards, "storm end [other]");
+    await become(onCard, "other");
+    await tag.click();
+    fs.rmSync(path.join(book, "other"), { recursive: true });
+    await become(async () => (await cards()).includes("other"), false);
   });
 
   it("open a text beside them, and stay when the window opens again", async () => {

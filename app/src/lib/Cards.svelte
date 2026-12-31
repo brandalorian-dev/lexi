@@ -48,11 +48,15 @@
     onfolder: (path: string) => void;
     onname: (name: string, away: boolean) => void;
     oncancelname: (away: boolean) => void;
+    /** What has been typed of a name so far. */
+    ontypedname: (name: string) => void;
     /** Returns why it could not, if so. */
     onabout: (path: string, change: AboutChange) => Promise<string | null>;
     onendabstract: (away: boolean) => void;
     /** It could not, and the cards are not there any more to say so. */
-    onlost: (message: string) => void;
+    onlost: (path: string, message: string) => void;
+    /** An abstract that could not be saved is given up, or is saved in the open document. */
+    ongiveup: (path: string) => void;
     /** Only these cards of the folder show; no other one stays selected. */
     onhide: (folder: string, shown: ReadonlySet<string>) => void;
     /** The user goes on in the cards. */
@@ -76,9 +80,11 @@
     onfolder,
     onname,
     oncancelname,
+    ontypedname,
     onabout,
     onendabstract,
     onlost,
+    ongiveup,
     onhide,
     onuse,
     onmenu,
@@ -416,11 +422,12 @@
     // At once, so that saving comes after it.
     if (path === openPath && opened?.setAbout({ summary }) === null) {
       message = "";
+      ongiveup(path);
       return true;
     }
     const error = await onabout(path, { summary });
     message = error ?? "";
-    if (error !== null && isGone) onlost(error);
+    if (error !== null && isGone) onlost(path, error);
     const isDone = error === null;
     // The tree knows about folders at once.
     if (isDone && live?.path !== path && cards.has(path)) goAhead(path, { ...aboutFor(path), summary: summary.trim() });
@@ -436,7 +443,7 @@
 
 {#snippet newCard()}
   {#if naming}
-    <div class="card new"><NameField {naming} {onname} oncancel={oncancelname} /></div>
+    <div class="card new"><NameField {naming} {onname} oncancel={oncancelname} ontyped={ontypedname} /></div>
   {/if}
 {/snippet}
 
@@ -459,7 +466,7 @@
     onkeydown={() => {}}
   >
     {#if naming && item.path === renamed}
-      <NameField {naming} {onname} oncancel={oncancelname} />
+      <NameField {naming} {onname} oncancel={oncancelname} ontyped={ontypedname} />
     {:else}
       <div class="title">
         <span class="name">{item.name}</span>
@@ -483,6 +490,7 @@
         text={about.summary}
         focuses
         ontake={(text) => takeAbstract(item.path, text)}
+        ongiveup={() => ongiveup(item.path)}
         onend={onendabstract}
       />
     {:else if about.summary}

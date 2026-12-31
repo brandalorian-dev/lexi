@@ -176,6 +176,8 @@ export class Tabs<D extends TabDocument> {
   private busy = false;
   /** Unless it only opens or shows files, which is done soon: this resolves then. */
   private brief: Promise<void> | null = null;
+  /** Resolves when the running command is done. */
+  private ended: Promise<void> = Promise.resolve();
   /** A tab is being shown that the user only looks at: the focus stays where it is. */
   private leavesFocus = false;
   /** A command waits for that. Only one can: a key that is held down must not go on later. */
@@ -452,8 +454,8 @@ export class Tabs<D extends TabDocument> {
       tab.text = text;
       if (text) this.setDefaults(text);
       this.emit();
-      // The user may be writing the abstract of the new card already.
-    }, { focuses: false, isBrief: true, endsInput: false });
+      // The user may be writing the abstract of the new card already, or read why it did not open.
+    }, { focuses: false, isBrief: true, endsInput: false, clears: false });
     return ran;
   }
 
@@ -649,6 +651,9 @@ export class Tabs<D extends TabDocument> {
    * Links in the other open files of the project in the folder `root` can change too, and
    * those in it at `changed` do. `run` gets what links name in open documents.
    *
+   * `endsInput`: what is being typed counts first. Not if the operation is itself about what
+   * was typed, and the user goes on: half a word would be taken.
+   *
    * False if the user cancelled, or while another command runs: `run` was not called.
    * Throws what `run` throws.
    */
@@ -658,6 +663,7 @@ export class Tabs<D extends TabDocument> {
     run: (names: string[]) => Promise<Relocated>,
     settled: () => void,
     changed: readonly string[] = [],
+    endsInput = true,
   ): Promise<boolean> {
     let ran = false;
     let failure: { error: unknown } | undefined;
@@ -743,7 +749,7 @@ export class Tabs<D extends TabDocument> {
         const open = new Set(this.texts);
         for (const tab of [...held.map((h) => h.tab), ...linked]) if (open.has(tab)) tab.file.release();
       }
-    }, { focuses: false });
+    }, { focuses: false, endsInput });
     if (failure) throw failure.error;
     return ran;
   }
@@ -1102,6 +1108,11 @@ export class Tabs<D extends TabDocument> {
     else if (active) this.pages[active.half].commitField?.();
   }
 
+  /** Waits until no command runs, however long it takes. */
+  async whenFree(): Promise<void> {
+    while (this.busy) await this.ended;
+  }
+
   // Closing
 
   private async remove(tab: Tab<D>): Promise<void> {
@@ -1177,9 +1188,9 @@ export class Tabs<D extends TabDocument> {
    * `focuses`: the page gets the focus afterwards. `isBrief`: it never waits for the user, so
    * a command given meanwhile runs after it. Without that a key would be lost: the file of a
    * double click already shows while its second click is still under way. `endsInput`: what is
-   * being typed counts first.
+   * being typed counts first. `clears`: a message about what went wrong before goes.
    */
-  private async command(run: () => Promise<void>, { focuses = true, isBrief = false, endsInput = true } = {}): Promise<void> {
+  private async command(run: () => Promise<void>, { focuses = true, isBrief = false, endsInput = true, clears = true } = {}): Promise<void> {
     if (this.brief) {
       if (this.waiting) return;
       this.waiting = true;
@@ -1190,10 +1201,11 @@ export class Tabs<D extends TabDocument> {
     if (this.busy) return;
     this.busy = true;
     let done = (): void => {};
-    if (isBrief) this.brief = new Promise((resolve) => (done = resolve));
+    this.ended = new Promise((resolve) => (done = resolve));
+    if (isBrief) this.brief = this.ended;
     const shown = this.active;
     try {
-      if (this.message !== null) {
+      if (clears && this.message !== null) {
         this.message = null;
         this.emit();
       }

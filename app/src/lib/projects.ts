@@ -203,6 +203,8 @@ export interface ProjectTabs {
   showCards(folder: string, isInside?: boolean): Promise<void>;
   /** What is still being typed counts now. */
   endInput(): Promise<void>;
+  /** Waits until no command of the tabs runs. */
+  whenFree(): Promise<void>;
   restore(records: TabRecords): Promise<void>;
   records(): TabRecords;
   closeAll(before: () => void): Promise<boolean>;
@@ -212,6 +214,7 @@ export interface ProjectTabs {
     run: (names: string[]) => Promise<Relocated>,
     settled: () => void,
     changed?: readonly string[],
+    endsInput?: boolean,
   ): Promise<boolean>;
   /** Saves the open files in a folder that can be saved without asking. */
   saveIn(root: string): Promise<void>;
@@ -437,6 +440,14 @@ export class Projects {
   private writingAbout: Promise<unknown> = Promise.resolve();
   /** The last change of each abstract and of all tags of an item, until it is made. */
   private readonly unsettled = new Map<string, Promise<string | null>>();
+  /** Those changes with the place of their item, which an operation before them can move. */
+  private readonly abouts = new Set<{ path: string }>();
+  /** The abstracts that could not be saved and are still in their fields, by the item. */
+  private failed: ReadonlyMap<string, AboutChange> = new Map();
+  /** The last operation: a field can still name an item by its place before. */
+  private lastDone: Done = NOTHING_DONE;
+  /** What has been typed for a name on the cards, until it counts. */
+  private typedName: string | null = null;
   private isLeaving = false;
   /** The cards of a folder that show, which can be fewer than there are. */
   private visible: { readonly folder: string; readonly paths: ReadonlySet<string> } | null = null;
@@ -580,6 +591,7 @@ export class Projects {
       this.tabsKey = "";
       this.state = { ...this.state, project: null };
     });
+    if (closed) [this.failed, this.lastDone, this.typedName] = [new Map(), NOTHING_DONE, null];
     if (closed && project && session) {
       await this.styling;
       await this.keepSession(project, session);
@@ -755,14 +767,22 @@ export class Projects {
     this.dismissMessage();
     const isInside = this.cards !== null;
     this.set({ inCards: true });
-    await this.tabs.showCards(fullPath(project.root, folder), isInside);
+    const clicked: { place: string | null } = { place: folder };
+    this.waiting.add(clicked);
+    // The click can have ended an abstract, which is being saved.
+    this.opening = this.opening.then(async () => {
+      this.waiting.delete(clicked);
+      if (clicked.place === null || this.state.project?.root !== project.root) return;
+      await this.tabs.showCards(fullPath(project.root, clicked.place), isInside);
+    });
+    await this.opening;
   }
 
   /** The cards of a folder show now. The tree shows it too. */
   private cardsShown(folder: string, isSameTab: boolean): void {
-    const { selection, cards: before, naming } = this.state;
     // The fields on the cards that showed until now are gone.
-    this.set({ writing: null, naming: naming?.at === "cards" ? null : naming });
+    this.leaveCardFields();
+    const { selection, cards: before } = this.state;
     const open = this.withOpen([...foldersAbove(folder), folder]);
     const isIn = [...selection.items].some((path) => parentOf(path) === folder);
     if (isIn || this.held) {
@@ -773,6 +793,34 @@ export class Projects {
     const from = isSameTab && before?.startsWith(`${folder}/`) ? before.slice(folder.length + 1).split("/")[0] : undefined;
     const path = from === undefined ? folder : `${folder}/${from}`;
     this.set({ cards: folder, open, selection: selecting(selection, "alone", path, []) });
+  }
+
+  /** The cards with the field for a name or an abstract go. What was typed counts. */
+  private leaveCardFields(): void {
+    const { naming } = this.state;
+    const { typedName } = this;
+    if (naming?.at !== "cards") {
+      this.set({ writing: null });
+      return;
+    }
+    this.typedName = null;
+    this.set({ writing: null, naming: null });
+    if (typedName !== null) void this.nameLater(naming, typedName);
+  }
+
+  /** Finishes a name whose field is gone, as soon as nothing else runs. */
+  private async nameLater(naming: Naming, typed: string): Promise<void> {
+    const root = this.state.project?.root;
+    while (this.busy) await this.free;
+    await this.command(async () => {
+      await this.tabs.whenFree();
+      if (this.state.project?.root === root) await this.finish(naming, typed, true, true);
+    });
+  }
+
+  /** To call with each change of the name that is typed on a card. */
+  typed(name: string): void {
+    this.typedName = name;
   }
 
   get canEditAbstract(): boolean {
@@ -801,13 +849,35 @@ export class Projects {
     const root = this.state.project?.root;
     // Its project was left, and the user was asked before that.
     if (root === undefined) return Promise.resolve(null);
+    const isThere = findItem(this.state.project?.items ?? [], path) !== null;
+    const about = { path: isThere ? path : (placeAfter(this.lastDone, path) ?? path) };
+    this.abouts.add(about);
     // One after the other, so that the last one counts.
-    const changing = this.writingAbout.then(() => this.changeAbout(root, path, change));
+    const changing = this.writingAbout.then(() => this.changeAbout(root, about, change));
     this.writingAbout = changing;
-    const key = JSON.stringify([path, ...Object.keys(change)]);
+    const key = JSON.stringify([about.path, ...Object.keys(change)]);
     this.unsettled.set(key, changing);
-    void changing.then(() => this.unsettled.get(key) === changing && this.unsettled.delete(key));
+    void changing.then((error) => {
+      this.abouts.delete(about);
+      if (this.unsettled.get(key) !== changing) return;
+      this.unsettled.delete(key);
+      if (!("summary" in change) || this.state.project?.root !== root) return;
+      this.giveUp(about.path);
+      if (error !== null) this.failed = new Map([...this.failed, [about.path, change]]);
+    });
     return changing;
+  }
+
+  /** An abstract that could not be saved is not in its field any more, or is saved. */
+  giveUp(path: string): void {
+    if (this.failed.has(path)) this.failed = new Map([...this.failed].filter(([p]) => p !== path));
+  }
+
+  /** The same, if the field is gone: then only this says so. */
+  lost(path: string, message: string): void {
+    this.giveUp(path);
+    this.giveUp(placeAfter(this.lastDone, path) ?? path);
+    this.set({ message });
   }
 
   /**
@@ -819,6 +889,10 @@ export class Projects {
     this.isLeaving = true;
     try {
       await this.tabs.endInput();
+      // It may work now.
+      for (const [path, change] of this.failed) {
+        if (!this.unsettled.has(JSON.stringify([path, "summary"]))) void this.setAbout(path, change);
+      }
       const failed = (await Promise.all(this.unsettled.values())).find((error) => error !== null);
       if (failed === undefined) return true;
       const choices = [{ id: "leave", label: "Go On Without It" }] as const;
@@ -828,15 +902,12 @@ export class Projects {
     }
   }
 
-  /** Says what could not be done where nothing else shows it any more. */
-  say(message: string): void {
-    this.set({ message });
-  }
-
-  private async changeAbout(root: string, path: string, change: AboutChange): Promise<string | null> {
+  /** `about.path` can become another one until its turn comes. */
+  private async changeAbout(root: string, about: { readonly path: string }, change: AboutChange): Promise<string | null> {
     let result: string | null = "Lexi is still busy with something else.";
     for (let tries = 0; tries < ABOUT_TRIES; tries++) {
       while (this.busy) await this.free;
+      const { path } = about;
       const { project } = this.state;
       const item = project && findItem(project.items, path);
       if (!project || !item || project.root !== root) return `${fileName(path)} is not there any more, so it was not changed.`;
@@ -852,6 +923,9 @@ export class Projects {
               item.kind === "folder" ? [] : [path],
               (root) => this.backend.changeAbout(root, path, change),
               () => `Changed the ${what} of ${item.name}`,
+              {},
+              [],
+              false,
             );
             if (done) [result, isDone] = [null, true];
           }
@@ -1005,8 +1079,9 @@ export class Projects {
       if (this.changing) this.set({ cards: folder });
       else if (folder !== this.state.cards || !isSameTab) this.cardsShown(folder, isSameTab);
     } else {
-      const { naming, writing } = this.state;
-      this.set({ cards: null, inCards: false, writing: null, naming: naming?.at === "cards" ? null : naming });
+      const { writing } = this.state;
+      this.leaveCardFields();
+      this.set({ cards: null, inCards: false });
       if (writing) this.keepSoon();
     }
     if (path !== this.shownPath) {
@@ -1078,6 +1153,7 @@ export class Projects {
       this.set({ message: `There is no manuscript to put a new ${what} in. Select a folder in the project first.` });
       return;
     }
+    if (!going) this.typedName = null;
     this.set({
       naming: { what, place, at: going?.at ?? this.fieldAt(place.folder), error: going?.error ?? null, asked: (naming?.asked ?? 0) + 1 },
       writing: null,
@@ -1106,12 +1182,15 @@ export class Projects {
     const [item] = this.chosen;
     if (!item || !this.possible.rename || this.busy) return;
     const place = { folder: parentOf(item.path), after: item.path };
+    const old = this.state.naming?.what;
+    if (typeof old !== "object" || old.path !== item.path) this.typedName = null;
     this.set({ naming: { what: item, place, at: this.fieldAt(place.folder), error: null, asked: (this.state.naming?.asked ?? 0) + 1 }, writing: null, message: null });
   }
 
   /** `away`: the user went on with something else, which keeps the focus. */
   cancelNaming(away = false): void {
     const { naming } = this.state;
+    this.typedName = null;
     this.set({ naming: null });
     if (naming && (naming.what !== "file" || naming.at === "cards") && !away) this.focusTree();
   }
@@ -1122,60 +1201,68 @@ export class Projects {
    */
   finishNaming(typed: string, away = false): Promise<void> {
     return this.command(async () => {
-      const { project, naming } = this.state;
-      if (!project || !naming) return;
-      const { selects } = this;
-      const name = typed.trim();
-      const { what, place, at: where } = naming;
-      const item = typeof what === "string" ? null : what;
-      if (name === "" || name === item?.name) {
-        this.cancelNaming(away);
+      const { naming } = this.state;
+      this.typedName = null;
+      if (naming) await this.finish(naming, typed, away);
+    });
+  }
+
+  /** `isGone`: the field went with its cards. Then the user stays with what they went on with. */
+  private async finish(naming: Naming, typed: string, away: boolean, isGone = false): Promise<void> {
+    const { project } = this.state;
+    if (!project) return;
+    const { selects } = this;
+    const name = typed.trim();
+    const { what, place, at: where } = naming;
+    const item = typeof what === "string" ? null : what;
+    if (name === "" || name === item?.name) {
+      if (!isGone) this.cancelNaming(away);
+      return;
+    }
+    try {
+      if (item) await this.renameTo(item, name, away);
+      else if (what === "file") {
+        const done = await this.change(
+          [],
+          (root, _, names) => this.backend.createFile(root, place, name, names),
+          undefined,
+          { naming: null },
+        );
+        const path = done?.moved[0]?.[1] ?? null;
+        if (path === null || isGone || this.selects !== selects) return;
+        if (where === "tree") await this.tabs.openNamed(fullPath(project.root, path));
+        else {
+          // The cards stay.
+          this.reveal(path);
+          if (!away) this.focusTree();
+        }
+      } else {
+        const path = this.made(await this.backend.createFolder(project.root, place, name));
+        // First, or the cards would say that there is no such card to select.
+        await this.refresh();
+        if (path !== null && !isGone && this.selects === selects) this.reveal(path);
+        if (!away && this.selects === selects) this.focusTree();
+      }
+    } catch (error) {
+      const exists = error instanceof FileError && error.kind === "exists";
+      if (!exists && !item) await this.refresh();
+      const { items } = this.state.project ?? project;
+      const at = item?.path ?? place.folder;
+      if (at !== "" && !findItem(items, at)) {
+        // Another program has removed it, and the field with it.
+        const failed = item ? `${item.name} could not be renamed` : `The ${what} could not be made`;
+        this.set({ naming: null, message: because(failed, error) });
+        if (!away) this.focusTree();
         return;
       }
-      try {
-        if (item) await this.renameTo(item, name, away);
-        else if (what === "file") {
-          const done = await this.change(
-            [],
-            (root, _, names) => this.backend.createFile(root, place, name, names),
-            undefined,
-            { naming: null },
-          );
-          const path = done?.moved[0]?.[1] ?? null;
-          if (path === null || this.selects !== selects) return;
-          if (where === "tree") await this.tabs.openNamed(fullPath(project.root, path));
-          else {
-            // The cards stay.
-            this.reveal(path);
-            if (!away) this.focusTree();
-          }
-        } else {
-          const path = this.made(await this.backend.createFolder(project.root, place, name));
-          if (path !== null && this.selects === selects) this.reveal(path);
-          await this.refresh();
-          if (!away && this.selects === selects) this.focusTree();
-        }
-      } catch (error) {
-        const exists = error instanceof FileError && error.kind === "exists";
-        if (!exists && !item) await this.refresh();
-        const { items } = this.state.project ?? project;
-        const at = item?.path ?? place.folder;
-        if (at !== "" && !findItem(items, at)) {
-          // Another program has removed it, and the field with it.
-          const failed = item ? `${item.name} could not be renamed` : `The ${what} could not be made`;
-          this.set({ naming: null, message: because(failed, error) });
-          if (!away) this.focusTree();
-          return;
-        }
-        const why = exists ? "There is something with this name already." : reason(error);
-        if (where === "cards" && this.state.cards !== place.folder) {
-          // The user has left those cards, and the field with them.
-          this.set({ naming: null, message: `${item ? `${item.name} could not be renamed` : `The ${what} could not be made`}: ${why}` });
-          return;
-        }
-        this.set({ naming: { ...naming, error: why } });
+      const why = exists ? "There is something with this name already." : reason(error);
+      if (isGone || (where === "cards" && this.state.cards !== place.folder)) {
+        // The user has left those cards, and the field with them.
+        this.set({ naming: null, message: `${item ? `${item.name} could not be renamed` : `The ${what} could not be made`}: ${why}` });
+        return;
       }
-    });
+      this.set({ naming: { ...naming, error: why } });
+    }
   }
 
   /** The place of a new item. The field for its name goes. */
@@ -1931,7 +2018,7 @@ export class Projects {
    * Runs an operation that changes where items are. Their open files are saved before, and
    * the tabs, the open folders and the selection follow. With `said` it can be undone.
    * `then` is set along with the new tree. `changed` are other files that it is known to
-   * change. Null if the user cancelled.
+   * change. `endsInput`: see `Tabs.relocate`. Null if the user cancelled.
    */
   private async change(
     items: readonly string[],
@@ -1939,6 +2026,7 @@ export class Projects {
     said?: Said,
     then: Partial<ProjectsState> = {},
     changed: readonly string[] = [],
+    endsInput = true,
   ): Promise<Done | null> {
     const { project } = this.state;
     if (!project) return null;
@@ -1980,10 +2068,16 @@ export class Projects {
                 ? { text: said(done, now), paths: this.placesOf(done, paths), written: done.written.map(([path]) => path), undo }
                 : null;
             // Nothing has changed, so what was before can still be undone.
-            if (done.failed && moved.length === 0) last = this.state.last;
+            if ((done.failed || (said && !undo)) && moved.length === 0) last = this.state.last;
+            this.lastDone = done;
+            for (const about of this.abouts) about.path = placeAfter(done, about.path) ?? about.path;
+            const { failed } = this;
+            const followed = (path: string): string => placeAfter(done ?? NOTHING_DONE, path) ?? path;
+            if (failed.size > 0) this.failed = new Map([...failed].map(([path, change]) => [followed(path), change]));
             this.set({ ...this.after(done, paths, now, stays), last, ...then });
           },
           changed,
+          endsInput,
         );
       } finally {
         this.changing = false;
@@ -2038,7 +2132,10 @@ export class Projects {
       next = selectionIn({ items, current, anchor: current }, rows);
     }
     const naming = this.namingAfter(done, project);
-    return { project, open: folders, selection: next, naming, message: noticeOf(done, project.items) };
+    const { writing: old } = this.state;
+    const written = follow(old?.path ?? null);
+    const writing = written === old?.path ? old : written === null ? null : { path: written };
+    return { project, open: folders, selection: next, naming, writing, message: noticeOf(done, project.items) };
   }
 
   /** The field for a name goes along with its item or folder, and goes if that is gone. */

@@ -13,10 +13,12 @@
     /** Returns why it could not, if so. */
     onabout: (path: string, change: AboutChange) => Promise<string | null>;
     /** It could not, and this is not there any more to say so. */
-    onlost: (message: string) => void;
+    onlost: (path: string, message: string) => void;
+    /** The user has given up an abstract that could not be saved. */
+    ongiveup: (path: string) => void;
   }
 
-  let { folder, onabout, onlost }: Props = $props();
+  let { folder, onabout, onlost, ongiveup }: Props = $props();
 
   // svelte-ignore state_referenced_locally
   const { path } = folder;
@@ -27,7 +29,7 @@
   async function change(what: AboutChange): Promise<boolean> {
     const error = await onabout(path, what);
     message = error ?? "";
-    if (error !== null && isGone) onlost(error);
+    if (error !== null && isGone) onlost(path, error);
     return error === null;
   }
 </script>
@@ -37,7 +39,7 @@
   <p class="message" role="status">{message}</p>
   <div class="part">
     <label for="folder-abstract">Abstract</label>
-    <AbstractField id="folder-abstract" label="Abstract" text={folder.summary?.trim() ?? ""} ontake={(summary) => change({ summary })} />
+    <AbstractField id="folder-abstract" label="Abstract" text={folder.summary?.trim() ?? ""} ontake={(summary) => change({ summary })} ongiveup={() => ongiveup(path)} />
   </div>
   <WordsField id="folder-tags" label="Tags" hint="Add a tag" words={folder.tags} onset={(tags) => change({ tags })} />
 </section>

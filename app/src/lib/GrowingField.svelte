@@ -4,6 +4,7 @@
   // offer values: the arrow keys go through them, and Enter takes the one that is marked.
   import { onDestroy, onMount } from "svelte";
   import { isInputMethodKey } from "./details";
+  import { fitField } from "./fitField";
 
   interface Props {
     id: string;
@@ -29,15 +30,7 @@
   /** The text when the field got the focus. */
   let before: string | undefined;
 
-  function fit(): void {
-    const pane = field.closest(".pane");
-    const top = pane?.scrollTop ?? 0;
-    field.style.height = "auto";
-    // With its border, which `scrollHeight` leaves out.
-    field.style.height = `${field.scrollHeight + field.offsetHeight - field.clientHeight}px`;
-    // The pane was shorter for a moment, and may have moved.
-    if (pane && pane.scrollTop !== top) pane.scrollTop = top;
-  }
+  const fit = (): void => fitField(field);
 
   function show(value: string): void {
     field.value = value;

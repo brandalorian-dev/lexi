@@ -8,9 +8,11 @@
     /** `away`: the user clicked somewhere else, which keeps the focus. */
     onname: (name: string, away: boolean) => void;
     oncancel: (away: boolean) => void;
+    /** What has been typed so far. */
+    ontyped?: (name: string) => void;
   }
 
-  let { naming, onname, oncancel }: Props = $props();
+  let { naming, onname, oncancel, ontyped }: Props = $props();
 
   /** The mouse was pressed just now, which is about to take the focus from the field. */
   let pressed = false;
@@ -74,6 +76,7 @@
     placeholder="Name"
     spellcheck="false"
     bind:this={field}
+    oninput={(e) => ontyped?.(e.currentTarget.value)}
     onkeydown={onKey}
     onblur={onBlur}
   />
