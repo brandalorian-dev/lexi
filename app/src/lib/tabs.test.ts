@@ -1482,6 +1482,44 @@ describe("the details of a file in a tab", () => {
     expect(rows(again)).toBe("[a] | b+ [b]");
   });
 
+  it("opens the text in the half of the view, wherever it was before", async () => {
+    const t = setup();
+    await t.open("a", "b");
+    await t.tabs.moveAcross();
+    await t.tabs.showDetails();
+    expect(rows(t)).toBe("[a] | b [b+]");
+    await t.tabs.closeTab(t.id("b.md"));
+    await t.tabs.closeTab(t.id("a.md"));
+    expect(rows(t)).toBe("[b+]");
+    await t.tabs.showDetails();
+    expect(rows(t)).toBe("b+ [b]");
+    // The same after the view has gone to the other half.
+    await t.open("c");
+    await t.tabs.closeTab(t.state().tabs.find((tab) => tab.file.name === "b.md" && !tab.view)!.id);
+    await t.tabs.moveAcross(viewId(t));
+    await t.tabs.showDetails();
+    expect(rows(t)).toBe("[c] | b+ [b]");
+  });
+
+  it("keeps the focus when the text next to it is saved or read again", async () => {
+    const t = setup();
+    await t.open("b");
+    await t.tabs.showDetails(undefined, true);
+    const document = t.made[0]!;
+    const { focused } = document;
+    document.type("!");
+    await t.tabs.save();
+    t.disk.files.set("/b.md", "theirs");
+    document.type("?");
+    t.answers.push("disk");
+    await t.tabs.save();
+    expect(document.text).toBe("theirs");
+    expect([document.focused, t.state().half]).toEqual([focused, 1]);
+    await t.tabs.showDetails();
+    await t.tabs.save();
+    expect(document.focused).toBeGreaterThan(focused);
+  });
+
   it("gives the focus to the view", async () => {
     const t = setup();
     await t.open("a");

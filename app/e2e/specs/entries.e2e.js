@@ -138,6 +138,19 @@ describe("The form of an entry", () => {
     await labelled("Remove the name Maj").click();
     await labelled("Remove the name Major").click();
     await become(() => rows("Other names"), "nickname / Red, full nickname / Red Voss");
+    // The file goes along, and the form must know its new name at once: the next change is worked
+    // out from it. Nor may a line with another name come in, which would move the fields.
+    await browser.execute(() => {
+      window.outOfStep = [];
+      const look = () => {
+        const tab = document.querySelector('[data-tab-row] [role=tab][aria-selected="true"]')?.textContent ?? "";
+        const full = document.querySelector('[id="details-names-main-full-name"]')?.value ?? "";
+        const line = document.querySelector(".details .names .line .name")?.textContent;
+        if (!tab.includes(full) || line) window.outOfStep.push(`${tab.trim()}, ${full}, ${line}`);
+        if (window.outOfStep) requestAnimationFrame(look);
+      };
+      look();
+    });
     // A built name follows its parts, and the text stays the only thing to undo.
     await fill(await nameField("family"), "Hale");
     await correct();
@@ -146,6 +159,13 @@ describe("The form of an entry", () => {
     await fill(await nameField("family"), "Voss");
     await correct();
     await become(mainNames, "Mara / Voss / Mara Voss");
+    await item("Mara Voss").waitForExist();
+    const seen = await browser.execute(() => {
+      const all = window.outOfStep;
+      window.outOfStep = null;
+      return [...new Set(all)];
+    });
+    expect(seen).toEqual([]);
   });
 
   it("takes own kinds of names", async () => {

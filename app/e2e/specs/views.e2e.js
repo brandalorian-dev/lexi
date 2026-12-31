@@ -28,6 +28,7 @@ const views = () =>
       return half.dataset.half + (half.classList.contains("current") ? ">" : "");
     }).join(" "),
   );
+const tool = (label) => $(`[role="toolbar"] [aria-label="${label}"]`);
 const VIEW = "Details of Mara Voss";
 const DETAILS = "Mara Voss · Details";
 
@@ -86,6 +87,33 @@ describe("The details in a tab", () => {
     await become(row, `start Mara Voss [${DETAILS}]`);
   });
 
+  it("undo from the toolbar, whose buttons follow each change", async () => {
+    const usable = async () => [await tool("Undo").isEnabled(), await tool("Redo").isEnabled()].join();
+    const tags = () => browser.execute(() => document.querySelectorAll("[data-view] .words li").length);
+    await become(usable, "true,true");
+    await $("#view-0-tags").click();
+    await type("sea,");
+    await become(tags, 1);
+    await become(usable, "true,false");
+    await tool("Undo").click();
+    await become(tags, 0);
+    // Soon, and not only once the file is saved.
+    await browser.waitUntil(async () => (await usable()) === "true,true", { timeout: 1_500 });
+    await tool("Redo").click();
+    await become(tags, 1);
+    await $(".view-head h2").click();
+    await press(Key.F10);
+    await become(focused, "Undo");
+    await press(Key.Escape);
+    await become(focused, VIEW);
+    await press(Key.F10);
+    await press(Key.Enter);
+    await become(tags, 0);
+    await become(focused, VIEW);
+    await written(mara, `---\nabstract: A keeper. Of light.\n---\n\n${TEXT}`);
+    await become(row, `start Mara Voss [${DETAILS}]`);
+  });
+
   it("go back to the text and come again with the key", async () => {
     await press(Key.F9, { shift: true });
     await become(row, `start [Mara Voss] ${DETAILS}`);
@@ -126,6 +154,17 @@ describe("The details in a tab", () => {
     await press(Key.F6);
     await press(Key.F6);
     await become(focused, VIEW);
+    // Neither saving nor undo in the toolbar goes to the text next to it.
+    await press("s", { ctrl: true });
+    await browser.pause(300);
+    await become(focused, VIEW);
+    await become(views, "1>");
+    await press(Key.F10);
+    await become(focused, "Undo");
+    await press(Key.Enter);
+    await become(() => browser.execute(() => document.querySelectorAll("[data-view] .words li").length), 0);
+    await become(focused, VIEW);
+    await become(views, "1>");
   });
 
   it("keep the file open without its text, also when the project is opened again", async () => {

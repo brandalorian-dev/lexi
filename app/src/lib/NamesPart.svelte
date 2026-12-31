@@ -141,11 +141,15 @@
     if (await onnames(withKept(rows, { ...replaced, old: offered }, until, context))) replaced = NOTHING_REPLACED;
   }
 
-  /** Takes a field over, and shows again what is so if nothing has changed. */
+  /**
+   * Takes a field over, and shows again what is so if nothing has changed. What the user has
+   * typed there since stays.
+   */
   async function take(field: HTMLInputElement, next: readonly NameRow[], now: () => string): Promise<void> {
+    const taken = field.value;
     await change(next);
     await tick();
-    if (field.isConnected) field.value = now();
+    if (field.isConnected && field.value === taken) field.value = now();
   }
 
   const setMain = (field: HTMLInputElement, kind: string): Promise<void> =>

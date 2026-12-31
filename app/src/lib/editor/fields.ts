@@ -1,5 +1,7 @@
 // The fields outside the page that change what is in a document, and what they do with the focus.
 
+import { isTaken } from "../details";
+
 /** The find bar and the field for a new name, which keep the focus while the page changes. */
 const KEEPS_FOCUS = "[data-keeps-focus]";
 /** The parts of the window that change the file: those of the Information pane, and views. */
@@ -26,6 +28,9 @@ export function commitField(): void {
   const isField = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;
   if (!isField || focusIsKept()) return;
   // Text of an input method counts only once the field is left.
-  if (typesOn(field) && !field.closest("[data-composing]")) field.dispatchEvent(new Event("change", { bubbles: true }));
-  else field.blur();
+  if (typesOn(field) && !field.closest("[data-composing]")) {
+    // After Enter it may still be waiting for an answer: twice, it would be asked about twice.
+    if (field instanceof HTMLInputElement && isTaken(field)) return;
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  } else field.blur();
 }

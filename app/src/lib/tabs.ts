@@ -363,7 +363,7 @@ export class Tabs<D extends TabDocument> {
       const tab = this.find(id);
       if (!tab) return;
       if (tab.view) {
-        await this.showText(tab.text);
+        await this.showText(tab.text, tab.half);
         return;
       }
       const half = across ? otherThan(tab.half) : tab.half;
@@ -742,9 +742,8 @@ export class Tabs<D extends TabDocument> {
     const identity = await this.backend.identity(path);
     const open = this.texts.find((t) => t.file.has(identity));
     if (open && !this.tabs.includes(open)) {
-      open.half = half;
       open.temporary = temporary && !open.state.dirty && !open.state.conflict;
-      await this.showText(open);
+      await this.showText(open, half);
       return;
     }
     if (open) {
@@ -789,6 +788,7 @@ export class Tabs<D extends TabDocument> {
       name,
       (identity) => this.texts.some((t) => t !== tab && t.file.has(identity)),
       (copy) => (copy ? this.copies.keep(tab.id, copy) : this.copies.drop(tab.id)),
+      () => this.active === tab,
     );
     const state = { ...NO_FILE, ...(name !== undefined && { name }) };
     const tab: TextTab<D> = {
@@ -863,9 +863,11 @@ export class Tabs<D extends TabDocument> {
     return this.bring(tab);
   }
 
-  /** Shows the text of a document, with a tab for it if only a view has shown it so far. */
-  private async showText(text: TextTab<D>): Promise<boolean> {
+  /** Shows the text of a document, with a tab for it in `half` if only a view has shown it so far. */
+  private async showText(text: TextTab<D>, half = this.half): Promise<boolean> {
     if (this.tabs.includes(text)) return this.activate(text);
+    // Without a tab it has not followed what happened to the halves.
+    text.half = half;
     if (text.asleep) return this.wake(text, () => this.add(text));
     await this.add(text);
     return true;

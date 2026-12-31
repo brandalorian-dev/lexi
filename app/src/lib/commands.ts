@@ -96,8 +96,10 @@ export interface CommandFile {
 export interface CommandViewed {
   readonly canUndo: boolean;
   readonly canRedo: boolean;
+  /** Both leave the focus in the view, unless the text shows then. */
   undo(): void;
   redo(): void;
+  focus(): void;
 }
 
 /** What the commands need from the layout of the window. */

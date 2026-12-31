@@ -40,7 +40,7 @@
   import PickingNotice from "./lib/PickingNotice.svelte";
   import PaneEdge from "./lib/PaneEdge.svelte";
   import { focusFirst, goToPane, isDisplayed, type Pane } from "./lib/panes";
-  import { findItem, leftNotice, placeIn, type LinksLeft } from "./lib/project";
+  import { findItem, leftNotice, placeIn, type LinksLeft, type ProjectItem } from "./lib/project";
   import { tauriProjects } from "./lib/projectBackend";
   import { NO_PROJECTS, Projects, type ProjectsState } from "./lib/projects";
   import { forgetCopy, foundCopies, tauriCopies, type FoundCopy } from "./lib/recovery";
@@ -53,7 +53,7 @@
   import type { Lookup } from "./lib/details";
   import DetailsPanel from "./lib/DetailsPanel.svelte";
   import ViewPage from "./lib/ViewPage.svelte";
-  import { focusIsKept, typesOn } from "./lib/editor/fields";
+  import { FILE_PANEL, focusIsKept, typesOn } from "./lib/editor/fields";
   import MomentsPanel from "./lib/MomentsPanel.svelte";
   import StylePanel from "./lib/StylePanel.svelte";
   import { indexAt } from "./lib/TabBar.svelte";
@@ -162,15 +162,25 @@
       const document = active?.view ? tabs?.documentOf(active.id) : undefined;
       if (!document || !active) return undefined;
       void changes;
-      // What was undone in the text shows there.
-      const undone = (isInText: boolean): void => {
-        if (isInText) void tabs?.showDetails(active.id);
+      const step = (run: () => boolean): void => {
+        // A value still being typed is the last change.
+        document.commitField();
+        // First, or the page of the other half would take the focus if it shows the text.
+        enterView(active.half);
+        // What was undone in the text shows there.
+        if (run()) void tabs?.showDetails(active.id);
       };
       return {
-        canUndo: document.canUndo,
-        canRedo: document.canRedo,
-        undo: () => undone(document.undo()),
-        redo: () => undone(document.redo()),
+        // Asked only when needed: every command for the file looks at `viewed`.
+        get canUndo() {
+          return document.canUndo;
+        },
+        get canRedo() {
+          return document.canRedo;
+        },
+        undo: () => step(() => document.undo()),
+        redo: () => step(() => document.redo()),
+        focus: () => focusView(active.half),
       };
     },
     get file() {
@@ -272,13 +282,12 @@
 
   // Views (M4_PLAN section 3.9)
 
-  /** Goes up with each change of a document that a view shows in the half that is used. */
+  /** The revision of the document that a view shows in the half that is used, after a change. */
   let changes = $state(0);
   $effect(() => {
     const { active } = tabsState;
     const document = active?.view ? tabs?.documentOf(active.id) : undefined;
-    let count = 0;
-    return document?.watch(() => (changes = ++count));
+    return document?.watch(() => (changes = document.revision));
   });
 
   const viewIn = (half: HalfName): HTMLElement | null =>
@@ -290,6 +299,11 @@
     const now = document.activeElement;
     if (!isNew && (shown?.contains(now) || focusIsKept() || typesOn(now))) return;
     shown?.focus({ preventScroll: true });
+  }
+
+  /** Puts the focus in the view of a half, unless it is where a file is changed already. */
+  function enterView(half: HalfName): void {
+    if (!document.activeElement?.closest(FILE_PANEL)) viewIn(half)?.focus({ preventScroll: true });
   }
 
   /** Puts the focus in what the half that is used shows, if anything. */
@@ -553,10 +567,14 @@
   }
 
   /** What a file is called: in a project as the Explorer shows it. */
-  function nameOf({ path, name }: FileState): string {
-    const { project } = projectsState;
-    const place = project && path !== null ? placeIn(project.root, path) : null;
-    return (project && place !== null && findItem(project.items, place)?.name) || name;
+  function nameOf(file: FileState): string {
+    return itemOf(file)?.name || file.name;
+  }
+
+  /** The file in the tree of the project, if it is there. */
+  function itemOf(file: FileState): ProjectItem | null {
+    const place = projectPlace(file);
+    return place === null ? null : findItem(projectsState.project?.items ?? [], place);
   }
 
   const title = $derived(
@@ -665,6 +683,7 @@
       document={shown}
       {ids}
       path={projectPlace(tab.file)}
+      called={itemOf(tab.file)?.name ?? null}
       {indexed}
       lookUp={lookUpLinks}
       findEntries={async (query, types) => (await projects?.findEntries(query, types)) ?? []}

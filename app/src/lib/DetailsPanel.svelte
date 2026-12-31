@@ -61,6 +61,8 @@
     ids?: string;
     /** The place of the file in the open project, if it is in it. */
     path: string | null;
+    /** What the project calls it. The index says so too, but only a moment after a rename. */
+    called: string | null;
     /** Goes up when something in the index has changed. */
     indexed: number;
     lookUp: (path: string, targets: readonly string[]) => Promise<Lookup | null>;
@@ -93,7 +95,7 @@
     onmoment: (name: string) => Promise<string | false | null>;
   }
 
-  let { document: shown, ids = "details", path, indexed, lookUp, findEntries, readCards, lookAtMentions, momentOf, onopen, onlinks, onkind, onnamekind, onnamechange, onrankchange, onrename, moments, onmoment }: Props = $props();
+  let { document: shown, ids = "details", path, called, indexed, lookUp, findEntries, readCards, lookAtMentions, momentOf, onopen, onlinks, onkind, onnamekind, onnamechange, onrankchange, onrename, moments, onmoment }: Props = $props();
 
   // svelte-ignore state_referenced_locally
   const id = setPanelIds(ids);
@@ -158,6 +160,7 @@
   // The form of an entry
 
   const form = $derived(known?.lookup.form ?? null);
+  const file = $derived(called ?? known?.lookup.name ?? "");
 
   function setNames(rows: readonly NameRow[]): Promise<boolean> {
     const from = Int32Array.from(rows, (r) => r.from);
@@ -560,16 +563,16 @@
       <h3>Names</h3>
       <ul aria-label="Names then">
         {#each names.filter((n) => holdsAt(n, at, moments)) as row (row.from)}
-          <li>{row.name ?? known?.lookup.name} {#if row.kind}<span class="note">{row.kind}</span>{/if}</li>
+          <li>{row.name ?? file} {#if row.kind}<span class="note">{row.kind}</span>{/if}</li>
         {:else}
-          <li>{known?.lookup.name}</li>
+          <li>{file}</li>
         {/each}
       </ul>
     </div>
   {:else if form}
     <NamesPart
       {form}
-      file={known?.lookup.name ?? ""}
+      {file}
       names={metadata?.names ?? []}
       disabled={!isUsable("names")}
       onnames={setNames}
@@ -633,7 +636,7 @@
   {#if past.length > 0}
     <HistoryPart
       rows={past}
-      file={known?.lookup.name ?? ""}
+      {file}
       {moments}
       disabled={!isUsable("history") || !isUsable("names") || !isUsable("links")}
       {name}

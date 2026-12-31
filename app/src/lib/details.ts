@@ -362,11 +362,16 @@ export function takeNow(field: HTMLInputElement): void {
   field.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
+/** Whether what is in a field was taken over with Enter already. */
+export function isTaken(field: HTMLInputElement): boolean {
+  return entered.get(field) === field.value;
+}
+
 /**
  * Whether a webview says again what Enter has done already, when the field is left. WebView2
  * does that also for a field that goes away with its value, whose row is another one by then.
  */
 export function isRepeated(e: Event): boolean {
   const { target } = e;
-  return e.isTrusted && target instanceof HTMLInputElement && entered.get(target) === target.value;
+  return e.isTrusted && target instanceof HTMLInputElement && isTaken(target);
 }

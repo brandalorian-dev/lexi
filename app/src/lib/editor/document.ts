@@ -334,14 +334,27 @@ export class OpenDocument implements DocumentView, DetailedDocument {
   // Undo for a view, where the text does not show
 
   get canUndo(): boolean {
-    return this.editor?.canUndo() ?? false;
+    return this.can((editor) => editor.canUndo());
   }
 
   get canRedo(): boolean {
-    return this.editor?.canRedo() ?? false;
+    return this.can((editor) => editor.canRedo());
   }
 
-  /** Returns whether that changed the text and no page shows it, so that the user must be shown. */
+  /** After a crash of the engine nothing can be undone, but the tab must still close. */
+  private can(ask: (editor: Editor) => boolean): boolean {
+    try {
+      return this.editor !== undefined && ask(this.editor);
+    } catch (error) {
+      console.error("lexi: the undo history could not be read", error);
+      return false;
+    }
+  }
+
+  /**
+   * Returns whether that changed the text or its style and no page shows it, so that the user
+   * must be shown.
+   */
   undo(): boolean {
     if (!this.page) return this.step((editor) => editor.undo());
     this.page.undo();
@@ -356,14 +369,23 @@ export class OpenDocument implements DocumentView, DetailedDocument {
 
   private step(run: (editor: Editor) => boolean): boolean {
     const { editor } = this;
-    if (!editor || !run(editor)) return false;
-    const isInText = this.drawLater(takeChanges(editor), null);
-    // The page then opens where the change is.
-    if (isInText) this.comingBack = this.spotOfCaret(editor);
+    if (!editor) return false;
+    let isSeen = false;
+    try {
+      if (!run(editor)) return false;
+      const changes = takeChanges(editor);
+      const isInText = this.drawLater(changes, null);
+      // The page then opens where the change is.
+      if (isInText) this.comingBack = this.spotOfCaret(editor);
+      isSeen = isInText || changes.style;
+    } catch (error) {
+      console.error("lexi: the change could not be undone or redone", error);
+      return false;
+    }
     this.metadataChanged();
     this.changed();
     this.onChange?.();
-    return isInText;
+    return isSeen;
   }
 
   private spotOfCaret(editor: Editor): Spot | null {
