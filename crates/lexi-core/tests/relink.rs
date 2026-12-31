@@ -5,7 +5,7 @@ use lexi_core::markdown::{
     write,
 };
 use lexi_core::metadata::Link;
-use lexi_core::{BlockContent, Editor, MarkKind, Position, Relink, Selection, link_name};
+use lexi_core::{BlockContent, Editor, MarkKind, Position, Relink, Run, Selection, link_name};
 use proptest::prelude::*;
 
 fn relink() -> Relink {
@@ -195,6 +195,31 @@ fn run(editor: &mut Editor, op: &Op, now: f64, after: bool) {
     };
 }
 
+/// Whether the selection is between two links that touch and will be one once they have
+/// followed: what is typed there is in none of them now, but would be in the one.
+fn is_between_links(editor: &Editor) -> bool {
+    let sel = editor.selection();
+    let Some(block) = editor.document().block(sel.head.block) else {
+        return false;
+    };
+    let (from, to) = (
+        sel.anchor.offset.min(sel.head.offset),
+        sel.anchor.offset.max(sel.head.offset),
+    );
+    let is_in_one = |follows: bool| {
+        let target = |run: &Run| {
+            let link = run.marks.link.clone()?;
+            let new = relink().target(&link).filter(|_| follows);
+            Some(new.unwrap_or(link))
+        };
+        let mut links = block
+            .runs()
+            .chunk_by(|a, b| a.end == b.start && target(a) == target(b));
+        links.any(|l| target(&l[0]).is_some() && l[0].start < from && to < l[l.len() - 1].end)
+    };
+    sel.anchor.block == sel.head.block && is_in_one(true) && !is_in_one(false)
+}
+
 proptest! {
     /// It is as if the links had been like that from the start, however much is undone.
     #[test]
@@ -209,6 +234,9 @@ proptest! {
         let (mut a, mut a_source) = (Editor::new(old.document), old.source);
         let mut b = Editor::new(new.document);
         for (i, op) in ops.iter().enumerate() {
+            if matches!(op, Op::Type(_) | Op::Mark) && is_between_links(&a) {
+                continue;
+            }
             run(&mut a, op, i as f64 * 400.0, false);
             run(&mut b, op, i as f64 * 400.0, true);
         }
