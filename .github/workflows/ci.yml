@@ -62,9 +62,12 @@ jobs:
         # msedgedriver's remote-debugging switch in an elevated app, and GitHub's
         # Windows runners run as administrator, so the input tests cannot start a
         # session on windows-latest (tauri-apps/wry#1782, actions/runner-images#14738).
-        # On Linux the input tests are slow, so four jobs share them.
+        # The input tests are slow, above all on Linux, so several jobs share them.
         include:
           - os: windows-2022
+            shard: 1/2
+          - os: windows-2022
+            shard: 2/2
           - os: ubuntu-24.04
             shard: 1/4
           - os: ubuntu-24.04
@@ -151,7 +154,7 @@ jobs:
       # For trying the Windows app by hand (M1_PLAN sections 3.3 and 4). Unsigned,
       # so Smart App Control may refuse to run it.
       - name: Keep the Windows app as a download
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && startsWith(matrix.shard, '1/')
         uses: actions/upload-artifact@v7
         with:
           name: lexi-app-windows-debug
@@ -199,7 +202,7 @@ jobs:
       - name: Input tests and timing (Windows)
         if: runner.os == 'Windows'
         timeout-minutes: 20
-        run: pnpm e2e
+        run: pnpm e2e --shard ${{ matrix.shard }}
 
       - name: Input tests and timing (Linux)
         if: runner.os == 'Linux'

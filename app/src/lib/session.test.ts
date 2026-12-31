@@ -33,6 +33,8 @@ describe("the session of a project", () => {
       active: 0,
       beside: 1,
       folders: [],
+      whole: false,
+      closed: [],
     };
     const stored = JSON.parse(JSON.stringify(storedSession(session, "/p"))) as { tabs: object[] };
     expect(readSession(stored, "/p")).toEqual(session);

@@ -320,7 +320,10 @@ describe("a kept session", () => {
         { path: "/b.md", half: 1 as const, temporary: false, spot: null },
       ],
       active: 0,
-      beside: 1, folders: ["Research"],
+      beside: 1,
+      folders: ["Research"],
+      whole: true,
+      closed: ["Publications/One/Part"],
     };
     const kept = JSON.stringify(storedSession(session, "/Saga"));
     expect(readSession(JSON.parse(kept), "/Saga")).toEqual(session);
@@ -335,6 +338,8 @@ describe("a kept session", () => {
       tabs: [null, { path: 1 }, { path: "/a", spot: { caret: { block: -1, offset: "x" }, top: 5 } }],
       active: "0",
       folders: [1, "a"],
+      whole: "yes",
+      closed: "b",
     }, "/");
     expect(read).toEqual({
       tabs: [
@@ -343,6 +348,8 @@ describe("a kept session", () => {
       active: -1,
       beside: -1,
       folders: ["a"],
+      whole: false,
+      closed: [],
     });
   });
 });

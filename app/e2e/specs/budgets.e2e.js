@@ -95,6 +95,7 @@ async function time(event, wanted, args, act) {
           document.querySelector(".half.current [role=tab][aria-selected=true]")?.textContent.includes(name) &&
           document.querySelectorAll(".details .links li").length >= 20,
         cards: (count) => document.querySelectorAll("[data-card] .abstract").length === count,
+        sections: (count) => document.querySelectorAll("[data-card]:not(.head) .abstract").length === count,
         list: () => document.querySelector("#link-list:not([aria-busy=true]) [role=option]") !== null,
         order: (place, next) =>
           Boolean(at(place) && at(next) && at(place).compareDocumentPosition(at(next)) & Node.DOCUMENT_POSITION_FOLLOWING),
@@ -266,6 +267,46 @@ async function openCards() {
   }
 }
 
+/** Shows a manuscript of 200 scenes as cards in sections, each scene with an abstract and tags. */
+async function openSections() {
+  const novel = "Publications/Novel 3";
+  const parts = fs.readdirSync(path.join(root, novel)).filter((p) => fs.statSync(path.join(root, novel, p)).isDirectory());
+  let count = 0;
+  for (const part of parts) {
+    for (const file of filesOf(`${novel}/${part}`)) {
+      const place = path.join(root, novel, part, file);
+      const text = fs.readFileSync(place, "utf8");
+      count++;
+      if (text.includes("\nabstract:")) continue;
+      const about = "abstract: >-\n  The keeper waits for a ship that never comes, and the harbour\n  goes quiet while the storm turns to the island.\ntags: [night, sea]\n";
+      fs.writeFileSync(place, text.startsWith("---\n") ? `---\n${about}${text.slice(4)}` : `---\n${about}---\n\n${text}`);
+    }
+  }
+  await browser.pause(3_000);
+  await (await find(novel)).click();
+  await browser.pause(300);
+  await press(Key.F8, { shift: true });
+  await $(".switch").waitForDisplayed();
+  const [one, all] = [await $(".switch").$("button=This folder"), await $(".switch").$("button=Everything in it")];
+  const [switched, opened] = [[], []];
+  for (let i = 0; i < 4; i++) {
+    switched.push(await time("click", "sections", [count], () => all.click()));
+    if (i < 3) await one.click();
+    await browser.pause(500);
+  }
+  for (let i = 0; i < 4; i++) {
+    await (await find("Compendium")).click();
+    await press(Key.F8, { shift: true });
+    await browser.pause(1_000);
+    await (await find(novel)).click();
+    await browser.pause(300);
+    opened.push(await time("F8", "sections", [count], () => press(Key.F8, { shift: true })));
+  }
+  log(`Switching to ${count} cards in sections (300 ms)`, switched);
+  log(`A manuscript with ${count} cards in sections (300 ms)`, opened);
+  await (await $(".switch").$("button=This folder")).click();
+}
+
 /** Opens the list of files for a link in a chapter, and types a name in it. */
 async function linkInText() {
   const folder = "Publications/Novel 1/Part 1";
@@ -402,22 +443,37 @@ async function measure(part, novels) {
   log("A file made by another program (2 s)", times);
 }
 
-(root ? describe : describe.skip)("Budgets", () => {
-  it("logs the times in the large sample project", async () => {
+// In parts, as each has only so much time. They go in this order: after a right click Shift
+// does nothing.
+(root ? describe : describe.skip)("Budgets in the large sample project", () => {
+  before(async () => {
     await at("Publications").waitForDisplayed({ timeout: 60_000 });
     await browser.setTimeout({ script: 120_000 });
+  });
+
+  after(() => console.log(["", "Lexi budgets (logged, not checked):", ...report, ""].join("\n")));
+
+  it("logs the times for files and folders", async () => {
     for (const n of NOVELS) await openFolders(`Publications/Novel ${n}/Part 1`);
     await openFolders("Publications/Novel 1/Part 2");
     await openFolders("Compendium/Themes");
     await measure(2, NOVELS);
     await openFolders("");
     await measure(3, NOVELS);
+  });
+
+  it("logs the times in texts", async () => {
     await openDetails();
-    // Before the right clicks, after which Shift does nothing.
     await linkInText();
     await typeAmongKeywords();
+  });
+
+  it("logs the times for cards", async () => {
     await openCards();
+    await openSections();
+  });
+
+  it("logs the time for an entry with many links", async () => {
     await renameLinked();
-    console.log(["", "Lexi budgets (logged, not checked):", ...report, ""].join("\n"));
   });
 });
