@@ -40,6 +40,7 @@
     type RowGroup,
   } from "./details";
   import { lineOf, type CardData } from "./card";
+  import { unlinked, type MentionLook } from "./keywords";
   import type { EditorView } from "./editor/view";
   import type { HeaderLink, MetadataData } from "./engine";
   import "./details.css";
@@ -66,6 +67,8 @@
     /** Finds entries of these types, or of all if there are none. */
     findEntries: (query: string, types: readonly EntryType[]) => Promise<FoundEntry[]>;
     readCards: (paths: readonly string[]) => Promise<CardData[]>;
+    /** What the text of a file mentions, and which files mention it. */
+    lookAtMentions: (path: string) => Promise<MentionLook | null>;
     /** When a scene takes place, or null for now. */
     moment: string | null;
     onopen: (path: string, across: boolean) => void;
@@ -90,12 +93,14 @@
     onmoment: (name: string) => Promise<string | false | null>;
   }
 
-  let { view, metadata, revision, path, indexed, lookUp, findEntries, readCards, moment, onopen, onlinks, onkind, onnamekind, onnamechange, onrankchange, onrename, moments, onmoment }: Props = $props();
+  let { view, metadata, revision, path, indexed, lookUp, findEntries, readCards, lookAtMentions, moment, onopen, onlinks, onkind, onnamekind, onnamechange, onrankchange, onrename, moments, onmoment }: Props = $props();
 
   type WordEntry = "tags" | "keywords";
 
   /** How long after a change the links in the text are looked at. */
   const LINKS_MS = 300;
+  /** How long after a change in the project the mentions are looked up again. */
+  const MENTIONS_MS = 200;
   /** So many files of a group show at first. A character can be in hundreds of scenes. */
   const SHOWN = 20;
   const ENTRIES = ["abstract", "tags", "keywords", "names", "links", "fields", "history"];
@@ -124,11 +129,8 @@
 
   function setNames(rows: readonly NameRow[]): Promise<boolean> {
     const from = Int32Array.from(rows, (r) => r.from);
-    const names = rows.map((r) => r.name ?? "");
-    const kinds = rows.map((r) => r.kind ?? "");
-    const after = rows.map((r) => r.after ?? "");
-    const until = rows.map((r) => r.until ?? "");
-    return change(() => view.changeMetadata((ed, now) => ed.setNames(from, names, kinds, after, until, now)));
+    const texts = rows.flatMap((r) => [r.name, r.kind, r.after, r.until, r.underline].map((text) => text ?? ""));
+    return change(() => view.changeMetadata((ed, now) => ed.setNames(from, texts, now)));
   }
 
   // History
@@ -280,6 +282,30 @@
     return () => (isOver = true);
   });
 
+  // Mentions, as in the files on disk: autosave follows soon
+
+  let mentions: MentionLook | null = $state.raw(null);
+  const mentioned = $derived(mentions && links ? unlinked(mentions, links) : null);
+
+  $effect(() => {
+    void indexed;
+    const at = path;
+    let isOver = false;
+    const look = async (): Promise<void> => {
+      const found = at === null ? null : await lookAtMentions(at);
+      if (!isOver) mentions = found;
+    };
+    // The rest shows first.
+    const timer = setTimeout(
+      () => void look().catch((error: unknown) => console.error("lexi: the mentions could not be looked up", error)),
+      MENTIONS_MS,
+    );
+    return () => {
+      isOver = true;
+      clearTimeout(timer);
+    };
+  });
+
   function open(e: MouseEvent, file: ProjectFile): void {
     onopen(file.path, e.ctrlKey || e.metaKey);
   }
@@ -402,6 +428,12 @@
   {/if}
 {/snippet}
 
+{#snippet more(key: string, count: number)}
+  {#if count > SHOWN && !whole.has(key)}
+    <button type="button" class="more" onclick={() => (whole = new Set([...whole, key]))}>Show all {count}</button>
+  {/if}
+{/snippet}
+
 {#snippet groups(side: "to" | "from", all: readonly RowGroup[])}
   {#each all as { group, rows } (group)}
     <h4>{GROUP_NAMES[group]}</h4>
@@ -427,11 +459,7 @@
         </li>
       {/each}
     </ul>
-    {#if rows.length > SHOWN && !whole.has(`${side} ${group}`)}
-      <button type="button" class="more" onclick={() => (whole = new Set([...whole, `${side} ${group}`]))}>
-        Show all {rows.length}
-      </button>
-    {/if}
+    {@render more(`${side} ${group}`, rows.length)}
   {/each}
 {/snippet}
 
@@ -625,11 +653,43 @@
         </ul>
       {/if}
     </div>
+    {#if mentioned && mentioned.entries.length > 0}
+      <div class="part linked">
+        <h3>Mentioned in the text</h3>
+        <ul class="links" aria-label="Mentioned in the text">
+          {#each whole.has("mentions") ? mentioned.entries : mentioned.entries.slice(0, SHOWN) as entry (entry.file.path)}
+            <li>
+              {@render name(entry.file)}
+              <button
+                type="button"
+                class="more"
+                aria-label={`Link to ${entry.file.name}`}
+                title="Add it to the links of this file"
+                disabled={!isUsable("links")}
+                onclick={() => void link(entry, null).then(() => linkField?.focus())}>Link</button
+              >
+            </li>
+          {/each}
+        </ul>
+        {@render more("mentions", mentioned.entries.length)}
+      </div>
+    {/if}
     <div class="part linked">
       <h3>Linked from</h3>
       {@render groups("from", links.from)}
       {#if links.from.length === 0}<p class="none">No other file links here.</p>{/if}
     </div>
+    {#if mentioned && mentioned.from.length > 0}
+      <div class="part linked">
+        <h3>Mentioned in</h3>
+        <ul class="links" aria-label="Mentioned in">
+          {#each whole.has("from mentions") ? mentioned.from : mentioned.from.slice(0, SHOWN) as file (file.path)}
+            <li>{@render name(file)}</li>
+          {/each}
+        </ul>
+        {@render more("from mentions", mentioned.from.length)}
+      </div>
+    {/if}
   {/if}
 </section>
 

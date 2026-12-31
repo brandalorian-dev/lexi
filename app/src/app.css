@@ -63,6 +63,10 @@ body {
 }
 
 /* The marks over the text (marking.ts). */
+::highlight(mention) {
+  text-decoration: underline dotted 1px var(--muted);
+}
+
 ::highlight(find) {
   background-color: var(--found);
 }

@@ -17,7 +17,7 @@ import {
   type RankChange,
 } from "./renaming";
 
-const kind = (name: string, usage: NameKind["usage"] = "alone", ...patterns: string[]): NameKind => ({ name, heading: null, usage, patterns });
+const kind = (name: string, usage: NameKind["usage"] = "alone", ...patterns: string[]): NameKind => ({ name, heading: null, usage, patterns, found: true });
 const KINDS = [
   kind("given name"),
   kind("family name"),

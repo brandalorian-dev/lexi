@@ -9,6 +9,8 @@ export interface NameKind {
   readonly usage: "alone" | "within" | "inFront" | "behind" | "built";
   /** What one that is built can be built from, such as "{given name} {family name}". */
   readonly patterns: readonly string[];
+  /** Whether names of this kind are underlined in texts, unless one says otherwise. */
+  readonly found: boolean;
 }
 
 /** A kind that the user makes for the project. */
@@ -26,6 +28,8 @@ export interface NameEntry {
   /** When it holds, by moments of the project (moments.ts). */
   readonly after?: string | null;
   readonly until?: string | null;
+  /** Whether it is underlined in texts, if that is said. */
+  readonly underline?: "yes" | "no" | null;
 }
 
 /** One as it is to be: `from` is its number in the header now, or -1 if it is new. */
@@ -80,6 +84,36 @@ export const fileKind = (rows: readonly NameEntry[]): string | null => rows[file
 /** The text of the first name of a kind; empty if there is none. */
 export function nameOf(rows: readonly NameEntry[], kind: string, context: NameContext): string {
   return partsOf(rows, context).get(kind.toLowerCase()) ?? "";
+}
+
+/** Whether names of a kind are underlined in texts, if they do not say so themselves. */
+type IsFound = (kind: string | null) => boolean;
+
+/** Whether a row is about this text; one of them can be the name of the file. */
+const says = (row: NameEntry, text: string, file: string): boolean => (row.name ?? file) === text;
+
+/** The name of the file has no row, and no other one stands for it (`Index::words` in lexi-project). */
+const isUnsaid = (rows: readonly NameEntry[], text: string, file: string): boolean =>
+  text === file && !rows.some((r) => r.name === null || (r.name === file && isCurrent(r)));
+
+/** Whether a name is underlined in texts. It can stand in several rows, also in one that is over. */
+export function isUnderlined(rows: readonly NameEntry[], text: string, file: string, isFound: IsFound): boolean {
+  const does = ({ kind, underline }: NameEntry): boolean => (underline ? underline === "yes" : isFound(kind));
+  return rows.some((r) => says(r, text, file) && does(r)) || (isUnsaid(rows, text, file) && isFound(null));
+}
+
+/** The names with that switched. What goes without saying is not written down. */
+export function withUnderline(rows: readonly NameRow[], text: string, file: string, isFound: IsFound, on: boolean): NameRow[] {
+  const all = isUnsaid(rows, text, file) ? [{ from: -1, name: null, kind: null }, ...rows] : rows;
+  const same = all.filter((r) => says(r, text, file));
+  const needsSaying = !same.some((r) => isFound(r.kind));
+  const saying = (r: NameRow): NameRow["underline"] => {
+    if (on) return needsSaying ? "yes" : null;
+    return isFound(r.kind) ? "no" : null;
+  };
+  return all
+    .map((r) => (same.includes(r) ? { ...r, underline: saying(r) } : r))
+    .filter((r) => r.from >= 0 || r.name !== null || r.kind !== null || r.underline);
 }
 
 /** Fills a pattern in. Parts that are missing are left out with their space. */
@@ -155,7 +189,7 @@ export function settled(before: readonly NameRow[], after: readonly NameRow[], c
     if (built === text) rows.push(row);
     else if (row.name !== null) rows.push(...(built === undefined ? [] : [{ ...row, name: built }]));
     // The file keeps its name until the user renames it.
-    else rows.push({ ...row, kind: null }, ...(built === undefined ? [] : [{ from: -1, name: built, kind: row.kind }]));
+    else rows.push({ ...row, kind: null }, ...(built === undefined ? [] : [{ from: -1, name: built, kind: row.kind, underline: row.underline }]));
   }
   if (isCharacter) {
     const has = (kind: string): boolean => rows.some((r) => isCurrent(r) && isSame(r.kind, kind));
@@ -167,9 +201,12 @@ export function settled(before: readonly NameRow[], after: readonly NameRow[], c
     }
     // The file has that name already.
     const same = rows.find((r) => r.name === file && isCurrent(r) && isSame(r.kind, FULL));
-    if (same) rows = withFileKind(rows.filter((r) => r !== same), FULL);
+    if (same) {
+      rows = withFileKind(rows.filter((r) => r !== same), FULL);
+      rows = rows.map((r) => (r.name === null && isCurrent(r) ? { ...r, underline: same.underline ?? r.underline } : r));
+    }
   }
-  return rows.filter((r) => r.name !== null || r.kind !== null || r.from >= 0);
+  return rows.filter((r) => r.name !== null || r.kind !== null || r.underline || r.from >= 0);
 }
 
 /** Says of what kind the name of the file is. */
@@ -261,7 +298,7 @@ export function withKept(rows: readonly NameRow[], { old, by }: Replaced, until:
   const isNew = (row: NameRow): boolean =>
     isCurrent(row) && by.some((b) => isSame(row.kind, b.kind ?? "") && (row.name ?? file) === b.name);
   const next = rows.map((row) => (isNew(row) ? { ...row, after: until } : row));
-  return [...next, ...old.map(({ name, kind, after }) => ({ name, kind, after, until, from: -1 }))];
+  return [...next, ...old.map(({ name, kind, after, underline }) => ({ name, kind, after, until, underline, from: -1 }))];
 }
 
 /** Words that belong to the family name after them. */

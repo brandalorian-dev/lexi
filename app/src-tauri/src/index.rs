@@ -9,8 +9,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
+use lexi_core::metadata::NameKind;
 use lexi_project::index::{Index, Listed, listed};
-use lexi_project::project::Folder;
+use lexi_project::mentions::{Mentions, Words};
+use lexi_project::project::{Folder, Project};
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -37,6 +39,8 @@ struct Shared {
     /// Told when `operations` or `is_read` goes down.
     free: Condvar,
     index: Mutex<Index>,
+    /// Read only when someone asks. To be locked only by who has the turn.
+    mentions: Mutex<Mentions>,
     tell: Tell,
     /// The links left behind that it was told of.
     told: Mutex<Vec<(String, String)>>,
@@ -64,6 +68,7 @@ struct Tree {
     turn: u64,
     files: Vec<Listed>,
     compendium: String,
+    name_kinds: Vec<NameKind>,
 }
 
 /// An operation on the files of a project. As long as it exists the index opens none of them.
@@ -82,6 +87,7 @@ impl Indexes {
                 turns: Mutex::default(),
                 free: Condvar::new(),
                 index: Mutex::new(Index::new(root)),
+                mentions: Mutex::default(),
                 tell: Box::new(tell),
                 told: Mutex::default(),
             }));
@@ -101,6 +107,32 @@ impl Indexes {
         let project = self.of(root)?;
         let index = lock(&project.index);
         Some(question(&index))
+    }
+
+    /// Asks which entries the files of an open project mention. Those that have changed are read
+    /// first. `words` gives the words of the entries.
+    pub fn ask_mentions<T>(
+        &self,
+        root: &Path,
+        words: impl Fn(&Index) -> Words,
+        question: impl FnOnce(&Index, &Mentions) -> T,
+    ) -> Option<T> {
+        let project = self.of(root)?;
+        loop {
+            let turn = project.turn();
+            let index = lock(&project.index);
+            let (words, files) = (words(&index), index.versions());
+            drop(index);
+            let mut mentions = lock(&project.mentions);
+            mentions.set_words(words);
+            let goes_on = || lock(&project.turns).operations == 0;
+            if mentions.read(&project.root, &files, &goes_on) {
+                let index = lock(&project.index);
+                return Some(question(&index, &mentions));
+            }
+            drop(mentions);
+            drop(turn);
+        }
     }
 
     /// Waits until the index knows what is in the files now, for a question whose answer
@@ -147,12 +179,12 @@ impl Indexes {
 
 impl Reading {
     /// Brings the index up to date with the tree.
-    /// `compendium` is what the Compendium is called in it.
-    pub fn done(self, tree: &Folder, compendium: &str) {
+    pub fn done(self, tree: &Folder, project: &Project) {
         let tree = Tree {
             turn: self.turn,
             files: listed(tree),
-            compendium: compendium.to_owned(),
+            compendium: project.compendium().to_owned(),
+            name_kinds: project.own_name_kinds(),
         };
         in_background(move || self.project.follow(Some(tree)));
     }
@@ -165,22 +197,26 @@ impl Shared {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Waits until files can be read: not while an operation runs or others are read.
+    fn turn(&self) -> Turn<'_> {
+        let mut turns = lock(&self.turns);
+        while turns.operations > 0 || turns.is_read {
+            turns = self.wait(turns);
+        }
+        turns.is_read = true;
+        Turn(self)
+    }
+
     /// Reads what has changed: with the files of a tree, or of those that are known. If an
     /// operation comes, it begins again after that.
     fn follow(&self, tree: Option<Tree>) {
         loop {
-            let mut turns = lock(&self.turns);
-            while turns.operations > 0 || turns.is_read {
-                turns = self.wait(turns);
-            }
+            let turn = self.turn();
             // A tree that was read faster may be there already.
-            if tree.as_ref().is_some_and(|tree| tree.turn <= turns.done) {
+            let done = lock(&self.turns).done;
+            if tree.as_ref().is_some_and(|tree| tree.turn <= done) {
                 return;
             }
-            turns.is_read = true;
-            drop(turns);
-
-            let turn = Turn(self);
             let mut index = lock(&self.index);
             let files = match &tree {
                 Some(tree) => tree.files.clone(),
@@ -188,6 +224,7 @@ impl Shared {
             };
             if let Some(tree) = &tree {
                 index.set_compendium(&tree.compendium);
+                index.set_name_kinds(tree.name_kinds.clone());
             }
             let goes_on = || lock(&self.turns).operations == 0;
             let is_done = index.update_while(files, &goes_on).is_some();
@@ -253,8 +290,6 @@ mod tests {
     use std::fs;
     use std::time::Duration;
 
-    use lexi_project::project::Project;
-
     use super::*;
 
     fn wait_for(indexes: &Indexes, what: &str, is_so: impl Fn(&Index) -> bool) {
@@ -287,10 +322,10 @@ mod tests {
         indexes
             .reading(root)
             .unwrap()
-            .done(&project.tree(), "Compendium");
+            .done(&project.tree(), &project);
         let links = |index: &Index| index.links_to(&first).count();
         wait_for(&indexes, "the tree is not there", |i| links(i) == 1);
-        early.done(&old, "Compendium");
+        early.done(&old, &project);
         thread::sleep(Duration::from_millis(100));
         wait_for(&indexes, "an old tree came back", |i| links(i) == 1);
 
@@ -313,7 +348,7 @@ mod tests {
         indexes
             .reading(root)
             .unwrap()
-            .done(&project.tree(), "Compendium");
+            .done(&project.tree(), &project);
         thread::sleep(Duration::from_millis(100));
         wait_for(&indexes, "a file was read", |i| links(i) == 2);
         // One at the same time does not end that.
@@ -352,7 +387,7 @@ mod tests {
             indexes
                 .reading(root)
                 .unwrap()
-                .done(&project.tree(), "Compendium")
+                .done(&project.tree(), &project)
         };
         let wait = |n: u32| {
             for _ in 0..500 {
@@ -381,6 +416,13 @@ mod tests {
         read();
         thread::sleep(Duration::from_millis(100));
         assert_eq!(told.load(Ordering::SeqCst), 2);
+        // The words in texts depend on the kinds of names, which are in no file of the index.
+        let group = lexi_project::details::Group::Characters;
+        project
+            .add_name_kind(group, "harbor title", Some("in front"), None)
+            .unwrap();
+        read();
+        wait(3);
         fs::remove_dir_all(&base).unwrap();
     }
 
@@ -400,7 +442,7 @@ mod tests {
         indexes.open(project.root(), |_| {});
         for i in 0..20 {
             let reading = indexes.reading(project.root()).unwrap();
-            reading.done(&project.tree(), "Compendium");
+            reading.done(&project.tree(), &project);
             thread::sleep(Duration::from_millis(i));
             let _operating = indexes.operating(project.root());
             let done = project.rename(&format!("Research/{i}"), &(i + 1).to_string());
@@ -409,7 +451,7 @@ mod tests {
         indexes
             .reading(project.root())
             .unwrap()
-            .done(&project.tree(), "Compendium");
+            .done(&project.tree(), &project);
         let linked = |i: &Index| i.links_to("Research/20/0.md").count();
         wait_for(&indexes, "the last tree is not there", |i| {
             linked(i) == 400_000

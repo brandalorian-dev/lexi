@@ -47,6 +47,7 @@ import { Finder, type Direction, type FindState } from "./find";
 import { beforeInput, keyDown } from "./input";
 import { Linking, type Box, type LinkSpot, type PageLinks } from "./linking";
 import { MarkingLayer, type Span } from "./marking";
+import { Mentions, type PageKeywords } from "./mentions";
 import { Page } from "./page";
 import { blockId, fontName, isAtomic, isLowSurrogate, type LinkTroubles } from "./render";
 import { readDomSelection, samePosition, syncDomSelection } from "./selection";
@@ -120,6 +121,7 @@ export class EditorView implements DocumentPage {
   private readonly composition: Composition;
   private readonly core: ViewCore;
   private readonly finder: Finder;
+  private readonly mentions: Mentions;
   private readonly marking: MarkingLayer;
   private readonly linking: Linking;
   /** The page gets the focus from here, not from the keyboard or the mouse. */
@@ -155,8 +157,9 @@ export class EditorView implements DocumentPage {
     this.core = core;
     this.composition = new Composition(core);
     this.finder = new Finder(core);
+    this.mentions = new Mentions(core);
     this.marking = new MarkingLayer(this.page, () => this.shownPart());
-    this.linking = new Linking(core, () => this.composing, (spot, to, words) => this.putLink(spot, to, words));
+    this.linking = new Linking(core, this.mentions, () => this.composing, (spot, to, words) => this.putLink(spot, to, words));
 
     this.listen(host, "beforeinput", (e) => beforeInput(core, this.composition, e as InputEvent));
     this.listen(host, "keydown", (e) => {
@@ -306,7 +309,7 @@ export class EditorView implements DocumentPage {
     this.lastPlace = undefined;
     this.host.hidden = !next;
     if (!next) {
-      this.finder.searchAll();
+      this.searchAll();
       this.updateCaret();
       return;
     }
@@ -321,7 +324,7 @@ export class EditorView implements DocumentPage {
       this.comeBack(next);
       this.showStyle(next);
       this.goTo(next.place);
-      this.finder.searchAll();
+      this.searchAll();
       if (focuses) this.focus();
       else {
         this.dropSelection();
@@ -397,7 +400,7 @@ export class EditorView implements DocumentPage {
     doc.loadMs = 0;
     this.composition.reset();
     this.page.renderAll(doc.editor);
-    this.finder.searchAll();
+    this.searchAll();
     this.showStyle(doc);
     this.loads++;
     this.takeFocus(false);
@@ -419,7 +422,7 @@ export class EditorView implements DocumentPage {
     this.comeBack(doc);
     this.showStyle(doc);
     this.goTo(doc.place);
-    this.finder.searchAll();
+    this.searchAll();
     this.loads++;
     // Setting the selection would move the focus to the page.
     if (document.activeElement === this.host) syncDomSelection(doc.editor, this.page);
@@ -437,7 +440,11 @@ export class EditorView implements DocumentPage {
   relinked(): void {
     const ed = this.document?.editor;
     if (!ed) return;
-    this.keepPlace(() => this.finder.update(this.page.applyChanges(ed)));
+    this.keepPlace(() => {
+      const changes = this.page.applyChanges(ed);
+      this.finder.update(changes);
+      this.mentions.update(changes);
+    });
     if (document.activeElement === this.host) syncDomSelection(ed, this.page);
     this.updateCaret();
   }
@@ -540,6 +547,12 @@ export class EditorView implements DocumentPage {
     const found = select ? this.finder.find("next", true) : null;
     if (found) this.showSelection(found);
     else this.updateCaret();
+  }
+
+  /** Another text shows: forgets what was found in the last one. */
+  private searchAll(): void {
+    this.finder.searchAll();
+    this.mentions.clear();
   }
 
   private readonly currentMatch = (block: number): readonly Span[] => {
@@ -695,13 +708,24 @@ export class EditorView implements DocumentPage {
     return this.linking.here !== null;
   }
 
+  /** Whether it is in an underlined word of the Compendium. */
+  get isInMention(): boolean {
+    return this.linking.mentionHere !== null;
+  }
+
+  /** Underlines the words of the Compendium, or none. */
+  underline(keywords: PageKeywords | null): void {
+    this.mentions.look(keywords);
+    this.marking.set("mention", keywords && this.mentions.inBlock);
+  }
+
   /** The selected text, if it is in one line and could be the name of a file. */
   get selectedName(): string {
     const text = this.editor?.selectedText() ?? "";
     return /^[^#|[\]\\\n]{1,80}$/.test(text) ? text.trim() : "";
   }
 
-  /** Follows the link at the caret, as a click with Ctrl does. */
+  /** Follows the link or underlined word at the caret, as a click with Ctrl does. */
   followLink(): void {
     this.linking.followHere();
   }
@@ -1007,6 +1031,7 @@ export class EditorView implements DocumentPage {
     if (doc && ed) {
       const changes = this.page.applyChanges(ed);
       this.finder.update(changes);
+      this.mentions.update(changes);
       if (changes.metadata) doc.metadataChanged();
       if (changes.style) {
         doc.style = null;

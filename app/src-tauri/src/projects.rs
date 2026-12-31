@@ -140,7 +140,7 @@ impl ProjectData {
         let reading = indexes.reading(project.root());
         let tree = project.tree();
         if let Some(reading) = reading {
-            reading.done(&tree, project.compendium());
+            reading.done(&tree, project);
         }
         Self {
             root: project.root().to_owned(),

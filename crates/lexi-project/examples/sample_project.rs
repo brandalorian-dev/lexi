@@ -5,7 +5,7 @@
 //!
 //! `cargo run --release -p lexi-project --example sample_project -- FOLDER` makes the
 //! project "Large sample" in FOLDER, or uses the one that is there, and prints how long
-//! reading its tree and making the index take.
+//! reading its tree, making the index and finding all mentions of entries take.
 
 use std::collections::HashSet;
 use std::error::Error;
@@ -16,6 +16,7 @@ use std::time::Instant;
 use lexi_core::markdown::{metadata_of, with_metadata};
 use lexi_core::metadata::{Link, Metadata};
 use lexi_project::index::{Index, Listed, Target, listed};
+use lexi_project::mentions::Mentions;
 use lexi_project::names::disk_name;
 use lexi_project::project::{Content, Folder, Project, ProjectError};
 
@@ -262,6 +263,23 @@ fn main() -> Result<(), Box<dyn Error>> {
         index.look_again();
         println!("nothing has changed, seen in {:?}", start.elapsed());
     }
+
+    let mut mentions = Mentions::default();
+    let start = Instant::now();
+    let words = index.words(|group| project.name_kinds(group));
+    println!(
+        "{} words, known in {:?}",
+        words.words.len(),
+        start.elapsed()
+    );
+    mentions.set_words(words);
+    for what in ["made", "asked for again"] {
+        let start = Instant::now();
+        let texts = index.versions();
+        mentions.read(project.root(), &texts, &|| true);
+        println!("mentions {what} in {:?}", start.elapsed());
+    }
+
     let changed = project.root().join(&files[0].path);
     let text = fs::read_to_string(&changed)?;
     fs::write(&changed, format!("{text}\n[[Nobody]]\n"))?;

@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime};
 
 use lexi_project::details::EntryType;
 use lexi_project::index::{Index, LinkPlace, Listed, Target, listed};
+use lexi_project::mentions::Mentions;
 use lexi_project::project::Project;
 use proptest::prelude::*;
 
@@ -556,4 +557,124 @@ proptest! {
             prop_assert_eq!(backwards, forwards);
         }
     }
+}
+
+fn words(project: &Project, index: &Index) -> lexi_project::mentions::Words {
+    index.words(|group| project.name_kinds(group))
+}
+
+#[test]
+fn knows_the_words_of_the_entries() {
+    let (_temp, project) = Temp::project();
+    let major = "Compendium/Characters/Major";
+    let names = "names:\n  - kind: full name\n  - name: Mara\n    kind: given name\n  - name: Anne\n    kind: middle name\n  - name: A.\n    kind: middle initial\n  - name: Red\n    kind: nickname\n    underline: false\n  - name: Captain\n    kind: formal rank\n  - name: Doctor\n    kind: honorific prefix\n    underline: false\n  - name: Ma\u{2019}am\n    kind: form of address\n  - name: Your Grace\n    kind: form of address\n    underline: true\n  - name: Jr.\n    kind: generational suffix\n  - name: Sparrow\n  - name: The Keeper\n    kind: secret name\n    until: Book 1\n";
+    let header = format!("---\n{names}keywords: [the keeper]\n---\nMara\n");
+    put(&project, &format!("{major}/Mara Voss.md"), &header);
+    let theme = "---\nnames:\n  - name: Loss\n  - name: Grief\n    underline: true\nkeywords: [mourning]\n---\n";
+    put(&project, "Compendium/Themes/Sorrow.md", theme);
+    let captain = "---\nnames:\n  - name: Captain\n    kind: formal rank\n---\n";
+    put(&project, &format!("{major}/Captain.md"), captain);
+    let rue = "---\nnames:\n  - name: Rue\n    kind: given name\n    underline: false\n---\n";
+    put(&project, &format!("{major}/Rue.md"), rue);
+    put(
+        &project,
+        &format!("{major}/Tom.md"),
+        "---\nnames:\n  - underline: false\n---\n",
+    );
+    put(
+        &project,
+        "Research/Notes.md",
+        "---\nkeywords: [notes]\n---\n",
+    );
+    put(&project, "Archive/Old.md", "");
+    let index = index(&project);
+    let all = words(&project, &index);
+    let names: Vec<_> = all.entries.iter().map(Listed::shown_name).collect();
+    assert_eq!(names, ["Captain", "Mara Voss", "Rue", "Tom", "Sorrow"]);
+    let shown = all
+        .words
+        .iter()
+        .map(|w| format!("{} {:?} {}", w.entry, w.role, w.text));
+    let shown: Vec<_> = shown.collect();
+    let expected = [
+        "0 Name Captain",
+        "0 InFront Captain",
+        "1 Name Mara Voss",
+        "1 Name Mara",
+        "1 Within Anne",
+        "1 Within A.",
+        "1 Within Red",
+        "1 InFront Captain",
+        "1 Name Your Grace",
+        "1 Behind Jr.",
+        "1 Name Sparrow",
+        "1 Name The Keeper",
+        "1 Name the keeper",
+        // The file has the same name, and does not underline it all the same.
+        "2 Within Rue",
+        "3 Within Tom",
+        "4 Name Grief",
+        "4 Name mourning",
+    ];
+    assert_eq!(shown, expected);
+}
+
+#[test]
+fn knows_which_files_mention_an_entry() {
+    let (_temp, project) = Temp::project();
+    let mara = "Compendium/Characters/Major/Mara.md";
+    let tom = "Compendium/Characters/Major/Tom.md";
+    put(&project, mara, "Mara loves Tom.\n");
+    put(&project, tom, "");
+    put(
+        &project,
+        "Research/One.md",
+        "- MARA in a list, and [[Tom]]\n",
+    );
+    put(&project, "Research/Two.md", "**Ma**ra and Tom\n");
+    let mut mentions = Mentions::default();
+    let look = |mentions: &mut Mentions| {
+        let index = index(&project);
+        mentions.set_words(words(&project, &index));
+        let files = index.versions();
+        assert!(mentions.read(project.root(), &files, &|| true));
+        let of = |path| mentions.of_entry(path, &files).join(", ");
+        let shown = |path| -> Vec<_> { mentions.in_file(path).map(|f| f.path.clone()).collect() };
+        (of(mara), of(tom), shown("Research/Two.md"))
+    };
+    let (of_mara, of_tom, two) = look(&mut mentions);
+    // A list is a block that Lexi does not look into.
+    assert_eq!(of_mara, "Research/Two.md");
+    assert_eq!(of_tom, format!("{mara}, Research/Two.md"));
+    assert_eq!(two, [mara, tom]);
+    assert!(mentions.of_entry("Research/Two.md", &[]).is_empty());
+
+    put(&project, "Research/Two.md", "Nobody\n");
+    put(&project, "Research/One.md", "Mara\n");
+    fs::remove_file(project.root().join(tom)).unwrap();
+    let (of_mara, of_tom, two) = look(&mut mentions);
+    assert_eq!((&*of_mara, &*of_tom), ("Research/One.md", ""));
+    assert!(two.is_empty());
+
+    // An operation goes first.
+    let mut other = Mentions::default();
+    let index = index(&project);
+    other.set_words(words(&project, &index));
+    assert!(!other.read(project.root(), &index.versions(), &|| false));
+}
+
+#[test]
+fn another_kind_of_name_is_a_change() {
+    let (_temp, project) = Temp::project();
+    let mut index = index(&project);
+    index.set_name_kinds(project.own_name_kinds());
+    index.take_changed();
+    index.set_name_kinds(project.own_name_kinds());
+    assert!(!index.take_changed());
+    let group = lexi_project::details::Group::Characters;
+    project
+        .add_name_kind(group, "harbor title", Some("in front"), None)
+        .unwrap();
+    index.set_name_kinds(project.own_name_kinds());
+    assert!(index.take_changed());
 }

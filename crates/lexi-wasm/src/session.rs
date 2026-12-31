@@ -5,6 +5,7 @@
 use std::fmt::Write;
 
 use lexi_core::find::{Finder, Match, Query};
+use lexi_core::keywords::Keywords;
 use lexi_core::markdown::{self, HeaderProblem, Source};
 use lexi_core::metadata::{Bond, Field, Link, Name, Times};
 use lexi_core::style::Setting;
@@ -326,30 +327,28 @@ impl Session {
     }
 
     /// Sets the names of an entry, as one step. `from` has the number that each has in the
-    /// header now, or -1 for a new one; so what Lexi does not show of it stays. An empty text
-    /// stands for the name of the file, which can only have a kind, and comes first. The last two are the moments after and until which each holds.
-    pub fn set_names(
-        &mut self,
-        from: &[i32],
-        names: Vec<String>,
-        kinds: Vec<String>,
-        (after, until): (Vec<String>, Vec<String>),
-        now: f64,
-    ) -> Result<()> {
-        let counts = [names.len(), kinds.len(), after.len(), until.len()];
-        if counts.iter().any(|count| *count != from.len()) {
-            return Err("each name needs a number, a kind and its times".to_owned());
+    /// header now, or -1 for a new one; so what Lexi does not show of it stays. `texts` has five
+    /// for each: the name, which is empty for that of the file, its kind, the moments after and
+    /// until which it holds, and whether it is underlined in texts: "yes", "no" or nothing.
+    pub fn set_names(&mut self, from: &[i32], texts: &[String], now: f64) -> Result<()> {
+        let (all, rest) = texts.as_chunks::<5>();
+        if all.len() != from.len() || !rest.is_empty() {
+            return Err("each name needs a number and five texts".to_owned());
         }
-        let times = after.into_iter().zip(until).map(|(after, until)| Times {
-            after: Some(after),
-            until: Some(until),
-        });
-        let all = from.iter().zip(names).zip(kinds).zip(times);
-        let all = all.map(|(((from, name), kind), times)| {
+        let all = all.iter().zip(from);
+        let all = all.map(|([name, kind, after, until, underline], from)| {
             let name = Name {
-                name: Some(name),
-                kind: Some(kind),
-                times,
+                name: Some(name.clone()),
+                kind: Some(kind.clone()),
+                underline: match &**underline {
+                    "yes" => Some(true),
+                    "no" => Some(false),
+                    _ => None,
+                },
+                times: Times {
+                    after: Some(after.clone()),
+                    until: Some(until.clone()),
+                },
                 ..Name::default()
             };
             (usize::try_from(*from).ok(), name)
@@ -606,6 +605,26 @@ impl Session {
             for m in finder.find_in(block) {
                 out.extend([id_to_js(m.block), utf16(m.start), utf16(m.end)]);
             }
+        }
+        out
+    }
+
+    /// Nothing for a block that is not there.
+    pub fn mentions_in(&self, block: f64, keywords: &Keywords, own: Option<u32>) -> Vec<f64> {
+        let id = id_from_js(block).ok();
+        let Some(block) = id.and_then(|id| self.editor.document().block(id)) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let (mut at, mut at16) = (0, 0);
+        let mut utf16 = |offset: usize| {
+            at16 += to_utf16(&block.text()[at..], offset - at);
+            at = offset;
+            at16 as f64
+        };
+        for m in keywords.find_in(block, own) {
+            out.extend([utf16(m.start), utf16(m.end), m.entries.len() as f64]);
+            out.extend(m.entries.iter().map(|e| f64::from(*e)));
         }
         out
     }
@@ -1330,7 +1349,7 @@ mod tests {
         let json = s.metadata_json();
         assert!(
             json.contains(
-                r#""names":[{"name":"Red","kind":"nickname","after":null,"until":null}]"#
+                r#""names":[{"name":"Red","kind":"nickname","after":null,"until":null,"underline":"no"}]"#
             ),
             "{json}"
         );
@@ -1338,24 +1357,32 @@ mod tests {
             json.contains(r#""fields":[{"name":"Age","value":"43","groups":[]},{"name":"Pets","value":null,"groups":[]}]"#)
         );
         // The first name has only a kind, and stands before the others.
-        let words = |words: &[&str]| words.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>();
-        let names = words(&["Rust", " Mara ", ""]);
-        let kinds = words(&["nickname", "", "full name"]);
-        let none = |n| (vec![String::new(); n], vec![String::new(); n]);
-        s.set_names(&[0, -1, -1], names, kinds, none(3), 0.0)
-            .unwrap();
+        let set = |s: &mut Session, all: &[(i32, [&str; 5])]| {
+            let from: Vec<i32> = all.iter().map(|(from, _)| *from).collect();
+            let texts = all.iter().flat_map(|(_, texts)| texts.map(str::to_owned));
+            s.set_names(&from, &texts.collect::<Vec<_>>(), 0.0)
+        };
+        let rust = ["Rust", "nickname", "", "", "no"];
+        let full = ["", "full name", "", "", ""];
+        let mara = [" Mara ", "", "", "", ""];
+        set(&mut s, &[(0, rust), (-1, mara), (-1, full)]).unwrap();
         let names = "names:\n  - kind: full name\n  - name: Rust\n    kind: nickname\n    underline: false\n  - name: Mara\n";
         assert!(s.markdown().contains(names), "{}", s.markdown());
-        s.set_names(&[1], words(&["Rust"]), words(&["nickname"]), none(1), 0.0)
-            .unwrap();
+        set(&mut s, &[(1, rust)]).unwrap();
         assert!(!s.markdown().contains("full name") && !s.markdown().contains("Mara"));
         assert!(s.markdown().contains("underline: false"));
-        let one = words(&["a"]);
-        assert!(
-            s.set_names(&[5], one.clone(), one.clone(), none(1), 0.0)
-                .is_err()
-        );
-        assert!(s.set_names(&[], one.clone(), one, none(1), 0.0).is_err());
+        assert!(set(&mut s, &[(5, rust)]).is_err());
+        assert!(s.set_names(&[], &["a".to_owned()], 0.0).is_err());
+        // The name of the file can say only that.
+        let plain = ["Rust", "nickname", "", "", ""];
+        set(&mut s, &[(-1, ["", "", "", "", "no"]), (0, plain)]).unwrap();
+        let names = "names:\n  - underline: false\n  - name: Rust\n    kind: nickname\n";
+        assert!(s.markdown().contains(names), "{}", s.markdown());
+        // One that says nothing any more goes at once, not only when it is written.
+        set(&mut s, &[(0, [""; 5]), (1, plain)]).unwrap();
+        assert!(!s.markdown().contains("underline"));
+        let names = r#""names":[{"name":"Rust","kind":"nickname","after":null,"until":null,"underline":null}]"#;
+        assert!(s.metadata_json().contains(names));
 
         s.set_field("Age", "44", 0.0).unwrap();
         s.set_field(" Role ", "Keeper\nof the light \n", 0.0)
@@ -1446,20 +1473,53 @@ mod tests {
     }
 
     #[test]
+    fn what_lexi_does_not_know_about_names_stays() {
+        let text =
+            "---\nnames:\n  - until: Book 1\n  - note: ask the owner\n  - name: Red\n---\n\nText\n";
+        let mut s = Session::from_markdown(text);
+        let texts = [
+            "", "", "", "Book 1", "", "", "", "", "", "", "Red", "", "", "", "no",
+        ];
+        s.set_names(&[0, 1, 2], &texts.map(str::to_owned), 0.0)
+            .unwrap();
+        let expected = text.replace("- name: Red\n", "- name: Red\n    underline: false\n");
+        assert_eq!(s.markdown(), expected);
+    }
+
+    #[test]
+    fn tells_which_entries_a_block_mentions() {
+        use lexi_core::keywords::{Keyword, Role};
+        let s = Session::from_markdown("é😀 Mara and Voss\n\n***\n");
+        let word = |text: &str, entry| Keyword {
+            text: text.to_owned(),
+            entry,
+            role: Role::Name,
+        };
+        let words = Keywords::new([word("Mara", 0), word("Voss", 0), word("Voss", 2)]);
+        let id = |i: usize| id_to_js(s.editor.document().blocks()[i].id());
+        let all = [4.0, 8.0, 1.0, 0.0, 13.0, 17.0, 2.0, 0.0, 2.0];
+        assert_eq!(s.mentions_in(id(0), &words, None), all);
+        assert_eq!(
+            s.mentions_in(id(0), &words, Some(0)),
+            [13.0, 17.0, 1.0, 2.0]
+        );
+        assert!(s.mentions_in(id(1), &words, None).is_empty());
+        assert!(s.mentions_in(99.0, &words, None).is_empty());
+    }
+
+    #[test]
     fn a_history_is_changed_in_steps() {
         let mut s = Session::from_markdown("One\n");
         s.set_field("Age", "31", 0.0).unwrap();
         s.set_past("Book 1", "Age", Some("24\n"), 0.0).unwrap();
         s.set_past_note("book 1", "Married", 0.0).unwrap();
         s.set_past("Book 2", "Secret", Some(""), 0.0).unwrap();
-        let voss = (vec!["Voss".to_owned()], vec!["family name".to_owned()]);
-        let times = (vec![String::new()], vec!["Book 1".to_owned()]);
-        s.set_names(&[-1], voss.0, voss.1, times, 0.0).unwrap();
+        let voss = ["Voss", "family name", "", "Book 1", ""].map(str::to_owned);
+        s.set_names(&[-1], &voss, 0.0).unwrap();
         let json = s.metadata_json();
         let history = r#""history":[{"until":"Book 1","note":"Married","fields":[{"name":"Age","value":"24","groups":[]}]},{"until":"Book 2","note":null,"fields":[{"name":"Secret","value":"","groups":[]}]}]"#;
         assert!(json.contains(history), "{json}");
-        let name =
-            r#""names":[{"name":"Voss","kind":"family name","after":null,"until":"Book 1"}]"#;
+        let name = r#""names":[{"name":"Voss","kind":"family name","after":null,"until":"Book 1","underline":null}]"#;
         assert!(json.contains(name), "{json}");
         // The value from before goes along with a field.
         s.rename_field("Age", "Years", 0.0).unwrap();

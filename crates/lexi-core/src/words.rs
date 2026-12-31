@@ -21,7 +21,7 @@ pub fn count_words(text: &str) -> usize {
             }
         } else if c.is_whitespace() || matches!(c, '\u{2014}' | '\u{2015}') {
             in_word = false;
-        } else if stands_alone(c) {
+        } else if is_word_alone(c) {
             count += 1;
             in_word = false;
         } else if c.is_alphanumeric() {
@@ -34,7 +34,7 @@ pub fn count_words(text: &str) -> usize {
 
 /// Whether a character counts as a word: Chinese characters and Japanese syllables, which
 /// are written without spaces.
-fn stands_alone(c: char) -> bool {
+pub(crate) fn is_word_alone(c: char) -> bool {
     matches!(c,
         '\u{3005}'..='\u{3007}'
         | '\u{3041}'..='\u{3096}'

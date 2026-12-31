@@ -215,13 +215,19 @@ fn parts(pattern: &str) -> Option<Vec<&str>> {
 }
 
 impl Project {
+    /// Those of the project, as `lexi.yaml` has them. None if they cannot be read.
+    #[must_use]
+    pub fn own_name_kinds(&self) -> Vec<NameKind> {
+        let own = self.settings().ok().and_then(|s| s.name_kinds().ok());
+        own.unwrap_or_default()
+    }
+
     /// The kinds of names for entries of a type: the ready-made ones, then those of the
     /// project. If its own cannot be read, only the ready-made ones.
     #[must_use]
     pub fn name_kinds(&self, group: Group) -> Vec<Kind> {
         let mut all: Vec<Kind> = ready_made(group).collect();
-        let own = self.settings().ok().and_then(|s| s.name_kinds().ok());
-        for kind in own.unwrap_or_default() {
+        for kind in self.own_name_kinds() {
             let is_for = |g: &String| is_same(g, group.key());
             if kind.entries.as_ref().is_some_and(|g| !is_for(g))
                 || all.iter().any(|k| is_same(&k.name, &kind.name))

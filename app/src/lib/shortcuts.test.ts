@@ -77,7 +77,7 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
   };
   const context: CommandContext = {
     layout,
-    view: { composing: false, finishComposition: vi.fn(), focus: vi.fn(), canCopy: false, isInLink: false, element: document.createElement("div"), ...calls, ...view },
+    view: { composing: false, finishComposition: vi.fn(), focus: vi.fn(), canCopy: false, isInLink: false, isInMention: false, element: document.createElement("div"), ...calls, ...view },
     file,
     projects: { isOpen: true, create: vi.fn(), pick: vi.fn(), close: vi.fn() },
     explorer: undefined,
@@ -90,6 +90,8 @@ function setup(view: Partial<CommandView> = {}, selection: Partial<SelectionStat
     findNext: vi.fn(),
     typingAids: false,
     toggleTypingAids: vi.fn(),
+    mentionsShown: false,
+    toggleMentions: vi.fn(),
     toggleDebugPanel,
     showAbout: vi.fn(),
     showSettings: vi.fn(),
@@ -291,6 +293,10 @@ describe("the command table", () => {
     expect([followLink, showLink].map((f) => f.mock.calls.length)).toEqual([1, 1]);
     send(press("Ctrl+k"));
     expect(context.linkTo).toHaveBeenCalledOnce();
+    // An underlined word leads somewhere too.
+    const word = setup({ isInMention: true });
+    word.send(press("Alt+Enter"));
+    expect(word.followLink).toHaveBeenCalledOnce();
   });
 });
 

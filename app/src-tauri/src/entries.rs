@@ -45,6 +45,8 @@ pub struct NameData {
     kind: Option<String>,
     #[serde(flatten)]
     times: TimesData,
+    /// "yes" or "no", if it is said.
+    underline: Option<&'static str>,
 }
 
 impl From<Name> for NameData {
@@ -54,6 +56,7 @@ impl From<Name> for NameData {
             name: name.name,
             kind: name.kind,
             times: TimesData { after, until },
+            underline: name.underline.map(|on| if on { "yes" } else { "no" }),
         }
     }
 }
@@ -92,7 +95,7 @@ impl EntryData {
     }
 }
 
-fn opened(root: &Path, index: &Index) -> Project {
+pub fn opened(root: &Path, index: &Index) -> Project {
     Project::open(root).unwrap_or_else(|_| Project::unread(root, index.compendium()))
 }
 
@@ -175,6 +178,8 @@ pub struct NameRowData {
     after: Option<String>,
     #[serde(default)]
     until: Option<String>,
+    #[serde(default)]
+    underline: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -212,6 +217,7 @@ impl From<EntryChangeData> for EntryChange {
                 from: usize::try_from(n.from).ok(),
                 name: n.name,
                 kind: n.kind,
+                underline: n.underline.map(|on| on == "yes"),
                 times: Times {
                     after: n.after,
                     until: n.until,

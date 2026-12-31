@@ -196,6 +196,8 @@ function setup() {
     whereLinksLead: async (root, targets) => (await backend.lookUp(root, "", targets))?.targets.slice() ?? null,
     lookAtLink: async () => null,
     readCards: async () => [],
+    readKeywords: async () => null,
+    lookAtMentions: async () => null,
     linkTargetFor: async (root, path) => (disk.files.has(`${root}/${path}`) ? path.replace(/^.*\/|\.md$/g, "") : null),
     addRelationship: async (_root, name) => {
       if (name === "friend of") throw new FileError("exists", "exists");
@@ -556,8 +558,8 @@ describe("an entry that something links to", () => {
     entry: "character",
     names,
     nameKinds: [
-      { name: "given name", heading: null, usage: "alone", patterns: [] },
-      { name: "formal rank", heading: null, usage: "inFront", patterns: [] },
+      { name: "given name", heading: null, usage: "alone", patterns: [], found: true },
+      { name: "formal rank", heading: null, usage: "inFront", patterns: [], found: true },
     ],
     familyFirst: false,
     into: { words, relationships: 1, assignments: 0, files: 2 },

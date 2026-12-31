@@ -5,6 +5,7 @@ import {
   loadPane,
   loadInformation,
   loadSplit,
+  loadMentions,
   loadTypingAids,
   loadUnit,
   loadZoom,
@@ -13,6 +14,7 @@ import {
   saveInformation,
   savePane,
   saveSplit,
+  saveMentions,
   saveTypingAids,
   saveUnit,
   saveZoom,
@@ -82,6 +84,17 @@ describe("zoom", () => {
     expect(loadZoom(s)).toBe(150);
     s.setItem("lexi.zoom", "9000");
     expect(loadZoom(s)).toBe(100);
+  });
+});
+
+describe("the underlines for the Compendium", () => {
+  it("show every time at first, and keep what was chosen while they are off", () => {
+    const s = storage();
+    expect(loadMentions(s)).toEqual({ choice: "all", shown: true });
+    saveMentions({ choice: "file", shown: false }, s);
+    expect(loadMentions(s)).toEqual({ choice: "file", shown: false });
+    s.setItem("lexi.mentions", "never");
+    expect(loadMentions(s)).toEqual({ choice: "all", shown: true });
   });
 });
 

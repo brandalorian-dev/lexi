@@ -13,6 +13,7 @@ pub mod fragment;
 mod json;
 mod session;
 
+use lexi_core::keywords::{Keyword, Role};
 use lexi_core::metadata::{Bond, Times};
 use lexi_core::{LinkWords, Marks, Rework, Web};
 use wasm_bindgen::prelude::{JsError, wasm_bindgen};
@@ -42,6 +43,35 @@ impl LinkRework {
     /// Those that name one of `targets` go, and their words stay.
     pub fn remove(&mut self, targets: Vec<String>) {
         self.rework.add(targets, LinkWords::Remove);
+    }
+}
+
+/// The words that lead to entries of the Compendium, for all documents of a project.
+#[wasm_bindgen]
+pub struct Keywords {
+    keywords: lexi_core::keywords::Keywords,
+}
+
+#[wasm_bindgen]
+impl Keywords {
+    /// Each word with the number of its entry and its role, by its place in
+    /// `lexi_core::keywords::Role`.
+    #[wasm_bindgen(constructor)]
+    pub fn new(words: Vec<String>, entries: Vec<u32>, roles: Vec<u8>) -> Keywords {
+        let words = words.into_iter().zip(entries).zip(roles);
+        let words = words.map(|((text, entry), role)| Keyword {
+            text,
+            entry,
+            role: match role {
+                0 => Role::InFront,
+                1 => Role::Within,
+                2 => Role::Name,
+                _ => Role::Behind,
+            },
+        });
+        Keywords {
+            keywords: lexi_core::keywords::Keywords::new(words),
+        }
     }
 }
 
@@ -308,14 +338,10 @@ impl Editor {
     pub fn set_names(
         &mut self,
         from: Vec<i32>,
-        names: Vec<String>,
-        kinds: Vec<String>,
-        after: Vec<String>,
-        until: Vec<String>,
+        texts: Vec<String>,
         now: f64,
     ) -> Result<(), JsError> {
-        let times = (after, until);
-        js(self.session.set_names(&from, names, kinds, times, now))
+        js(self.session.set_names(&from, &texts, now))
     }
 
     /// Fills in a field of the group `at` in a field; an empty one goes.
@@ -502,6 +528,13 @@ impl Editor {
     pub fn find_in(&self, block: f64, text: &str, match_case: bool, whole_words: bool) -> Vec<f64> {
         self.session
             .find(text, match_case, whole_words, Some(block))
+    }
+
+    /// The mentions of entries in one block, as `[start, end, count, entry, entry, …, start, …]`.
+    /// `own` is the entry that the document is, whose names do not count.
+    #[wasm_bindgen(js_name = mentionsIn)]
+    pub fn mentions_in(&self, block: f64, keywords: &Keywords, own: Option<u32>) -> Vec<f64> {
+        self.session.mentions_in(block, &keywords.keywords, own)
     }
 
     /// Replaces the text between two offsets of a block, which must be a match. `aids`

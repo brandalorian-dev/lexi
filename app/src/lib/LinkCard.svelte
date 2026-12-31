@@ -20,7 +20,7 @@
   <p class="title">{card.title}</p>
   {#if card.name}<p>{card.name}</p>{/if}
   {#if card.type}<p class="note">{card.type}</p>{/if}
-  {#each card.notes as note (note)}<p class="note">{note}</p>{/each}
+  {#each card.notes as note, at (at)}<p class="note">{note}</p>{/each}
   {#if card.summary}<p class="summary">{card.summary}</p>{/if}
   {#if card.fields.length > 0}
     <dl>

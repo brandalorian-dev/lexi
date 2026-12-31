@@ -7,7 +7,7 @@ import { bondOf } from "../details";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { Editor, loadEngineFromBytes, selection, styleFrom, type FindQuery } from "../engine";
+import { Editor, Keywords, loadEngineFromBytes, selection, styleFrom, type FindQuery } from "../engine";
 import { OpenDocument } from "./document";
 import { HOVER_MS, type PageLinks } from "./linking";
 import { EditorView, NO_STATS, type ViewStats } from "./view";
@@ -292,6 +292,8 @@ describe("links in the text", () => {
     key: (key) => keys.includes(key),
     follow: ({ link, web }) => told.push(`follow ${link ?? web?.address}`),
     hovered: ({ link, web }) => told.push(`card ${link ?? web?.address}`),
+    followMention: ({ entries }, word) => told.push(`follow ${word} ${entries}`),
+    hoveredMention: ({ entries }, word) => told.push(`card ${word} ${entries}`),
     left: () => (left = true),
   });
   const put = (to: string, words: string): void => {
@@ -435,6 +437,31 @@ describe("links in the text", () => {
     view.removeLinks();
     expect(view.markdown()).toBe("one\n");
     expect(view.isInLink).toBe(false);
+  });
+
+  it("can be words of the Compendium, except in links and in the entry itself", () => {
+    const words = new Keywords(["Mara", "Tom", "Tom"], Uint32Array.of(0, 1, 2), Uint8Array.of(2, 2, 2));
+    view.load("Tom, [[Mara]] and Mara\n");
+    press("Home", { ctrlKey: true });
+    view.underline({ words, own: undefined, choice: "all" });
+    expect(view.isInMention).toBe(true);
+    view.followLink();
+    const go = (text: string): void => view.find({ text, matchCase: true, wholeWords: true });
+    go("Mara");
+    // The first one is a link.
+    expect(view.isInMention).toBe(false);
+    view.findNext("next");
+    view.showLink();
+    expect(told.filter((t) => /^(follow|card)/.test(t))).toEqual(["follow Tom 1,2", "card Mara 0"]);
+    go("and");
+    expect(view.isInMention).toBe(false);
+    view.findNext("next");
+    go("Mara");
+    view.findNext("next");
+    view.underline({ words, own: 0, choice: "all" });
+    expect(view.isInMention).toBe(false);
+    view.underline(null);
+    words.free();
   });
 
   it("show in the page which lead nowhere, also when it is drawn again", () => {

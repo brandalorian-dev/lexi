@@ -9,6 +9,7 @@
 import { isInputMethodKey } from "../details";
 import { linkAt, selectedLink, selection, type Position, type TextLink } from "../engine";
 import type { ViewCore } from "./core";
+import type { Mention, Mentions } from "./mentions";
 import { blockElementOf, toEnginePosition } from "./positions";
 
 /** A place on the screen, for what shows next to it. */
@@ -37,6 +38,9 @@ export interface PageLinks {
   follow(link: TextLink, box: Box): void;
   /** The mouse rests on a link, or the user wants to know about the one at the caret. */
   hovered(link: TextLink, box: Box): void;
+  /** The same two for an underlined word of the Compendium. */
+  followMention(mention: Mention, word: string, box: Box): void;
+  hoveredMention(mention: Mention, word: string, box: Box): void;
   left(): void;
 }
 
@@ -76,12 +80,13 @@ export class Linking {
   /** So many characters were typed just now. */
   private typedLast = 0;
   private hoverTimer: ReturnType<typeof setTimeout> | undefined;
-  private over: Element | null = null;
-  /** Pressed with Ctrl on a link, which a click there follows. */
-  private pressed: TextLink | null = null;
+  private over: Element | Mention | null = null;
+  /** Pressed with Ctrl on a link or an underlined word, which a click there follows. */
+  private pressed: TextLink | Mention | null = null;
 
   constructor(
     private readonly core: ViewCore,
+    private readonly mentions: Mentions,
     private readonly isComposing: () => boolean,
     /** Puts the link in the place of what was typed. */
     private readonly put: (spot: LinkSpot, to: string, words: string) => void,
@@ -192,23 +197,54 @@ export class Linking {
     return link && { el, link };
   }
 
+  /** The underlined word under the mouse. It is no element, so this goes by the place. */
+  private mentionUnder({ clientX: x, clientY: y }: MouseEvent): Mention | null {
+    if (!this.mentions.active || !this.links) return null;
+    const { host, page } = this.core;
+    const point = document.caretRangeFromPoint(x, y);
+    if (!point || !blockElementOf(host, point.startContainer)) return null;
+    const at = toEnginePosition(host, point.startContainer, point.startOffset);
+    const mention = at && !page.isAtomicAt(at) ? this.mentions.at(at) : null;
+    // Next to a line the nearest place in it is given.
+    const boxes = mention ? Array.from(page.range(mention.block, [mention.start, mention.end])?.getClientRects() ?? []) : [];
+    return boxes.some((b) => b.left <= x && x <= b.right && b.top <= y && y <= b.bottom) ? mention : null;
+  }
+
   /** The link at the caret, or the first one in the selection. */
   get here(): TextLink | null {
     const ed = this.core.editor;
     return ed ? selectedLink(ed) : null;
   }
 
+  /** The underlined word that the caret or the whole selection is in. */
+  get mentionHere(): Mention | null {
+    const ed = this.core.editor;
+    if (!ed || !this.mentions.active) return null;
+    const { anchor, head } = selection(ed);
+    const mention = this.mentions.at(head);
+    return mention && anchor.block === head.block && mention.start <= anchor.offset && anchor.offset <= mention.end ? mention : null;
+  }
+
+  private wordOf({ block, start, end }: Mention): string {
+    return this.core.page.block(block)?.text.slice(start, end) ?? "";
+  }
+
   /** Returns whether a press of the mouse is for a link, and not for the caret. */
   mouseDown(e: MouseEvent): boolean {
     this.leave();
     const isMeant = e.button === 0 && (e.ctrlKey || e.metaKey) && !this.isComposing();
-    this.pressed = isMeant && this.links ? (this.linkOf(e.target)?.link ?? null) : null;
+    this.pressed = isMeant && this.links ? (this.linkOf(e.target)?.link ?? this.mentionUnder(e)) : null;
     return this.pressed !== null;
   }
 
   click(e: MouseEvent): void {
     const { pressed } = this;
     this.pressed = null;
+    if (pressed && "entries" in pressed) {
+      const box = this.boxOf(pressed);
+      if (box && this.mentionUnder(e) === pressed) this.links?.followMention(pressed, this.wordOf(pressed), box);
+      return;
+    }
     const found = pressed && this.linkOf(e.target);
     if (!found || found.link.block !== pressed.block || found.link.start !== pressed.start) return;
     this.links?.follow(found.link, found.el.getBoundingClientRect());
@@ -219,40 +255,57 @@ export class Linking {
   mouseMove(e: MouseEvent): void {
     this.showFollowing(e.ctrlKey || e.metaKey);
     const el = e.target instanceof Element && e.buttons === 0 ? e.target.closest(".link") : null;
-    if (el === this.over) return;
+    const over = el ?? (e.buttons === 0 ? this.mentionUnder(e) : null);
+    if (over === this.over) return;
     this.leave();
-    this.over = el;
-    if (!el || !this.links) return;
+    this.over = over;
+    const mention = over && "entries" in over ? over : null;
+    this.core.host.classList.toggle("over-mention", mention !== null);
+    if (!over || !this.links) return;
     this.hoverTimer = setTimeout(() => {
-      const found = this.isComposing() || !el.isConnected ? null : this.linkOf(el);
+      if (mention) {
+        const box = this.boxOf(mention);
+        const isThere = this.mentions.at({ block: mention.block, offset: mention.start }) === mention;
+        if (box && isThere && !this.isComposing()) this.links?.hoveredMention(mention, this.wordOf(mention), box);
+        return;
+      }
+      const found = !el || this.isComposing() || !el.isConnected ? null : this.linkOf(el);
       if (!found) return;
-      this.links?.hovered(found.link, el.getBoundingClientRect());
+      this.links?.hovered(found.link, found.el.getBoundingClientRect());
     }, HOVER_MS);
   }
 
   followHere(): void {
     const link = this.here;
-    const box = link && this.boxOf(link);
-    if (box) this.links?.follow(link, box);
+    const mention = link ? null : this.mentionHere;
+    const box = this.boxOf(link ?? mention);
+    if (!box) return;
+    if (link) this.links?.follow(link, box);
+    else if (mention) this.links?.followMention(mention, this.wordOf(mention), box);
   }
 
-  private boxOf({ block, start, end }: TextLink): Box | undefined {
+  private boxOf(at: TextLink | Mention | null): Box | undefined {
+    if (!at) return undefined;
+    const { block, start, end } = at;
     return this.core.page.range(block, [start, end])?.getBoundingClientRect();
   }
 
-  /** Shows the card of the link at the caret. */
+  /** Shows the card of the link or the underlined word at the caret. */
   showHere(): void {
     const link = this.here;
-    const box = link && this.boxOf(link);
+    const mention = link ? null : this.mentionHere;
+    const box = this.boxOf(link ?? mention);
     if (!box) return;
     this.leave();
-    this.links?.hovered(link, box);
+    if (link) this.links?.hovered(link, box);
+    else if (mention) this.links?.hoveredMention(mention, this.wordOf(mention), box);
   }
 
   /** The card goes, or does not come. */
   leave(): void {
     clearTimeout(this.hoverTimer);
     this.over = null;
+    this.core.host.classList.remove("over-mention");
     this.links?.left();
   }
 

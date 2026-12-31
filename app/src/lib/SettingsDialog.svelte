@@ -4,7 +4,7 @@
   import type { CompendiumChange, ProjectData } from "./project";
   import type { Projects } from "./projects";
   import { settings } from "./settingsState.svelte";
-  import type { LengthUnit } from "./settings";
+  import { MENTION_CHOICES, type LengthUnit, type MentionChoice } from "./settings";
   import { THEME_PREFERENCES, type ThemePreference } from "./theme";
   import { themeState } from "./themeState.svelte";
 
@@ -22,6 +22,12 @@
     ["in", "Inches"],
     ["cm", "Centimeters"],
   ];
+
+  const MENTIONS: Readonly<Record<MentionChoice, string>> = {
+    all: "Every time",
+    paragraph: "Its first time in a paragraph",
+    file: "Its first time in a file",
+  };
 
   let dialog: HTMLDialogElement;
   /** One of the names, or "" for another one. */
@@ -125,6 +131,22 @@
     </select>
     <label for="settings-aids">Smart punctuation</label>
     <input id="settings-aids" type="checkbox" checked={settings.typingAids} onchange={() => settings.toggleTypingAids()} />
+    <label for="settings-mentions">Underline names and keywords</label>
+    <input
+      id="settings-mentions"
+      type="checkbox"
+      checked={settings.mentions.shown}
+      onchange={(e) => settings.changeMentions({ shown: e.currentTarget.checked })}
+    />
+    <label for="settings-mention-choice">Underline an entry</label>
+    <select
+      id="settings-mention-choice"
+      disabled={!settings.mentions.shown}
+      value={settings.mentions.choice}
+      onchange={(e) => settings.changeMentions({ choice: e.currentTarget.value as MentionChoice })}
+    >
+      {#each MENTION_CHOICES as choice (choice)}<option value={choice}>{MENTIONS[choice]}</option>{/each}
+    </select>
   </div>
   <div class="choices">
     <!-- svelte-ignore a11y_autofocus (in a dialog this is where the focus goes) -->

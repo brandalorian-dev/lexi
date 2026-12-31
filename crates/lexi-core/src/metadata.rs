@@ -271,10 +271,10 @@ impl Metadata {
         for (from, name) in names {
             let old = match from {
                 Some(at) => match self.names.get(at) {
-                    Some(old) => old.clone(),
+                    Some(old) => Some(old),
                     None => return false,
                 },
-                None => Name::default(),
+                None => None,
             };
             let filled = |text: Option<String>| {
                 let text = text.map(|t| t.trim().to_owned());
@@ -287,9 +287,12 @@ impl Metadata {
                     after: filled(name.times.after),
                     until: filled(name.times.until),
                 },
-                ..old
+                underline: name.underline,
+                origin: old.map(|o| o.origin).unwrap_or_default(),
             };
-            if new.name.is_some() || new.kind.is_some() || new.underline.is_some() {
+            // One that was empty already has something in the file that Lexi does not know.
+            let is_empty = new.name.is_none() && new.kind.is_none() && new.underline.is_none();
+            if !is_empty || old == Some(&new) {
                 all.push(new);
             }
         }

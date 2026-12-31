@@ -17,6 +17,7 @@
     kindGroups,
     MAIN_NAMES,
     nameOf,
+    isUnderlined,
     NOTHING_REPLACED,
     replacedBy,
     rowsOf,
@@ -27,6 +28,7 @@
     withName,
     withParts,
     withRow,
+    withUnderline,
     type NameContext,
     type NameEntry,
     type NameKind,
@@ -65,6 +67,10 @@
   const kindCalled = (name: string | null): NameKind | undefined => form.nameKinds.find((k) => isSame(name, k.name));
   const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
+  /** Whether a name of a kind that is not listed, or of none, is underlined in texts. */
+  const isFound = $derived(form.entry !== "theme");
+  const isKindFound = (kind: string | null): boolean => kindCalled(kind)?.found ?? isFound;
+
   /** The first of each of these has a field of its own that always shows. */
   const main = $derived(isCharacter ? MAIN_NAMES : []);
   const others = $derived.by(() => {
@@ -89,7 +95,7 @@
     ...form.nameKinds,
     ...form.usedNameKinds
       .filter((name) => !kindCalled(name))
-      .map((name): NameKind => ({ name, heading: null, usage: "alone", patterns: [] })),
+      .map((name): NameKind => ({ name, heading: null, usage: "alone", patterns: [], found: isFound })),
   ]);
   const groups = $derived(kindGroups(kinds));
 
@@ -182,7 +188,7 @@
       document.getElementById("details-new-name-kind")?.focus();
       return;
     }
-    await addOf(kindCalled(value) ?? { name: value, heading: null, usage: "alone", patterns: [] });
+    await addOf(kindCalled(value) ?? { name: value, heading: null, usage: "alone", patterns: [], found: isFound });
   }
 
   /** What a built name can be switched to: the next way to build it. */
@@ -240,7 +246,7 @@
     if (!(await onkind(kind))) return;
     [makes, kindName, kindUse, pattern] = [false, "", "alone", ""];
     // The project has it now, but the form does not know that yet.
-    await addOf({ name, heading: null, usage: "built", patterns: kind.pattern === null ? [] : [kind.pattern] });
+    await addOf({ name, heading: null, usage: "built", patterns: kind.pattern === null ? [] : [kind.pattern], found: isFound });
   }
 
   /** Adds a name of a kind: one that can be built at once, otherwise a row to type it in. */
@@ -288,6 +294,19 @@
   {/each}
 {/snippet}
 
+{#snippet underliner(name: string)}
+  {const isOn = $derived(isUnderlined(rows, name, file, isKindFound))}
+  <button
+    type="button"
+    class="drop underliner"
+    aria-label={`Underline ${name} in texts`}
+    title="Underline this name in texts"
+    aria-pressed={isOn}
+    {disabled}
+    onclick={() => void onnames(withUnderline(rows, name, file, isKindFound, !isOn))}>U</button
+  >
+{/snippet}
+
 {#snippet switcher(kind: string | null, text: string, use: (name: string) => void)}
   {const next = $derived(another(kind, text))}
   {#if next !== null}
@@ -301,6 +320,7 @@
     <div class="line">
       <span class="name" title="The name of the file">{file}</span>
       {@render kindSelect(file, fileKind, null)}
+      {@render underliner(file)}
     </div>
   {/if}
   {#each main as kind (kind)}
@@ -318,6 +338,7 @@
         onkeydown={onEnter}
         onchange={(e) => void setMain(e.currentTarget, kind)}
       />
+      {#if text !== ""}{@render underliner(text)}{/if}
     </div>
     {#if kind === FULL && text !== ""}
       {@render switcher(kind, text, (name) => void change(withName(rows, kind, name, context)))}
@@ -353,6 +374,7 @@
           onkeydown={onEnter}
           onchange={(e) => void setOther(e.currentTarget, at, row.kind)}
         />
+        {@render underliner(row.name ?? "")}
         <button
           type="button"
           class="drop when"
@@ -499,5 +521,15 @@
     margin: 0;
     overflow-wrap: anywhere;
     color: var(--muted);
+  }
+
+  .underliner {
+    text-decoration: none;
+    opacity: 0.45;
+  }
+
+  .underliner[aria-pressed="true"] {
+    text-decoration: underline dotted;
+    opacity: 1;
   }
 </style>
