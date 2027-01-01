@@ -612,7 +612,7 @@
   });
 
   /** What a half shows, as one value. */
-  const shows = (tab: TabState | null): string => (tab ? `${tab.id}:${tab.folder ?? ""}` : "");
+  const shows = (tab: TabState | null): string => (tab ? `${tab.id}:${tab.view ?? ""}:${tab.folder ?? ""}` : "");
 
   /** Each on its own, so that none hides that a file is not being saved. */
   function messagesOf(half: HalfName) {
@@ -973,7 +973,10 @@
                   zoom={settings.zoom}
                   moments={projectsState.project?.moments ?? []}
                   lookUp={lookUpLinks}
-                  onopen={(path, across) => void projects?.openAt(path, across)}
+                  onopen={async (path, across, to) => {
+                    if (path !== place) await projects?.openAt(path, across);
+                    await textLinks?.showPlace(path, to);
+                  }}
                   onedit={() => void goToDetails()}
                   onnotes={() => void tabs?.showTextOf(shown.id)}
                 />
@@ -986,14 +989,14 @@
               <div class="view-head">
                 <h2>{nameOf(shown.file)}</h2>
                 <button type="button" title={DETAILS.keys[0]} onclick={() => void tabs?.showDetails(shown.id)}
-                  >{isEntry(shown.file.path ?? "") ? "Show the profile" : "Show the text"}</button
+                  >{shown.notes ? "Show the notes" : isEntry(shown.file.path ?? "") ? "Show the profile" : "Show the text"}</button
                 >
               </div>
               {@render details(shown, `view-${half}`)}
             </ViewPage>
           {/key}
         {/if}
-        {#if shown?.notes && !focusMode}
+        {#if shown?.notes && !shown.view && !focusMode}
           <div class="notes-head">
             <span>Notes of {nameOf(shown.file)}</span>
             <button type="button" onclick={() => void tabs?.showProfile(shown.id)}>Show the profile</button>

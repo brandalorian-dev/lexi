@@ -51,8 +51,8 @@ An entry of any type opens in the main pane as a **profile**, which is only to r
 - **Always as of now.** "As of" in the form changes only the form.
 - **A minor character** has the sections of a major one, so that a field it took from there stands in its place.
 - **"Edit the details"** goes to the form in the Information pane, and the names of other entries lead to them.
-- **Notes** are the text of the file, with its formatting and its links. "Edit the notes" shows that text on the usual page, and "Show the profile" leads back. Whoever wrote on the page before finds it all there. If a text has only headings, such as those that older versions of Lexi put there, the profile leaves them out.
-- **A link to a heading** in an entry, such as `[[Mara Voss#Youth]]`, goes to the notes.
+- **Notes** are the text of the file, with its formatting and its links. "Edit the notes" shows that text on the usual page, and "Show the profile" leads back. "Details in a tab" leads back to whichever of the two was there. Whoever wrote on the page before finds it all there. If a text has only headings, such as those that older versions of Lexi put there, the profile leaves them out.
+- **A link to a heading** in an entry, such as `[[Mara Voss#Youth]]`, goes to the notes, also from the notes on a profile.
 
 ### 2.2 Minor character
 
@@ -194,7 +194,7 @@ The first three are always there. The others are in the menu "Add a name", in th
 - **D8. A built name is saved as ordinary text** and follows its parts: if the family name changes, so does the full name. One that you type yourself stays as you typed it, and a button brings back the built one. The file then holds every name in readable form, for Obsidian as well.
 - **D9. The order of names** is chosen for each character by choosing the pattern. A new character always starts with the given name first (owner's decision, 2026-12-31). Two buttons change that: "Use “Voss Mara”" changes the order in the full name, and "Swap given and family name" is for a file whose name has the family name first.
 - **D10. Joining:** a suffix that begins with a hyphen follows directly (Mara-san). Qualifications follow after a comma (Mara Voss, PhD). All others follow after a space.
-- **D11. Taking a name apart:** a new character called "Mara Anne Voss" gets the given name Mara, the middle name Anne and the family name Voss at once, without a question (owner's decision, 2026-12-31). Titles Lexi knows are recognized, and small words stay with the family name (van der Berg). A file that was not made in Lexi gets the same as a suggestion, and nothing is written until you accept it.
+- **D11. Taking a name apart:** a new character called "Mara Anne Voss" gets the given name Mara, the middle name Anne and the family name Voss at once, without a question (owner's decision, 2026-12-31). Titles Lexi knows are recognized, and small words stay with the family name (van der Berg). A name that begins with a word such as "The" or "Old", as in "The Stranger", is not taken apart (Claude's choice): "The" would be underlined in every text. A file that was not made in Lexi gets the same as a suggestion, and nothing is written until you accept it.
 
 ### 3.4 Own kinds of names
 

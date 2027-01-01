@@ -378,6 +378,11 @@
     }
     onfollow();
     await projects?.openBeside(path);
+    await showPlace(path, place);
+  }
+
+  /** Goes to a heading, such as `#Youth`, in a file that shows. */
+  export async function showPlace(path: string, place: string): Promise<void> {
     if (place === "") return;
     // A heading is in the text, and an entry shows its profile.
     for (const { active } of tabs.halves) {

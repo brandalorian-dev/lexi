@@ -90,6 +90,13 @@ describe("another name for the file", () => {
     expect(withOwnName(guild)).toBe(guild);
   });
 
+  it("keeps the order that the name had, whatever most others have", () => {
+    const given = entry("Mara Voss", MARA, {}, { familyFirst: true });
+    expect(correct(given, "Nora Hale").rows).toEqual(expect.arrayContaining(["given name: Nora", "family name: Hale"]));
+    const family = entry("Voss Mara", MARA);
+    expect(correct(family, "Hale Nora").rows).toEqual(expect.arrayContaining(["given name: Nora", "family name: Hale"]));
+  });
+
   it("takes one word as the given name", () => {
     const one = correct(entry("Mara", [{ name: "Voss", kind: "family name" }, { name: "Mara Voss", kind: "full name" }], WORDS), "Nora");
     expect(one.say).toMatchObject({ Mara: "Nora", "Mara Voss": "Nora Voss" });

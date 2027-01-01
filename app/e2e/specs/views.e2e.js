@@ -131,6 +131,12 @@ describe("The details in a tab", () => {
     await become(row, `start [Mara Voss] ${DETAILS}`);
     await expect(editor()).toHaveText("Keeps the light.");
     await become(focused, "Document");
+    // The details lead back to the notes, as the button says.
+    await press(Key.F9, { shift: true });
+    await $(".view-head button").waitForExist();
+    await expect($(".view-head button")).toHaveText("Show the notes");
+    await $(".view-head button").click();
+    await expect(editor()).toHaveText("Keeps the light.");
   });
 
   it("stand next to the text in the other half", async () => {

@@ -20,21 +20,35 @@
 
   let { id, text, one, hint, disabled, ontake }: Props = $props();
 
-  /** The lines that show. An empty one stays until the user leaves it, and is not in the text. */
-  let lines: readonly string[] = $state.raw([]);
-  const textOf = (lines: readonly string[]): string => linesOf(lines.join("\n")).join("\n");
+  interface Line {
+    /** Stays with it while others come and go: the focus and a click are about one line. */
+    readonly key: number;
+    readonly text: string;
+  }
+
+  let keys = 0;
+  const line = (text: string): Line => ({ key: keys++, text });
+
+  /** The lines that show. Empty ones stay until the user leaves all of them, and are not in the text. */
+  let lines: readonly Line[] = $state.raw([]);
+  const textOf = (lines: readonly Line[]): string => linesOf(lines.map((l) => l.text).join("\n")).join("\n");
+  let list: HTMLElement | undefined = $state();
   let adder: HTMLButtonElement | undefined = $state();
   let before: string | undefined;
+  /** A mouse button is down on one of them, and the click is still to come. */
+  let isPressed = false;
 
   $effect.pre(() => {
     const now = linesOf(text);
     // Another one is not what has just been typed here.
-    if (now.join("\n") !== untrack(() => textOf(lines))) lines = now;
+    untrack(() => {
+      if (now.join("\n") !== textOf(lines)) lines = now.map((text, i) => ({ key: lines[i]?.key ?? keys++, text }));
+    });
   });
 
   const lineId = (at: number): string => `${id}-${at}`;
 
-  async function take(next: readonly string[]): Promise<boolean> {
+  async function take(next: readonly Line[]): Promise<boolean> {
     const was = lines;
     // Together with the document, or the user would be in another line.
     lines = next;
@@ -44,27 +58,30 @@
     return done;
   }
 
-  const set = (at: number, typed: string): Promise<boolean> =>
-    take(lines.flatMap((line, i) => (i !== at ? [line] : typed.trim() === "" ? [""] : linesOf(typed))));
+  /** What was typed can have several lines, if it was pasted. */
+  function set(key: number, typed: string): Promise<boolean> {
+    const [first = "", ...more] = linesOf(typed);
+    return take(lines.flatMap((l) => (l.key === key ? [{ key, text: first }, ...more.map(line)] : [l])));
+  }
 
   async function add(): Promise<void> {
-    if (lines.at(-1) !== "") lines = [...lines, ""];
+    if (lines.at(-1)?.text !== "") lines = [...lines, line("")];
     await tick();
     document.getElementById(lineId(lines.length - 1))?.focus();
   }
 
-  async function drop(at: number): Promise<void> {
-    await take(lines.filter((_, i) => i !== at));
+  async function drop(key: number): Promise<void> {
+    await take(lines.filter((l) => l.key !== key && l.text !== ""));
     await tick();
     adder?.focus();
   }
 
   /** Enter goes on with the next line. */
   function onKey(e: KeyboardEvent, at: number): void {
-    if (isInputMethodKey(e) || e.key !== "Enter") return;
+    const field = e.target;
+    if (!(field instanceof HTMLTextAreaElement) || isInputMethodKey(e) || e.key !== "Enter") return;
     e.preventDefault();
     e.stopPropagation();
-    const field = e.target as HTMLTextAreaElement;
     if (field.value.trim() === "") return;
     const next = document.getElementById(lineId(at + 1));
     // Leaving it takes it over.
@@ -75,27 +92,36 @@
     }
   }
 
-  function onLeave(e: FocusEvent & { currentTarget: HTMLElement }): void {
-    const to = e.relatedTarget;
-    if (!(to instanceof Node) || !e.currentTarget.contains(to)) before = undefined;
-    // Once what was typed has been taken.
+  /** Takes the empty lines away once the user has left, and what was typed has been taken. */
+  function tidySoon(): void {
     setTimeout(() => {
-      const focused = document.activeElement?.id;
-      if (lines.some((line, i) => line === "" && lineId(i) !== focused)) lines = lines.filter((line, i) => line !== "" || lineId(i) === focused);
+      if (isPressed || list?.contains(document.activeElement)) return;
+      before = undefined;
+      if (lines.some((l) => l.text === "")) lines = lines.filter((l) => l.text !== "");
     });
+  }
+
+  function onRelease(): void {
+    if (!isPressed) return;
+    // The click comes first.
+    isPressed = false;
+    tidySoon();
   }
 </script>
 
-<div class="lines" onfocusin={() => (before ??= text)} onfocusout={onLeave}>
-  {#each lines as line, at (at)}
+<svelte:window onpointerup={onRelease} onpointercancel={onRelease} />
+
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="lines" bind:this={list} onfocusin={() => (before ??= text)} onfocusout={tidySoon} onpointerdown={() => (isPressed = true)}>
+  {#each lines as line, at (line.key)}
     <!-- Only Enter, which would make a new line in the field. -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="one" onkeydowncapture={(e) => onKey(e, at)}>
-      <GrowingField id={lineId(at)} label={`${one} ${at + 1}`} rows={1} text={line} {hint} {disabled} ontake={(typed) => set(at, typed)} />
-      <button type="button" class="drop" aria-label={`Remove ${one.toLowerCase()} ${at + 1}`} title="Remove" {disabled} onclick={() => void drop(at)}>×</button>
+      <GrowingField id={lineId(at)} label={`${one} ${at + 1}`} rows={1} text={line.text} {hint} {disabled} ontake={(typed) => set(line.key, typed)} />
+      <button type="button" class="drop" aria-label={`Remove ${one.toLowerCase()} ${at + 1}`} title="Remove" {disabled} onclick={() => void drop(line.key)}>×</button>
     </div>
   {/each}
-  {#if lines.at(-1) !== ""}
+  {#if lines.at(-1)?.text !== ""}
     <button type="button" class="more" {id} {disabled} bind:this={adder} onclick={() => void add()}>+ {one}</button>
   {/if}
 </div>

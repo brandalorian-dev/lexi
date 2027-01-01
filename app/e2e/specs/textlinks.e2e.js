@@ -217,24 +217,40 @@ describe(`Links in the text of the ${page} half`, () => {
 
   it("go to a heading far down in the file", async () => {
     const text = fs.readFileSync(path.join(major, "Mara Voss.md"), "utf8");
-    fs.writeFileSync(path.join(major, "Mara Voss.md"), `${text}\n${"Waves.\n\n".repeat(80)}# Late years\n\nInland.\n`);
+    fs.writeFileSync(path.join(major, "Tamsin Grey.md"), `${"Wind.\n\n".repeat(80)}# Past\n\nCalm.\n`);
+    fs.writeFileSync(path.join(major, "Mara Voss.md"), `${text}\n[[#Late years]] [[Tamsin Grey#Past]]\n\n${"Waves.\n\n".repeat(80)}# Late years\n\nInland.\n`);
     await clear();
     await type("[[Mara Voss#Late years]] ");
     await expectMarkdown("[[Mara Voss#Late years]]\n");
-    const shows = () =>
-      browser.execute(() => {
-        const heading = Array.from(document.querySelectorAll(".editor h1")).find((h) => h.textContent === "Late years");
+    const shows = (name = "Late years") =>
+      browser.execute((name) => {
+        const heading = Array.from(document.querySelectorAll(".editor h1")).find((h) => h.textContent === name);
         const box = heading?.getBoundingClientRect();
         return Boolean(box && box.height > 0 && box.top > 0 && box.bottom < innerHeight);
-      });
+      }, name);
     // Its profile shows it among the notes. The link leads to the text itself.
     await browser.waitUntil(() => browser.execute(() => Array.from(document.querySelectorAll("[data-view] .notes h1"), (h) => h.textContent).includes("Late years")));
     expect(await shows()).toBe(false);
     await clickWithCtrl(link("Mara Voss#Late years"));
-    await browser.waitUntil(shows);
+    await browser.waitUntil(() => shows());
     await press(Key.End);
     await type("!");
     await expectMarkdown("[[Mara Voss#Late years]] !\n");
+    // Back from the profile, the notes are where they were.
+    // (Not with the mouse, for which the driver would scroll.)
+    const pushed = (label) => browser.execute((l) => Array.from(document.querySelectorAll("button")).find((b) => b.textContent.trim() === l).click(), label);
+    await pushed("Show the profile");
+    await $("[data-view] .bar").waitForExist();
+    await pushed("Edit the notes");
+    await browser.waitUntil(() => shows());
+    // And from there by a link in them.
+    await $("button=Show the profile").click();
+    await $('[data-view] .notes .link[data-link="#Late years"][role=link]').click();
+    await browser.waitUntil(() => shows());
+    await $("button=Show the profile").click();
+    await $('[data-view] .notes .link[data-link="Tamsin Grey#Past"][role=link]').click();
+    await browser.waitUntil(() => shows("Past"));
+    await $('//*[@role="tab"][contains(., "start")]').click();
   });
 
   it("show a character as of the moment of the scene", async () => {

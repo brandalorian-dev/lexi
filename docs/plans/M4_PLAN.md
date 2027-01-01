@@ -426,6 +426,8 @@ The owner fills the Compendium of a real project from step 5 on, and links and r
 
 **How the profile is built** (Claude): the tab of an entry has its text as before, and `Tabs` shows a view in place of it (`"profile"`) until the user goes to the notes, which holds while the tab is open. An undo that changes the text shows the notes. When a file moves into the Compendium or out of it, its tab follows. `profile.ts` lays the page out from the same lists as the form, and `ProfilePage.svelte` shows it.
 
+**A character that nothing links to** is renamed without a question, as before. Its given and family name now follow the file, because a new character has them in its header (Claude). The order of the new name is that of the old one, whatever most characters of the project have.
+
 **Speed with the profile** (Claude, 2026-12-31): the notes are drawn just after the rest, because a text that is open while its folder moves into the Compendium becomes notes. Without that, such a move took 8 ms more. With it, the first move of a folder takes 88 to 104 ms, against 90 to 99 ms before the profile, measured in turns. So it stays close to its limit of 100 ms. One rename with text that is not saved yet took 152 ms, and 17 others 77 to 111 ms (before the profile: 80 to 104). The details of the entry that 212 files link to show within 70 ms.
 
 ### 5.2 Budgets

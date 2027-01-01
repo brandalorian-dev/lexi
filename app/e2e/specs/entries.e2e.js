@@ -339,7 +339,30 @@ describe("The form of an entry", () => {
     await become(focused, "details-field-Goals-2");
     await $("[data-view] h1").click();
     await become(() => labelled("Story").$$("textarea").length, 2);
+    // One that was just emptied goes alone, although it is no longer in the text.
+    await $("#details-field-Goals-0").click();
+    await press("a", { ctrl: true });
+    await press(Key.Backspace);
     await labelled("Remove goal 1").click();
+    await has("Mara Voss", "  Goals: To find Tom\n");
+    await become(() => labelled("Story").$$("textarea").length, 1);
+    // Into another line, the focus stays there while the empty one waits.
+    await labelled("Story").$("button=+ Goal").click();
+    await type("To win");
+    await $("#details-field-Goals-0").click();
+    await press("a", { ctrl: true });
+    await press(Key.Backspace);
+    await $("#details-field-Goals-1").click();
+    await press(Key.End);
+    await type(" soon");
+    await has("Mara Voss", "  Goals: To win soon\n");
+    await $("#details-field-Goals-0").click();
+    await type("To find Tom");
+    await has("Mara Voss", "  Goals: |-\n    To find Tom\n    To win soon\n");
+    await $("#details-field-Goals-1").click();
+    await press(Key.Tab);
+    await become(() => browser.execute(() => document.activeElement?.getAttribute("aria-label")), "Remove goal 2");
+    await press(Key.Enter);
     await has("Mara Voss", "  Goals: To find Tom\n");
   });
 
@@ -372,10 +395,27 @@ describe("The form of an entry", () => {
     await press(Key.Enter);
     await become(mainNames, "Ada / Teal / Ada Mary Teal");
     await has("Ada Mary Teal", "names:\n  - kind: full name\n  - name: Ada\n    kind: given name\n  - name: Mary\n    kind: middle name\n  - name: Teal\n    kind: family name\n---\n");
+    // Nothing links to it: its names follow without a question.
+    await item("Ada Mary Teal").click();
+    await press(Key.F2);
+    await field().waitForExist();
+    await press("a", { ctrl: true });
+    await type("Ida Mary Reed");
+    await press(Key.Enter);
+    await become(mainNames, "Ida / Reed / Ida Mary Reed");
+    await has("Ida Mary Reed", "  - name: Ida\n    kind: given name\n");
+    // A name of no kind shows on the page too.
+    fs.writeFileSync(entry("Ida Mary Reed"), read("Ida Mary Reed").replace("names:\n", "names:\n  - name: Sparrow\n"));
+    await become(async () => (await profile()).includes("Name, Sparrow"), true);
     await detail("Swap given and family name").click();
-    await become(mainNames, "Teal / Ada / Ada Mary Teal");
+    await become(mainNames, "Reed / Ida / Ida Mary Reed");
     await item("Mara Voss").click();
     await become(mainNames, "Mara / Voss / Mara Voss");
+    // Giving up a new file leads back to the page.
+    await press("n", { ctrl: true });
+    await field().waitForExist();
+    await press(Key.Escape);
+    await become(() => browser.execute(() => document.activeElement?.getAttribute("aria-label")), "Profile of Mara Voss");
   });
 
   it("has relationships with notes that show on both sides", async () => {

@@ -165,10 +165,13 @@ export function rowsAfterFile(rows: readonly NameRow[], context: NameContext, na
   const isImplied = kind === null && nameOf(rows, GIVEN, context) === old;
   const isOneWord = (text: string): boolean => !/\s/.test(text);
   const isPart = isSame(kind, GIVEN) || isImplied;
+  // The order that its own name has goes before that of most others.
+  const begins = (kind: string): boolean => nameOf(rows, kind, context) !== "" && old.startsWith(`${nameOf(rows, kind, context)} `);
+  const order = !begins(GIVEN) && (begins(FAMILY) || familyFirst);
   if (!isCharacter || !(isSame(kind, FULL) || (isPart && !isOneWord(name)))) return settled(rows, rows, context, now);
   let next: NameRow[] = rows.map((r) => (r.name === null && r.kind !== null && isCurrent(r) ? { ...r, name: old } : r));
   if (isImplied) next.push({ from: -1, name: old, kind: GIVEN });
-  for (const part of partsOfName(name, familyFirst)) {
+  for (const part of partsOfName(name, order)) {
     const isKnown = next.some((r) => isCurrent(r) && isSame(r.kind, part.kind));
     if (isKnown || part.kind === GIVEN || part.kind === FAMILY) next = withName(next, part.kind ?? "", part.name ?? "", now);
   }

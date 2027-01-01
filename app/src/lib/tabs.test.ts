@@ -142,6 +142,12 @@ describe("the profile of an entry", () => {
     expect(shownAs(t)).toBe("details false -");
     await t.tabs.showDetails();
     expect([t.row(), shownAs(t)]).toEqual(["a.md [b.md] b.md", "profile false -"]);
+    // From the notes they lead back to the notes, and say so.
+    await t.tabs.showProfile(id, true);
+    await t.tabs.showDetails();
+    expect(shownAs(t)).toBe("details true -");
+    await t.tabs.showDetails();
+    expect(shownAs(t)).toBe("null true text of b");
   });
 
   it("comes and goes with the place of the file", async () => {

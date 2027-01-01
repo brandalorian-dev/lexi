@@ -1359,16 +1359,25 @@ export class Projects {
     const done =
       entry && hasLinks(entry.into)
         ? await this.renameLinked(entry, name)
-        : await this.change(
-            [item.path],
-            (root, [path = ""], names) => this.backend.rename(root, path, name, names),
-            (done, { items }) => `Renamed ${item.name} to ${findItem(items, done.moved[0]?.[1] ?? "")?.name ?? name}`,
-            { naming: null },
-          );
+        : await this.renameAlone(item, entry, name);
     // Without it the user cancelled, and the name is still there to go on with.
     const { naming } = this.state;
     if (!done && naming) this.set({ naming: { ...naming, asked: naming.asked + 1 } });
     else if (!away) this.focusTree();
+  }
+
+  /** Renames what nothing links to. The names of an entry that say what its file was called follow. */
+  private renameAlone(item: ProjectItem, found: LinkedEntry | null, name: string): Promise<Done | null> {
+    const said: Said = (done, { items }) => `Renamed ${item.name} to ${findItem(items, done.moved[0]?.[1] ?? "")?.name ?? name}`;
+    const then = { naming: null };
+    if (found) {
+      const entry = withOwnName(found);
+      const rows = rowsAfterFile(nameRowsOf(entry.names), contextOf(entry), name);
+      if (JSON.stringify(rows) !== JSON.stringify(nameRowsOf(found.names))) {
+        return this.changeEntries({ rename: [item.path, name] }, [{ path: item.path, names: rows, links: "keep" }], said, then);
+      }
+    }
+    return this.change([item.path], (root, [path = ""], names) => this.backend.rename(root, path, name, names), said, then);
   }
 
   // Entries that get another name (M4_PLAN 3.4)

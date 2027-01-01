@@ -232,6 +232,9 @@ describe("the names of a new character", () => {
     expect(made("Captain Mara Voss")).toBe("formal rank: Captain, given name: Mara, family name: Voss, full name: Mara Voss");
     // One word counts as the given name without being written down.
     expect(made("Mara")).toBe("");
+    // "The" would be underlined in every text.
+    expect(["The Stranger", "the Queen Mother", "Old Tom"].map(made)).toEqual(["", "", ""]);
+    expect(made("Theo Voss")).toContain("given name: Theo");
   });
 
   it("can be swapped, and the full name stays", () => {
@@ -252,5 +255,12 @@ describe("the names of a new character", () => {
       const after = withSwapped(rowsOf(names), context);
       expect([nameOf(after, "given name", context), nameOf(after, "family name", context)]).toEqual(["Mara", "Voss"]);
     }
+  });
+
+  it("can be swapped with what is built from the name of the file", () => {
+    const context: NameContext = { file: "Mara", isCharacter: true, kinds: KINDS, familyFirst: false };
+    const names = [{ name: "Voss", kind: "family name" }, { name: "Red", kind: "nickname" }, { name: "Red Voss", kind: "full nickname" }];
+    const after = withSwapped(rowsOf(names), context);
+    expect(nameOf(after, "full nickname", context)).toBe("Red Mara");
   });
 });

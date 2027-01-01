@@ -7,6 +7,7 @@
   import type { DetailedDocument } from "./editor/document";
   import { BLOCK_ATTR, LINK_ATTR, renderBlock } from "./editor/render";
   import type { BlockData, HeaderLink, MetadataData } from "./engine";
+  import { placeIn } from "./links";
   import { historyOf, timesText } from "./moments";
   import { isCurrent } from "./names";
   import { hasNotes, profileOf, type ProfileField } from "./profile";
@@ -22,7 +23,8 @@
     zoom: number;
     moments: readonly string[];
     lookUp: (path: string, targets: readonly string[]) => Promise<Lookup | null>;
-    onopen: (path: string, across: boolean) => void;
+    /** `place` is a heading, such as `#Youth`, or empty. */
+    onopen: (path: string, across: boolean, place: string) => void;
     /** Goes to the form. */
     onedit: () => void;
     /** Goes to the text of the file. */
@@ -73,8 +75,8 @@
   const links = $derived.by((): FileLinks | null => (known ? linksOf(path, known.links, known.texts, known.lookup) : null));
   const relations = $derived(links?.relations ?? []);
   const names = $derived(metadata?.names ?? []);
-  /** Those that hold now, but for one that only says again what stands above. */
-  const current = $derived(names.filter((n) => isCurrent(n) && n.kind !== null));
+  /** Those that hold now. The name of the file, if it is of no kind, only says again what stands above. */
+  const current = $derived(names.filter((n) => isCurrent(n) && (n.kind !== null || n.name !== null)));
   const showsNames = $derived(current.some((n) => (n.name ?? name) !== name));
   const parts = $derived(form === null ? [] : profileOf(form, metadata?.fields ?? []));
   const past = $derived(
@@ -96,12 +98,12 @@
 
   const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
-  /** The files that the links in the notes lead to, by what these say. */
+  /** The files that the links in the notes lead to, by the names in these. */
   const leads = $derived.by(() => {
-    const all = new Map<string, ProjectFile>();
+    const all = new Map<string, string>();
     for (const [i, text] of (known?.texts ?? []).entries()) {
-      const file = known?.lookup.targets[(known?.links.length ?? 0) + i]?.file;
-      if (file && isShowable(file)) all.set(text, file);
+      const to = known?.lookup.targets[(known?.links.length ?? 0) + i];
+      if (to?.leads === "to" && isShowable(to.file)) all.set(text, to.file.path);
     }
     return all;
   });
@@ -115,13 +117,17 @@
     });
     for (const block of blocks) {
       for (const link of block.querySelectorAll<HTMLElement>(`.link:not(.web)[${LINK_ATTR}]`)) {
-        const file = leads.get(link.getAttribute(LINK_ATTR) ?? "");
-        if (!file) continue;
+        const target = link.getAttribute(LINK_ATTR) ?? "";
+        const place = placeIn(target);
+        const name = target.slice(0, target.length - place.length).trim();
+        // One without a name is a place in this file.
+        const to = name === "" ? path : leads.get(name);
+        if (to === undefined) continue;
         link.setAttribute("role", "link");
         link.tabIndex = 0;
-        link.onclick = (e) => onopen(file.path, e.ctrlKey || e.metaKey);
+        link.onclick = (e) => onopen(to, e.ctrlKey || e.metaKey, place);
         link.onkeydown = (e) => {
-          if (e.key === "Enter") onopen(file.path, e.ctrlKey || e.metaKey);
+          if (e.key === "Enter") onopen(to, e.ctrlKey || e.metaKey, place);
         };
       }
     }
@@ -131,7 +137,7 @@
 
 {#snippet file(to: ProjectFile)}
   {#if isShowable(to)}
-    <button type="button" class="file" title={`Open ${to.path}. With Ctrl, in the other half of the window`} onclick={(e) => onopen(to.path, e.ctrlKey || e.metaKey)}
+    <button type="button" class="file" title={`Open ${to.path}. With Ctrl, in the other half of the window`} onclick={(e) => onopen(to.path, e.ctrlKey || e.metaKey, "")}
       >{to.name}</button
     >
   {:else}
@@ -186,7 +192,7 @@
       <h2>Names</h2>
       <dl>
         {#each current as n, i (i)}
-          <dt>{capital(n.kind ?? "")}</dt>
+          <dt>{capital(n.kind ?? "name")}</dt>
           <dd>{n.name ?? name}{#if n.after}<span class="muted"> ({timesText(n)})</span>{/if}</dd>
         {/each}
       </dl>

@@ -619,6 +619,23 @@ describe("an entry that something links to", () => {
     expect(t.disk.files.has(`/Saga/${MARA}`)).toBe(true);
   });
 
+  it("gets its names corrected without a question if nothing links to it", async () => {
+    const t = await open();
+    const names = [{ name: null, kind: "full name" }, { name: "Mara", kind: "given name" }, { name: "Vos", kind: "family name" }];
+    const alone = { words: [], relationships: 0, assignments: 0, files: 0 };
+    t.entries.set(MARA, { ...linked(MARA, names, []), name: "Mara Vos", into: alone });
+    await t.rename("Nora Voss");
+    expect(t.namesAsked).toEqual([]);
+    const now = [{ name: null, kind: "full name" }, { from: 1, name: "Nora", kind: "given name" }, { from: 2, name: "Voss", kind: "family name" }];
+    expect(t.changedEntries).toMatchObject([[{ rename: [MARA, "Nora Voss"] }, [{ path: MARA, names: now, links: "keep" }]]]);
+    expect(t.state()).toMatchObject({ naming: null, last: { text: "Renamed Mara to Nora Voss" } });
+    // One whose names do not follow is only renamed.
+    const u = await open();
+    u.entries.set(MARA, { ...linked(MARA, [{ name: "Red", kind: "nickname" }], []), into: alone });
+    await u.rename("Nora");
+    expect([u.changedEntries, u.disk.files.has("/Saga/Compendium/Nora.md")]).toEqual([[], true]);
+  });
+
   it("stays as it was if the user cancels, with the name to go on with", async () => {
     const t = await open();
     await t.rename("Nora");

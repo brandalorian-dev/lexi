@@ -254,11 +254,11 @@ export function withSwapped(rows: readonly NameRow[], context: NameContext): Nam
   const first = (kind: string): NameRow | undefined => rows.find((r) => isCurrent(r) && isSame(r.kind, kind));
   const [a, b] = [first(GIVEN), first(FAMILY)];
   // One of them can be the name of the file, which then only is of the other kind.
-  if (!a || !b || a.name === null || b.name === null) {
-    const other = (r: NameRow): NameRow => (r === a ? { ...r, kind: FAMILY } : r === b ? { ...r, kind: GIVEN } : r);
-    return (a ? [...rows] : withFileKind(rows, FAMILY)).map(other);
-  }
-  const next = rows.map((r) => (r === a ? { ...r, name: family } : r === b ? { ...r, name: given } : r));
+  const isFile = !a || !b || a.name === null || b.name === null;
+  const other = (r: NameRow): NameRow => (r === a ? { ...r, kind: FAMILY } : r === b ? { ...r, kind: GIVEN } : r);
+  const next = isFile
+    ? (a ? [...rows] : withFileKind(rows, FAMILY)).map(other)
+    : rows.map((r) => (r === a ? { ...r, name: family } : r === b ? { ...r, name: given } : r));
   // As one that was typed, the full name does not follow.
   return settled(rows.filter((r) => !isSame(r.kind, FULL)), next, context);
 }
@@ -273,7 +273,8 @@ const FULL_KIND: NameKind = {
 
 /**
  * The names that a new character gets from that of its file, the given name first (owner's
- * decision, 2026-12-31). Empty if it has only one word, which counts as the given name.
+ * decision, 2026-12-31). Empty if it has only one word, which counts as the given name, or
+ * if it cannot be taken apart.
  */
 export function namesForNew(file: string, titleKind: (title: string) => string | null): NameRow[] {
   const parts = takeApart(file, titleKind);
@@ -339,6 +340,8 @@ export function withKept(rows: readonly NameRow[], { old, by }: Replaced, until:
 
 /** Words that belong to the family name after them. */
 const SMALL = new Set("van von der den de del della di da do dos du la le al el bin ibn ben bint ten ter zu zum zur af av of".split(" "));
+/** What begins a name that is no given name, as in "The Stranger" or "Old Tom": it stands in every text. */
+const COMMON = new Set("the a an my our his her their your old young little big".split(" "));
 const GENERATION = /^(sr\.?|jr\.?|ii|iii|iv|v)$/i;
 
 /**
@@ -349,7 +352,7 @@ export function takeApart(name: string, titleKind: (title: string) => string | n
   const parts: NameEntry[] = [];
   const [main = "", ...after] = name.split(",").map((part) => part.trim());
   let words = main.split(/\s+/).filter((word) => word !== "");
-  if (words.length < 2) return [];
+  if (words.length < 2 || COMMON.has(words[0]?.toLowerCase() ?? "")) return [];
   const suffixes: NameEntry[] = [];
   for (const part of after.filter((p) => p !== "")) {
     suffixes.push({ name: part, kind: GENERATION.test(part) ? "generational suffix" : "professional qualifications" });

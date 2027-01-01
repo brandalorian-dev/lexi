@@ -1293,7 +1293,7 @@ export class Tabs<D extends TabDocument> {
           id: t.id,
           half: t.half,
           view: this.viewOf(t),
-          notes: t.view === null && t.notes && this.hasProfile(t),
+          notes: t.view !== "cards" && t.text.notes && this.hasProfile(t.text),
           folder: t.view === "cards" ? t.folder : null,
           file: t.text?.state ?? NO_FILE,
           temporary: t.temporary,
