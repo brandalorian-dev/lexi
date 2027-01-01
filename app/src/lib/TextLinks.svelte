@@ -35,9 +35,11 @@
     askFolder: (asked: FolderQuestion) => void;
     /** Another file is about to show next to the page. */
     onfollow: () => void;
+    /** Shows the text of an entry in the place of its profile, in the tab with this id. */
+    onnotes: (id: number) => Promise<void>;
   }
 
-  let { views, stats, tabs, project, projects, indexed, underlines, ask, askFolder, onfollow }: Props = $props();
+  let { views, stats, tabs, project, projects, indexed, underlines, ask, askFolder, onfollow, onnotes }: Props = $props();
 
   const HALVES = [0, 1] as const;
   const LIST = "link-list";
@@ -377,6 +379,10 @@
     onfollow();
     await projects?.openBeside(path);
     if (place === "") return;
+    // A heading is in the text, and an entry shows its profile.
+    for (const { active } of tabs.halves) {
+      if (project && active?.view === "profile" && active.file.path && placeInProject(project.root, active.file.path) === path) await onnotes(active.id);
+    }
     for (const half of HALVES) if (pathIn(half) === path) views?.[half].showHeading(place);
   }
 

@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use lexi_core::markdown::{HeaderProblem, HeaderStyle};
+use lexi_core::metadata::Name;
 use lexi_core::style::Setting;
+use lexi_project::details::Form;
 use lexi_project::file::FileError;
 use lexi_project::index::Index;
 use lexi_project::operations::{Done, Notice, OperationError, Place, Undo, Work};
@@ -55,6 +57,8 @@ pub struct ItemData {
     path: String,
     kind: &'static str,
     fixed: bool,
+    /// It is an entry of the Compendium.
+    entry: bool,
     /// Those of a folder, as its abstract is.
     summary: Option<String>,
     tags: Vec<String>,
@@ -62,8 +66,9 @@ pub struct ItemData {
     problems: Vec<&'static str>,
 }
 
-impl From<Item> for ItemData {
-    fn from(item: Item) -> Self {
+impl ItemData {
+    /// Of an item in the project whose Compendium has this name.
+    fn new(item: Item, compendium: &str) -> Self {
         let name = item.shown_name().to_owned();
         let kind = match &item.content {
             Content::Folder(_) => "folder",
@@ -78,12 +83,15 @@ impl From<Item> for ItemData {
         Self {
             name,
             kind,
+            entry: kind == "text" && Form::of(&item.path, compendium).is_some(),
             path: item.path,
             fixed: item.fixed,
             problems: problems(&folder),
             summary: folder.summary,
             tags: folder.tags,
-            items: folder.items.into_iter().map(Self::from).collect(),
+            items: (folder.items.into_iter())
+                .map(|i| Self::new(i, compendium))
+                .collect(),
         }
     }
 }
@@ -152,7 +160,9 @@ impl ProjectData {
             moments: project.moments().to_vec(),
             style: project.style().into(),
             problems: problems(&tree),
-            items: tree.items.into_iter().map(ItemData::from).collect(),
+            items: (tree.items.into_iter())
+                .map(|i| ItemData::new(i, project.compendium()))
+                .collect(),
         }
     }
 }
@@ -469,7 +479,15 @@ pub fn create_project(
     })
 }
 
-/// Makes a file in `folder`, after the item `after` or as the last one.
+/// A part of the name of a new character (`NameEntry` in `names.ts`).
+#[derive(Debug, Deserialize)]
+pub struct PartData {
+    name: Option<String>,
+    kind: Option<String>,
+}
+
+/// Makes a file in `folder`, after the item `after` or as the last one. `parts` are those of
+/// its name, which count if it is a character.
 #[tauri::command(async)]
 pub fn create_project_file(
     indexes: State<'_, Indexes>,
@@ -478,10 +496,18 @@ pub fn create_project_file(
     name: &str,
     after: Option<String>,
     names: Vec<String>,
+    parts: Vec<PartData>,
 ) -> Result<DoneData, CommandError> {
     let place = after.map(Place::After);
+    let parts: Vec<Name> = (parts.into_iter())
+        .map(|PartData { name, kind }| Name {
+            name,
+            kind,
+            ..Name::default()
+        })
+        .collect();
     follow(&indexes, root, &names, |project| {
-        project.create_file(folder, name, place.as_ref())
+        project.create_named(folder, name, place.as_ref(), &parts)
     })
 }
 

@@ -8,6 +8,8 @@
 
   interface Props {
     id: string;
+    /** What it is called, if nothing else says so. */
+    label?: string;
     text: string;
     rows: number;
     disabled: boolean;
@@ -21,7 +23,7 @@
     ontake: (text: string, before: string) => Promise<boolean>;
   }
 
-  let { id, text, rows, disabled, hint = "", values = [], waits = false, ontake }: Props = $props();
+  let { id, label, text, rows, disabled, hint = "", values = [], waits = false, ontake }: Props = $props();
 
   const PAUSE_MS = 800;
   const OFFERED = 6;
@@ -124,6 +126,7 @@
 <div class="growing">
   <textarea
     {id}
+    aria-label={label}
     {rows}
     {disabled}
     placeholder={hint}

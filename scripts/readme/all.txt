@@ -16,7 +16,7 @@ What works
   Explorer, where you create, rename, reorder, move, archive and delete files
 - Writing: the usual formatting, find and replace in a file, tabs, two files
   side by side, a focus mode and a word count
-- A Compendium: forms for characters, settings, organizations, systems and
+- A Compendium: profiles of characters, settings, organizations, systems and
   themes, with several names, relationships, and what changes over the story
 - Links between files, which follow when a file is renamed or moved, and the
   names of your characters and places underlined in the text

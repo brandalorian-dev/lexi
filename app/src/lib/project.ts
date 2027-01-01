@@ -17,6 +17,8 @@ export interface ProjectItem {
   readonly kind: ItemKind;
   /** One of the folders every project has. */
   readonly fixed: boolean;
+  /** It is an entry of the Compendium, so its page is made from what is filled in (profile.ts). */
+  readonly entry: boolean;
   /** Its abstract, if it is a folder that has one. */
   readonly summary: string | null;
   /** Those of a folder. */

@@ -157,7 +157,7 @@ describe("The moments of a project", () => {
     await become(history, "Until Book 1: Occupation: Pilot");
     await has(entry("Mara"), "history:\n  - until: Book 1\n    fields:\n      Occupation: Pilot\n");
     // One step for each.
-    await editor().click();
+    await $("[data-view] h1").click();
     await press("z", { ctrl: true });
     await become(history, "");
     await become(value(OCCUPATION), "Captain");

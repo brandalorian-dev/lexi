@@ -247,6 +247,42 @@ export function withParts(rows: readonly NameRow[], parts: readonly NameEntry[],
   return settled(rows, [...rows, ...parts.map((p) => ({ ...p, from: -1 }))], context);
 }
 
+/** With the given and the family name in each other's place. The full name stays as it is. */
+export function withSwapped(rows: readonly NameRow[], context: NameContext): NameRow[] {
+  const [given, family] = [nameOf(rows, GIVEN, context), nameOf(rows, FAMILY, context)];
+  if (given === "" || family === "") return [...rows];
+  const first = (kind: string): NameRow | undefined => rows.find((r) => isCurrent(r) && isSame(r.kind, kind));
+  const [a, b] = [first(GIVEN), first(FAMILY)];
+  // One of them can be the name of the file, which then only is of the other kind.
+  if (!a || !b || a.name === null || b.name === null) {
+    const other = (r: NameRow): NameRow => (r === a ? { ...r, kind: FAMILY } : r === b ? { ...r, kind: GIVEN } : r);
+    return (a ? [...rows] : withFileKind(rows, FAMILY)).map(other);
+  }
+  const next = rows.map((r) => (r === a ? { ...r, name: family } : r === b ? { ...r, name: given } : r));
+  // As one that was typed, the full name does not follow.
+  return settled(rows.filter((r) => !isSame(r.kind, FULL)), next, context);
+}
+
+const FULL_KIND: NameKind = {
+  name: FULL,
+  heading: null,
+  usage: "built",
+  patterns: [`{${GIVEN}} {${FAMILY}}`, `{${FAMILY}} {${GIVEN}}`],
+  found: true,
+};
+
+/**
+ * The names that a new character gets from that of its file, the given name first (owner's
+ * decision, 2026-12-31). Empty if it has only one word, which counts as the given name.
+ */
+export function namesForNew(file: string, titleKind: (title: string) => string | null): NameRow[] {
+  const parts = takeApart(file, titleKind);
+  const isPlain = parts.every((p) => [GIVEN, FAMILY, "middle name"].includes(p.kind ?? ""));
+  // With a title or a nickname in it, it is not the full name.
+  const rows = isPlain && parts.length > 0 ? withFileKind([], FULL) : [];
+  return parts.length === 0 ? [] : withParts(rows, parts, { file, isCharacter: true, kinds: [FULL_KIND], familyFirst: false });
+}
+
 /**
  * What the file of a character is to be called: by the full name, or the given name if there
  * is no other. Null if it is called so already, or nothing says how.

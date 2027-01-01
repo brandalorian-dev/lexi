@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { browser, expect, $ } from "@wdio/globals";
-import { become, item, root, row } from "../explorer.js";
+import { become, field, item, root, row } from "../explorer.js";
 import { editor, Key, press, showPart, type } from "../helpers.js";
 
 const major = path.join(root, "Compendium", "Characters", "Major");
@@ -19,6 +19,14 @@ const has = (name, text) =>
     });
 const labelled = (label) => $(`.details [aria-label="${label}"]`);
 const detail = (text) => $(".details").$(`button=${text}`);
+/** The page of the entry, each part with its texts. */
+const profile = () =>
+  browser.execute(() =>
+    Array.from(document.querySelectorAll("[data-view] article > section"), (s) => {
+      const [heading, ...rest] = Array.from(s.querySelectorAll("h2, h3, h4, dt, dd, p, li"), (e) => e.textContent.trim());
+      return `${heading}: ${rest.join(", ")}`;
+    }).join("; "),
+  );
 
 /** The rows of a list, each with the values of its fields. */
 const rows = (label) =>
@@ -123,7 +131,7 @@ describe("The form of an entry", () => {
     await become(focused, "details-new-name");
     await type("Red");
     // Leaving the field counts too.
-    await editor().click();
+    await $("[data-view] h1").click();
     await has("Mara Voss", "  - name: Red\n    kind: nickname\n");
     await choose($("#details-add-name"), "full nickname");
     await become(() => rows("Other names"), "nickname / Red, full nickname / Red Voss");
@@ -308,21 +316,81 @@ describe("The form of an entry", () => {
     await become(mainNames, "Mara / Voss / Mara Voss");
   });
 
-  it("adds the headings that a page lacks", async () => {
-    await detail("Add headings to the page").click();
-    await has("Mara Voss", "Keeps the light.\n\n# Personality\n\n## Traits\n");
-    await expect(detail("Add headings to the page")).not.toBeExisting();
+  it("has lists to choose from, and fields with lines", async () => {
+    await choose($("#details-field-Gender"), "Female");
+    await has("Mara Voss", "  Gender: Female\n");
+    await choose($("#details-field-Gender"), "\n");
+    await become(() => browser.execute(() => document.activeElement?.getAttribute("aria-label")), "Gender, in your own words");
+    await type("Selkie");
+    await press(Key.Enter);
+    await has("Mara Voss", "  Gender: Selkie\n");
+    await choose($("#details-field-Gender"), "");
+    await browser.waitUntil(() => !read("Mara Voss").includes("Gender"), { timeout: 10_000 });
+    await labelled("Story").$("button").click();
+    await labelled("Story").$("button=+ Goal").click();
+    await become(focused, "details-field-Goals-0");
+    await type("To keep the light");
+    await press(Key.Enter);
+    await become(focused, "details-field-Goals-1");
+    await type("To find Tom");
+    await has("Mara Voss", "  Goals: |-\n    To keep the light\n    To find Tom\n");
+    // An empty one goes when it is left.
+    await press(Key.Enter);
+    await become(focused, "details-field-Goals-2");
+    await $("[data-view] h1").click();
+    await become(() => labelled("Story").$$("textarea").length, 2);
+    await labelled("Remove goal 1").click();
+    await has("Mara Voss", "  Goals: To find Tom\n");
+  });
+
+  it("shows on its page, with the text of the file as notes", async () => {
+    await become(
+      profile,
+      "Names: Full name, Mara Voss, Given name, Mara, Family name, Voss, Nickname, Red, Full nickname, Red Voss, House name, Mara of House Voss; " +
+        "Basic information: Occupation, Pilot; Appearance: ; Face: Hair color, Red; Outfits: Rags; Story: Goals, To find Tom; " +
+        "Relationships: Guards Tom; Notes: Keeps the light.",
+    );
+    await expect(editor()).not.toBeDisplayed();
+    const head = $("[data-view] .bar");
+    await head.$("button=Edit the details").click();
+    await become(focused, "details-names-main-given-name");
+    await head.$("button=Edit the notes").click();
+    await expect(editor()).toHaveText("Keeps the light.");
+    await press(Key.End, { ctrl: true });
+    await type(" Always.");
+    await has("Mara Voss", "Keeps the light. Always.\n");
+    await $(".notes-head button").click();
+    await become(async () => (await profile()).split("; ").at(-1), "Notes: Keeps the light. Always.");
+    await item("Mara Voss").click();
+  });
+
+  it("gives a new character its names", async () => {
+    await item("Mara Voss").click();
+    await press("n", { ctrl: true });
+    await field().waitForExist();
+    await type("Ada Mary Teal");
+    await press(Key.Enter);
+    await become(mainNames, "Ada / Teal / Ada Mary Teal");
+    await has("Ada Mary Teal", "names:\n  - kind: full name\n  - name: Ada\n    kind: given name\n  - name: Mary\n    kind: middle name\n  - name: Teal\n    kind: family name\n---\n");
+    await detail("Swap given and family name").click();
+    await become(mainNames, "Teal / Ada / Ada Mary Teal");
+    await item("Mara Voss").click();
+    await become(mainNames, "Mara / Voss / Mara Voss");
   });
 
   it("has relationships with notes that show on both sides", async () => {
     // A kind that Lexi does not know shows as it is written.
     await become(() => rows("Relationships"), "guards / Tom / as it says there");
+    await expect(labelled("Kind of the new relationship")).not.toBeExisting();
+    await detail("+ Relationship").click();
+    await become(focused, "details-relation-kind");
     await choose(labelled("Kind of the new relationship"), "sibling of");
     await labelled("Entry to relate this one to").click();
     await type("tam");
     await $("#details-related").$("[role=option]").waitForDisplayed();
     await press(Key.Enter);
     await has("Mara Voss", 'links:\n  - to: "[[Tamar]]"\n    kind: sibling of\n');
+    await expect(labelled("Kind of the new relationship")).not.toBeExisting();
     await labelled("Add a note about Tamar").click();
     await type("Has not spoken to her since");
     await press(Key.Enter);
@@ -344,6 +412,7 @@ describe("The form of an entry", () => {
   });
 
   it("takes own kinds of relationships", async () => {
+    await detail("+ Relationship").click();
     await choose(labelled("Kind of the new relationship"), "");
     await become(focused, "details-kind-name");
     await type("sworn to");
@@ -365,6 +434,7 @@ describe("The form of an entry", () => {
     await item("Organizations").click();
     await item("Harbor Guild").waitForExist();
     await item("Tamar").click();
+    // The fields for the next one are still there.
     await choose(labelled("Kind of the new relationship"), "member of");
     await labelled("Entry to relate this one to").click();
     // Only what one can be a member of is found.

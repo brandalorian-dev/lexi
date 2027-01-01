@@ -28,6 +28,7 @@
     withName,
     withParts,
     withRow,
+    withSwapped,
     withUnderline,
     type NameContext,
     type NameEntry,
@@ -349,6 +350,15 @@
     </div>
     {#if kind === FULL && text !== ""}
       {@render switcher(kind, text, (name) => void change(withName(rows, kind, name, context)))}
+      {#if [GIVEN, FAMILY].every((part) => nameOf(rows, part, context) !== "")}
+        <button
+          type="button"
+          class="more use"
+          title="If the family name stands first in the name of the file"
+          {disabled}
+          onclick={() => void onnames(withSwapped(rows, context))}>Swap given and family name</button
+        >
+      {/if}
     {/if}
   {/each}
   {#if parts.length > 0}

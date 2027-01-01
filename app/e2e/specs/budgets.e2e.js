@@ -330,9 +330,10 @@ async function linkInText() {
 async function typeAmongKeywords() {
   const folder = "Publications/Novel 1/Part 1";
   const texts = filesOf(folder).map((f) => fs.readFileSync(path.join(root, folder, f), "utf8").replace(/^---\n[^]*?\n---\n/, ""));
-  const long = "Compendium/Themes/Long.md";
+  // Not in the Compendium, where a file shows as a profile.
+  const long = "Research/Long.md";
   fs.writeFileSync(path.join(root, long), texts.join("\n").split(" ").slice(0, 50_000).join(" "));
-  await openFolders("Compendium/Themes");
+  await openFolders("Research");
   await browser.waitUntil(() => walk("find", long));
   await at(long).click();
   await browser.waitUntil(() => browser.execute(() => document.querySelector(".current .editor").textContent.length > 200_000));

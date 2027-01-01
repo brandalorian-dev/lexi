@@ -226,7 +226,7 @@ The form stands in Details, above the links. The page keeps the free text. A fie
 - **A file called by one word** counts as the given name, so "Mara" needs nothing filled in.
 - **The file's name** changes only when the button is clicked that offers it. Since step 5c that is one step, which the status bar takes back.
 - **A formal rank** is chosen or typed as "Captain (Capt)", and fills in the abbreviation and the addressed rank. A later rank takes the place of those, unless they were typed by hand.
-- **The page's headings** come with a new file, and a button adds those that are missing. The button shows as long as one is missing, also after the user has taken one out.
+- **The page's headings** came with a new file. Since step 12 they are fields, and the page shows the profile (5.1).
 - **A relationship** shows once, named from this side, also if both files have it. It is changed and removed in whichever file has it. The kinds are offered by what the two entries are, and after choosing a kind only entries that it can be with are found. One of a kind Lexi does not know, from another file, shows with "as it says there". A note is written in the file that has the relationship, and in both if both have it. If two relationships become one, because the second gets the kind of the first, their notes are joined.
 - **The Settings window** opens from the status bar, the menu of the Explorer and with Ctrl+comma. If Lexi is stopped while the Compendium gets another name, and `lexi.yaml` cannot be written at the next start either, Lexi tries again each time the project opens.
 - **Not yet here:** the switch for each name that decides whether it is underlined comes with the underlines (step 7). Moments and history came with step 5b, and the questions about names and ranks with step 5c (3.4).
@@ -272,7 +272,7 @@ The rest is Claude's proposal:
 - **With text selected,** the command "Link to…" opens the same list and keeps the words.
 - **Something new:** the last line of the list makes a new entry with the typed name, in a folder of the Compendium that is asked for.
 - **Following a link** (Q6): Ctrl+click, as in Word, or a key with the caret in it. It opens in the temporary tab of the other half, so that the text stays in view; with one page the window is split for it. A file that is open already is shown where it is. A plain click only puts the caret there. The same holds for underlined keywords.
-- **The hover card** shows after a moment, for links and keywords: name, type, abstract and, for an entry, the first fields. A key shows it at the caret too.
+- **The hover card** shows after a moment, for links and keywords: name, type and abstract. A key shows it at the caret too.
 - **A link that leads nowhere** looks different, and following it offers to make the file.
 - **Editing:** text typed at either end of a link does not belong to it, as now. "Remove link" keeps the words.
 - **Web addresses** `[text](https://…)`: until now a paragraph with one is a block that cannot be edited. It becomes a link in the text that keeps its address, which ADR-0010 planned for M4. Lexi does not open it; that comes with Research (M7).
@@ -288,8 +288,8 @@ The rest is Claude's proposal:
 - **A new entry** from the list is made without opening it, so that the user can go on writing. It is not offered if an entry has exactly that name.
 - **Following** is Ctrl+click or Alt+Enter. The user stays in the text with the link, and the file shows beside it. With `#Youth` it shows that heading. In focus mode, that mode ends. A file that Lexi cannot show, such as a picture, gets its card instead.
 - **A link that leads nowhere** is gray with a dashed line. Following it asks for a folder, those of the Compendium first, and opens the new file beside the text. One for which several files fit has a dashed line; following it asks which is meant, and the link then names that file.
-- **The card** comes after half a second, or with Ctrl+Shift+K. For an entry it has the filled fields of the first two sections of its form, six at most. It goes with the next key, when the mouse leaves the link and when the page scrolls.
-- **As of the moment of the scene** (D18): the card says so, with the full name and the fields of then. Details of a scene has a short line for each character it links to: age and occupation, or else the role.
+- **The card** comes after half a second, or with Ctrl+Shift+K. It has the name, the type and the abstract, and no fields since step 12 (owner's decision, 5.1). It goes with the next key, when the mouse leaves the link and when the page scrolls.
+- **As of the moment of the scene** (D18): the card shows the full name of then, and says so if it differs. Details of a scene has a short line for each character it links to: age and occupation, or else the role.
 - **Web addresses** have a dotted line. The card shows the address and says that Lexi does not open it. Links in what is pasted from other programs stay plain words, because a web page is full of links that the writer never chose.
 - **Text typed inside a link** now belongs to it. At both ends it still does not.
 - **Where:** `app/src/lib/editor/linking.ts` tells what happens in the page, `TextLinks.svelte` does the rest for both halves, with `links.ts` for the list and `card.ts` for the card.
@@ -413,6 +413,20 @@ The owner fills the Compendium of a real project from step 5 on, and links and r
 - **A character's file gets another name,** and the header repeats the old one as the full or given name. Lexi does not write that (ADR-0018), but a user or another program can. The window then suggested no change to the other names, so "Correct it everywhere" left the linked words as they were. Now the repeated name counts as that of the file (`withOwnName` in `renaming.ts`).
 - **In a narrow pane** the kinds of the names were cut off, such as "Formal ra". There each kind now has a line of its own, with the name below it.
 - The list of moments in the window for renaming had another font.
+
+**Row A1, the first round** (owner, 2026-12-31): five findings, all changed in step 12. What follows from the owner's words is the owner's decision, the rest Claude's.
+
+| Finding | Now |
+|---|---|
+| The names of a new character should be filled in without a question, the given name first | They are written with the file, however it is made. "Use “Voss Mara”" and "Swap given and family name" change the order |
+| The text of an entry should be a page to read, made from the details; what the page was for should be fields | Every entry of the Compendium opens as a profile, and the headings of all types are fields. The text of the file stays as "Notes" at its end, with "Edit the notes" (owner's answers to two questions). [character.md](../profiles/character.md) 2.1a says what is on it |
+| Other examples in the empty fields; a list for Gender; a line for each habit, goal, conflict and secret | As the owner listed them, for major and minor characters |
+| Relationships should begin with "+ Relationship" | The fields for a new one show after a click on it |
+| The card of a name should have the abstract and no fields | Name, type and the whole abstract, or "No abstract yet." |
+
+**How the profile is built** (Claude): the tab of an entry has its text as before, and `Tabs` shows a view in place of it (`"profile"`) until the user goes to the notes, which holds while the tab is open. An undo that changes the text shows the notes. When a file moves into the Compendium or out of it, its tab follows. `profile.ts` lays the page out from the same lists as the form, and `ProfilePage.svelte` shows it.
+
+**Speed with the profile** (Claude, 2026-12-31): the notes are drawn just after the rest, because a text that is open while its folder moves into the Compendium becomes notes. Without that, such a move took 8 ms more. With it, the first move of a folder takes 88 to 104 ms, against 90 to 99 ms before the profile, measured in turns. So it stays close to its limit of 100 ms. One rename with text that is not saved yet took 152 ms, and 17 others 77 to 111 ms (before the profile: 80 to 104). The details of the entry that 212 files link to show within 70 ms.
 
 ### 5.2 Budgets
 

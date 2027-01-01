@@ -48,8 +48,6 @@ export interface ProjectFile {
 export interface EntryForm {
   readonly key: FormKey;
   readonly entry: EntryType;
-  /** What a page of this type starts with, each with its level. */
-  readonly headings: ReadonlyArray<readonly [level: number, text: string]>;
   readonly nameKinds: readonly NameKind[];
   readonly usedNameKinds: readonly string[];
   readonly fieldNames: readonly string[];

@@ -122,10 +122,8 @@ describe("what a file says about itself", () => {
     view.show(null);
     let told = 0;
     const stop = doc.watch(() => told++);
-    const headings = [[2, "Youth"]] as const;
-    expect(doc.lacksHeadings(headings)).toBe(true);
-    expect(doc.addHeadings(headings)).toBeNull();
-    expect(doc.lacksHeadings(headings)).toBe(false);
+    expect(doc.changeMetadata((ed, now) => ed.insertText(" Youth", now))).toBeNull();
+    expect(doc.textBlocks().map((b) => b.text)).toEqual(["one", "two! Youth"]);
     expect(doc.changeMetadata((ed, now) => ed.setSummary("x", now))).toBeNull();
     expect(told).toBe(2);
     // Only what the user cannot see in a view has to be shown.

@@ -1,5 +1,6 @@
 // The forms of the entries of the Compendium, as the owner has decided them (docs/profiles):
-// their sections and fields, each with an example for when it is empty.
+// their sections and fields, each with an example for when it is empty. The page of an entry is
+// made from them (profile.ts).
 
 /** The forms, as `Form::key` in lexi-project names them. */
 export type FormKey = "major" | "minor" | "place" | "period" | "organization" | "system" | "theme";
@@ -8,6 +9,12 @@ export interface FormField {
   readonly name: string;
   /** An example. */
   readonly hint: string;
+  /** What is offered in a list. Anything else can be written too. */
+  readonly choices?: readonly string[];
+  /** It holds any number of lines, each in a field of its own: what one of them is called. */
+  readonly one?: string;
+  /** It is for a text of some length. */
+  readonly long?: true;
 }
 
 /** Any number of groups, each with these fields. The first is what a group is called. */
@@ -29,14 +36,20 @@ export interface FormSection {
   readonly inner?: true;
 }
 
-const fields = (all: Readonly<Record<string, string>>): FormField[] =>
-  Object.entries(all).map(([name, hint]) => ({ name, hint }));
+/** The fields of a section by their names: each an example, or what else there is to say. */
+type Fields = Readonly<Record<string, string | Omit<FormField, "name">>>;
 
-function section(name: string, all: Readonly<Record<string, string>>, open = true): FormSection {
+const fields = (all: Fields): FormField[] =>
+  Object.entries(all).map(([name, field]) => (typeof field === "string" ? { name, hint: field } : { name, ...field }));
+
+const long = (hint: string) => ({ hint, long: true }) as const;
+const lines = (one: string, hint: string) => ({ hint, one }) as const;
+
+function section(name: string, all: Fields, open = true): FormSection {
   return { name, fields: fields(all), open };
 }
 
-const inner = (name: string, all: Readonly<Record<string, string>>): FormSection => ({ ...section(name, all, false), inner: true });
+const inner = (name: string, all: Fields): FormSection => ({ ...section(name, all, false), inner: true });
 
 function groups(name: string, one: string, all: Readonly<Record<string, string>>, open = false): FormSection {
   return { name, fields: [], open, inner: true, groups: { field: name, one, fields: fields(all) } };
@@ -44,38 +57,52 @@ function groups(name: string, one: string, all: Readonly<Record<string, string>>
 
 const role = (what: string): FormSection => section("Role", { Role: what });
 
+// The examples are the owner's (2026-12-31).
+const CHARACTER = {
+  Role: "Protagonist, antagonist, deuteragonist, love interest, mentor, comic relief, ally, enemy, etc.",
+  Personality: "Stubborn, dry, loyal to a fault",
+  Appearance: "Tall and weathered, casually dressed",
+} as const;
+
 const MAJOR: readonly FormSection[] = [
-  role("The protagonist. She finds out who put out the light"),
+  role(CHARACTER.Role),
   section("Basic information", {
-    Gender: "Woman",
-    Age: "About forty",
-    Race: "Human",
-    Pronouns: "she/her",
-    "Date of birth": "3 March, in the year of the flood",
-    Occupation: "Lighthouse keeper",
+    Gender: { hint: "Gender", choices: ["Female", "Male", "Non-binary", "Transgender", "Agender"] },
+    Age: "24, about forty, early 50s",
+    Race: "Human, African-American / Black",
+    Pronouns: "she/her, he/him, they/them, xe/xem, etc.",
+    "Date of birth": "15 March",
+    Occupation: "Farmer",
   }),
-  section("Personality", { Personality: "Stubborn, dry, loyal to a fault" }),
+  section("Personality", {
+    Personality: CHARACTER.Personality,
+    Traits: long("Openness, conscientiousness, extraversion, agreeableness, neuroticism"),
+    Cognition: long("How the character perceives reality: raison d'être, morality, desires, fears"),
+  }),
   section(
     "Voice",
-    { "Way of speaking": "Short sentences, never swears", "Habits and gestures": "Turns the brass key when she lies" },
+    {
+      "Way of speaking": "Short sentences, never swears",
+      "Habits and gestures": lines("Habit or gesture", "Turns the brass key when she lies"),
+    },
     false,
   ),
-  section("Appearance", { Appearance: "Tall and weathered, dressed for rain" }),
+  section("Appearance", { Appearance: CHARACTER.Appearance }),
   inner("Face", {
-    "Overall shape": "Oval",
+    "Overall shape": "Angular with high cheek bones",
     "Hair style": "A loose braid",
     "Hair color": "Red, going gray",
-    "Eye color": "Gray",
+    "Eye color": "Blue",
     "Eye shape": "Almond",
     "Nose size": "Small",
-    "Nose shape": "Broken once",
+    "Nose shape": "Button nose",
     "Mouth shape": "Wide",
     "Facial hair style": "Full beard",
     "Facial hair color": "Black",
   }),
   inner("Body", {
     Height: "5'7\"",
-    Weight: "140 pounds",
+    Weight: "140 lbs",
     Build: "Wiry",
     "Skin tone": "Tanned",
     "Distinguishing characteristics": "A scar across the left palm",
@@ -93,23 +120,29 @@ const MAJOR: readonly FormSection[] = [
     Accessories: "Brass key on a chain",
     "Worn when": "Inspections",
   }),
+  section("Background", { Background: long("What happened before the story") }),
+  section("Knowledge, skills, and abilities", {
+    "Knowledge, skills, and abilities": long("What the character knows and can do"),
+  }),
   section(
     "Story",
     {
-      Goal: "To keep the light burning",
-      Conflict: "Her brother wants the harbor dark",
-      Secret: "She was not at her post that night",
+      Goals: lines("Goal", "To raise enough money to keep her family's farm"),
+      Conflicts: lines("Conflict", "Her brother wants to sell the farm to a corporation"),
+      Secrets: lines("Secret", "She is a talented singer but stopped singing after her father died"),
     },
     false,
   ),
 ];
 
+const MAJOR_FIELDS = new Map(MAJOR.flatMap((s) => s.fields).map((field) => [field.name, field] as const));
+
 const FORMS: Readonly<Record<FormKey, readonly FormSection[]>> = {
   major: MAJOR,
   minor: [
-    role("Sells Mara the map"),
-    section("Personality", { Personality: "Cheerful, forgets names" }),
-    section("Appearance", { Appearance: "Round face, ink on every finger" }),
+    role(CHARACTER.Role),
+    section("Personality", { Personality: CHARACTER.Personality }),
+    section("Appearance", { Appearance: CHARACTER.Appearance }),
   ],
   place: [
     role("Where the story begins and ends"),
@@ -119,7 +152,11 @@ const FORMS: Readonly<Record<FormKey, readonly FormSection[]>> = {
       Size: "An hour from wall to wall",
       Population: "Nine thousand, more in summer",
     }),
-    section("Impression", { Appearance: "Slate roofs above a crowded harbor", Mood: "Watchful" }),
+    section("Impression", {
+      Appearance: "Slate roofs above a crowded harbor",
+      Mood: "Watchful",
+      Description: long("What someone sees who comes here for the first time"),
+    }),
     inner("Senses", {
       Sights: "Lanterns on every mast",
       Sounds: "Gulls and ropes",
@@ -140,6 +177,7 @@ const FORMS: Readonly<Record<FormKey, readonly FormSection[]>> = {
         Customs: "Nobody whistles on the pier",
         Languages: "Coastal, some trade talk",
         Dangers: "The current below the rocks",
+        "Daily life": long("A day here, from morning to night"),
       },
       false,
     ),
@@ -148,6 +186,7 @@ const FORMS: Readonly<Record<FormKey, readonly FormSection[]>> = {
       Appearance: "A white tower with a black top",
       "What happens there": "Mara keeps watch",
     }),
+    section("Background", { History: long("How it became what it is") }, false),
     section("Story", { Conflict: "The harbor is silting up", Secret: "The light was put out from inside" }, false),
   ],
   period: [
@@ -158,6 +197,7 @@ const FORMS: Readonly<Record<FormKey, readonly FormSection[]>> = {
       Ends: "With the treaty of Port Merrow",
       Calendar: "Years are counted from the flood",
     }),
+    section("Overview", { Overview: long("What this time is known for") }),
     section(
       "Life",
       {
@@ -170,6 +210,7 @@ const FORMS: Readonly<Record<FormKey, readonly FormSection[]>> = {
         Money: "Silver marks",
         Travel: "By ship, or on foot",
         Speech: "Formal, titles always",
+        "Daily life": long("How an ordinary day goes"),
       },
       false,
     ),
@@ -178,6 +219,7 @@ const FORMS: Readonly<Record<FormKey, readonly FormSection[]>> = {
       When: "In the third winter",
       "What happened": "Four ships were lost",
     }),
+    section("Background", { "What came before": long("How it came to this") }, false),
     section("Story", { Mood: "Hungry and proud", Conflict: "The old families against the guilds" }, false),
   ],
   organization: [
@@ -203,12 +245,17 @@ const FORMS: Readonly<Record<FormKey, readonly FormSection[]>> = {
     section(
       "How it works",
       {
-        Structure: "Five watches, each with a captain",
+        Structure: long("Five watches, each with a captain"),
         Joining: "A year as an apprentice",
         Rules: "Never leave a post before relief comes",
         Customs: "A bell for every lost ship",
         Resources: "Two cutters and the tolls",
       },
+      false,
+    ),
+    section(
+      "Background",
+      { History: long("How it began, and what has changed"), Culture: long("What its members believe and how they treat each other") },
       false,
     ),
     groups("Ranks and positions", "Rank or position", {
@@ -234,6 +281,7 @@ const FORMS: Readonly<Record<FormKey, readonly FormSection[]>> = {
     section(
       "How it works",
       {
+        "How it works": long("What happens, step by step"),
         Source: "The wind itself",
         "Who can use it": "Anyone born at sea",
         "Who is bound by it": "Every ship that uses it",
@@ -263,6 +311,15 @@ const FORMS: Readonly<Record<FormKey, readonly FormSection[]>> = {
       false,
     ),
     section(
+      "Background",
+      {
+        "Origin and history": long("Who found or made it, and what has changed"),
+        "Effects on daily life": long("What it makes easier or harder for ordinary people"),
+        "Open questions": long("What you have not decided yet"),
+      },
+      false,
+    ),
+    section(
       "Story",
       {
         Conflict: "The guild wants to forbid it",
@@ -286,6 +343,14 @@ const FORMS: Readonly<Record<FormKey, readonly FormSection[]>> = {
       "How it shows": "Lamps that go out",
       "How it develops": "From duty to choice",
     }),
+    section(
+      "Thoughts",
+      {
+        Thoughts: long("What you think about it yourself"),
+        "Examples from other works": long("Books, films and songs that are about it"),
+      },
+      false,
+    ),
     groups("Motifs", "Motif", {
       Name: "The unlit lamp",
       Meaning: "A promise not kept",
@@ -329,13 +394,19 @@ export function groupsCalled(field: string): FormGroups | null {
   return GROUPS.get(field) ?? null;
 }
 
-const HINTS = new Map(
-  MAJOR.flatMap((s) => s.fields).map(({ name, hint }) => [name, hint] as const),
-);
+/** A field that the form does not have: a minor character can have those of a major one. */
+export function otherField(form: FormKey, name: string): FormField {
+  return (form === "minor" ? MAJOR_FIELDS.get(name) : undefined) ?? { name, hint: "" };
+}
 
-/** An example for a field that a minor character has from the form of the major ones. */
-export function hintFor(form: FormKey, field: string): string {
-  return form === "minor" || form === "major" ? (HINTS.get(field) ?? "") : "";
+/** The sections by which the page of an entry is laid out. */
+export function profileSections(form: FormKey): readonly FormSection[] {
+  return form === "minor" ? MAJOR : FORMS[form];
+}
+
+/** The lines of a field that has one or more, without empty ones. */
+export function linesOf(text: string): string[] {
+  return text.split("\n").map((line) => line.trim()).filter((line) => line !== "");
 }
 
 /** The fields that "Add a field" offers besides those of other entries. */

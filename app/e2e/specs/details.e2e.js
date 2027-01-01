@@ -195,7 +195,7 @@ describe("Details", () => {
     await $(".details").$("button=calm").click();
     await browser.action("key").up(Key.Ctrl).perform();
     await become(links, "# Links to # Linked from No other file links here.");
-    await $("[data-half='0'] .editor").click();
+    await $("[data-half='0'] [data-view] h1").click();
     await become(() => words("keywords"), "the keeper");
     // What is still being typed counts for the file it was typed for.
     await $("#details-keywords").click();

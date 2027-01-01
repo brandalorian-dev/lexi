@@ -8,7 +8,7 @@ Status: all 12 questions answered by the owner on 2026-12-29 (section 9). Writte
 
 - **A name is made of parts.** You fill in the given name and the family name. Lexi builds the full, legal and formal names from them.
 - **Titles belong to a name.** "Captain" alone is not a character, but "Captain Voss" is.
-- **The form holds short facts, the page holds long texts** (owner's decision, Q5). A background can then have formatting and links to other characters.
+- **Everything about a character is in the form, and the page shows it** (owner's decision, 2026-12-31). The page is a profile to read, laid out by Lexi from what is filled in. It ends with notes: the text of the file, for whatever has no field.
 - **A minor character has a short form.** It can take any field of a major one, and loses nothing when it becomes one.
 - **Nothing has to be filled in,** and only what is filled in is written into the file.
 
@@ -21,28 +21,38 @@ Status: all 12 questions answered by the owner on 2026-12-29 (section 9). Writte
 | **Names** | Given name, Family name, Full name; others with "Add a name" (section 3) | Open |
 | **Role** | Role (brief: what the character does in the story) | Open |
 | **Basic information** | Gender, Age, Race, Pronouns, Date of birth, Occupation | Open |
-| **Personality** | Personality (brief) | Open |
+| **Personality** | Personality (brief); Traits and Cognition, each for a longer text | Open |
 | **Voice** | Way of speaking, Habits and gestures | Folded |
 | **Appearance** | Appearance (brief) | Open |
 | – Face | Overall shape, Hair style, Hair color, Eye color, Eye shape, Nose size, Nose shape, Mouth shape, Facial hair style, Facial hair color | Folded |
 | – Body | Height, Weight, Build, Skin tone, Distinguishing characteristics | Folded |
 | – Outfits | Any number, each a group with Name, Head, Neck, Torso, Arms, Hands, Waist, Legs, Feet, Accessories, Worn when (owner's decision, Q8) | Folded |
-| **Story** | Goal, Conflict, Secret | Folded |
+| **Background** | Background, for a longer text | Open |
+| **Knowledge, skills, and abilities** | The same, for a longer text | Open |
+| **Story** | Goals, Conflicts, Secrets | Folded |
 | **History** | What was different earlier in the story (section 2.4, Q9) | Folded |
 | **Own fields** | Whatever the writer adds | Open, if there are any |
 | **Relationships** | Section 6 | Open |
 | **Metadata** | Abstract, Keywords, Tags | Open |
 
-**On the page,** a new major character starts with these headings (owner's decision, Q5). Entries of the Compendium open in the main pane as files of a publication do, with the same page, tabs, split view and formatting. The form stands beside the page in the Information pane, and from step 8 of M4 on it can also be opened in the main pane.
+**Changed on 2026-12-31,** after the owner had tried the form (row A1 of [M4_GATE](../gates/M4_GATE.md)):
 
-| Heading | What it is for |
-|---|---|
-| Personality: Traits | Such as openness, conscientiousness, extraversion, agreeableness, neuroticism |
-| Personality: Cognition | How the character perceives reality: raison d'être, morality, desires, fears |
-| Background | What happened before the story |
-| Knowledge, skills, and abilities | What the character knows and can do |
+- **The examples** in the empty fields are the owner's.
+- **Gender** is a list: Not specified, Female, Male, Non-binary, Transgender, Agender, Other. With Other, anything can be typed.
+- **Habits and gestures, Goals, Conflicts and Secrets** have a line of their own for each, added with "+ Goal" and so on. In the file, such a field is one text with a line for each.
+- **Goal, Conflict and Secret** are now called Goals, Conflicts and Secrets for characters. The other types keep theirs, with one text each (Claude's choice).
+- **Traits, Cognition, Background, and Knowledge, skills, and abilities** were headings on the page, and are fields now.
 
-**D22. The headings are ordinary text:** they can be renamed, moved and deleted, and Lexi does not put them back. For a character that has none, such as one that was a minor character before, a button in the form adds those that are missing at the end of the page, as one undo step.
+### 2.1a The page
+
+An entry of any type opens in the main pane as a **profile**, which is only to read (owner's decisions, 2026-12-31). How it looks is Claude's (**D22**):
+
+- **From top to bottom:** the name and the type, the abstract, the names, the sections of the form with what is filled in, the relationships, the history, keywords and tags, and the notes. What is empty is left out.
+- **Always as of now.** "As of" in the form changes only the form.
+- **A minor character** has the sections of a major one, so that a field it took from there stands in its place.
+- **"Edit the details"** goes to the form in the Information pane, and the names of other entries lead to them.
+- **Notes** are the text of the file, with its formatting and its links. "Edit the notes" shows that text on the usual page, and "Show the profile" leads back. Whoever wrote on the page before finds it all there. If a text has only headings, such as those that older versions of Lexi put there, the profile leaves them out.
+- **A link to a heading** in an entry, such as `[[Mara Voss#Youth]]`, goes to the notes.
 
 ### 2.2 Minor character
 
@@ -55,14 +65,14 @@ Status: all 12 questions answered by the owner on 2026-12-29 (section 9). Writte
 | **Relationships** | As for a major character |
 | **Metadata** | Abstract, Keywords, Tags |
 
-"Add a field" offers every field of the major form (owner's decision, Q7), and own fields as before. A field added this way is the same as in the major form, so it is in its place if the character becomes a major one. The page starts empty.
+"Add a field" offers every field of the major form (owner's decision, Q7), and own fields as before. A field added this way is the same as in the major form, so it is in its place if the character becomes a major one.
 
 ### 2.3 How the form behaves
 
 - **D1. Every field of the minor form is in the major one.** The brief Personality and Appearance are therefore in both. A minor character that is moved to the major ones keeps everything in its place.
 - **D2. Moved the other way,** a character keeps all its text. Fields the short form does not have stay visible as long as they have text.
 - **D3. Sections fold.** A folded one says how much is filled in ("Face: 3 of 10"). Lexi remembers what was folded for each type of entry.
-- **D4. All fields are free text,** also age, height and weight: "about forty" and "5'7"" are both fine. There are no fixed lists for gender or race.
+- **D4. All fields are free text,** also age, height and weight: "about forty" and "5'7"" are both fine. Gender offers a list, and takes anything else too (owner's decision, 2026-12-31).
 - **D5. Values used before are offered.** A field suggests what other characters of the project have in it. Nothing in the forms comes from vocabulary packs: the owner wants the Compendium and the packs kept apart (Q10).
 - **D6. Hints.** An empty field shows a short example in gray, such as those in this document.
 
@@ -82,7 +92,7 @@ The owner asked on 2026-12-29 how a profile can keep its history and still show 
 - **Changing a field asks nothing,** because most changes are corrections. For a moment, the field offers "Keep the old value". It then asks until when that held: a moment that is there already, or a new one.
 - **Names and relationships** take part: a former family name, an earlier rank, or "partner of" can each have the moment until which it held, that one included, and the moment after which the new one holds. Former names are still found in all texts.
 - **Each moment has a note** on what happened, so that History reads like a change log.
-- **Not part of it:** outfits, of which there can be several anyway, and long texts on the page, where a heading such as "After Book 1" does the same. Earlier versions of the file itself are snapshots (M5).
+- **Not part of it:** outfits, of which there can be several anyway, and the notes, where a heading such as "After Book 1" does the same. Earlier versions of the file itself are snapshots (M5).
 
 **Moments are tags** (owner's idea; how it works is Claude's):
 
@@ -182,9 +192,9 @@ The first three are always there. The others are in the menu "Add a name", in th
 - **D15. When a family name is added later,** Lexi offers to rename `Mara.md` to `Mara Voss.md`. It does not do so by itself. Links follow, and the words in the texts stay.
 - **D7. Parts that are missing are left out** with their space: without a middle name, the legal name is "Mara Voss". A built name that says the same as another one is not kept twice.
 - **D8. A built name is saved as ordinary text** and follows its parts: if the family name changes, so does the full name. One that you type yourself stays as you typed it, and a button brings back the built one. The file then holds every name in readable form, for Obsidian as well.
-- **D9. The order of names** is chosen for each character by choosing the pattern. A new character starts with the order that most characters of the project have, and otherwise with the given name first.
+- **D9. The order of names** is chosen for each character by choosing the pattern. A new character always starts with the given name first (owner's decision, 2026-12-31). Two buttons change that: "Use “Voss Mara”" changes the order in the full name, and "Swap given and family name" is for a file whose name has the family name first.
 - **D10. Joining:** a suffix that begins with a hyphen follows directly (Mara-san). Qualifications follow after a comma (Mara Voss, PhD). All others follow after a space.
-- **D11. Taking a name apart:** a new character called "Mara Anne Voss" gets the suggestion given name Mara, middle name Anne, family name Voss. Titles Lexi knows are recognized, and small words stay with the family name (van der Berg). Nothing is written until you accept it.
+- **D11. Taking a name apart:** a new character called "Mara Anne Voss" gets the given name Mara, the middle name Anne and the family name Voss at once, without a question (owner's decision, 2026-12-31). Titles Lexi knows are recognized, and small words stay with the family name (van der Berg). A file that was not made in Lexi gets the same as a suggestion, and nothing is written until you accept it.
 
 ### 3.4 Own kinds of names
 
@@ -266,8 +276,13 @@ links:
     kind: sibling of
 fields:
   Role: The protagonist. She finds out who put out the light.
+  Gender: Female
   Age: 43
+  Traits: Mara trusts nobody who is early.
   Hair color: Red, going gray
+  Goals: |-
+    To keep the light lit
+    To find out who forged the letter
   Outfits:
     - Name: Dress uniform
       Head: Cap with a silver badge
@@ -275,15 +290,12 @@ fields:
       Accessories: Brass key on a chain
       Worn when: Inspections
 ---
-# Personality
-
-## Traits
-
-Mara trusts nobody who is early.
+Her dialogue in chapter 3 still sounds too polite.
 ```
 
 - **The first name** is that of the file, "Mara Voss.md", so it has only a kind ([ADR-0018](../adr/0018-metadata-and-links.md)).
-- **Everything but the outfits** is in the format of ADR-0018.
+- **Everything but the outfits** is in the format of ADR-0018, also a field with lines: it is one text.
+- **Below the header** are the notes.
 - **[ADR-0019](../adr/0019-profiles-and-moments.md)** adds the rest: groups that repeat, such as outfits (Q8), the history and moments (Q9), notes for relationships (Q11) and own kinds of names (Q4).
 
 ## 6. Relationships
@@ -393,7 +405,7 @@ To be answered one by one. The answers are recorded here, and the sections above
 | Q2 | Are titles found in texts without a name? (a) Only together with a name; forms of address not at all, until switched on. (b) Always. | (a). "Captain" and "Your Majesty" fit several characters. Lord and Lady count as titles for this | **(a)**, with Lord and Lady as titles, 2026-12-29 |
 | Q3 | When a name changes in the form, may the old one stay as a further name? | Yes. A series has marriages and promotions, and the earlier books must keep the old name | **Yes**, also when the file is renamed in the Explorer, 2026-12-29 |
 | Q4 | What can own kinds of names do? (a) Stand alone only. (b) Also stand in front or behind. (c) Also be built from a pattern, such as "{given name} of House {family name}" | (c). The ready-made kinds work this way already | **(c)**, 2026-12-29 |
-| Q5 | Where do the long texts go: traits, cognition, background, knowledge? (a) On the page, under headings that a new file gets. (b) In the form | (a). Text in the form has no formatting and no links, and the pane is narrow | **(a)**, and entries show in the main pane like the files of a publication, 2026-12-29 |
+| Q5 | Where do the long texts go: traits, cognition, background, knowledge? (a) On the page, under headings that a new file gets. (b) In the form | (a). Text in the form has no formatting and no links, and the pane is narrow | **(a)**, and entries show in the main pane like the files of a publication, 2026-12-29. **Changed to (b)** after trying it: they are fields, and the page is a profile to read, with the file's own text as notes, for all types, 2026-12-31 |
 | Q6 | Which of the added fields do you want? Pronouns, Date of birth, Occupation, Way of speaking, Habits and gestures, Goal, Conflict, Secret | All. They are what writers look up most, and empty ones cost nothing | **All eight**, 2026-12-29 |
 | Q7 | Can a minor character take single fields of the major form? | Yes, with "Add a field". The form itself stays as in your guide | **Yes**, 2026-12-29 |
 | Q8 | How are outfits kept? (a) As a group that repeats, each with a name. (b) As single fields such as "Outfit 1 head". (c) As one text for each outfit | (a). It reads well in the file, and other types can use such groups too. It needs ADR-0019 | **(a)**, with the fields Accessories and Worn when, 2026-12-29 |

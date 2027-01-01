@@ -44,6 +44,7 @@
   import type { HeaderLink, MetadataData } from "./engine";
   import "./details.css";
   import EntryField from "./EntryField.svelte";
+  import type { FormKey } from "./forms";
   import FormPart from "./FormPart.svelte";
   import GrowingField from "./GrowingField.svelte";
   import HistoryPart from "./HistoryPart.svelte";
@@ -116,6 +117,12 @@
   const revision = $derived(about.revision);
   /** When a scene takes place, or null for now. */
   const moment = $derived(path === null ? null : momentOf(path, metadata?.tags ?? []));
+
+  /** What the abstract of an entry is for: the card over its name shows it (owner's example). */
+  const abstractHint = (key: FormKey): string =>
+    key === "major" || key === "minor"
+      ? "Shows over the name in a text, such as: Protagonist. Lighthouse keeper who wants to keep it lit against the wishes of her brother. Stubborn, direct, loyal to a fault."
+      : "Shows over the name in a text: the most important in a few sentences.";
 
   type WordEntry = "tags" | "keywords";
 
@@ -235,8 +242,6 @@
 
   /** The links in the text, as one value that changes only when they do. */
   let texts = $state(untrack(() => JSON.stringify(shown.textLinks())));
-  /** The page has not all the headings that one of its type starts with. */
-  let lacksHeadings = $state(false);
   const headerLinks = $derived(JSON.stringify(metadata?.links ?? []));
   let asked = 0;
   /** What was looked up last, apart from where. */
@@ -247,8 +252,6 @@
   $effect(() => {
     void revision;
     const timer = setTimeout(() => (texts = JSON.stringify(shown.textLinks())), LINKS_MS);
-    // Again once the form is known.
-    lacksHeadings = shown.lacksHeadings(form?.headings ?? []);
     return () => clearTimeout(timer);
   });
 
@@ -553,14 +556,6 @@
       ondropgroup={(field, at) => change(() => shown.changeMetadata((ed, now) => ed.dropGroup(field, at, now)))}
       onmessage={(text) => (message = text)}
     />
-    {#if lacksHeadings}
-      <div class="part">
-        <button type="button" class="button" onclick={() => void change(() => shown.addHeadings(form.headings))}>
-          Add headings to the page
-        </button>
-        <p class="note">{form.headings.map(([, text]) => text).join(", ")}</p>
-      </div>
-    {/if}
   {/if}
   {#if links && (form || links.relations.length > 0)}
     <RelationsPart
@@ -606,6 +601,7 @@
       id={id("abstract")}
       rows={3}
       text={metadata?.summary ?? ""}
+      hint={form ? abstractHint(form.key) : ""}
       disabled={!isUsable("abstract")}
       ontake={(text) => change(() => shown.changeMetadata((ed, now) => ed.setSummary(text, now)))}
     />

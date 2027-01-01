@@ -1004,49 +1004,6 @@ impl Editor {
         })
     }
 
-    /// Those of the headings that the document does not have, whatever their level.
-    pub fn missing_headings<'a>(&self, headings: &[(u8, &'a str)]) -> Vec<(u8, &'a str)> {
-        let blocks = self.doc.blocks.iter().map(Block::content);
-        let blocks = blocks.filter(|b| matches!(b.kind, BlockKind::Heading(_)));
-        let there: BTreeSet<String> = blocks.map(|b| b.text.trim().to_lowercase()).collect();
-        let missing = headings.iter().copied();
-        missing
-            .filter(|(_, text)| !there.contains(&text.to_lowercase()))
-            .collect()
-    }
-
-    /// Adds those headings at the end, as one undo group, and puts the caret in the first.
-    pub fn add_missing_headings(
-        &mut self,
-        headings: &[(u8, &str)],
-        now: f64,
-    ) -> Result<(), ModelError> {
-        let missing = self.missing_headings(headings);
-        if missing.is_empty() {
-            return Ok(());
-        }
-        let blocks = missing.into_iter();
-        let blocks = blocks.map(|(level, text)| BlockContent::heading(level, text));
-        let blocks = blocks.collect::<Result<Vec<_>, _>>()?;
-        self.edit(EditKind::Other, now, |d, _| {
-            // The empty paragraph of an empty page, or one that waits at the end.
-            let last = d.doc.blocks.last();
-            let last = last.filter(|b| b.kind() == BlockKind::Paragraph && b.text().is_empty());
-            let empty = last.map(|b| b.id);
-            let mut first = None;
-            for content in blocks {
-                let (id, index) = (d.doc.new_block_id(), d.doc.blocks.len());
-                d.apply(Step::InsertBlock { index, id, content })?;
-                first.get_or_insert(id);
-            }
-            if let Some(block) = empty {
-                d.apply(Step::RemoveBlock { block })?;
-            }
-            let first = first.expect("there is one");
-            Ok(Selection::caret(Position::new(first, 0)))
-        })
-    }
-
     /// Sets what the file says about itself. Each change is its own undo group.
     pub fn set_metadata(&mut self, metadata: Metadata, now: f64) -> Result<(), ModelError> {
         self.edit(EditKind::Other, now, |d, sel| {

@@ -1,9 +1,9 @@
-// What the card over a link says (M4_PLAN section 3.7): what the file is and the first of what
-// it says about itself, for a character as of the moment of the scene.
+// What the card over a link says (M4_PLAN section 3.7): what the file is and its abstract. The
+// name is the one that the entry has at the moment of the scene.
 
 import { GROUP_NAMES, isShowable, type LinkTarget, type ProjectFile } from "./details";
 import type { FieldData, PastData, TextLink } from "./engine";
-import { sectionsOf, type FormKey } from "./forms";
+import type { FormKey } from "./forms";
 import { fieldsAt, holdsAt } from "./moments";
 import { FULL, nameOf, type NameEntry } from "./names";
 
@@ -39,10 +39,9 @@ export interface Card {
   /** What to know about the link. */
   readonly notes: readonly string[];
   readonly summary: string;
-  readonly fields: ReadonlyArray<readonly [name: string, value: string]>;
 }
 
-const FORM_NAMES: Readonly<Record<FormKey, string>> = {
+export const FORM_NAMES: Readonly<Record<FormKey, string>> = {
   major: "Major character",
   minor: "Minor character",
   place: "Place",
@@ -52,11 +51,7 @@ const FORM_NAMES: Readonly<Record<FormKey, string>> = {
   theme: "Theme",
 };
 
-/** How many of the form's sections count as the first ones, and how many fields show. */
-const SECTIONS = 2;
-const FIELDS = 6;
-
-const EMPTY: Card = { title: "", name: "", type: "", notes: [], summary: "", fields: [] };
+const EMPTY: Card = { title: "", name: "", type: "", notes: [], summary: "" };
 
 const valuesAt = ({ fields, history }: CardData, at: string | null, moments: readonly string[]): Map<string, string> => {
   const then = at === null ? fields : fieldsAt(fields, history, at, moments);
@@ -66,24 +61,24 @@ const valuesAt = ({ fields, history }: CardData, at: string | null, moments: rea
 /** The card of a file as of a moment, or as it is now if that is null. */
 export function cardOf(data: CardData, at: string | null, moments: readonly string[]): Card {
   const { file, form, names, summary } = data;
-  const values = valuesAt(data, at, moments);
-  const first = form === null ? [] : sectionsOf(form).slice(0, SECTIONS);
-  const fields = first.flatMap((s) => s.fields.flatMap(({ name }) => (values.has(name) ? [[name, values.get(name) ?? ""] as const] : [])));
   // The kinds of names mean the current one, so what does not hold then goes, and what does is current.
   const then = names.filter((n) => holdsAt(n, at, moments)).map((n) => ({ ...n, until: null }));
   const full = nameOf(then, FULL, { file: file.name, isCharacter: file.entry === "character", kinds: [], familyFirst: false });
+  const name = full === file.name ? "" : full;
+  const text = summary?.trim() ?? "";
   const notes = [
     ...(file.group === "archive" ? ["This file is in the Archive."] : []),
     ...(isShowable(file) ? [] : ["Lexi cannot show this file yet."]),
-    ...(at !== null && form !== null ? [`As of ${at}`] : []),
+    // The abstract has no history.
+    ...(at !== null && form !== null && name !== "" ? [`The name is as of ${at}.`] : []),
+    ...(form !== null && text === "" ? ["No abstract yet."] : []),
   ];
   return {
     title: file.name,
-    name: full === file.name ? "" : full,
+    name,
     type: form === null ? GROUP_NAMES[file.group] : FORM_NAMES[form],
     notes,
-    summary: summary?.trim() ?? "",
-    fields: fields.slice(0, FIELDS),
+    summary: text,
   };
 }
 

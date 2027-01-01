@@ -21,26 +21,21 @@ const MARA: CardData = {
 const link = (to: string | null, web: TextLink["web"] = null): TextLink => ({ block: 1, start: 0, end: 1, link: to, web });
 
 describe("the card of a character", () => {
-  it("has the first fields as they are now", () => {
+  it("has its abstract and its name as it is now", () => {
     expect(cardOf(MARA, null, MOMENTS)).toEqual({
       title: "Mara",
       name: "Mara Teal",
       type: "Major character",
       notes: [],
       summary: "Keeps the light.",
-      fields: [
-        ["Role", "The protagonist"],
-        ["Age", "40"],
-        ["Occupation", "Harbor master"],
-      ],
     });
+    expect(cardOf({ ...MARA, summary: " " }, null, MOMENTS).notes).toEqual(["No abstract yet."]);
   });
 
   it("is as of the moment of the scene", () => {
     const card = cardOf(MARA, "Book 1", MOMENTS);
     expect(card.name).toBe("Mara Voss");
-    expect(card.notes).toEqual(["As of Book 1"]);
-    expect(card.fields).toContainEqual(["Age", "24"]);
+    expect(card.notes).toEqual(["The name is as of Book 1."]);
     expect(lineOf(MARA, "Book 1", MOMENTS)).toBe("24, Keeps the lighthouse");
     expect(lineOf(MARA, null, MOMENTS)).toBe("40, Harbor master");
   });

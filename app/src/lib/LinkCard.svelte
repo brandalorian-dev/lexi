@@ -22,14 +22,6 @@
   {#if card.type}<p class="note">{card.type}</p>{/if}
   {#each card.notes as note, at (at)}<p class="note">{note}</p>{/each}
   {#if card.summary}<p class="summary">{card.summary}</p>{/if}
-  {#if card.fields.length > 0}
-    <dl>
-      {#each card.fields as [name, value] (name)}
-        <dt>{name}</dt>
-        <dd>{value}</dd>
-      {/each}
-    </dl>
-  {/if}
 </div>
 
 <style>
@@ -64,35 +56,13 @@
     color: var(--muted);
   }
 
-  .summary,
-  dd {
+  .summary {
     display: -webkit-box;
     overflow: hidden;
+    margin-top: 0.4rem;
     white-space: pre-line;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-  }
-
-  .summary {
-    margin-top: 0.4rem;
-    -webkit-line-clamp: 6;
-    line-clamp: 6;
-  }
-
-  dl {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 0.15rem 0.6rem;
-    margin: 0.4rem 0 0;
-  }
-
-  dt {
-    color: var(--muted);
-  }
-
-  dd {
-    margin: 0;
-    overflow-wrap: anywhere;
+    -webkit-line-clamp: 12;
+    line-clamp: 12;
   }
 </style>

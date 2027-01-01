@@ -116,8 +116,12 @@ describe("The words of the Compendium", () => {
   it("lead to their entry with Ctrl and a click", async () => {
     await clickWithCtrl("Mara");
     await become(row, "[start] [Mara Voss]");
-    // Its own names do not count in it.
+    // Its own names do not count in its notes.
+    await $('[data-half="1"]').$("button=Edit the notes").click();
     await become(underlined, "Mara, Tom");
+    await $('[data-half="1"]').$("button=Show the profile").click();
+    await become(underlined, "Mara");
+    await $('[data-half="0"] .editor').click();
     await press(Key.End);
     await type("!");
     await expectMarkdown("[[Mara Voss]] and Mara!!\n");
@@ -199,7 +203,6 @@ describe("The words of the Compendium", () => {
     await become(() => listed("Mentioned in"), "start");
     await $('button[aria-label="Underline Mara in texts"]').click();
     await browser.waitUntil(() => /name: Mara\n\s+kind: given name\n\s+underline: false/.test(fs.readFileSync(path.join(major, "Mara Voss.md"), "utf8")));
-    // The last one is in the other half.
-    await become(underlined, "Mara Voss, Tom");
+    await become(underlined, "Mara Voss");
   });
 });

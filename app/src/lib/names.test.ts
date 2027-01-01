@@ -6,6 +6,7 @@ import {
   fileNameFor,
   firstVariant,
   isUnderlined,
+  namesForNew,
   nameOf,
   replacedBy,
   rowsOf,
@@ -16,6 +17,7 @@ import {
   withName,
   withParts,
   withRow,
+  withSwapped,
   withUnderline,
   type NameContext,
   type NameEntry,
@@ -218,5 +220,37 @@ describe("taking a name apart", () => {
     // One that is right already stays.
     const plain = context("Mara Voss");
     expect(show(withParts([], takeApart("Mara Voss", titleKind), plain))).toEqual(["full name: .", "given name: Mara", "family name: Voss"]);
+  });
+});
+
+describe("the names of a new character", () => {
+  const made = (file: string): string => namesForNew(file, titleKind).map((r) => `${r.kind}: ${r.name}`).join(", ");
+
+  it("are those of its file, the given name first", () => {
+    expect(made("Mara Voss")).toBe("full name: null, given name: Mara, family name: Voss");
+    expect(made("Mara Anne Voss")).toBe("full name: null, given name: Mara, middle name: Anne, family name: Voss");
+    expect(made("Captain Mara Voss")).toBe("formal rank: Captain, given name: Mara, family name: Voss, full name: Mara Voss");
+    // One word counts as the given name without being written down.
+    expect(made("Mara")).toBe("");
+  });
+
+  it("can be swapped, and the full name stays", () => {
+    const context: NameContext = { file: "Tanaka Yuki", isCharacter: true, kinds: KINDS, familyFirst: false };
+    const before = rowsOf([...namesForNew("Tanaka Yuki", titleKind), { name: "Tanaka Yuki", kind: "legal name" }]);
+    const after = withSwapped(before, context);
+    const named = (kind: string): string => nameOf(after, kind, context);
+    expect([named("given name"), named("family name"), named("full name")]).toEqual(["Yuki", "Tanaka", "Tanaka Yuki"]);
+    // What else is built from them follows.
+    expect(named("legal name")).toBe("Yuki Tanaka");
+    expect(withSwapped(after, context).map((r) => r.name)).toEqual(before.map((r) => r.name));
+    expect(withSwapped(rowsOf([]), context)).toEqual([]);
+  });
+
+  it("can be swapped if one of them is that of the file", () => {
+    const context: NameContext = { file: "Voss", isCharacter: true, kinds: KINDS, familyFirst: false };
+    for (const names of [[{ name: "Mara", kind: "family name" }], [{ name: null, kind: "given name" }, { name: "Mara", kind: "family name" }]]) {
+      const after = withSwapped(rowsOf(names), context);
+      expect([nameOf(after, "given name", context), nameOf(after, "family name", context)]).toEqual(["Mara", "Voss"]);
+    }
   });
 });

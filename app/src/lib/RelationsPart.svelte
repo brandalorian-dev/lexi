@@ -52,6 +52,9 @@
   let chosen = $state("");
   const kind = $derived(kinds.find((k) => k.name === chosen) ?? kinds[0]);
   let makes = $state(false);
+  /** One is being added. */
+  let adds = $state(false);
+  let adder: HTMLButtonElement | undefined = $state();
   /** The user goes on with an entry for the kind just added. */
   let relatesNext = $state(false);
   let kindName = $state("");
@@ -70,7 +73,25 @@
 
   async function drop(row: RelationRow): Promise<void> {
     await onrelate(row, null);
-    field?.focus();
+    adder?.focus();
+  }
+
+  async function startAdding(): Promise<void> {
+    adds = true;
+    await tick();
+    document.getElementById(id(kind ? "relation-kind" : "kind-name"))?.focus();
+  }
+
+  $effect(() => {
+    // The next file has its own.
+    void path;
+    [adds, makes, relatesNext] = [false, false, false];
+  });
+
+  async function endAdding(): Promise<void> {
+    [adds, makes] = [false, false];
+    await tick();
+    adder?.focus();
   }
 
   async function startNote(row: RelationRow, e: MouseEvent & { currentTarget: HTMLButtonElement }): Promise<void> {
@@ -110,6 +131,7 @@
     if (isInputMethodKey(e) || (e.key !== "Enter" && e.key !== "Escape")) return;
     e.preventDefault();
     if (e.key === "Enter") void makeKind();
+    else if (!kind) void endAdding();
     else {
       makes = false;
       void tick().then(() => field?.focus());
@@ -205,6 +227,8 @@
   </ul>
   {#if past}
     {#if rows.length === 0}<p class="none">None then.</p>{/if}
+  {:else if !adds}
+    <button type="button" class="more" {disabled} bind:this={adder} onclick={() => void startAdding()}>+ Relationship</button>
   {:else if makes || !kind}
     <div class="make">
       <input
@@ -225,11 +249,11 @@
         onkeydown={onKindKey}
       />
       <button type="button" class="button" disabled={kindName.trim() === ""} onclick={() => void makeKind()}>Add this kind</button>
-      {#if kind}<button type="button" class="button" onclick={() => (makes = false)}>Cancel</button>{/if}
+      <button type="button" class="button" onclick={() => (kind ? (makes = false) : void endAdding())}>Cancel</button>
     </div>
   {:else}
     <div class="line add">
-      <select aria-label="Kind of the new relationship" {disabled} value={kind.name} onchange={(e) => void onKindChosen(e.currentTarget)}>
+      <select id={id("relation-kind")} aria-label="Kind of the new relationship" {disabled} value={kind.name} onchange={(e) => void onKindChosen(e.currentTarget)}>
         {@render options(groups, null)}
         <option value="">New kind…</option>
       </select>
@@ -241,8 +265,12 @@
         {disabled}
         {path}
         find={(query) => find(query, kind.with)}
-        onpick={(entry) => onadd(entry, kind.name)}
+        onpick={(entry) => {
+          onadd(entry, kind.name);
+          void endAdding();
+        }}
       />
+      <button type="button" class="drop" aria-label="Do not add a relationship" title="Cancel" onclick={() => void endAdding()}>×</button>
     </div>
   {/if}
 </div>
