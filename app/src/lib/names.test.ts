@@ -262,6 +262,19 @@ describe("the primary name", () => {
     expect(corrected("The Stranger")).toEqual(show(rows));
     const short = withPrimary(tim, "Tim", file);
     expect(show(withPrimaryCorrected(short, context("Tim"), "Timmy"))).toContain("nickname: Timmy");
+    // Several words, or "The", are no nickname. A family name can have small words in front.
+    for (const name of ["Timothy James Hale", "The Hale", "Tim of Mars Hale"]) expect(corrected(name)).toEqual(show(rows));
+    expect(corrected("Tim van Dyke")).toContain("family name: van Dyke");
+    expect(show(withPrimaryCorrected(short, context("Tim"), "Tim the Tall"))).toEqual(show(short));
+  });
+
+  it("keeps what only the name of the file said", () => {
+    const nickname = rowsOf(names("nickname: Sparrow"));
+    expect(show(withPrimary(nickname, "Sparrow", context("Mara")))).toEqual(["primary name: .", "nickname: Sparrow", "given name: Mara"]);
+    expect(show(withPrimary(nickname, "Sparrow", context("The Keeper")))).toEqual(["primary name: .", "nickname: Sparrow", "-: The Keeper"]);
+    // One that the full name has replaced goes.
+    const replaced = rowsOf(names("full name: Mara Vane", "given name: Mara", "family name: Vane"));
+    expect(show(withPrimary(replaced, "Mara Vane", context("Mara Voss")))).toEqual(["full name: .", "given name: Mara", "family name: Vane"]);
   });
 });
 

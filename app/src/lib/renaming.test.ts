@@ -45,7 +45,7 @@ const KINDS = [
 
 function entry(name: string, names: NameEntry[], words: Record<string, number> = {}, more: Partial<LinkedEntry> = {}): LinkedEntry {
   const into = { words: Object.entries(words), relationships: 0, assignments: 0, files: 1 };
-  return { path: `Compendium/Characters/Major/${name}.md`, name, entry: "character", names, nameKinds: KINDS, familyFirst: false, into, ...more };
+  return { path: `Compendium/Characters/Major/${name}.md`, name, entry: "character", names, readable: true, nameKinds: KINDS, familyFirst: false, into, ...more };
 }
 
 const MARA: NameEntry[] = [
@@ -122,6 +122,35 @@ describe("another name for the file", () => {
     expect(shorter.rows).toContain("full name: Nora Voss");
     expect(shorter.rows).toContain("given name: null");
     expect(shorter.say).toMatchObject({ Mara: "Nora", "Mara Voss": "Nora Voss" });
+  });
+
+  it("does not correct a name when the character is called by another one", () => {
+    const after = (file: string, names: NameEntry[], name: string, isAsked = true): string[] => {
+      const of = entry(file, names);
+      return rowsAfterFile(rowsOf(names), contextOf(of), name, isAsked).map((r) => `${r.kind}: ${r.name}`);
+    };
+    const all = ["full name: null", "given name: Mara", "family name: Voss", "nickname: Red"];
+    const called = ["primary name: null", "full name: Mara Voss", ...all.slice(1)];
+    const primary: NameEntry[] = [{ name: null, kind: "primary name" }, { name: "Mara Voss", kind: "full name" }, ...MARA.slice(1)];
+    // To its full name.
+    for (const file of ["Mara", "Red Voss", "The Stranger"]) expect(after(file, primary, "Mara Voss")).toEqual(all);
+    // To one of the others, or one that has no parts.
+    for (const name of ["Mara", "Red", "Red Voss", "The Stranger", "Old Tom"]) {
+      expect(after("Mara Voss", MARA, name)).toEqual(called);
+      expect(after("Mara Voss", MARA, name, false)).toEqual(called);
+    }
+    // A single word can also be the given name: only if the user sees that.
+    expect(after("Mara Voss", MARA, "Nora", false)).toEqual(called);
+    expect(after("Mara Voss", MARA, "Nora")).toContain("given name: null");
+    expect(after("Mara", [{ name: null, kind: "given name" }], "Nora", false)).toEqual(["given name: null"]);
+    expect(after("Mara", [{ name: null, kind: "given name" }], "The Stranger")).toEqual(["primary name: null", "given name: Mara"]);
+    expect(after("Mara", [], "The Stranger")).toEqual([]);
+  });
+
+  it("does not end a name that the character still has", () => {
+    const rows = keptNames(entry("Mara Voss", MARA), "The Stranger", "Book 1");
+    expect(rows.filter((r) => r.name === "Mara Voss")).toEqual([expect.objectContaining({ kind: "full name" })]);
+    expect(rows.some((r) => r.until)).toBe(false);
   });
 
   it("changes only that name of an entry that is no character, or where it is a nickname", () => {

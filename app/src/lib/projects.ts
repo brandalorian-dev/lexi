@@ -1370,9 +1370,9 @@ export class Projects {
   private renameAlone(item: ProjectItem, found: LinkedEntry | null, name: string): Promise<Done | null> {
     const said: Said = (done, { items }) => `Renamed ${item.name} to ${findItem(items, done.moved[0]?.[1] ?? "")?.name ?? name}`;
     const then = { naming: null };
-    if (found) {
+    if (found?.readable) {
       const entry = withOwnName(found);
-      const rows = rowsAfterFile(nameRowsOf(entry.names), contextOf(entry), name);
+      const rows = rowsAfterFile(nameRowsOf(entry.names), contextOf(entry), name, false);
       if (JSON.stringify(rows) !== JSON.stringify(nameRowsOf(found.names))) {
         return this.changeEntries({ rename: [item.path, name] }, [{ path: item.path, names: rows, links: "keep" }], said, then);
       }
@@ -1459,6 +1459,8 @@ export class Projects {
     if (!answer) return null;
     const said: Said = (done, { items }) => `Renamed ${entry.name} to ${findItem(items, done.moved[0]?.[1] ?? "")?.name ?? name}`;
     const then = { naming: null };
+    // A header that cannot be read stays as it is.
+    const named = (names: readonly NameRow[]) => (found.readable ? { path, names } : { path });
     if (answer.choice === "new") {
       const { selects } = this;
       const place = { folder: parentOf(path), after: path };
@@ -1470,14 +1472,13 @@ export class Projects {
     }
     if (answer.choice === "keep") {
       const names = keptNames(entry, name, answer.until ?? "");
-      return this.changeEntries({ rename: [path, name] }, [{ path, names, links: "keep" }], said, then);
+      return this.changeEntries({ rename: [path, name] }, [{ ...named(names), links: "keep" }], said, then);
     }
     if (answer.choice === "remove") {
-      const { rows } = plan;
-      return this.changeEntries({ rename: [path, name] }, [{ path, names: rows, links: "remove" }], said, then);
+      return this.changeEntries({ rename: [path, name] }, [{ ...named(plan.rows), links: "remove" }], said, then);
     }
     const { rows, file, say } = corrected(plan, answer.lines, entry.into);
-    return this.changeEntries({ rename: [path, file] }, [{ path, names: rows, links: { say } }], said, then);
+    return this.changeEntries({ rename: [path, file] }, [{ ...named(rows), links: { say } }], said, then);
   }
 
   /**

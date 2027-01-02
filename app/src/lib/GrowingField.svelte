@@ -89,18 +89,21 @@
     if (!(e instanceof InputEvent && e.isComposing)) takeSoon();
   }
 
-  /** A question can be open about it, which the focus goes to. */
-  let taking = false;
+  /** What is being taken. A question can be open about it, which the focus goes to. */
+  let taking: string | undefined;
 
   async function take(): Promise<void> {
     clearTimeout(typing);
     typing = undefined;
-    if (disabled || taking || field.value.trimEnd() === text) return;
-    taking = waits;
+    const { value } = field;
+    if (disabled || (waits && taking !== undefined) || value.trimEnd() === text) return;
+    // A field that is left by a key tells so twice, before `text` has followed.
+    if (taking === value) return;
+    taking = value;
     try {
-      if (!(await ontake(field.value, before ?? text)) && field) show(text);
+      if (!(await ontake(value, before ?? text)) && field) show(text);
     } finally {
-      taking = false;
+      if (taking === value) taking = undefined;
     }
   }
 

@@ -47,6 +47,8 @@ pub struct Kind {
     pub patterns: Vec<String>,
     /// Names of this kind are found in texts, unless one says otherwise itself.
     pub found: bool,
+    /// Lexi had it once. Files can have names of it, but it is offered no more.
+    pub former: bool,
 }
 
 /// A heading, and under it each name with its use and patterns.
@@ -54,6 +56,9 @@ type Section = (
     &'static str,
     &'static [(&'static str, Usage, &'static [&'static str])],
 );
+
+/// Those that are offered no more (owner's decision, 2027-01-01) still mean in files what they did.
+const FORMER: &str = "Former";
 
 const CHARACTERS: &[Section] = &[
     (
@@ -124,6 +129,35 @@ const CHARACTERS: &[Section] = &[
         &[("law enforcement title", Usage::InFront, &[])],
     ),
     ("Religious", &[("religious title", Usage::InFront, &[])]),
+    (
+        FORMER,
+        &[
+            ("middle initial", Usage::Built, &["{middle name:initial}."]),
+            (
+                "full nickname",
+                Usage::Built,
+                &[
+                    "{nickname} {family name}",
+                    "{given name} \u{201c}{nickname}\u{201d} {family name}",
+                ],
+            ),
+            (
+                "legal name",
+                Usage::Built,
+                &[
+                    "{given name} {middle name} {family name}",
+                    "{given name} {middle name} {family name} {second family name}",
+                ],
+            ),
+            (
+                "formal name",
+                Usage::Built,
+                &[
+                    "{honorific prefix} {given name} {middle name} {family name} {generational suffix}",
+                ],
+            ),
+        ],
+    ),
 ];
 
 const SETTINGS: &[Section] = &[(
@@ -161,6 +195,7 @@ const THEMES: &[Section] = &[("Names", &[("alias", Usage::Alone, &[])])];
 
 /// Those that are not found in texts until they are switched on for a name.
 const NOT_FOUND: &[&str] = &[
+    "middle initial",
     "form of address",
     "name of the people",
     "name of the members",
@@ -183,6 +218,7 @@ fn ready_made(group: Group) -> impl Iterator<Item = Kind> {
             usage: *usage,
             patterns: patterns.iter().map(|p| (*p).to_owned()).collect(),
             found: group != Group::Themes && !NOT_FOUND.contains(name),
+            former: *heading == FORMER,
         })
     })
 }
@@ -221,9 +257,12 @@ impl Project {
         let mut all: Vec<Kind> = ready_made(group).collect();
         for kind in self.own_name_kinds() {
             let is_for = |g: &String| is_same(g, group.key());
-            if kind.entries.as_ref().is_some_and(|g| !is_for(g))
-                || all.iter().any(|k| is_same(&k.name, &kind.name))
-            {
+            if kind.entries.as_ref().is_some_and(|g| !is_for(g)) {
+                continue;
+            }
+            // One of the project's own goes before what Lexi once had.
+            all.retain(|k| !(k.former && is_same(&k.name, &kind.name)));
+            if all.iter().any(|k| is_same(&k.name, &kind.name)) {
                 continue;
             }
             let usage = kind.usage.as_deref().unwrap_or_default();
@@ -239,6 +278,7 @@ impl Project {
                 },
                 patterns: pattern.into_iter().collect(),
                 found: group != Group::Themes,
+                former: false,
             });
         }
         all
@@ -281,7 +321,7 @@ impl Project {
     ) -> Result<(), ProjectError> {
         let (name, pattern) = (name.trim(), pattern.map(str::trim));
         let known = self.name_kinds(group);
-        if known.iter().any(|k| is_same(&k.name, name)) {
+        if known.iter().any(|k| !k.former && is_same(&k.name, name)) {
             return Err(ProjectError::Exists);
         }
         let is_plain = |part: &&str| {

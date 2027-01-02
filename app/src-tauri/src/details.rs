@@ -156,6 +156,8 @@ pub struct NameKindData {
     patterns: Vec<String>,
     /// Names of this kind are underlined in texts, unless one says otherwise.
     found: bool,
+    /// Files can have it, but it is offered no more.
+    former: bool,
 }
 
 impl From<NameKind> for NameKindData {
@@ -166,6 +168,7 @@ impl From<NameKind> for NameKindData {
             usage: kind.usage.key(),
             patterns: kind.patterns,
             found: kind.found,
+            former: kind.former,
         }
     }
 }

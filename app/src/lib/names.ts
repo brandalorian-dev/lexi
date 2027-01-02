@@ -11,6 +11,8 @@ export interface NameKind {
   readonly patterns: readonly string[];
   /** Whether names of this kind are underlined in texts, unless one says otherwise. */
   readonly found: boolean;
+  /** Files can have it, but it is offered no more. */
+  readonly former?: boolean;
 }
 
 /** A kind that the user makes for the project. */
@@ -355,29 +357,55 @@ export function primaryChoices(rows: readonly NameEntry[], context: NameContext)
   return Array.from(new Set(all)).filter((name) => name !== "");
 }
 
+/**
+ * With what only the name of the file said: that of a character with no other main name, or the
+ * given name. It would be gone once the file is called something else.
+ */
+function withUnsaid(rows: readonly NameRow[], context: NameContext): NameRow[] {
+  const { file } = context;
+  const has = (is: (row: NameRow) => boolean): boolean => rows.some((r) => isCurrent(r) && is(r));
+  if (has((r) => r.name === file || (r.name === null && r.kind !== null))) return [...rows];
+  const isGiven = nameOf(rows, GIVEN, context) === file;
+  if (!isGiven && has((r) => MAIN_NAMES.some((k) => isSame(r.kind, k)))) return [...rows];
+  return [...rows, { from: -1, name: file, kind: isGiven ? GIVEN : null }];
+}
+
 /** The names once the file is called `name` because the user has chosen that as the primary one. */
 export function withPrimary(rows: readonly NameRow[], name: string, context: NameContext): NameRow[] {
   const { file } = context;
-  const others = rows.filter((r) => !(r.name !== null && isCurrent(r) && isSame(r.kind, PRIMARY)));
+  const all = name === file ? rows : withUnsaid(rows, context);
+  const others = all.filter((r) => !(r.name !== null && isCurrent(r) && isSame(r.kind, PRIMARY)));
   // It is the full name unless something else is said.
   if (nameOf(rows, FULL, context) === name) return name === file ? withFileKind(others, FULL) : afterRename(others, file, name);
   const underline = rows.find((r) => isCurrent(r) && (r.name ?? file) === name)?.underline;
   return [{ from: -1, name: null, kind: PRIMARY, underline }, ...withOldName(others, file)];
 }
 
+export const isOneWord = (text: string): boolean => !/\s/.test(text);
+const firstWord = (text: string): string => text.split(/\s/)[0]?.toLowerCase() ?? "";
+
+/** Whether a part of a name can have been corrected from `was` to `now`, and is not something else now. */
+function isCorrection(kind: string, was: string, now: string): boolean {
+  if (!isOneWord(was)) return true;
+  return isOneWord(now) ? !COMMON.has(firstWord(now)) : kind === FAMILY && SMALL.has(firstWord(now));
+}
+
 /**
  * The names once a file with a primary name is called `now` in the Explorer: that stays the
- * primary one, and the part of it that is another one now is corrected.
+ * primary one, and the part of it that is another one now is corrected. The parts stay as they
+ * are if it does not show which of them that is.
  */
 export function withPrimaryCorrected(rows: readonly NameRow[], context: NameContext, now: string): NameRow[] {
   const then = { ...context, file: now };
   const pattern = builtNames(kindOf(context.kinds, PRIMARY), rows, context).find((b) => b.text === context.file)?.pattern ?? "";
   const [first, last] = partsIn(pattern);
   if (first === undefined) return [...rows];
-  if (last === undefined) return withName(rows, first, now, then);
+  const corrected = (kind: string, part: string): NameRow[] =>
+    isCorrection(kind, nameOf(rows, kind, context), part) ? withName(rows, kind, part, then) : [...rows];
+  if (last === undefined) return corrected(first, now);
   const [a, b] = [`${nameOf(rows, first, context)} `, ` ${nameOf(rows, last, context)}`];
-  if (now.endsWith(b)) return withName(rows, first, now.slice(0, -b.length), then);
-  return now.startsWith(a) ? withName(rows, last, now.slice(a.length), then) : [...rows];
+  if (now.endsWith(b)) return corrected(first, now.slice(0, -b.length));
+  return now.startsWith(a) ? corrected(last, now.slice(a.length)) : [...rows];
 }
 
 /** The names once the file is no longer called `old`, but by the primary, full or given name. */
@@ -473,10 +501,10 @@ export function takeApart(name: string, titleKind: (title: string) => string | n
   return [...parts, ...suffixes];
 }
 
-/** The kinds as they stand in a menu, under their headings; those of the project last. */
+/** The kinds as they stand in a menu, under their headings; those of the project last, and former ones not at all. */
 export function kindGroups(kinds: readonly NameKind[]): Array<{ heading: string; kinds: NameKind[] }> {
   const groups: Array<{ heading: string; kinds: NameKind[] }> = [];
-  for (const kind of kinds) {
+  for (const kind of kinds.filter((k) => !k.former)) {
     const heading = kind.heading ?? "Own";
     const group = groups.find((g) => g.heading === heading);
     if (group) group.kinds.push(kind);

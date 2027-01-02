@@ -320,7 +320,7 @@
     onchange={(e) => void setKind(e.currentTarget, at)}
   >
     <option value="">No kind</option>
-    {#if kind !== null && !kinds.some((k) => isSame(kind, k.name))}<option value={kind}>{kind}</option>{/if}
+    {#if kind !== null && !groups.some((g) => g.kinds.some((k) => isSame(kind, k.name)))}<option value={kind}>{kind}</option>{/if}
     {@render kindOptions(groups)}
   </select>
 {/snippet}

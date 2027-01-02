@@ -395,6 +395,21 @@ describe("The form of an entry", () => {
     await $("#details-field-Goals-0").click();
     await type("To find Tom");
     await has("Mara Voss", "  Goals: |-\n    To find Tom\n    To win soon\n");
+    // Several lines that were pasted are taken once, although a key leaves the field at once.
+    await browser.execute(() => {
+      const field = document.getElementById("details-field-Goals-1");
+      field.focus();
+      field.setRangeText(" and\nTo rest", field.value.length, field.value.length, "end");
+      field.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    await has("Mara Voss", "    To win soon and\n    To rest\n");
+    expect(read("Mara Voss").split("To rest")).toHaveLength(2);
+    await labelled("Remove goal 3").click();
+    await $("#details-field-Goals-1").click();
+    await press("a", { ctrl: true });
+    await type("To win soon");
+    await has("Mara Voss", "  Goals: |-\n    To find Tom\n    To win soon\n");
     await $("#details-field-Goals-1").click();
     await press(Key.Tab);
     await become(() => browser.execute(() => document.activeElement?.getAttribute("aria-label")), "Remove goal 2");

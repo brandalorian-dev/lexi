@@ -438,6 +438,14 @@ The owner fills the Compendium of a real project from step 5 on, and links and r
 | A folder for those who are only referenced | `Characters/Referenced`, with the form of a minor character. In projects that exist already it shows too, and is made on disk with the first file in it. A name that it shares with an entry of the story is that entry's |
 | A right click on a name under "Mentioned in the text" goes through the places | Each click selects the next place, and after the last one the first again. "2 of 5" shows beside the name. It works for every entry there, not only for characters (Claude) |
 
+**A review of these changes** (2027-01-01) found five problems, which are fixed:
+
+- Renaming a character in the Explorer to a name that it has already, or to one such as "The Stranger", replaced one of its other names. What happens now is in [character.md](../profiles/character.md), D24.
+- Several lines that were pasted into a field with lines were written twice if a key left the field at once.
+- A character with a header that cannot be read could not get a name of several words. Its file is renamed now, and the header stays as it is.
+- The four kinds of names that are gone lost their meaning in files that have them: a middle initial was underlined in "Plan A.", and the others did not follow a new family name.
+- Choosing another primary name lost a name that only the file had said (found while fixing the others).
+
 **How the profile is built** (Claude): the tab of an entry has its text as before, and `Tabs` shows a view in place of it (`"profile"`) until the user goes to the notes, which holds while the tab is open. An undo that changes the text shows the notes. When a file moves into the Compendium or out of it, its tab follows. `profile.ts` lays the page out from the same lists as the form, and `ProfilePage.svelte` shows it.
 
 **A character that nothing links to** is renamed without a question, as before. Its given and family name now follow the file, because a new character has them in its header (Claude). The order of the new name is that of the old one, whatever most characters of the project have.

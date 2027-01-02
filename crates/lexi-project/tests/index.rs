@@ -743,6 +743,37 @@ fn someone_who_is_only_referenced_gives_way() {
 }
 
 #[test]
+fn knows_kinds_of_names_that_it_had_once() {
+    let (_temp, project) = Temp::project();
+    let mara = "Compendium/Characters/Major/Mara Voss.md";
+    let names = "  - kind: full name\n  - name: A.\n    kind: middle initial\n  - name: Mara Anne Voss\n    kind: legal name\n";
+    put(&project, mara, &format!("---\nnames:\n{names}---\n"));
+    let index = index(&project);
+    let found = |text: &str| {
+        let keywords = Keywords::new(words(&project, &index).words);
+        keywords.find(text, None).len()
+    };
+    assert_eq!(found("Plan A. was good."), 0);
+    assert_eq!(found("Mara Anne Voss had one."), 1);
+    let group = lexi_project::details::Group::Characters;
+    let kind = || {
+        let kinds = project.name_kinds(group).into_iter();
+        let mut kinds = kinds.filter(|k| k.name == "legal name");
+        let kind = kinds.next().unwrap();
+        assert!(kinds.next().is_none());
+        kind
+    };
+    assert!(kind().former && !kind().patterns.is_empty());
+    // They are not offered because another character has one. The project can have its own.
+    let used = vec!["legal name".to_owned(), "house name".to_owned()];
+    assert_eq!(project.unlisted_name_kinds(used), ["house name"]);
+    project
+        .add_name_kind(group, "legal name", None, None)
+        .unwrap();
+    assert!(!kind().former && kind().patterns.is_empty());
+}
+
+#[test]
 fn another_kind_of_name_is_a_change() {
     let (_temp, project) = Temp::project();
     let mut index = index(&project);
