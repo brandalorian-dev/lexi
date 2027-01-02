@@ -73,7 +73,7 @@ Draws each block as a page element and lets the webview do font shaping, line br
 My Series/
   lexi.yaml                      project name, format version, relationship kinds
   Publications/<Manuscript>/     scenes and chapters as .md, folder.yaml holds the order
-  Compendium/{Settings, Characters/Major, Characters/Minor, Organizations, Systems, Themes}/
+  Compendium/{Settings, Characters/Major, Characters/Minor, Characters/Referenced, Organizations, Systems, Themes}/
   Research/                      notes, images, PDFs, web page entries
   Archive/                       archived files, with their original location recorded
   .lexi/snapshots/               named versions of files (kept)

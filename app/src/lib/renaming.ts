@@ -11,14 +11,20 @@ import {
   FULL,
   GIVEN,
   isCurrent,
+  isOneWord,
   nameOf,
+  PRIMARY,
+  primaryChoices,
   replacedBy,
   rowsOf,
   settled,
+  SPOKEN_KINDS,
   takeApart,
   variants,
   withKept,
   withName,
+  withPrimary,
+  withPrimaryCorrected,
   type NameContext,
   type NameEntry,
   type NameKind,
@@ -42,6 +48,8 @@ export interface LinkedEntry {
   readonly name: string;
   readonly entry: EntryType;
   readonly names: readonly NameEntry[];
+  /** The names can be read, and changed. */
+  readonly readable: boolean;
   readonly nameKinds: readonly NameKind[];
   readonly familyFirst: boolean;
   readonly into: LinksInto;
@@ -83,6 +91,19 @@ export function contextOf({ name, entry, nameKinds, familyFirst }: LinkedEntry):
 const sum = (counts: readonly number[]): number => counts.reduce((a, b) => a + b, 0);
 
 export const countWords = ({ words }: LinksInto): number => sum(words.map(([, count]) => count));
+
+/**
+ * The entry as Lexi writes it. Another program or the user may have repeated the name of the file
+ * in the header, as the full or given name; it is that of the file then (ADR-0018), and follows it.
+ */
+export function withOwnName(entry: LinkedEntry): LinkedEntry {
+  const { names, name } = entry;
+  if (entry.entry !== "character" || names.some((n) => n.name === null && isCurrent(n))) return entry;
+  const kind = [FULL, GIVEN].find((k) => names.some((n) => isCurrent(n) && n.name === name && isSame(n.kind, k)));
+  if (kind === undefined) return entry;
+  const at = names.findIndex((n) => isCurrent(n) && n.name === name && isSame(n.kind, kind));
+  return { ...entry, names: names.map((n, i) => (i === at ? { ...n, name: null } : n)) };
+}
 
 export const hasLinks = (into: LinksInto): boolean => countWords(into) + into.relationships + into.assignments > 0;
 
@@ -133,7 +154,7 @@ export interface Renaming {
   readonly others: number;
 }
 
-/** What a character's name was taken apart to, if it says nothing about its names itself. */
+/** What a character's name was taken apart to; a single word is the given name. */
 function partsOfName(name: string, familyFirst: boolean): NameEntry[] {
   const parts = takeApart(name, titleKind, familyFirst);
   return parts.length > 0 ? parts : [{ name, kind: GIVEN }];
@@ -143,19 +164,30 @@ const isBare = (rows: readonly NameRow[]): boolean => !rows.some((r) => isCurren
 
 /**
  * The names of an entry once its file is called `name`: the parts of a name are corrected with
- * it, and the names that are built from them.
+ * it, and the names that are built from them. A character can also be called by another of its
+ * names from now on, or by one that has no parts, such as "The Stranger": that is the primary
+ * name then, and the others stay. So they do for one word in place of a full name, unless the
+ * user is asked (`isAsked`) and sees what it would change.
  */
-export function rowsAfterFile(rows: readonly NameRow[], context: NameContext, name: string): NameRow[] {
+export function rowsAfterFile(rows: readonly NameRow[], context: NameContext, name: string, isAsked = true): NameRow[] {
   const { file: old, isCharacter, familyFirst } = context;
   const now = { ...context, file: name };
+  if (name === old) return [...rows];
+  if (isCharacter && primaryChoices(rows, context).includes(name)) return withPrimary(rows, name, context);
   const kind = fileKind(rows);
+  if (isCharacter && isSame(kind, PRIMARY)) return withPrimaryCorrected(rows, context, name);
   const isImplied = kind === null && nameOf(rows, GIVEN, context) === old;
-  const isOneWord = (text: string): boolean => !/\s/.test(text);
   const isPart = isSame(kind, GIVEN) || isImplied;
+  // The order that its own name has goes before that of most others.
+  const begins = (kind: string): boolean => nameOf(rows, kind, context) !== "" && old.startsWith(`${nameOf(rows, kind, context)} `);
+  const order = !begins(GIVEN) && (begins(FAMILY) || familyFirst);
   if (!isCharacter || !(isSame(kind, FULL) || (isPart && !isOneWord(name)))) return settled(rows, rows, context, now);
+  if (isOneWord(name) ? !isAsked && isSame(kind, FULL) : takeApart(name, titleKind, order).length === 0) {
+    return rows.length === 0 ? [] : withPrimary(rows, name, context);
+  }
   let next: NameRow[] = rows.map((r) => (r.name === null && r.kind !== null && isCurrent(r) ? { ...r, name: old } : r));
   if (isImplied) next.push({ from: -1, name: old, kind: GIVEN });
-  for (const part of partsOfName(name, familyFirst)) {
+  for (const part of partsOfName(name, order)) {
     const isKnown = next.some((r) => isCurrent(r) && isSame(r.kind, part.kind));
     if (isKnown || part.kind === GIVEN || part.kind === FAMILY) next = withName(next, part.kind ?? "", part.name ?? "", now);
   }
@@ -200,7 +232,8 @@ function linesOf(before: readonly NameRow[], after: readonly NameRow[], context:
     }
   } else if (!isThere(context.file)) add(null, ALWAYS, context.file, file, null, true);
   // What a name could be built to is nowhere written down, but words can show it.
-  for (const kind of context.kinds.filter((k) => k.usage === "built")) {
+  const built = context.kinds.filter((k) => k.usage === "built" && k.name !== PRIMARY);
+  for (const kind of [...built, ...(context.isCharacter ? SPOKEN_KINDS : [])]) {
     const [was, is] = [variants(kind, before, context), variants(kind, after, now)];
     if (was.length !== is.length) continue;
     was.forEach((text, i) => {
@@ -340,7 +373,9 @@ export function keptNames(entry: LinkedEntry, name: string, until: string): Name
   const replaced = replacedBy(before, after, context, { ...context, file: name });
   const kind = fileKind(before);
   const isIn = replaced.old.some((r) => r.name === entry.name);
-  const old = isIn ? replaced.old : [...replaced.old, { name: entry.name, kind }];
+  // It is still one of its names if the character is only called by another one now.
+  const isStill = after.some((r) => isCurrent(r) && r.name === entry.name && isSame(r.kind, kind));
+  const old = isIn || isStill ? replaced.old : [...replaced.old, { name: entry.name, kind }];
   return withKept(after, { ...replaced, old }, until, { ...context, file: name });
 }
 

@@ -110,8 +110,6 @@ pub struct Lookup {
 pub struct FormData {
     key: &'static str,
     entry: &'static str,
-    /// Those that a page of this type has, each with its level.
-    headings: &'static [(u8, &'static str)],
     name_kinds: Vec<NameKindData>,
     /// What the other entries have.
     used_name_kinds: Vec<String>,
@@ -136,7 +134,6 @@ impl FormData {
         Self {
             key: form.key(),
             entry: form.entry_type().key(),
-            headings: form.headings(),
             name_kinds: kinds.into_iter().map(NameKindData::from).collect(),
             used_name_kinds: project.unlisted_name_kinds(name_kinds),
             field_names: fields,
@@ -159,6 +156,8 @@ pub struct NameKindData {
     patterns: Vec<String>,
     /// Names of this kind are underlined in texts, unless one says otherwise.
     found: bool,
+    /// Files can have it, but it is offered no more.
+    former: bool,
 }
 
 impl From<NameKind> for NameKindData {
@@ -169,6 +168,7 @@ impl From<NameKind> for NameKindData {
             usage: kind.usage.key(),
             patterns: kind.patterns,
             found: kind.found,
+            former: kind.former,
         }
     }
 }

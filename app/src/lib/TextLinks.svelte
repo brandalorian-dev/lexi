@@ -6,6 +6,7 @@
   import { tick, untrack } from "svelte";
   import { cardFor, cardForWord, type Card } from "./card";
   import { isShowable, type FoundEntry, type ProjectFile } from "./details";
+  import type { PlaceOf } from "./editor/mentions";
   import type { Box, LinkQuery, LinkSpot, PageLinks } from "./editor/linking";
   import { NO_TROUBLES, type LinkTrouble } from "./editor/render";
   import type { EditorView, ViewStats } from "./editor/view";
@@ -35,9 +36,13 @@
     askFolder: (asked: FolderQuestion) => void;
     /** Another file is about to show next to the page. */
     onfollow: () => void;
+    /** Shows the text of an entry in the place of its profile, in the tab with this id. */
+    onnotes: (id: number) => Promise<void>;
+    /** Shows the text that the tab with this id is about. */
+    ontext: (id: number) => Promise<void>;
   }
 
-  let { views, stats, tabs, project, projects, indexed, underlines, ask, askFolder, onfollow }: Props = $props();
+  let { views, stats, tabs, project, projects, indexed, underlines, ask, askFolder, onfollow, onnotes, ontext }: Props = $props();
 
   const HALVES = [0, 1] as const;
   const LIST = "link-list";
@@ -376,8 +381,40 @@
     }
     onfollow();
     await projects?.openBeside(path);
+    await showPlace(path, place);
+  }
+
+  /** Goes to a heading, such as `#Youth`, in a file that shows. */
+  export async function showPlace(path: string, place: string): Promise<void> {
     if (place === "") return;
+    // A heading is in the text, and an entry shows its profile.
+    for (const { active } of tabs.halves) {
+      if (project && active?.view === "profile" && active.file.path && placeInProject(project.root, active.file.path) === path) await onnotes(active.id);
+    }
     for (const half of HALVES) if (pathIn(half) === path) views?.[half].showHeading(place);
+  }
+
+  /**
+   * Goes to the next place in the text of the file at `path` that names the entry at `entry`,
+   * and after the last one to the first again. `id` is a tab that is about the file.
+   */
+  export async function showMention(id: number, path: string, entry: string): Promise<PlaceOf | null> {
+    const shows = (half: Half): boolean => pathIn(half) === path;
+    const find = (): Half | undefined => [tabs.half, ...HALVES].find(shows);
+    if (find() === undefined) {
+      await ontext(id);
+      await tick();
+    }
+    const half = find();
+    const view = half === undefined ? undefined : views?.[half];
+    const number = entries.findIndex((e) => e.path === entry);
+    if (!view || !words || number < 0) return null;
+    hideCard();
+    const own = entries.findIndex((e) => e.path === path);
+    const place = view.showMention({ words, own: own < 0 ? undefined : own }, number);
+    // The selection shows only in a page with the focus.
+    if (place) view.focus();
+    return place;
   }
 
   // The pages

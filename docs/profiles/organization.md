@@ -2,7 +2,7 @@
 
 Status: proposed by Claude, all questions answered by the owner on 2026-12-29 (section 5). Organizations are groups of people: governments, companies, divisions, departments, teams, echelons, guilds and others ([project summary](../PROJECT_SUMMARY.md)).
 
-**As for characters** ([character.md](character.md)): the form holds short facts and the page long texts; sections fold; all fields are free text; values used before are offered; own fields can be added; only what is filled in is written; history goes by moments; and changing a name asks the same questions. Only what differs is described here.
+**As for characters** ([character.md](character.md)): the page is a profile made from the form, with the text of the file as notes; sections fold; all fields are free text; values used before are offered; own fields can be added; only what is filled in is written; history goes by moments; and changing a name asks the same questions. Only what differs is described here.
 
 ## 1. The form
 
@@ -13,11 +13,12 @@ Status: proposed by Claude, all questions answered by the owner on 2026-12-29 (s
 | **Basic information** | Kind of organization, Purpose, Founded, Size, Reach | Open |
 | **Identity** | Motto, Symbols, Colors, Clothing or uniform, Reputation | Folded |
 | **How it works** | Structure, Joining, Rules, Customs, Resources | Folded |
+| **Background** | History, Culture | Folded |
 | – Ranks and positions | Any number, each a group with Name, Abbreviation, Addressed as, Duties, Insignia (section 3) | Folded |
 | **Story** | Goal, Conflict, Secret | Folded |
 | **History, own fields, relationships, metadata** | As for characters | |
 
-**Headings on the page:** History; Structure; Culture.
+**For longer texts** are History, Structure and Culture. (They were headings on the page until the owner made the page a profile, 2026-12-31. The sections they are in are Claude's choice.)
 
 - **DO1. Leaders, members and seat** are relationships, not fields, so that they show on both sides.
 - **DO2. Divisions, departments and teams** that matter get an entry of their own, with "part of". The structure field is for the rest.

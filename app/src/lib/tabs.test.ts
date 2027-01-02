@@ -4,7 +4,7 @@ import { AUTOSAVE_IDLE_MS, AUTOSAVE_LATEST_MS, COPY_AFTER_MS, FileError, type Al
 import { FakeCopies, FakeDisk, FakeView } from "./files.fakes";
 import { LOOK_AGAIN_MS, NO_TABS, Tabs, type HalfState, type TabsState } from "./tabs";
 
-function setup(defaultsFor?: (path: string | null) => StyleValues) {
+function setup(defaultsFor?: (path: string | null) => StyleValues, isEntry?: (path: string) => boolean) {
   const disk = new FakeDisk();
   const copies = new FakeCopies();
   const asked: Array<{ question: Question; shown: string | undefined }> = [];
@@ -41,6 +41,7 @@ function setup(defaultsFor?: (path: string | null) => StyleValues) {
     copies,
     defaultsFor,
     (_half, isNew) => viewFocuses.push(isNew),
+    isEntry,
   );
   const view = (): FakeView => {
     const shown = pages[state.half];
@@ -114,6 +115,53 @@ describe("a command given while a file opens", () => {
     await during;
     expect(during).toBeDefined();
     expect(t.row()).toBe("a.md [b.md]");
+  });
+});
+
+describe("the profile of an entry", () => {
+  const shownAs = (t: ReturnType<typeof setup>): string => `${t.state().active?.view} ${t.state().active?.notes} ${t.page()?.text ?? "-"}`;
+
+  it("shows in place of its text, until the user goes there", async () => {
+    const t = setup(undefined, (path) => path === "/b.md");
+    await t.open("a", "b");
+    expect([t.row(), shownAs(t)]).toEqual(["a.md [b.md]", "profile false -"]);
+    expect(t.viewFocuses.at(-1)).toBe(true);
+    const id = t.id("b.md");
+    await t.tabs.showTextOf(id);
+    expect([t.row(), shownAs(t)]).toEqual(["a.md [b.md]", "null true text of b"]);
+    // It stays so while the user is elsewhere.
+    await t.open("a", "b");
+    expect(shownAs(t)).toBe("null true text of b");
+    await t.tabs.showProfile(id);
+    expect(shownAs(t)).toBe("profile false -");
+    await t.tabs.showProfile(id, true);
+    expect(shownAs(t)).toBe("null true text of b");
+    await t.tabs.showProfile(id);
+    // Its details are a tab of their own, which leads back to it.
+    await t.tabs.showDetails();
+    expect(shownAs(t)).toBe("details false -");
+    await t.tabs.showDetails();
+    expect([t.row(), shownAs(t)]).toEqual(["a.md [b.md] b.md", "profile false -"]);
+    // From the notes they lead back to the notes, and say so.
+    await t.tabs.showProfile(id, true);
+    await t.tabs.showDetails();
+    expect(shownAs(t)).toBe("details true -");
+    await t.tabs.showDetails();
+    expect(shownAs(t)).toBe("null true text of b");
+  });
+
+  it("comes and goes with the place of the file", async () => {
+    let entries = new Set<string>();
+    const t = setup(undefined, (path) => entries.has(path));
+    await t.open("a");
+    expect(shownAs(t)).toBe("null false text of a");
+    entries = new Set(["/a.md"]);
+    t.tabs.restyle();
+    expect(shownAs(t)).toBe("profile false -");
+    await t.tabs.moveAcross();
+    entries.clear();
+    t.tabs.restyle();
+    expect(shownAs(t)).toBe("null false text of a");
   });
 });
 

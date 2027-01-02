@@ -4,9 +4,11 @@
   import { tick, untrack } from "svelte";
   import { isInputMethodKey, type EntryForm } from "./details";
   import type { FieldData, PastData } from "./engine";
-  import { groupPlaces, groupsCalled, hintFor, moreFields, names, sectionsOf, type FormField, type FormGroups, type FormSection } from "./forms";
+  import ChoiceField from "./ChoiceField.svelte";
+  import { groupPlaces, groupsCalled, isShort, moreFields, names, otherField, sectionsOf, type FormField, type FormGroups, type FormSection } from "./forms";
   import GrowingField from "./GrowingField.svelte";
   import KeepOffer from "./KeepOffer.svelte";
+  import LinesField from "./LinesField.svelte";
   import { hasPast } from "./moments";
   import { RANK_FIELDS, RANKS, type RankChange } from "./renaming";
   import { loadFolded, saveFolded } from "./settings";
@@ -17,6 +19,8 @@
   interface Props {
     form: EntryForm;
     fields: readonly FieldData[];
+    /** Whether empty fields show an example. */
+    prompts: boolean;
     disabled: boolean;
     /** Each returns whether it was possible. */
     onset: (name: string, text: string) => Promise<boolean>;
@@ -37,7 +41,7 @@
     onmoment: (name: string) => Promise<boolean>;
   }
 
-  let { form, fields, disabled, onset, onrename, ongroup, onrank, ondropgroup, onmessage, at: asOf, moments, history, onkeep, onmoment }: Props = $props();
+  let { form, fields, prompts, disabled, onset, onrename, ongroup, onrank, ondropgroup, onmessage, at: asOf, moments, history, onkeep, onmoment }: Props = $props();
 
   const values = $derived(new Map(fields.map((f) => [f.name, f])));
   const sections = $derived(sectionsOf(form.key));
@@ -280,11 +284,15 @@
   }
 </script>
 
-{#snippet text(name: string, hint: string, id: string, value: string | null, values: readonly string[], take: (text: string, before: string) => Promise<boolean>, locked = disabled, waits = false)}
+{#snippet text({ name, hint, choices, one, long }: FormField, id: string, value: string | null, values: readonly string[], take: (text: string, before: string) => Promise<boolean>, locked = disabled, waits = false)}
   {#if value === null}
     <p class="none">This is not plain text, so Lexi cannot change it. It stays as it is.</p>
+  {:else if choices}
+    <ChoiceField {id} {name} text={value} {choices} {values} disabled={locked} ontake={(text) => take(text, value)} />
+  {:else if one !== undefined}
+    <LinesField {id} text={value} {one} hint={prompts ? hint : ""} disabled={locked} ontake={take} />
   {:else}
-    <GrowingField {id} rows={1} text={value} {hint} {values} disabled={locked} {waits} ontake={take} />
+    <GrowingField {id} rows={long ? 3 : 1} text={value} hint={prompts ? hint : ""} {values} disabled={locked} {waits} ontake={take} />
   {/if}
 {/snippet}
 
@@ -305,10 +313,16 @@
   {/if}
 {/snippet}
 
-{#snippet field({ name, hint }: FormField)}
+{#snippet label(name: string, one: string | undefined)}
+  <!-- Of a field with lines each one has a name of its own. -->
+  {#if one !== undefined}<span class="label">{name}</span>{:else}<label for={fieldId(name)}>{name}</label>{/if}
+{/snippet}
+
+{#snippet field(form: FormField)}
+  {const name = $derived(form.name)}
   <div class="field">
-    <label for={fieldId(name)}>{name}</label>
-    {@render text(name, hint, fieldId(name), values.get(name)?.value ?? (values.has(name) ? null : ""), offered.get(name) ?? [], (t, before) =>
+    {@render label(name, form.one)}
+    {@render text(form, fieldId(name), values.get(name)?.value ?? (values.has(name) ? null : ""), offered.get(name) ?? [], (t, before) =>
       set(name, t, before),
     )}
     {@render keepOffer(name)}
@@ -320,7 +334,7 @@
   {const places = $derived(placesIn(groups.field))}
   {#if there && there.groups.length === 0 && there.value !== ""}
     <!-- Another program has put something else there. -->
-    {@render text(groups.field, "", fieldId(groups.field), there.value, [], (t) => onset(groups.field, t), groupsLocked)}
+    {@render text({ name: groups.field, hint: "" }, fieldId(groups.field), there.value, [], (t) => onset(groups.field, t), groupsLocked)}
   {:else}
     <ul class="groups" aria-label={groups.field}>
       {#each places as place, at (at)}
@@ -339,7 +353,7 @@
             {#each all as { name, hint, value } (name)}
               <div class="field">
                 <label for={groupId(groups.field, at, name)}>{name}</label>
-                {@render text(name, hint, groupId(groups.field, at, name), value, [], (t) => setInGroup(groups.field, at, name, t), groupsLocked, isRankField(groups.field, name))}
+                {@render text({ name, hint }, groupId(groups.field, at, name), value, [], (t) => setInGroup(groups.field, at, name, t), groupsLocked, isRankField(groups.field, name))}
               </div>
             {/each}
           {/if}
@@ -377,6 +391,7 @@
   {#each others as name (name)}
     {const groups = $derived(groupsCalled(name))}
     {const there = $derived(values.get(name))}
+    {const other = $derived(otherField(form.key, name))}
     <div class="field own">
       <div class="head">
         {#if renaming === name}
@@ -391,7 +406,7 @@
             onblur={(e) => void endRenaming(e.currentTarget.value)}
           />
         {:else}
-          <label for={fieldId(name)}>{name}</label>
+          {@render label(name, other.one)}
           {#if !groups && there?.value !== null && asOf === null}
             <button type="button" class="more" aria-label={`Rename the field ${name}`} {disabled} onclick={() => void startRenaming(name)}
               >Rename</button
@@ -410,7 +425,7 @@
       {#if groups}
         {@render groupList(groups)}
       {:else}
-        {@render text(name, hintFor(form.key, name), fieldId(name), there ? there.value : "", offered.get(name) ?? [], (t, before) => setOther(name, t, before))}
+        {@render text(other, fieldId(name), there ? there.value : "", offered.get(name) ?? [], (t, before) => setOther(name, t, before))}
         {@render keepOffer(name)}
       {/if}
     </div>
@@ -419,7 +434,7 @@
     id={id("new-field")}
     type="text"
     aria-label="Add a field"
-    placeholder={form.key === "minor" ? "Add a field, such as Age" : "Add a field of your own"}
+    placeholder={isShort(form.key) ? "Add a field, such as Age" : "Add a field of your own"}
     list={id("field-names")}
     autocomplete="off"
     {disabled}
@@ -442,7 +457,8 @@
   }
 
   /* The headings stand out; the names of the fields under them do not. */
-  [role="group"] .field label {
+  [role="group"] .field :is(label, .label) {
+    display: block;
     font-size: 0.8rem;
     font-weight: normal;
     color: var(--muted);
@@ -488,7 +504,7 @@
     gap: 0.4rem;
   }
 
-  .head label {
+  .head :is(label, .label) {
     flex: 1;
     min-width: 0;
     overflow-wrap: anywhere;

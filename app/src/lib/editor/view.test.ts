@@ -122,10 +122,8 @@ describe("what a file says about itself", () => {
     view.show(null);
     let told = 0;
     const stop = doc.watch(() => told++);
-    const headings = [[2, "Youth"]] as const;
-    expect(doc.lacksHeadings(headings)).toBe(true);
-    expect(doc.addHeadings(headings)).toBeNull();
-    expect(doc.lacksHeadings(headings)).toBe(false);
+    expect(doc.changeMetadata((ed, now) => ed.insertText(" Youth", now))).toBeNull();
+    expect(doc.textBlocks().map((b) => b.text)).toEqual(["one", "two! Youth"]);
     expect(doc.changeMetadata((ed, now) => ed.setSummary("x", now))).toBeNull();
     expect(told).toBe(2);
     // Only what the user cannot see in a view has to be shown.
@@ -547,6 +545,22 @@ describe("links in the text", () => {
     view.underline({ words, own: 0, choice: "all" });
     expect(view.isInMention).toBe(false);
     view.underline(null);
+    words.free();
+  });
+
+  it("goes through the places that name an entry, and begins again", () => {
+    const words = new Keywords(["Mara", "Tom", "Red"], Uint32Array.of(0, 1, 0), Uint8Array.of(2, 2, 2));
+    view.load("Mara and Tom\n\nTom, [[Mara]], Red\n\nMara\n");
+    press("Home", { ctrlKey: true });
+    const look = { words, own: undefined };
+    const go = () => {
+      const place = view.showMention(look, 0);
+      return [place?.at, place?.of, view.selectedName];
+    };
+    expect([go(), go(), go(), go()]).toEqual([[1, 3, "Mara"], [2, 3, "Red"], [3, 3, "Mara"], [1, 3, "Mara"]]);
+    expect(view.showMention(look, 5)).toBeNull();
+    // Nothing has changed.
+    expect(view.markdown()).toBe("Mara and Tom\n\nTom, [[Mara]], Red\n\nMara\n");
     words.free();
   });
 

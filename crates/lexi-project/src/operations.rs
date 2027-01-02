@@ -14,10 +14,11 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use lexi_core::markdown::with_title;
+use lexi_core::markdown::{metadata_of, with_metadata, with_title};
+use lexi_core::metadata::Name;
 use lexi_core::yaml::{Record, Value};
 
-use crate::details::Form;
+use crate::details::{EntryType, Form};
 use crate::file::{self, Expect, FileError, retry};
 use crate::names::{compare, disk_name, same_name};
 use crate::project::{
@@ -163,18 +164,39 @@ pub struct Done {
 type Result<T, E = OperationError> = std::result::Result<T, E>;
 
 impl Project {
-    /// Makes a Markdown file in `folder` and returns its path. It is empty, but for an entry of
-    /// the Compendium, which starts with the headings of its type. Without a `place`
+    /// Makes an empty Markdown file in `folder` and returns its path. Without a `place`
     /// it comes last; where names decide the order, the place does not matter.
     ///
     /// # Errors
     /// [`OperationError::Exists`] if the name is taken, or why it could not be made.
     pub fn create_file(&self, folder: &str, name: &str, place: Option<&Place>) -> Result<Done> {
+        self.create_named(folder, name, place, &[])
+    }
+
+    /// Makes a file like [`create_file`](Self::create_file). If it is a character, `parts` are
+    /// its names, which the name of the file was taken apart to.
+    ///
+    /// # Errors
+    /// As for [`create_file`](Self::create_file).
+    pub fn create_named(
+        &self,
+        folder: &str,
+        name: &str,
+        place: Option<&Place>,
+        parts: &[Name],
+    ) -> Result<Done> {
         let name = text_stem(name).unwrap_or(name);
         let disk = format!("{}.md", disk_name(name));
         let title = full_name(name, &disk_name(name));
         let form = Form::of(&inside(folder, &disk), self.compendium());
-        let text = form.map(Form::page).unwrap_or_default();
+        let mut text = String::new();
+        if form.is_some_and(|f| f.entry_type() == EntryType::Character) && !parts.is_empty() {
+            let mut metadata = metadata_of(&text).metadata;
+            if !metadata.set_names(parts.iter().map(|part| (None, part.clone()))) {
+                return Err(OperationError::Damaged);
+            }
+            text = with_metadata(&text, &metadata).map_err(|_| OperationError::Damaged)?;
+        }
         let text = with_title(&text, title).map_err(|_| OperationError::Damaged)?;
         self.make(folder, &disk, place, true, |path| {
             file::write(path, &text, &Expect::New)?;

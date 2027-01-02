@@ -880,21 +880,42 @@ fn knows_what_entries_use() {
 }
 
 #[test]
-fn a_new_entry_has_headings() {
+fn a_new_character_has_the_parts_of_its_name() {
+    use lexi_core::metadata::Name;
+
     let temp = Temp::new();
     let project = temp.project(&[]);
+    let part = |name: Option<&str>, kind: &str| Name {
+        name: name.map(str::to_owned),
+        kind: Some(kind.to_owned()),
+        ..Name::default()
+    };
+    let parts = [
+        part(None, "full name"),
+        part(Some("Mara"), "given name"),
+        part(Some("Voss?"), "family name"),
+    ];
     let made = |folder: &str, name: &str| {
-        let done = project.create_file(folder, name, None).unwrap();
+        let done = project.create_named(folder, name, None, &parts).unwrap();
         text(&project, &new_paths(done)[0])
     };
-    let major = "# Personality\n\n## Traits\n\n## Cognition\n\n# Background\n\n# Knowledge, skills, and abilities\n";
-    assert_eq!(made("Compendium/Characters/Major", "Mara"), major);
-    let named = made("Compendium/Characters/Major", "Who?");
-    assert_eq!(named, format!("---\ntitle: \"Who?\"\n---\n\n{major}"));
-    assert_eq!(made("Compendium/Characters/Minor", "Tom"), "");
-    assert!(made("Compendium/Settings/Periods", "War").starts_with("# Overview\n"));
-    assert!(made("Compendium/Settings", "Harbor").starts_with("# Description\n"));
-    assert_eq!(made("Research", "a"), "");
+    let names = "names:\n  - kind: full name\n  - name: Mara\n    kind: given name\n  - name: \"Voss?\"\n    kind: family name\n";
+    let major = made("Compendium/Characters/Major", "Mara Voss?");
+    assert_eq!(major, format!("---\n{names}title: \"Mara Voss?\"\n---\n"));
+    assert_eq!(
+        made("Compendium/Characters/Minor", "Mara Voss"),
+        format!("---\n{names}---\n")
+    );
+    // No other file has such parts, and no page starts with anything.
+    for folder in [
+        "Compendium/Settings/Places",
+        "Compendium/Systems",
+        "Research",
+    ] {
+        assert_eq!(made(folder, "Port Merrow"), "");
+    }
+    let done = project.create_file("Compendium/Characters/Major", "Tom", None);
+    assert_eq!(text(&project, &new_paths(done.unwrap())[0]), "");
 }
 
 #[test]

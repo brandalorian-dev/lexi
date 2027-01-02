@@ -324,10 +324,13 @@
     rightPressed = button === 2;
   }
 
-  function cancelName(away: boolean): void {
+  async function cancelName(away: boolean): Promise<void> {
     const isFile = namingWhat === "file";
     oncancelname(away);
-    if (isFile && !away) context.view?.focus();
+    if (!isFile || away) return;
+    // A view leaves the focus where the user types, and the field is still there.
+    await tick();
+    (context.view ?? context.viewed)?.focus();
   }
 
   function tooltip(item: ProjectItem): string | undefined {

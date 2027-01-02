@@ -2,7 +2,7 @@
   import { invoke, isTauri } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { getCurrentWindow } from "@tauri-apps/api/window";
-  import { flushSync, onMount, untrack } from "svelte";
+  import { flushSync, onMount, tick, untrack } from "svelte";
   import AboutDialog from "./lib/AboutDialog.svelte";
   import AskDialog from "./lib/AskDialog.svelte";
   import { readClipboard } from "./lib/clipboardBackend";
@@ -55,6 +55,7 @@
   import { isCardOf } from "./lib/cards";
   import FolderPanel from "./lib/FolderPanel.svelte";
   import DetailsPanel from "./lib/DetailsPanel.svelte";
+  import ProfilePage from "./lib/ProfilePage.svelte";
   import ViewPage from "./lib/ViewPage.svelte";
   import { FILE_PANEL, focusIsKept, typesOn } from "./lib/editor/fields";
   import MomentsPanel from "./lib/MomentsPanel.svelte";
@@ -567,6 +568,7 @@
         : undefined,
       defaultsFor,
       focusView,
+      isEntry,
     );
     views = ready;
     tabs = opened;
@@ -610,7 +612,7 @@
   });
 
   /** What a half shows, as one value. */
-  const shows = (tab: TabState | null): string => (tab ? `${tab.id}:${tab.folder ?? ""}` : "");
+  const shows = (tab: TabState | null): string => (tab ? `${tab.id}:${tab.view ?? ""}:${tab.folder ?? ""}` : "");
 
   /** Each on its own, so that none hides that a file is not being saved. */
   function messagesOf(half: HalfName) {
@@ -625,7 +627,7 @@
   /** What a tab is called: a view after its file or folder. */
   function labelOf(tab: TabState): string {
     if (tab.folder !== null) return `${folderName(tab)} · Cards`;
-    return tab.view ? `${nameOf(tab.file)} · Details` : nameOf(tab.file);
+    return tab.view === "details" ? `${nameOf(tab.file)} · Details` : nameOf(tab.file);
   }
 
   /** The file of a tab: of cards that of the selected one, once it is open. */
@@ -646,6 +648,22 @@
   /** What a file is called: in a project as the Explorer shows it. */
   function nameOf(file: FileState): string {
     return itemOf(file)?.name || file.name;
+  }
+
+  /** Whether the file on disk is an entry of the Compendium. */
+  function isEntry(path: string): boolean {
+    const { project } = projectsState;
+    const place = project && placeIn(project.root, path);
+    return project !== null && place !== null && findItem(project.items, place)?.entry === true;
+  }
+
+  /** Shows the details beside the page, and goes to the first field. */
+  async function goToDetails(): Promise<void> {
+    if (focusMode) setFocusMode(false);
+    settings.showInformation("details");
+    showPane("information", true);
+    await tick();
+    focusFirst(informationPane, "#information-part .part :is(input, select, textarea)");
   }
 
   /** The file in the tree of the project, if it is there. */
@@ -776,6 +794,10 @@
       findEntries={async (query, types) => (await projects?.findEntries(query, types)) ?? []}
       lookAtMentions={async (path) => (await projects?.lookAtMentions(path)) ?? null}
       readCards={async (paths) => (await projects?.readCards(paths)) ?? []}
+      onmention={async (entry) => {
+        const place = projectPlace(tab.file);
+        return place === null ? null : textLinks.showMention(tab.id, place, entry);
+      }}
       momentOf={(path, tags) => momentOf(path, tags, projectsState.project?.items ?? [], projectsState.project?.moments ?? [])}
       onopen={(path, across) => void projects?.openAt(path, across)}
       onlinks={(from, to, bond, change) => void projects?.changeLinks(from, to, bond, change)}
@@ -941,16 +963,48 @@
               />
             </ViewPage>
           {/key}
+        {:else if shown?.view === "profile"}
+          {const shownDocument = $derived(tabs?.documentOf(shown.id))}
+          {const place = $derived(projectPlace(shown.file))}
+          {#key shown.id}
+            <ViewPage id={`${shown.id} profile`} label={`Profile of ${nameOf(shown.file)}`}>
+              {#if shownDocument && place !== null}
+                <ProfilePage
+                  document={shownDocument}
+                  path={place}
+                  name={nameOf(shown.file)}
+                  {indexed}
+                  zoom={settings.zoom}
+                  moments={projectsState.project?.moments ?? []}
+                  lookUp={lookUpLinks}
+                  onopen={async (path, across, to) => {
+                    if (path !== place) await projects?.openAt(path, across);
+                    await textLinks?.showPlace(path, to);
+                  }}
+                  onedit={() => void goToDetails()}
+                  onnotes={() => void tabs?.showTextOf(shown.id)}
+                />
+              {/if}
+            </ViewPage>
+          {/key}
         {:else if shown?.view}
           {#key shown.id}
             <ViewPage id={shows(shown)} label={`Details of ${nameOf(shown.file)}`}>
               <div class="view-head">
                 <h2>{nameOf(shown.file)}</h2>
-                <button type="button" title={DETAILS.keys[0]} onclick={() => void tabs?.showDetails(shown.id)}>Show the text</button>
+                <button type="button" title={DETAILS.keys[0]} onclick={() => void tabs?.showDetails(shown.id)}
+                  >{shown.notes ? "Show the notes" : isEntry(shown.file.path ?? "") ? "Show the profile" : "Show the text"}</button
+                >
               </div>
               {@render details(shown, `view-${half}`)}
             </ViewPage>
           {/key}
+        {/if}
+        {#if shown?.notes && !shown.view && !focusMode}
+          <div class="notes-head">
+            <span>Notes of {nameOf(shown.file)}</span>
+            <button type="button" onclick={() => void tabs?.showProfile(shown.id)}>Show the profile</button>
+          </div>
         {/if}
         {#if started && half === 0 && !projectsState.project && tabsState.tabs.length === 0}
           <StartScreen
@@ -1044,7 +1098,7 @@
         {:else if tabsState.active && shownPlace !== null && shownPlace === cardChosen?.path}
           {#key shownPlace}{@render details(tabsState.active, "details")}{/key}
         {/if}
-      {:else if tabsState.active?.view}
+      {:else if tabsState.active?.view === "details"}
         <p class="muted">The details of this file show in its tab.</p>
       {:else if tabsState.active}
         <!-- With the mouse, the key for the other half works as it does for files. -->
@@ -1179,6 +1233,8 @@
   ask={(question) => askDialog.ask(question)}
   askFolder={(asked) => moveDialog.open(asked)}
   onfollow={() => setFocusMode(false)}
+  onnotes={async (id) => tabs?.showProfile(id, true)}
+  ontext={async (id) => tabs?.showTextOf(id)}
 />
 <ContextMenu bind:this={contextMenu} context={commandContext} />
 {#if tabsState.picking || projectsState.picking}
@@ -1202,6 +1258,7 @@
   }
 
   .in-tab,
+  .notes-head button,
   .view-head button {
     font: inherit;
     font-size: 0.8rem;
@@ -1215,6 +1272,23 @@
 
   .in-tab {
     margin-bottom: 0.9rem;
+  }
+
+  .notes-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 8.5in;
+    margin: 0 auto;
+    font-size: 0.85rem;
+    color: var(--muted);
+  }
+
+  .notes-head button {
+    flex: none;
   }
 
   .view-head {

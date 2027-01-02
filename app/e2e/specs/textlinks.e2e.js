@@ -188,7 +188,7 @@ describe(`Links in the text of the ${page} half`, () => {
     await press(Key.End);
     await press(Key.ArrowLeft);
     await press("K", { ctrl: true, shift: true });
-    await become(card, "Mara Voss · Major character · Keeps the light · Age · 40 · Occupation · Harbor master");
+    await become(card, "Mara Voss · Major character · Keeps the light");
     await press(Key.Escape);
     await become(card, null);
   });
@@ -217,23 +217,40 @@ describe(`Links in the text of the ${page} half`, () => {
 
   it("go to a heading far down in the file", async () => {
     const text = fs.readFileSync(path.join(major, "Mara Voss.md"), "utf8");
-    fs.writeFileSync(path.join(major, "Mara Voss.md"), `${text}\n${"Waves.\n\n".repeat(80)}# Late years\n\nInland.\n`);
+    fs.writeFileSync(path.join(major, "Tamsin Grey.md"), `${"Wind.\n\n".repeat(80)}# Past\n\nCalm.\n`);
+    fs.writeFileSync(path.join(major, "Mara Voss.md"), `${text}\n[[#Late years]] [[Tamsin Grey#Past]]\n\n${"Waves.\n\n".repeat(80)}# Late years\n\nInland.\n`);
     await clear();
     await type("[[Mara Voss#Late years]] ");
     await expectMarkdown("[[Mara Voss#Late years]]\n");
-    const shows = () =>
-      browser.execute(() => {
-        const heading = Array.from(document.querySelectorAll(".editor h1")).find((h) => h.textContent === "Late years");
+    const shows = (name = "Late years") =>
+      browser.execute((name) => {
+        const heading = Array.from(document.querySelectorAll(".editor h1")).find((h) => h.textContent === name);
         const box = heading?.getBoundingClientRect();
         return Boolean(box && box.height > 0 && box.top > 0 && box.bottom < innerHeight);
-      });
-    await browser.waitUntil(() => browser.execute(() => Array.from(document.querySelectorAll(".editor h1"), (h) => h.textContent).includes("Late years")));
+      }, name);
+    // Its profile shows it among the notes. The link leads to the text itself.
+    await browser.waitUntil(() => browser.execute(() => Array.from(document.querySelectorAll("[data-view] .notes h1"), (h) => h.textContent).includes("Late years")));
     expect(await shows()).toBe(false);
     await clickWithCtrl(link("Mara Voss#Late years"));
-    await browser.waitUntil(shows);
+    await browser.waitUntil(() => shows());
     await press(Key.End);
     await type("!");
     await expectMarkdown("[[Mara Voss#Late years]] !\n");
+    // Back from the profile, the notes are where they were.
+    // (Not with the mouse, for which the driver would scroll.)
+    const pushed = (label) => browser.execute((l) => Array.from(document.querySelectorAll("button")).find((b) => b.textContent.trim() === l).click(), label);
+    await pushed("Show the profile");
+    await $("[data-view] .bar").waitForExist();
+    await pushed("Edit the notes");
+    await browser.waitUntil(() => shows());
+    // And from there by a link in them.
+    await $("button=Show the profile").click();
+    await $('[data-view] .notes .link[data-link="#Late years"][role=link]').click();
+    await browser.waitUntil(() => shows());
+    await $("button=Show the profile").click();
+    await $('[data-view] .notes .link[data-link="Tamsin Grey#Past"][role=link]').click();
+    await browser.waitUntil(() => shows("Past"));
+    await $('//*[@role="tab"][contains(., "start")]').click();
   });
 
   it("show a character as of the moment of the scene", async () => {
@@ -243,7 +260,7 @@ describe(`Links in the text of the ${page} half`, () => {
     await expectMarkdown("---\ntags:\n  - Book 1\n---\n\n[[Mara Voss]] came.\n");
     await showPart("details");
     await link("Mara Voss").moveTo();
-    await become(card, "Mara Voss · Major character · As of Book 1 · Keeps the light · Age · 24 · Occupation · Harbor master");
+    await become(card, "Mara Voss · Major character · Keeps the light");
     // A key goes to the page in WebKitGTK, and in WebView2 to the tab that was clicked.
     await press(Key.Shift);
     await become(card, null);

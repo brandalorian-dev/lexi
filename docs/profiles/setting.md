@@ -2,7 +2,7 @@
 
 Status: proposed by Claude, all questions answered by the owner on 2026-12-29 (section 5). It covers places and periods, as the [project summary](../PROJECT_SUMMARY.md) describes settings: towns, cities, countries and other areas; modern, futuristic, historical times.
 
-**As for characters** ([character.md](character.md)): the form holds short facts and the page long texts; sections fold; all fields are free text; values used before are offered; own fields can be added; only what is filled in is written; history goes by moments; and changing a name asks the same questions. Only what differs is described here.
+**As for characters** ([character.md](character.md)): the page is a profile made from the form, with the text of the file as notes; sections fold; all fields are free text; values used before are offered; own fields can be added; only what is filled in is written; history goes by moments; and changing a name asks the same questions. Only what differs is described here.
 
 ## 1. Places and periods
 
@@ -27,15 +27,16 @@ Compendium/
 | **Names** | Name; others with "Add a name" (section 3) | Open |
 | **Role** | Role (brief: what the place does in the story) | Open |
 | **Basic information** | Kind of place, Location, Size, Population | Open |
-| **Impression** | Appearance (brief), Mood | Open |
+| **Impression** | Appearance (brief), Mood, Description | Open |
 | – Senses | Sights, Sounds, Smells, Light, Touch and temperature | Folded |
 | **Nature** | Landscape, Climate, Plants and animals | Folded |
-| **People** | Government, Economy, Customs, Languages, Dangers | Folded |
+| **People** | Government, Economy, Customs, Languages, Dangers, Daily life | Folded |
 | – Landmarks | Any number, each a group with Name, Appearance, What happens there | Folded |
+| **Background** | History | Folded |
 | **Story** | Conflict, Secret | Folded |
 | **History, own fields, relationships, metadata** | As for characters | |
 
-**Headings on the page:** Description; History; Daily life.
+**For longer texts** are Description, History and Daily life. (They were headings on the page until the owner made the page a profile, 2026-12-31. The sections they are in are Claude's choice.)
 
 ### 2.2 Period
 
@@ -44,12 +45,14 @@ Compendium/
 | **Names** | Name; others with "Add a name" | Open |
 | **Role** | Role (brief) | Open |
 | **Basic information** | Kind of period, Begins, Ends, Calendar | Open |
-| **Life** | Technology, Government, Society, Beliefs, Clothing, Food, Money, Travel, Speech | Folded |
+| **Overview** | Overview | Open |
+| **Life** | Technology, Government, Society, Beliefs, Clothing, Food, Money, Travel, Speech, Daily life | Folded |
 | – Events | Any number, each a group with Name, When, What happened | Folded |
+| **Background** | What came before | Folded |
 | **Story** | Mood, Conflict | Folded |
 | **History, own fields, relationships, metadata** | As for characters | |
 
-**Headings on the page:** Overview; What came before; Daily life.
+**For longer texts** are Overview, What came before and Daily life, as for places.
 
 - **DS3. A landmark or event** that matters more than a few lines gets an entry of its own, with "part of" as its relationship. Those in the groups are not found in texts.
 - **DS4. Places within places** (a room, a house, a town, a country) are entries with "part of", not folders. Folders are only for order.

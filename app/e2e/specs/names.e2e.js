@@ -167,7 +167,7 @@ describe("Another name", () => {
     await has(entry("Mara Voss"), "until: Book 1");
     expect(read(scene)).toContain("[[Mara Voss|Voss]]");
     await become(value('[id="details-names-main-family-name"]'), "Hale");
-    await editor().click();
+    await $("[data-view] h1").click();
     await press("z", { ctrl: true });
     await become(value('[id="details-names-main-family-name"]'), "Voss");
   });

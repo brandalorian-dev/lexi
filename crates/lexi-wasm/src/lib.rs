@@ -375,23 +375,6 @@ impl Editor {
         js(self.session.drop_group(field, at, now))
     }
 
-    /// Whether the page lacks one of these headings.
-    #[wasm_bindgen(js_name = lacksHeadings)]
-    pub fn lacks_headings(&self, levels: &[u8], texts: Vec<String>) -> bool {
-        self.session.lacks_headings(levels, &texts)
-    }
-
-    /// Adds those that it lacks at its end.
-    #[wasm_bindgen(js_name = addHeadings)]
-    pub fn add_headings(
-        &mut self,
-        levels: &[u8],
-        texts: Vec<String>,
-        now: f64,
-    ) -> Result<(), JsError> {
-        js(self.session.add_headings(levels, &texts, now))
-    }
-
     /// Sets what a field was until a moment; without a text it goes out of the history.
     #[wasm_bindgen(js_name = setPast)]
     pub fn set_past(

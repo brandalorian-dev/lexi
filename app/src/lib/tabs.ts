@@ -13,6 +13,9 @@
 // Or it holds the cards of a folder (section 3.10). The document of the card that is selected
 // is open behind them, for the Information pane and for undo; `attach` says which one that is.
 //
+// The tab of an entry of the Compendium shows its profile, which is made from what is filled in
+// in its form (profile.ts), until the user goes to the text of the file, its notes.
+//
 // Nothing here knows Tauri, Svelte or the engine, so the rules are tested without them
 // (tabs.test.ts).
 
@@ -62,7 +65,9 @@ export interface TabState {
   readonly id: number;
   readonly half: Half;
   /** What it shows of the file, if not its text. */
-  readonly view: ViewKind | null;
+  readonly view: ViewKind | "profile" | null;
+  /** It shows the text of an entry, which has a profile too. */
+  readonly notes: boolean;
   /** The path on disk of the folder whose cards it shows, if it shows cards. */
   readonly folder: string | null;
   /** Of cards the file whose card is selected, or `NO_FILE`. */
@@ -139,6 +144,8 @@ interface TextTab<D> extends TabBase<D> {
   state: FileState;
   /** Its file is read when it shows for the first time. This is how it was left. */
   asleep: { spot: Spot | null } | null;
+  /** The user wants to see the text, also if it is an entry. */
+  notes: boolean;
 }
 
 interface ViewTab<D> extends TabBase<D> {
@@ -167,6 +174,8 @@ export class Tabs<D extends TabDocument> {
   private tabs: Array<Tab<D>> = [];
   /** What the page of each half shows. */
   private shown: [Tab<D> | null, Tab<D> | null] = [null, null];
+  /** The document that each page shows now. */
+  private paged: [D | null, D | null] = [null, null];
   /** The half that is used. */
   private half: Half = 0;
   private lastId = 0;
@@ -203,6 +212,8 @@ export class Tabs<D extends TabDocument> {
     private readonly defaultsFor: (path: string | null) => StyleValues = () => ({}),
     /** Puts the focus in the view that a half shows; unless it is `isNew`, a field may keep it. */
     private readonly focusView: (half: Half, isNew: boolean) => void = () => {},
+    /** Whether the file at a path is an entry of the Compendium. */
+    private readonly isEntry: (path: string) => boolean = () => false,
   ) {}
 
   destroy(): void {
@@ -216,6 +227,26 @@ export class Tabs<D extends TabDocument> {
   /** The tab that shows in the half that is used. */
   private get active(): Tab<D> | null {
     return this.shown[this.half];
+  }
+
+  /** What a tab shows in place of a page, if anything. */
+  private viewOf(tab: Tab<D>): TabState["view"] {
+    if (tab.view !== null) return tab.view;
+    return !tab.notes && this.hasProfile(tab) ? "profile" : null;
+  }
+
+  private hasProfile({ state }: TextTab<D>): boolean {
+    return state.path !== null && this.isEntry(state.path);
+  }
+
+  /** The document that the page is to show for a tab. */
+  private pageOf(tab: Tab<D> | null): D | null {
+    return tab?.view === null && this.viewOf(tab) === null ? tab.document : null;
+  }
+
+  private setPage(half: Half, document: D | null, focuses: boolean): void {
+    this.paged[half] = document;
+    this.pages[half].show(document, focuses);
   }
 
   /** All open documents, also those that only a view shows. */
@@ -411,7 +442,21 @@ export class Tabs<D extends TabDocument> {
   showTextOf(id: number): Promise<void> {
     return this.command(async () => {
       const tab = this.find(id);
-      if (tab?.text) await this.showText(tab.text, tab.half);
+      if (!tab?.text) return;
+      const { text } = tab;
+      text.notes = true;
+      if (this.shown[text.half] === text) this.display(text.half, text);
+      await this.showText(text, tab.half);
+    }, BRIEF);
+  }
+
+  /** Shows the profile of an entry in the place of its text, or the text again (`notes`). */
+  showProfile(id: number, notes = false): Promise<void> {
+    return this.command(async () => {
+      const text = this.find(id)?.text;
+      if (!text || text.notes === notes) return;
+      text.notes = notes;
+      if (this.shown[text.half] === text) this.display(text.half, text);
     }, BRIEF);
   }
 
@@ -539,7 +584,7 @@ export class Tabs<D extends TabDocument> {
     const wasShown = this.shown[from] === tab;
     if (wasShown) {
       this.shown[from] = null;
-      this.pages[from].show(null, false);
+      this.setPage(from, null, false);
     }
     // The user has put it there, so it stays.
     tab.temporary = false;
@@ -582,7 +627,7 @@ export class Tabs<D extends TabDocument> {
       this.tabs = [];
       for (const half of [1, 0] as const) {
         this.shown[half] = null;
-        this.pages[half].show(null, false);
+        this.setPage(half, null, false);
       }
       this.emit();
       for (const text of texts) this.discard(text);
@@ -852,9 +897,10 @@ export class Tabs<D extends TabDocument> {
     this.emit();
   }
 
-  /** To call when the style that the files follow may have changed. */
+  /** To call when the style that the files follow may have changed, or which files are entries. */
   restyle(): void {
     for (const text of this.texts) this.setDefaults(text);
+    if (this.shown.some((tab, half) => this.pageOf(tab) !== this.paged[half])) this.emit();
   }
 
   private setDefaults({ document, state }: TextTab<D>): void {
@@ -950,6 +996,7 @@ export class Tabs<D extends TabDocument> {
       state,
       temporary: false,
       asleep: null,
+      notes: false,
       get text() {
         return tab;
       },
@@ -1076,7 +1123,7 @@ export class Tabs<D extends TabDocument> {
   private display(half: Half, tab: Tab<D> | null): void {
     this.shown[half] = tab;
     if (tab?.text) this.setDefaults(tab.text);
-    this.pages[half].show(tab && !tab.view ? tab.document : null, half === this.half && !this.leavesFocus);
+    this.setPage(half, this.pageOf(tab), half === this.half && !this.leavesFocus);
     this.emit();
   }
 
@@ -1085,13 +1132,13 @@ export class Tabs<D extends TabDocument> {
     if (this.row(1).length === 0) this.half = 0;
     else if (this.row(0).length === 0) {
       const tab = this.shown[1];
-      if (this.shown[0]) this.pages[0].show(null, false);
-      this.pages[1].show(null, false);
+      if (this.shown[0]) this.setPage(0, null, false);
+      this.setPage(1, null, false);
       // The one that shows may be about to close, and is no longer in the row.
       for (const t of tab ? [...this.tabs, tab] : this.tabs) t.half = 0;
       this.shown = [tab, null];
       this.half = 0;
-      this.pages[0].show(tab && !tab.view ? tab.document : null, true);
+      this.setPage(0, this.pageOf(tab), true);
     }
   }
 
@@ -1204,6 +1251,7 @@ export class Tabs<D extends TabDocument> {
     this.ended = new Promise((resolve) => (done = resolve));
     if (isBrief) this.brief = this.ended;
     const shown = this.active;
+    const view = shown && this.viewOf(shown);
     try {
       if (clears && this.message !== null) {
         this.message = null;
@@ -1220,8 +1268,9 @@ export class Tabs<D extends TabDocument> {
       done();
       // Another document is there to be written in. Otherwise the find bar may keep it.
       if (focuses) {
-        if (this.active?.view) this.focusView(this.half, this.active !== shown);
-        else if (this.active === shown) shown?.text?.document.returnFocus();
+        const now = this.active && this.viewOf(this.active);
+        if (now) this.focusView(this.half, this.active !== shown || now !== view);
+        else if (this.active === shown && now === view) shown?.text?.document.returnFocus();
         else this.active?.text?.document.focus();
       }
       if (this.lookAfter) void this.look(this.appeared);
@@ -1230,7 +1279,12 @@ export class Tabs<D extends TabDocument> {
 
   private emit(): void {
     this.closeEmptyHalf();
-    // A file may have gone into the project or out of it.
+    // A file may have gone into the Compendium or out of it.
+    for (const half of [0, 1] as const) {
+      const document = this.pageOf(this.shown[half]);
+      if (document !== this.paged[half]) this.setPage(half, document, false);
+    }
+    // Or into the project.
     this.restyle();
     const states = new Map(
       this.inOrder().map((t): [Tab<D>, TabState] => [
@@ -1238,7 +1292,8 @@ export class Tabs<D extends TabDocument> {
         {
           id: t.id,
           half: t.half,
-          view: t.view,
+          view: this.viewOf(t),
+          notes: t.view !== "cards" && t.text.notes && this.hasProfile(t.text),
           folder: t.view === "cards" ? t.folder : null,
           file: t.text?.state ?? NO_FILE,
           temporary: t.temporary,

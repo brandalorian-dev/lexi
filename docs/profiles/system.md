@@ -2,7 +2,7 @@
 
 Status: proposed by Claude, all questions answered by the owner on 2026-12-29 (section 4). Systems are the processes, mechanics and methods behind a story: magic, laws, social mores and others ([project summary](../PROJECT_SUMMARY.md)).
 
-**As for characters** ([character.md](character.md)): the form holds short facts and the page long texts; sections fold; all fields are free text; values used before are offered; own fields can be added; only what is filled in is written; history goes by moments; and changing a name asks the same questions. Only what differs is described here.
+**As for characters** ([character.md](character.md)): the page is a profile made from the form, with the text of the file as notes; sections fold; all fields are free text; values used before are offered; own fields can be added; only what is filled in is written; history goes by moments; and changing a name asks the same questions. Only what differs is described here.
 
 ## 1. The form
 
@@ -11,13 +11,14 @@ Status: proposed by Claude, all questions answered by the owner on 2026-12-29 (s
 | **Names** | Name; Alias, Short name and own kinds with "Add a name" | Open |
 | **Role** | Role (brief: what the system does in the story) | Open |
 | **Basic information** | Kind of system, In short (one or two sentences), Origin | Open |
-| **How it works** | Source, Who can use it, Who is bound by it, Learning it | Folded |
+| **How it works** | How it works, Source, Who can use it, Who is bound by it, Learning it | Folded |
 | – Rules | Any number, each a group with Name, What it says, Exceptions, Consequences (Y2) | Open |
 | **Limits** | Limits, Costs, Weaknesses, Who enforces it | Folded |
+| **Background** | Origin and history, Effects on daily life, Open questions | Folded |
 | **Story** | Conflict, Secret, What the characters get wrong about it | Folded |
 | **History, own fields, relationships, metadata** | As for characters | |
 
-**Headings on the page:** How it works; Origin and history; Effects on daily life; Open questions.
+**For longer texts** are How it works, Origin and history, Effects on daily life and Open questions. (They were headings on the page until the owner made the page a profile, 2026-12-31. The sections they are in are Claude's choice.)
 
 The same form serves the examples of the summary:
 

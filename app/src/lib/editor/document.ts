@@ -11,6 +11,7 @@ import {
   selection,
   setDefaults,
   takeChanges,
+  type BlockData,
   type Changes,
   type MetadataData,
   type StyleData,
@@ -58,16 +59,12 @@ export interface DetailedDocument {
   changeMetadata(run: (editor: Editor, now: number) => void): string | null;
   /** The files that the links in the text name. */
   textLinks(): string[];
-  /** Whether the text lacks one of these headings, each with its level. */
-  lacksHeadings(headings: Headings): boolean;
-  /** Adds those that it lacks at its end. */
-  addHeadings(headings: Headings): string | null;
+  /** The blocks of the text, to show them where nothing can be written. */
+  textBlocks(): BlockData[];
 }
 
 /** A part of the window, which may be another element later. */
 export type Panel = Pick<HTMLElement, "contains">;
-
-export type Headings = ReadonlyArray<readonly [level: number, text: string]>;
 
 /** Where the reader is: the block at the top of the window and how much of it is above. */
 export interface Place {
@@ -320,20 +317,13 @@ export class OpenDocument implements DocumentView, DetailedDocument {
     }
   }
 
-  lacksHeadings(headings: Headings): boolean {
-    if (headings.length === 0) return false;
+  textBlocks(): BlockData[] {
     try {
-      return this.editor?.lacksHeadings(Uint8Array.from(headings, ([l]) => l), headings.map(([, t]) => t)) ?? false;
+      return this.editor ? blocks(this.editor) : [];
     } catch (error) {
-      console.error("lexi: the headings could not be read", error);
-      return false;
+      console.error("lexi: the text could not be read", error);
+      return [];
     }
-  }
-
-  addHeadings(headings: Headings): string | null {
-    return this.changeMetadata((ed, now) =>
-      ed.addHeadings(Uint8Array.from(headings, ([l]) => l), headings.map(([, t]) => t), now),
-    );
   }
 
   watch(changed: () => void, panel?: Panel): () => void {

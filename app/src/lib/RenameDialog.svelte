@@ -291,4 +291,8 @@
     outline: 2px solid var(--accent);
     outline-offset: 1px;
   }
+
+  dialog :global(select.moment) {
+    font: inherit;
+  }
 </style>

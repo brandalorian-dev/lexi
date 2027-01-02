@@ -117,6 +117,8 @@ describe("The details in a tab", () => {
   it("go back to the text and come again with the key", async () => {
     await press(Key.F9, { shift: true });
     await become(row, `start [Mara Voss] ${DETAILS}`);
+    await become(focused, "Profile of Mara Voss");
+    await $("[data-view] .bar").$("button=Edit the notes").click();
     await expect(editor()).toHaveText("Keeps the light.");
     await become(() => value("details-abstract"), "A keeper. Of light.");
     // The key is for the page: what is typed goes into the text.
@@ -129,6 +131,12 @@ describe("The details in a tab", () => {
     await become(row, `start [Mara Voss] ${DETAILS}`);
     await expect(editor()).toHaveText("Keeps the light.");
     await become(focused, "Document");
+    // The details lead back to the notes, as the button says.
+    await press(Key.F9, { shift: true });
+    await $(".view-head button").waitForExist();
+    await expect($(".view-head button")).toHaveText("Show the notes");
+    await $(".view-head button").click();
+    await expect(editor()).toHaveText("Keeps the light.");
   });
 
   it("stand next to the text in the other half", async () => {
@@ -190,6 +198,7 @@ describe("The details in a tab", () => {
     await become(row, `start [${DETAILS}]`);
     // Its text comes back as it is.
     await $(".view-head button").click();
+    await $("[data-view] .bar").$("button=Edit the notes").click();
     await browser.waitUntil(async () => (await page(0)).startsWith("Keeps the light."));
     await become(row, `start ${DETAILS} [Mara Voss]`);
   });

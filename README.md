@@ -10,7 +10,7 @@ It brings together three ideas:
 
 Projects are ordinary folders of Markdown files, so your writing stays readable without Lexi. Lexi runs on your own computer, needs no account and sends nothing anywhere.
 
-> **Status:** early development. Version 0.1, for Linux and Windows, is the first one to try: you can write in a project, but much is missing. The Windows app is not signed yet, so Windows warns about it or blocks it. See the [releases](https://github.com/brandalorian-dev/lexi/releases) and the [project plan](docs/plans/PROJECT_PLAN.md).
+> **Status:** early development. Version 0.2, for Linux and Windows, is there to try: you can write in a project, keep a Compendium, link your files and reorder a manuscript as cards, but much is missing, such as spelling, search in the whole project and export. The Windows app is not signed yet, so Windows warns about it or blocks it. See the [releases](https://github.com/brandalorian-dev/lexi/releases) and the [project plan](docs/plans/PROJECT_PLAN.md).
 
 ## Vocabulary packs
 

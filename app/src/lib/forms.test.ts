@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
-import { groupPlaces, groupsCalled, hintFor, moreFields, names, sectionsOf, type FormKey } from "./forms";
+import { groupPlaces, groupsCalled, linesOf, moreFields, names, otherField, sectionsOf, type FormKey } from "./forms";
 import { loadFolded, saveFolded } from "./settings";
 
-const KEYS: FormKey[] = ["major", "minor", "place", "period", "organization", "system", "theme"];
+const KEYS: FormKey[] = ["major", "minor", "referenced", "place", "period", "organization", "system", "theme"];
 
 it("each form has every field once, with an example", () => {
   for (const key of KEYS) {
@@ -25,9 +25,16 @@ it("a minor character can take what a major one has", () => {
   expect(more).toContain("Age");
   expect(more).not.toContain("Role");
   expect(moreFields("place")).toEqual([]);
-  expect([hintFor("minor", "Occupation"), hintFor("place", "Occupation")]).toEqual(["Lighthouse keeper", ""]);
+  expect([otherField("minor", "Occupation").hint, otherField("place", "Occupation").hint]).toEqual(["Farmer", ""]);
+  expect([otherField("minor", "Gender").choices?.length, otherField("minor", "Goals").one]).toEqual([5, "Goal"]);
+  expect([moreFields("referenced"), otherField("referenced", "Goals").one]).toEqual([more, "Goal"]);
   expect(groupsCalled("Outfits")?.one).toBe("Outfit");
   expect(groupsCalled("Role")).toBeNull();
+});
+
+it("reads lines without empty ones", () => {
+  expect(linesOf(" One\n\n Two \n")).toEqual(["One", "Two"]);
+  expect(linesOf("")).toEqual([]);
 });
 
 it("empty groups stay where they are", () => {

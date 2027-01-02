@@ -45,6 +45,19 @@ export function firstOnes(all: readonly Mention[], seen: Set<number>): Mention[]
   });
 }
 
+/** Which of several places was shown, counted from 1. */
+export interface PlaceOf {
+  readonly at: number;
+  readonly of: number;
+}
+
+/** The first of these places that begins at `from` or after it, or else the first of all. `order` has the blocks. */
+export function nextFrom(all: readonly Mention[], from: Position, order: ReadonlyMap<number, number>): number {
+  const place = (block: number): number => order.get(block) ?? 0;
+  const next = all.findIndex((m) => (m.block === from.block ? m.start >= from.offset : place(m.block) > place(from.block)));
+  return Math.max(next, 0);
+}
+
 const NONE: readonly Mention[] = [];
 
 export class Mentions {

@@ -2,8 +2,10 @@
 
 import { open } from "@tauri-apps/plugin-dialog";
 import { call, needsApp } from "./backend";
+import { namesForNew } from "./names";
 import type { MoveTo, NewPlace } from "./project";
 import type { ProjectBackend } from "./projects";
+import { titleKind } from "./titles";
 
 const nameOf = (path: string): string => path.replace(/^.*\//, "");
 const placeArgs = ({ folder, after }: NewPlace) => ({ folder, after: after === null ? null : nameOf(after) });
@@ -18,7 +20,11 @@ export const tauriProjects: ProjectBackend = {
   read: (root) => call("read_project", { root }),
   watch: (root) => call("watch_project", { root }),
   create: (parent, name, manuscript) => call("create_project", { parent, name, manuscript }),
-  createFile: (root, place, name, names) => call("create_project_file", { root, name, names, ...placeArgs(place) }),
+  createFile: (root, place, name, names) => {
+    // The backend knows whether it is a character, and uses them only then.
+    const parts = namesForNew(name.replace(/\.(md|markdown)$/i, ""), titleKind);
+    return call("create_project_file", { root, name, names, parts, ...placeArgs(place) });
+  },
   createFolder: (root, place, name) => call("create_project_folder", { root, name, ...placeArgs(place) }),
   rename: (root, path, name, names) => call("rename_item", { root, path, name, names }),
   move: (root, paths, to, names) => call("move_items", { root, paths, names, ...moveArgs(to) }),

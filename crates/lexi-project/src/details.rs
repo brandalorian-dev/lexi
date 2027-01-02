@@ -100,17 +100,19 @@ impl EntryType {
     }
 }
 
-/// The form that an entry has (`docs/profiles`): one for each type, and two for characters.
+/// The form that an entry has (`docs/profiles`): one for each type, and three for characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Form {
     Major,
     Minor,
+    /// Someone who is only spoken of and has no part in the story.
+    Referenced,
     Other(EntryType),
 }
 
 impl Form {
     /// The form of the file at a place in the project, whose Compendium has this name; `None`
-    /// for a file that is no entry. A character next to the two folders is a major one, and
+    /// for a file that is no entry. A character next to the three folders is a major one, and
     /// what is directly in Settings is a place.
     #[must_use]
     pub fn of(path: &str, compendium: &str) -> Option<Self> {
@@ -122,6 +124,7 @@ impl Form {
         let is_in = |name| folder.is_some_and(|f| same_name(f, name));
         Some(match Group::of(path, compendium) {
             Group::Characters if is_in("Minor") => Self::Minor,
+            Group::Characters if is_in("Referenced") => Self::Referenced,
             Group::Characters => Self::Major,
             Group::Settings if is_in("Periods") => Self::Other(EntryType::Period),
             Group::Settings => Self::Other(EntryType::Place),
@@ -135,7 +138,7 @@ impl Form {
     #[must_use]
     pub fn entry_type(self) -> EntryType {
         match self {
-            Self::Major | Self::Minor => EntryType::Character,
+            Self::Major | Self::Minor | Self::Referenced => EntryType::Character,
             Self::Other(entry_type) => entry_type,
         }
     }
@@ -145,46 +148,9 @@ impl Form {
         match self {
             Self::Major => "major",
             Self::Minor => "minor",
+            Self::Referenced => "referenced",
             Self::Other(entry_type) => entry_type.key(),
         }
-    }
-
-    /// The headings that the page of a new entry has, each with its level.
-    #[must_use]
-    pub fn headings(self) -> &'static [(u8, &'static str)] {
-        match self {
-            Self::Major => &[
-                (1, "Personality"),
-                (2, "Traits"),
-                (2, "Cognition"),
-                (1, "Background"),
-                (1, "Knowledge, skills, and abilities"),
-            ],
-            Self::Minor | Self::Other(EntryType::Character) => &[],
-            Self::Other(EntryType::Place) => {
-                &[(1, "Description"), (1, "History"), (1, "Daily life")]
-            }
-            Self::Other(EntryType::Period) => {
-                &[(1, "Overview"), (1, "What came before"), (1, "Daily life")]
-            }
-            Self::Other(EntryType::Organization) => {
-                &[(1, "History"), (1, "Structure"), (1, "Culture")]
-            }
-            Self::Other(EntryType::System) => &[
-                (1, "How it works"),
-                (1, "Origin and history"),
-                (1, "Effects on daily life"),
-                (1, "Open questions"),
-            ],
-            Self::Other(EntryType::Theme) => &[(1, "Thoughts"), (1, "Examples from other works")],
-        }
-    }
-
-    /// The page of a new entry.
-    pub(crate) fn page(self) -> String {
-        let line = |(level, text): &(u8, &str)| format!("{} {text}\n", "#".repeat((*level).into()));
-        let lines: Vec<String> = self.headings().iter().map(line).collect();
-        lines.join("\n")
     }
 }
 
@@ -723,6 +689,7 @@ mod tests {
         assert_eq!(form("Research/a.md"), None);
         assert_eq!(form("lore/characters/minor/Old/a.md"), Some("minor"));
         assert_eq!(form("Lore/Characters/Minor.md"), Some("major"));
+        assert_eq!(form("Lore/Characters/Referenced/a.md"), Some("referenced"));
         assert_eq!(form("Lore/Settings/Periods/a.md"), Some("period"));
         assert_eq!(form("Lore/Settings/Places/a.md"), Some("place"));
         assert_eq!(form("Lore/Settings/a.md"), Some("place"));

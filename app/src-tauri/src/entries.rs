@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use lexi_core::markdown::metadata_of;
-use lexi_core::metadata::{Name, Times};
+use lexi_core::metadata::{MetadataEntry, Name, Times};
 use lexi_project::details::LinksInto;
 use lexi_project::file;
 use lexi_project::index::{Index, Listed};
@@ -69,6 +69,8 @@ pub struct EntryData {
     name: String,
     entry: &'static str,
     names: Vec<NameData>,
+    /// The names can be read, and changed.
+    readable: bool,
     name_kinds: Vec<NameKindData>,
     family_first: bool,
     into: IntoData,
@@ -81,13 +83,16 @@ impl EntryData {
         let form = index.form_of(path)?;
         // As they are now: the index can be a moment behind, and a change goes by their numbers.
         let (text, _) = file::read(&project.root().join(path)).ok()?;
-        let names = metadata_of(&text).metadata.names.into_iter();
+        let header = metadata_of(&text);
+        let readable = header.problem.is_none() && !header.unusable.contains(&MetadataEntry::Names);
+        let names = header.metadata.names.into_iter();
         let kinds = project.name_kinds(index.group_of(path)).into_iter();
         Some(Self {
             path: path.to_owned(),
             name: file.shown_name().to_owned(),
             entry: form.entry_type().key(),
             names: names.map(NameData::from).collect(),
+            readable,
             name_kinds: kinds.map(NameKindData::from).collect(),
             family_first: index.used_for(path).family_first,
             into: index.links_into(&[path], true).into(),

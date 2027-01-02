@@ -116,8 +116,12 @@ describe("The words of the Compendium", () => {
   it("lead to their entry with Ctrl and a click", async () => {
     await clickWithCtrl("Mara");
     await become(row, "[start] [Mara Voss]");
-    // Its own names do not count in it.
+    // Its own names do not count in its notes.
+    await $('[data-half="1"]').$("button=Edit the notes").click();
     await become(underlined, "Mara, Tom");
+    await $('[data-half="1"]').$("button=Show the profile").click();
+    await become(underlined, "Mara");
+    await $('[data-half="0"] .editor').click();
     await press(Key.End);
     await type("!");
     await expectMarkdown("[[Mara Voss]] and Mara!!\n");
@@ -199,7 +203,37 @@ describe("The words of the Compendium", () => {
     await become(() => listed("Mentioned in"), "start");
     await $('button[aria-label="Underline Mara in texts"]').click();
     await browser.waitUntil(() => /name: Mara\n\s+kind: given name\n\s+underline: false/.test(fs.readFileSync(path.join(major, "Mara Voss.md"), "utf8")));
-    // The last one is in the other half.
-    await become(underlined, "Mara Voss, Tom");
+    await become(underlined, "Mara Voss");
+  });
+
+  // The last one: after a right click the driver keeps the button down.
+  it("are gone through with a right click on the name in the details", async () => {
+    const start = path.join(book, "start.md");
+    await item("start").click();
+    await become(row, "[start] [Mara Voss]");
+    fs.writeFileSync(start, "Tom saw Mara Voss.\n\nThe keeper saw Tom.\n\nTom slept.\n");
+    await become(() => listed("Mentioned in the text"), "Mara Voss, Tom Voss");
+    /** What is selected in which paragraph, and what the details say. */
+    const shown = () =>
+      browser.execute(() => {
+        const { startContainer } = getSelection().getRangeAt(0);
+        const block = startContainer.parentElement.closest("[data-block-id]");
+        const note = document.querySelector('.details ul[aria-label="Mentioned in the text"] .note')?.textContent;
+        return `${getSelection()} in “${block?.textContent}”, ${note}`;
+      });
+    const places = ["Tom in “Tom saw Mara Voss.”, 1 of 3", "Tom in “The keeper saw Tom.”, 2 of 3", "Tom in “Tom slept.”, 3 of 3"];
+    let first = -1;
+    await $('.details ul[aria-label="Mentioned in the text"]').$("button=Tom Voss").click({ button: "right" });
+    // It begins where the caret was.
+    await become(async () => ((first = places.indexOf(await shown())) >= 0 ? "found" : await shown()), "found");
+    for (let i = 1; i <= 3; i++) {
+      await browser.execute(() => {
+        const names = document.querySelectorAll('.details ul[aria-label="Mentioned in the text"] .name');
+        names[1].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      });
+      await become(shown, places[(first + i) % 3]);
+    }
+    await become(row, "[start] [Mara Voss]");
+    expect(await $("[role=menu]").isDisplayed()).toBe(false);
   });
 });

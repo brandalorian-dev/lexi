@@ -9,7 +9,7 @@ use lexi_core::keywords::{Keyword, Keywords, Role};
 use lexi_core::markdown;
 use lexi_core::metadata::Name;
 
-use crate::details::Group;
+use crate::details::{Form, Group};
 use crate::file::{self, Version};
 use crate::index::{Index, Listed};
 use crate::name_kinds::{Kind, Usage};
@@ -45,10 +45,54 @@ fn role(kind: Option<&Kind>, group: Group, underline: Option<bool>) -> Option<Ro
         Usage::Alone | Usage::Built if found => Some(Role::Name),
         Usage::Alone => None,
         _ if is_off => None,
-        // A middle initial.
         Usage::Built | Usage::Within => Some(Role::Within),
         Usage::InFront => Some(Role::InFront),
         Usage::Behind => Some(Role::Behind),
+    }
+}
+
+/// What a character is called in texts besides the names it has: with the nickname between the
+/// others, as in `Timothy "Tim" Hale`, and with the first letter of a further name. That a name
+/// stands next to another one, as in "Tim Hale", is found anyway.
+fn implied(names: &[Name], file: &str) -> Vec<(String, Role)> {
+    let of = |kind: &str| -> Vec<&str> {
+        let is = |n: &&Name| n.kind.as_deref().map(folded).as_deref() == Some(kind);
+        let all = names.iter().filter(is);
+        all.map(|n| n.name.as_deref().unwrap_or(file)).collect()
+    };
+    let mut all = Vec::new();
+    for given in of("given name") {
+        for nickname in of("nickname") {
+            // Curly ones count as the same.
+            for quote in ['"', '\''] {
+                let text = format!("{given} {quote}{nickname}{quote}");
+                all.push((text, Role::Name));
+            }
+        }
+    }
+    for name in of("middle name") {
+        let initial = name.chars().next().filter(|c| c.is_alphabetic());
+        all.extend(initial.map(|c| (format!("{}.", c.to_uppercase()), Role::Within)));
+    }
+    all
+}
+
+/// Someone who is only referenced gives way: a name that leads to another entry too is theirs
+/// only next to their other names. "Robert" is the Robert of the story.
+fn give_way(words: &mut [Keyword], is_referenced: &[bool]) {
+    let is_one_of_those = |w: &Keyword| is_referenced.get(w.entry as usize) == Some(&true);
+    let of_story: HashSet<String> = words
+        .iter()
+        .filter(|w| w.role == Role::Name && !is_one_of_those(w))
+        .map(|w| folded(&w.text))
+        .collect();
+    for word in words {
+        if word.role == Role::Name
+            && is_one_of_those(word)
+            && of_story.contains(&folded(&word.text))
+        {
+            word.role = Role::Within;
+        }
     }
 }
 
@@ -60,10 +104,12 @@ impl Index {
     pub fn words(&self, kinds: impl Fn(Group) -> Vec<Kind>) -> Words {
         let mut known: HashMap<Group, HashMap<String, Kind>> = HashMap::new();
         let mut all = Words::default();
+        let mut is_referenced = Vec::new();
         for file in self.files() {
-            if self.form_of(&file.path).is_none() {
+            let Some(form) = self.form_of(&file.path) else {
                 continue;
-            }
+            };
+            is_referenced.push(form == Form::Referenced);
             let group = self.group_of(&file.path);
             let kinds = known.entry(group).or_insert_with(|| {
                 let kinds = kinds(group).into_iter();
@@ -104,11 +150,17 @@ impl Index {
                 let text = name.name.as_deref().unwrap_or(file.shown_name());
                 add(text, role_of(name));
             }
+            if group == Group::Characters {
+                for (text, role) in implied(names, file.shown_name()) {
+                    add(&text, Some(role));
+                }
+            }
             for word in metadata.into_iter().flat_map(|m| &m.keywords) {
                 add(word, Some(Role::Name));
             }
             all.entries.push(file.clone());
         }
+        give_way(&mut all.words, &is_referenced);
         all
     }
 

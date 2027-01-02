@@ -455,21 +455,6 @@ impl Session {
         self.change_metadata(now, |m| m.drop_group(field, at))
     }
 
-    /// Whether the page lacks one of these headings.
-    pub fn lacks_headings(&self, levels: &[u8], texts: &[String]) -> bool {
-        !(self.editor)
-            .missing_headings(&headings(levels, texts))
-            .is_empty()
-    }
-
-    /// Adds those that it lacks at its end, as one step.
-    pub fn add_headings(&mut self, levels: &[u8], texts: &[String], now: f64) -> Result<()> {
-        let added = self
-            .editor
-            .add_missing_headings(&headings(levels, texts), now);
-        added.map_err(|e| e.to_string())
-    }
-
     /// Gives a field another name.
     pub fn rename_field(&mut self, name: &str, to: &str, now: f64) -> Result<()> {
         let to = to.trim();
@@ -932,11 +917,6 @@ fn push_ids(out: &mut String, ids: impl Iterator<Item = BlockId>) {
         }
         out.push_str(&id.0.to_string());
     }
-}
-
-fn headings<'a>(levels: &[u8], texts: &'a [String]) -> Vec<(u8, &'a str)> {
-    let texts = texts.iter().map(String::as_str);
-    levels.iter().copied().zip(texts).collect()
 }
 
 #[cfg(test)]
@@ -1410,27 +1390,6 @@ mod tests {
         assert!(s.metadata_json().contains(r#""note":"at night""#));
         while s.undo().unwrap() {}
         assert_eq!(s.markdown(), text);
-    }
-
-    #[test]
-    fn adds_the_headings_that_are_missing() {
-        let texts = ["Background", "Traits"].map(str::to_owned);
-        let mut s = Session::from_markdown("One\n\n### traits\n\nText\n");
-        assert!(s.lacks_headings(&[1, 2], &texts));
-        s.add_headings(&[1, 2], &texts, 0.0).unwrap();
-        let after = "One\n\n### traits\n\nText\n\n# Background\n";
-        assert_eq!(s.markdown(), after);
-        assert!(!s.lacks_headings(&[1, 2], &texts));
-        s.add_headings(&[1, 2], &texts, 0.0).unwrap();
-        assert!(s.undo().unwrap() && !s.can_undo());
-        // An empty page has no empty paragraph in front of them.
-        let mut s = Session::from_markdown("");
-        s.add_headings(&[1, 2], &texts, 0.0).unwrap();
-        assert_eq!(s.markdown(), "# Background\n\n## Traits\n");
-        s.insert_text("x", 0.0).unwrap();
-        assert_eq!(s.markdown(), "# xBackground\n\n## Traits\n");
-        while s.undo().unwrap() {}
-        assert_eq!(s.markdown(), "");
     }
 
     #[test]

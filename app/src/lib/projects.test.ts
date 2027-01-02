@@ -582,6 +582,7 @@ describe("an entry that something links to", () => {
       { name: "given name", heading: null, usage: "alone", patterns: [], found: true },
       { name: "formal rank", heading: null, usage: "inFront", patterns: [], found: true },
     ],
+    readable: true,
     familyFirst: false,
     into: { words, relationships: 1, assignments: 0, files: 2 },
   });
@@ -617,6 +618,39 @@ describe("an entry that something links to", () => {
     expect(t.state()).toMatchObject({ naming: null, last: { text: "Renamed Mara to Nora", paths: ["Compendium/Nora.md"] } });
     await t.p.undo();
     expect(t.disk.files.has(`/Saga/${MARA}`)).toBe(true);
+  });
+
+  it("gets its names corrected without a question if nothing links to it", async () => {
+    const t = await open();
+    const names = [{ name: null, kind: "full name" }, { name: "Mara", kind: "given name" }, { name: "Vos", kind: "family name" }];
+    const alone = { words: [], relationships: 0, assignments: 0, files: 0 };
+    t.entries.set(MARA, { ...linked(MARA, names, []), name: "Mara Vos", into: alone });
+    await t.rename("Nora Voss");
+    expect(t.namesAsked).toEqual([]);
+    const now = [{ name: null, kind: "full name" }, { from: 1, name: "Nora", kind: "given name" }, { from: 2, name: "Voss", kind: "family name" }];
+    expect(t.changedEntries).toMatchObject([[{ rename: [MARA, "Nora Voss"] }, [{ path: MARA, names: now, links: "keep" }]]]);
+    expect(t.state()).toMatchObject({ naming: null, last: { text: "Renamed Mara to Nora Voss" } });
+    // One whose names do not follow is only renamed.
+    const u = await open();
+    u.entries.set(MARA, { ...linked(MARA, [{ name: "Red", kind: "nickname" }], []), into: alone });
+    await u.rename("Nora");
+    expect([u.changedEntries, u.disk.files.has("/Saga/Compendium/Nora.md")]).toEqual([[], true]);
+  });
+
+  it("is renamed although its header cannot be read, which stays as it is", async () => {
+    const t = await open();
+    const damaged = { ...linked(MARA, [], []), readable: false };
+    t.entries.set(MARA, { ...damaged, into: { words: [], relationships: 0, assignments: 0, files: 0 } });
+    await t.rename("Mara Voss");
+    expect([t.changedEntries, t.disk.files.has("/Saga/Compendium/Mara Voss.md")]).toEqual([[], true]);
+    for (const choice of ["correct", "keep", "remove"] as const) {
+      const u = await open();
+      u.entries.set(MARA, damaged);
+      u.namesAnswers.push({ choice, until: "Book 1" });
+      await u.rename("Mara Voss");
+      expect(u.changedEntries).toHaveLength(1);
+      expect(u.changedEntries[0]?.[1][0]).not.toHaveProperty("names");
+    }
   });
 
   it("stays as it was if the user cancels, with the name to go on with", async () => {

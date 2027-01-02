@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
+use lexi_core::keywords::{Keywords, Mention};
 use lexi_project::details::EntryType;
 use lexi_project::index::{Index, LinkPlace, Listed, Target, listed};
 use lexi_project::mentions::Mentions;
@@ -591,7 +592,7 @@ fn words(project: &Project, index: &Index) -> lexi_project::mentions::Words {
 fn knows_the_words_of_the_entries() {
     let (_temp, project) = Temp::project();
     let major = "Compendium/Characters/Major";
-    let names = "names:\n  - kind: full name\n  - name: Mara\n    kind: given name\n  - name: Anne\n    kind: middle name\n  - name: A.\n    kind: middle initial\n  - name: Red\n    kind: nickname\n    underline: false\n  - name: Captain\n    kind: formal rank\n  - name: Doctor\n    kind: honorific prefix\n    underline: false\n  - name: Ma\u{2019}am\n    kind: form of address\n  - name: Your Grace\n    kind: form of address\n    underline: true\n  - name: Jr.\n    kind: generational suffix\n  - name: Sparrow\n  - name: The Keeper\n    kind: secret name\n    until: Book 1\n";
+    let names = "names:\n  - kind: full name\n  - name: Mara\n    kind: given name\n  - name: Anne\n    kind: middle name\n  - name: Red\n    kind: nickname\n    underline: false\n  - name: Captain\n    kind: formal rank\n  - name: Doctor\n    kind: honorific prefix\n    underline: false\n  - name: Ma\u{2019}am\n    kind: form of address\n  - name: Your Grace\n    kind: form of address\n    underline: true\n  - name: Jr.\n    kind: generational suffix\n  - name: Sparrow\n  - name: The Keeper\n    kind: secret name\n    until: Book 1\n";
     let header = format!("---\n{names}keywords: [the keeper]\n---\nMara\n");
     put(&project, &format!("{major}/Mara Voss.md"), &header);
     let theme = "---\nnames:\n  - name: Loss\n  - name: Grief\n    underline: true\nkeywords: [mourning]\n---\n";
@@ -626,13 +627,15 @@ fn knows_the_words_of_the_entries() {
         "1 Name Mara Voss",
         "1 Name Mara",
         "1 Within Anne",
-        "1 Within A.",
         "1 Within Red",
         "1 InFront Captain",
         "1 Name Your Grace",
         "1 Behind Jr.",
         "1 Name Sparrow",
         "1 Name The Keeper",
+        "1 Name Mara \"Red\"",
+        "1 Name Mara 'Red'",
+        "1 Within A.",
         "1 Name the keeper",
         // The file has the same name, and does not underline it all the same.
         "2 Within Rue",
@@ -685,6 +688,89 @@ fn knows_which_files_mention_an_entry() {
     let index = index(&project);
     other.set_words(words(&project, &index));
     assert!(!other.read(project.root(), &index.versions(), &|| false));
+}
+
+#[test]
+fn finds_the_names_that_follow_from_others() {
+    let (_temp, project) = Temp::project();
+    put(
+        &project,
+        "Compendium/Characters/Major/Tim Hale.md",
+        "---\nnames:\n  - kind: primary name\n  - name: Timothy\n    kind: given name\n  - name: James\n    kind: middle name\n  - name: Hale\n    kind: family name\n  - name: Tim\n    kind: nickname\n---\n",
+    );
+    let index = index(&project);
+    let keywords = Keywords::new(words(&project, &index).words);
+    let found = |text: &str| -> Vec<String> {
+        let all = keywords.find(text, None).into_iter();
+        all.map(|m| text[m.start..m.end].to_owned()).collect()
+    };
+    for whole in [
+        "Tim Hale",
+        "Timothy James Hale",
+        "Timothy J. Hale",
+        "Timothy \u{201c}Tim\u{201d} Hale",
+        "Timothy 'Tim' Hale",
+    ] {
+        assert_eq!(found(&format!("So {whole} left.")), [whole]);
+    }
+    assert!(found("James and J. left.").is_empty());
+}
+
+#[test]
+fn someone_who_is_only_referenced_gives_way() {
+    let (_temp, project) = Temp::project();
+    let header = |given: &str, family: &str| {
+        format!(
+            "---\nnames:\n  - kind: full name\n  - name: {given}\n    kind: given name\n  - name: {family}\n    kind: family name\n---\n"
+        )
+    };
+    let hale = "Compendium/Characters/Major/Robert Hale.md";
+    let frost = "Compendium/Characters/Referenced/Robert Frost.md";
+    put(&project, hale, &header("Robert", "Hale"));
+    put(&project, frost, &header("Robert", "Frost"));
+    let index = index(&project);
+    let words = words(&project, &index);
+    let keywords = Keywords::new(words.words);
+    let found = |text: &str| -> Vec<Vec<&str>> {
+        let paths = |m: Mention| {
+            let entries = m.entries.into_iter();
+            entries.map(|e| &*words.entries[e as usize].path).collect()
+        };
+        keywords.find(text, None).into_iter().map(paths).collect()
+    };
+    assert_eq!(found("Robert read Robert Frost."), [[hale], [frost]]);
+    assert_eq!(found("Frost, said Robert Hale."), [[frost], [hale]]);
+}
+
+#[test]
+fn knows_kinds_of_names_that_it_had_once() {
+    let (_temp, project) = Temp::project();
+    let mara = "Compendium/Characters/Major/Mara Voss.md";
+    let names = "  - kind: full name\n  - name: A.\n    kind: middle initial\n  - name: Mara Anne Voss\n    kind: legal name\n";
+    put(&project, mara, &format!("---\nnames:\n{names}---\n"));
+    let index = index(&project);
+    let found = |text: &str| {
+        let keywords = Keywords::new(words(&project, &index).words);
+        keywords.find(text, None).len()
+    };
+    assert_eq!(found("Plan A. was good."), 0);
+    assert_eq!(found("Mara Anne Voss had one."), 1);
+    let group = lexi_project::details::Group::Characters;
+    let kind = || {
+        let kinds = project.name_kinds(group).into_iter();
+        let mut kinds = kinds.filter(|k| k.name == "legal name");
+        let kind = kinds.next().unwrap();
+        assert!(kinds.next().is_none());
+        kind
+    };
+    assert!(kind().former && !kind().patterns.is_empty());
+    // They are not offered because another character has one. The project can have its own.
+    let used = vec!["legal name".to_owned(), "house name".to_owned()];
+    assert_eq!(project.unlisted_name_kinds(used), ["house name"]);
+    project
+        .add_name_kind(group, "legal name", None, None)
+        .unwrap();
+    assert!(!kind().former && kind().patterns.is_empty());
 }
 
 #[test]
