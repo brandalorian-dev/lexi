@@ -4,6 +4,7 @@ import {
   loadInformation,
   loadMentions,
   loadPane,
+  loadPrompts,
   loadSplit,
   loadTypingAids,
   loadUnit,
@@ -12,6 +13,7 @@ import {
   saveInformation,
   saveMentions,
   savePane,
+  savePrompts,
   saveSplit,
   saveTypingAids,
   saveUnit,
@@ -30,6 +32,8 @@ class SettingsState {
   zoom = $state(loadZoom());
   unit = $state<LengthUnit>(loadUnit());
   typingAids = $state(loadTypingAids());
+  /** The examples in empty fields of Details. */
+  prompts = $state(loadPrompts());
   /** The underlines for the words of the Compendium. */
   mentions: MentionSetting = $state.raw(loadMentions());
 
@@ -49,6 +53,11 @@ class SettingsState {
   toggleTypingAids(): void {
     this.typingAids = !this.typingAids;
     saveTypingAids(this.typingAids);
+  }
+
+  togglePrompts(): void {
+    this.prompts = !this.prompts;
+    savePrompts(this.prompts);
   }
 
   changeMentions(change: Partial<MentionSetting>): void {

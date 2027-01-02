@@ -48,7 +48,7 @@ import { Finder, type Direction, type FindState } from "./find";
 import { beforeInput, keyDown } from "./input";
 import { Linking, type Box, type LinkSpot, type PageLinks } from "./linking";
 import { MarkingLayer, type Span } from "./marking";
-import { Mentions, type PageKeywords } from "./mentions";
+import { Mentions, mentionsFrom, nextFrom, type PageKeywords, type PlaceOf } from "./mentions";
 import { Page } from "./page";
 import { blockId, fontName, isAtomic, isLowSurrogate, type LinkTroubles } from "./render";
 import { readDomSelection, samePosition, syncDomSelection } from "./selection";
@@ -783,6 +783,24 @@ export class EditorView implements DocumentPage {
     const at = { block: found.id, offset: 0 };
     this.showSelection({ anchor: at, head: at });
     return true;
+  }
+
+  /**
+   * Selects the next place in the text that names an entry, by its number, from the selection
+   * on and then from the top again. Returns which one it is, or null if there is none.
+   */
+  showMention({ words, own }: Omit<PageKeywords, "choice">, entry: number): PlaceOf | null {
+    const ed = this.editor;
+    if (!ed || this.composing) return null;
+    const ids = this.page.ids();
+    const all = ids.flatMap((id) => mentionsFrom(id, ed.mentionsIn(id, words, own))).filter((m) => m.entries.includes(entry));
+    const { anchor, head } = selection(ed);
+    const at = nextFrom(all, this.page.inOrder(anchor, head)[1], new Map(ids.map((id, i) => [id, i])));
+    const found = all[at];
+    if (!found) return null;
+    const { block, start, end } = found;
+    this.showSelection({ anchor: { block, offset: start }, head: { block, offset: end } });
+    return { at: at + 1, of: all.length };
   }
 
   /** Where something about the selection can show. */

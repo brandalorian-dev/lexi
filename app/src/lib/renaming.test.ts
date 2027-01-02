@@ -25,6 +25,17 @@ const KINDS = [
   kind("full name", "built", "{given name} {family name}", "{family name} {given name}"),
   kind("middle name", "within"),
   kind("legal name", "built", "{given name} {middle name} {family name}"),
+  kind(
+    "primary name",
+    "built",
+    "{given name} {family name}",
+    "{family name} {given name}",
+    "{nickname} {family name}",
+    "{family name} {nickname}",
+    "{nickname}",
+    "{given name}",
+    "{family name}",
+  ),
   kind("generational suffix", "behind"),
   kind("nickname"),
   kind("formal rank", "inFront"),
@@ -118,6 +129,28 @@ describe("another name for the file", () => {
     expect(correct(guard, "Lamp Guard").say).toEqual({ "Harbor Guard": "Lamp Guard" });
     const red = entry("Red", [{ name: null, kind: "nickname" }, { name: "Mara", kind: "given name" }], WORDS);
     expect(correct(red, "Blue").say).toEqual({ Red: "Blue" });
+  });
+
+  it("corrects the parts of a primary name, and words that nobody has filled in", () => {
+    const tim: NameEntry[] = [
+      { name: null, kind: "primary name" },
+      { name: "Timothy Hale", kind: "full name" },
+      { name: "Timothy", kind: "given name" },
+      { name: "James", kind: "middle name" },
+      { name: "Hale", kind: "family name" },
+      { name: "Tim", kind: "nickname" },
+    ];
+    const words = { "Tim Hale": 2, "Timothy “Tim” Hale": 1, "Timothy J. Hale": 1, "Timothy James Hale": 1, Tim: 4 };
+    const { say, shown } = correct(entry("Tim Hale", tim, words), "Tim Voss");
+    expect(say).toMatchObject({
+      "Tim Hale": "Tim Voss",
+      "Timothy “Tim” Hale": "Timothy “Tim” Voss",
+      "Timothy J. Hale": "Timothy J. Voss",
+      "Timothy James Hale": "Timothy James Voss",
+      "Timothy Hale": "Timothy Voss",
+    });
+    expect(say).not.toHaveProperty("Tim");
+    expect(shown[0]).toEqual(["Primary name", "Tim Hale", "Tim Voss", 2]);
   });
 
   it("takes over what the user has corrected", () => {

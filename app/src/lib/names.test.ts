@@ -8,6 +8,7 @@ import {
   isUnderlined,
   namesForNew,
   nameOf,
+  primaryChoices,
   replacedBy,
   rowsOf,
   takeApart,
@@ -16,6 +17,8 @@ import {
   withKept,
   withName,
   withParts,
+  withPrimary,
+  withPrimaryCorrected,
   withRow,
   withSwapped,
   withUnderline,
@@ -37,6 +40,17 @@ const KINDS = [
   kind("family name"),
   kind("full name", "built", "{given name} {family name}", "{family name} {given name}"),
   kind("middle name", "within"),
+  kind(
+    "primary name",
+    "built",
+    "{given name} {family name}",
+    "{family name} {given name}",
+    "{nickname} {family name}",
+    "{family name} {nickname}",
+    "{nickname}",
+    "{given name}",
+    "{family name}",
+  ),
   kind("middle initial", "built", "{middle name:initial}."),
   kind("legal name", "built", "{given name} {middle name} {family name}"),
   kind("full nickname", "built", "{nickname} {family name}", "{given name} “{nickname}” {family name}"),
@@ -185,6 +199,69 @@ describe("the names of a character", () => {
     const file = context("Harbor", { isCharacter: false });
     expect(nameOf([], "given name", file)).toBe("");
     expect(fileNameFor(names("given name: Port"), file)).toBeNull();
+  });
+});
+
+describe("the primary name", () => {
+  const tim = rowsOf(names("full name: .", "given name: Timothy", "family name: Hale", "nickname: Tim"));
+  const file = context("Timothy Hale");
+
+  it("is chosen from what the character can be called by", () => {
+    expect(primaryChoices(tim, file)).toEqual(["Timothy Hale", "Tim Hale", "Tim", "Timothy", "Hale"]);
+    expect(primaryChoices([], context("The Stranger"))).toEqual(["The Stranger"]);
+    // The order is that of the full name.
+    const yuki = rowsOf(names("full name: .", "given name: Yuki", "family name: Tanaka", "nickname: Yu"));
+    expect(primaryChoices(yuki, context("Tanaka Yuki")).slice(0, 2)).toEqual(["Tanaka Yuki", "Tanaka Yu"]);
+  });
+
+  it("names the file, and the full name stays", () => {
+    const rows = withPrimary(tim, "Tim Hale", file);
+    expect(show(rows)).toEqual(["primary name: .", "full name: Timothy Hale", "given name: Timothy", "family name: Hale", "nickname: Tim"]);
+    // Nobody asks for the full name again.
+    const now = context("Tim Hale");
+    expect(fileNameFor(rows, now)).toBeNull();
+    expect(show(withPrimary(rows, "Timothy Hale", now))).toEqual(show(tim));
+    expect(show(withPrimary(rows, "Tim", now))[0]).toBe("primary name: .");
+    expect(show(withPrimary(rows, "Tim", now))).toHaveLength(5);
+  });
+
+  it("can be the given name, although there is a full one", () => {
+    const mara = context("Mara");
+    const rows = withName(rowsOf([]), "family name", "Voss", mara);
+    expect(fileNameFor(rows, mara)).toBe("Mara Voss");
+    const kept = withPrimary(rows, "Mara", mara);
+    expect(show(kept)).toEqual(["primary name: .", "given name: Mara", "family name: Voss", "full name: Mara Voss"]);
+    expect(fileNameFor(kept, mara)).toBeNull();
+  });
+
+  it("follows its parts once the user wants that, and ends without them", () => {
+    const now = context("Tim Hale");
+    const rows = withPrimary(tim, "Tim Hale", file);
+    const married = withName(rows, "family name", "Voss", now);
+    expect(show(married)).toContain("primary name: Tim Voss");
+    expect(show(married)).toContain("full name: Timothy Voss");
+    expect(fileNameFor(married, now)).toBe("Tim Voss");
+    expect(show(afterRename(married, "Tim Hale", "Tim Voss"))).toEqual([
+      "primary name: .",
+      "full name: Timothy Voss",
+      "given name: Timothy",
+      "family name: Voss",
+      "nickname: Tim",
+    ]);
+    const without = withName(rows, "nickname", "", now);
+    expect(show(without).filter((n) => n.startsWith("primary"))).toEqual([]);
+    expect(fileNameFor(without, now)).toBe("Timothy Hale");
+  });
+
+  it("corrects its parts when the file gets another name", () => {
+    const now = context("Tim Hale");
+    const rows = withPrimary(tim, "Tim Hale", file);
+    const corrected = (name: string): string[] => show(withPrimaryCorrected(rows, now, name));
+    expect(corrected("Timmy Hale")).toEqual(["primary name: .", "full name: Timothy Hale", "given name: Timothy", "family name: Hale", "nickname: Timmy"]);
+    expect(corrected("Tim Voss")).toEqual(["primary name: .", "full name: Timothy Voss", "given name: Timothy", "family name: Voss", "nickname: Tim"]);
+    expect(corrected("The Stranger")).toEqual(show(rows));
+    const short = withPrimary(tim, "Tim", file);
+    expect(show(withPrimaryCorrected(short, context("Tim"), "Timmy"))).toContain("nickname: Timmy");
   });
 });
 

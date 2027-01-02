@@ -61,6 +61,17 @@ export function saveTypingAids(on: boolean, storage: Pick<Storage, "setItem"> = 
   storage.setItem(TYPING_AIDS_KEY, on ? "on" : "off");
 }
 
+const PROMPTS_KEY = "lexi.prompts";
+
+/** The examples in the empty fields of Details: there unless switched off. */
+export function loadPrompts(storage: Pick<Storage, "getItem"> = localStorage): boolean {
+  return storage.getItem(PROMPTS_KEY) !== "hidden";
+}
+
+export function savePrompts(shown: boolean, storage: Pick<Storage, "setItem"> = localStorage): void {
+  storage.setItem(PROMPTS_KEY, shown ? "shown" : "hidden");
+}
+
 /** Which mentions of an entry are underlined in a text: every one, or its first in each paragraph or file. */
 export const MENTION_CHOICES = ["all", "paragraph", "file"] as const;
 export type MentionChoice = (typeof MENTION_CHOICES)[number];

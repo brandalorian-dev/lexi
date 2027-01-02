@@ -12,13 +12,16 @@ import {
   GIVEN,
   isCurrent,
   nameOf,
+  PRIMARY,
   replacedBy,
   rowsOf,
   settled,
+  SPOKEN_KINDS,
   takeApart,
   variants,
   withKept,
   withName,
+  withPrimaryCorrected,
   type NameContext,
   type NameEntry,
   type NameKind,
@@ -162,6 +165,7 @@ export function rowsAfterFile(rows: readonly NameRow[], context: NameContext, na
   const { file: old, isCharacter, familyFirst } = context;
   const now = { ...context, file: name };
   const kind = fileKind(rows);
+  if (isCharacter && isSame(kind, PRIMARY)) return withPrimaryCorrected(rows, context, name);
   const isImplied = kind === null && nameOf(rows, GIVEN, context) === old;
   const isOneWord = (text: string): boolean => !/\s/.test(text);
   const isPart = isSame(kind, GIVEN) || isImplied;
@@ -216,7 +220,8 @@ function linesOf(before: readonly NameRow[], after: readonly NameRow[], context:
     }
   } else if (!isThere(context.file)) add(null, ALWAYS, context.file, file, null, true);
   // What a name could be built to is nowhere written down, but words can show it.
-  for (const kind of context.kinds.filter((k) => k.usage === "built")) {
+  const built = context.kinds.filter((k) => k.usage === "built" && k.name !== PRIMARY);
+  for (const kind of [...built, ...(context.isCharacter ? SPOKEN_KINDS : [])]) {
     const [was, is] = [variants(kind, before, context), variants(kind, after, now)];
     if (was.length !== is.length) continue;
     was.forEach((text, i) => {

@@ -44,6 +44,7 @@ export interface Card {
 export const FORM_NAMES: Readonly<Record<FormKey, string>> = {
   major: "Major character",
   minor: "Minor character",
+  referenced: "Referenced character",
   place: "Place",
   period: "Period",
   organization: "Organization",

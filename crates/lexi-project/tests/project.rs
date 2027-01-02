@@ -93,7 +93,7 @@ fn makes_a_project() {
     );
     assert_eq!(
         names(at(&tree, "Compendium/Characters")),
-        ["Major", "Minor"]
+        ["Major", "Minor", "Referenced"]
     );
     let book = at(&tree, "Publications/Book One");
     assert_eq!(shown(book), ["Chapter 1"]);

@@ -40,7 +40,14 @@ pub(crate) struct Fixed<'a>(pub(crate) &'a str, pub(crate) &'static [Fixed<'stat
 /// The folders in the Compendium, in the order they are shown.
 const ENTRIES: &[Fixed] = &[
     Fixed("Settings", &[Fixed("Places", &[]), Fixed("Periods", &[])]),
-    Fixed("Characters", &[Fixed("Major", &[]), Fixed("Minor", &[])]),
+    Fixed(
+        "Characters",
+        &[
+            Fixed("Major", &[]),
+            Fixed("Minor", &[]),
+            Fixed("Referenced", &[]),
+        ],
+    ),
     Fixed("Organizations", &[]),
     Fixed("Systems", &[]),
     Fixed("Themes", &[]),

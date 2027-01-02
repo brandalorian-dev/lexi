@@ -6,10 +6,10 @@ Status: all 12 questions answered by the owner on 2026-12-29 (section 9). Writte
 
 ## 1. In short
 
-- **A name is made of parts.** You fill in the given name and the family name. Lexi builds the full, legal and formal names from them.
+- **A name is made of parts.** You fill in the given name and the family name, and Lexi builds the full name from them. The **primary name** says what the character is mostly called, and the file has that name (section 3.3).
 - **Titles belong to a name.** "Captain" alone is not a character, but "Captain Voss" is.
 - **Everything about a character is in the form, and the page shows it** (owner's decision, 2026-12-31). The page is a profile to read, laid out by Lexi from what is filled in. It ends with notes: the text of the file, for whatever has no field.
-- **A minor character has a short form.** It can take any field of a major one, and loses nothing when it becomes one.
+- **A minor character has a short form,** and so has one who is only **referenced** (section 2.2). It can take any field of a major one, and loses nothing when it becomes one.
 - **Nothing has to be filled in,** and only what is filled in is written into the file.
 
 ## 2. The form
@@ -18,17 +18,18 @@ Status: all 12 questions answered by the owner on 2026-12-29 (section 9). Writte
 
 | Section | Fields | Shown |
 |---|---|---|
-| **Names** | Given name, Family name, Full name; others with "Add a name" (section 3) | Open |
+| **Names** | Primary name, Given name, Family name, Full name; Prefixes, Suffixes and Other names, each with a menu to add one (section 3) | Open |
 | **Role** | Role (brief: what the character does in the story) | Open |
-| **Basic information** | Gender, Age, Race, Pronouns, Date of birth, Occupation | Open |
-| **Personality** | Personality (brief); Traits and Cognition, each for a longer text | Open |
+| **Basic information** | Gender, Age, Race, Ethnicity, Nationality, Pronouns, Date of birth, Occupation | Open |
+| **Personality** | Personality (brief), Traits | Open |
+| – Cognition | Cognition, Morality, Desires, Fears | Open |
 | **Voice** | Way of speaking, Habits and gestures | Folded |
 | **Appearance** | Appearance (brief) | Open |
 | – Face | Overall shape, Hair style, Hair color, Eye color, Eye shape, Nose size, Nose shape, Mouth shape, Facial hair style, Facial hair color | Folded |
 | – Body | Height, Weight, Build, Skin tone, Distinguishing characteristics | Folded |
 | – Outfits | Any number, each a group with Name, Head, Neck, Torso, Arms, Hands, Waist, Legs, Feet, Accessories, Worn when (owner's decision, Q8) | Folded |
 | **Background** | Background, for a longer text | Open |
-| **Knowledge, skills, and abilities** | The same, for a longer text | Open |
+| **Knowledge, skills, and abilities** | Knowledge, Skills, Abilities | Open |
 | **Story** | Goals, Conflicts, Secrets | Folded |
 | **History** | What was different earlier in the story (section 2.4, Q9) | Folded |
 | **Own fields** | Whatever the writer adds | Open, if there are any |
@@ -43,18 +44,27 @@ Status: all 12 questions answered by the owner on 2026-12-29 (section 9). Writte
 - **Goal, Conflict and Secret** are now called Goals, Conflicts and Secrets for characters. The other types keep theirs, with one text each (Claude's choice).
 - **Traits, Cognition, Background, and Knowledge, skills, and abilities** were headings on the page, and are fields now.
 
+**Changed on 2027-01-01,** after the second round of row A1 (the owner's decisions, unless it says Claude):
+
+- **Ethnicity and Nationality** are new.
+- **Knowledge, Skills and Abilities** are three fields in place of one text, and have a line for each, like the goals. Text that is already in the old field shows under the other fields.
+- **Traits** has a line for each.
+- **Morality, Desires and Fears** are new, under Cognition. Desires and Fears have a line for each, and Morality is a text (Claude).
+- **Examples:** those for the habits, Race, Ethnicity, Nationality, Personality, Cognition and the abstract are the owner's. Those for the six new fields Morality, Desires, Fears, Knowledge, Skills and Abilities are Claude's.
+- **"Hide prompts"** at the top of the form takes the gray examples away, in all entries, until "Show prompts" (Claude: what a button does, such as "Add a tag", still says so).
+
 ### 2.1a The page
 
 An entry of any type opens in the main pane as a **profile**, which is only to read (owner's decisions, 2026-12-31). How it looks is Claude's (**D22**):
 
 - **From top to bottom:** the name and the type, the abstract, the names, the sections of the form with what is filled in, the relationships, the history, keywords and tags, and the notes. What is empty is left out.
 - **Always as of now.** "As of" in the form changes only the form.
-- **A minor character** has the sections of a major one, so that a field it took from there stands in its place.
+- **A minor or referenced character** has the sections of a major one, so that a field it took from there stands in its place.
 - **"Edit the details"** goes to the form in the Information pane, and the names of other entries lead to them.
 - **Notes** are the text of the file, with its formatting and its links. "Edit the notes" shows that text on the usual page, and "Show the profile" leads back. "Details in a tab" leads back to whichever of the two was there. Whoever wrote on the page before finds it all there. If a text has only headings, such as those that older versions of Lexi put there, the profile leaves them out.
 - **A link to a heading** in an entry, such as `[[Mara Voss#Youth]]`, goes to the notes, also from the notes on a profile.
 
-### 2.2 Minor character
+### 2.2 Minor and referenced characters
 
 | Section | Fields |
 |---|---|
@@ -66,6 +76,10 @@ An entry of any type opens in the main pane as a **profile**, which is only to r
 | **Metadata** | Abstract, Keywords, Tags |
 
 "Add a field" offers every field of the major form (owner's decision, Q7), and own fields as before. A field added this way is the same as in the major form, so it is in its place if the character becomes a major one.
+
+**Referenced characters** have a folder of their own, `Characters/Referenced`, next to Major and Minor, and the form of a minor one (owner's decision, 2027-01-01). They are people who are spoken of but have no part in the story, such as a famous Robert in a book that has a Robert too.
+
+- **D23. They give way** (Claude). A name that leads to another entry too is that one's: "Robert" is the Robert of the story, and "Robert Frost" is the poet. So the card never has to ask which of the two is meant. A single "Robert" that means the poet becomes a link by hand, `[[Robert Frost|Robert]]`.
 
 ### 2.3 How the form behaves
 
@@ -144,32 +158,29 @@ The type says how a name is used. "Found in texts" means that Lexi underlines th
 
 | Type | Meaning | Found in texts |
 |---|---|---|
-| Primary | The main parts: given name, family name | Yes, also alone |
+| Main | The main parts: given name, family name | Yes, also alone |
 | Secondary | Further parts: middle name, second family name | Only within a longer name |
 | Prefix | Stands in front: Dr., Captain, Queen | Only with a name (Q2) |
 | Suffix | Stands behind: Jr., PhD, -san | Only with a name (Q2) |
 | Alias | Stands for the character by itself: nickname, callsign | Yes |
-| Derived | Built by Lexi from other parts | Yes, except a middle initial |
+| Derived | Built by Lexi from other parts: the full name, the primary name, and own kinds with a pattern | Yes |
 
 ### 3.2 Kinds of names
 
-The first three are always there. The others are in the menu "Add a name", in these groups. A character can have several names of one kind, for example two nicknames.
+The first four are always there. Prefixes and suffixes have a section and a menu each, and the others are in the menu "Add a name" (owner's decision, 2027-01-01). Inside the menus they stand in these groups. A character can have several names of one kind, for example two nicknames.
 
 | Group | Kind | Type | Examples or pattern |
 |---|---|---|---|
-| Always there | Given name | Primary | |
-| | Family name | Primary | |
+| Always there | Primary name | Derived | What the file is called: the full name, unless another one is chosen |
+| | Given name | Main | |
+| | Family name | Main | |
 | | Full name | Derived | {given name} {family name}, or {family name} {given name} |
 | Detailed | Second family name | Secondary | |
 | | Middle name | Secondary | |
-| | Middle initial | Derived | The first letter of {middle name}, with a period |
 | | Generational suffix | Suffix | Sr., Jr., II, III, IV, V |
 | | Honorific prefix | Prefix | Mr., Ms., Mrs., Miss, Mx., Dr., Prof., Rev., Hon., Sir, Dame |
 | | Honorific suffix | Suffix | -san, -sama, -kun, -chan, -sensei, -senpai, -dono |
 | | Nickname | Alias | Rob (for Robert), Jim (for James) |
-| | Full nickname | Derived | {nickname} {family name}, or {given name} "{nickname}" {family name} |
-| | Legal name | Derived | {given name} {middle name} {family name}, or the same with {second family name} |
-| | Formal name | Derived | {honorific prefix} {given name} {middle name} {family name} {generational suffix} |
 | | Birth name | Alias | |
 | | Alias | Alias | |
 | Professional | Professional qualifications | Suffix | PhD, MD, DO, PharmD, DDS, RN, NP, PA, PE, CPA, PMP, CISSP, Esq. |
@@ -184,15 +195,19 @@ The first three are always there. The others are in the menu "Add a name", in th
 | Religious | Religious title | Prefix | Father, Mother, Brother, Sister, Pastor, Rabbi, Imam, Bishop |
 | Own | Whatever the writer makes | Chosen (Q4) | |
 
-**Small changes to the guide:** two spellings (Empress, Sheriff); IV was listed twice among the generational suffixes; "Honorific (English)" in the formal name is read as the honorific prefix; Family Name 1 and 2 are called "Family name" and "Second family name"; Lord and Lady have moved from the forms of address to the titles, because they stand in front of a name (Q2).
+**Small changes to the guide:** two spellings (Empress, Sheriff); IV was listed twice among the generational suffixes; Family Name 1 and 2 are called "Family name" and "Second family name"; Lord and Lady have moved from the forms of address to the titles, because they stand in front of a name (Q2).
+
+**No longer there** (owner's decision, 2027-01-01): middle initial, full nickname, legal name and formal name. They only join other names, and Lexi finds them in texts without that. With the given name Timothy, the middle name James, the family name Hale and the nickname Tim, it finds "Tim Hale", "Timothy “Tim” Hale", "Timothy James Hale" and "Timothy J. Hale". If a name changes, "Correct it everywhere" corrects linked words of these forms too. A file that has one of the old kinds keeps it as a name like any other.
 
 ### 3.3 How names are built
 
-- **The file is named after the full name,** or after the given name if there is no other (owner's decision, Q1): `Mara Voss.md`.
-- **D15. When a family name is added later,** Lexi offers to rename `Mara.md` to `Mara Voss.md`. It does not do so by itself. Links follow, and the words in the texts stay.
-- **D7. Parts that are missing are left out** with their space: without a middle name, the legal name is "Mara Voss". A built name that says the same as another one is not kept twice.
-- **D8. A built name is saved as ordinary text** and follows its parts: if the family name changes, so does the full name. One that you type yourself stays as you typed it, and a button brings back the built one. The file then holds every name in readable form, for Obsidian as well.
-- **D9. The order of names** is chosen for each character by choosing the pattern. A new character always starts with the given name first (owner's decision, 2026-12-31). Two buttons change that: "Use “Voss Mara”" changes the order in the full name, and "Swap given and family name" is for a file whose name has the family name first.
+- **The file is named after the primary name** (owner's decision, 2027-01-01): `Tim Hale.md`. That is the full name, or the given name if there is no other (Q1), until the user chooses something else from the list: the nickname, alone or with the family name, the given name, or any other name that stands alone. The full name stays as it is.
+- **D15. The file never gets another name by itself.** When a family name is added later, or a part of the primary name changes, Lexi offers to rename the file, such as `Mara.md` to `Mara Voss.md`. "Keep “Mara”" makes that the primary name, and the question is gone. Choosing from the list renames at once. Links follow, and the words in the texts stay.
+- **D24. Renaming the file in the Explorer** keeps it the primary name, and corrects the part that is another one now: from "Tim Hale" to "Tim Voss" the family name.
+- **D25. In the file,** a chosen primary name is a name without a text and with the kind `primary name`, in the place where the full name stands otherwise. Without one, nothing is written for it.
+- **D7. Parts that are missing are left out** with their space: without a family name, there is no full one. A built name that says the same as another one is not kept twice.
+- **D8. A built name is saved as ordinary text** and follows its parts: if the family name changes, so does the full name. One that you type yourself stays as you typed it. If you empty the field of the full name, the built one comes back. The file then holds every name in readable form, for Obsidian as well.
+- **D9. The order of names** is chosen for each character by choosing the pattern. A new character always starts with the given name first (owner's decision, 2026-12-31). "Swap given and family name" is for a file whose name has the family name first. To have only the full name in another order, type it. The button that offered this was too much beside the other (owner's decision, 2027-01-01).
 - **D10. Joining:** a suffix that begins with a hyphen follows directly (Mara-san). Qualifications follow after a comma (Mara Voss, PhD). All others follow after a space.
 - **D11. Taking a name apart:** a new character called "Mara Anne Voss" gets the given name Mara, the middle name Anne and the family name Voss at once, without a question (owner's decision, 2026-12-31). Titles Lexi knows are recognized, and small words stay with the family name (van der Berg). A name that begins with a word such as "The" or "Old", as in "The Stranger", is not taken apart (Claude's choice): "The" would be underlined in every text. A file that was not made in Lexi gets the same as a suggestion, and nothing is written until you accept it.
 
@@ -278,7 +293,9 @@ fields:
   Role: The protagonist. She finds out who put out the light.
   Gender: Female
   Age: 43
-  Traits: Mara trusts nobody who is early.
+  Traits: |-
+    Stubborn
+    Trusts nobody who is early
   Hair color: Red, going gray
   Goals: |-
     To keep the light lit

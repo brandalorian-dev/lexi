@@ -40,6 +40,8 @@ export interface NameRow extends NameEntry {
 export const GIVEN = "given name";
 export const FAMILY = "family name";
 export const FULL = "full name";
+/** What the file is called, if that is not the full name (owner's decision, 2027-01-01). */
+export const PRIMARY = "primary name";
 /** What the form of a character always shows. */
 export const MAIN_NAMES: readonly string[] = [GIVEN, FAMILY, FULL];
 
@@ -139,21 +141,49 @@ export function build(pattern: string, part: (kind: string) => string | undefine
     .trim();
 }
 
+/** The kinds that a pattern is built from, in lower case. */
+const partsIn = (pattern: string): string[] =>
+  Array.from(pattern.matchAll(/\{([^{}:]*)/g), ([, name = ""]) => name.trim().toLowerCase());
+
+/** What a text calls a character without anybody having to fill it in. */
+const SPOKEN = "name in texts";
+export const SPOKEN_KINDS: readonly NameKind[] = [
+  `{${GIVEN}} {${FAMILY}}`,
+  `{nickname} {${FAMILY}}`,
+  `{${GIVEN}} “{nickname}” {${FAMILY}}`,
+  `{${GIVEN}} "{nickname}" {${FAMILY}}`,
+  `{${GIVEN}} {middle name} {${FAMILY}}`,
+  `{${GIVEN}} {middle name:initial}. {${FAMILY}}`,
+].map((pattern) => ({ name: SPOKEN, heading: null, usage: "built", patterns: [pattern], found: true }));
+
+interface Built {
+  readonly pattern: string;
+  readonly text: string;
+}
+
 /**
  * What a kind of name can be built to, each once. Not what only repeats one of the parts, or
- * lacks all of them.
+ * lacks all of them. The primary name needs all parts of a pattern, and can be a single one.
  */
-export function variants(kind: NameKind | undefined, rows: readonly NameEntry[], context: NameContext): string[] {
+function builtNames(kind: NameKind | undefined, rows: readonly NameEntry[], context: NameContext): Built[] {
   const parts = partsOf(rows, context);
-  const found: string[] = [];
+  const found: Built[] = [];
+  const isPrimary = kind?.name === PRIMARY;
+  const isWhole = isPrimary || kind?.name === SPOKEN;
   for (const pattern of kind?.patterns ?? []) {
-    const wanted = Array.from(pattern.matchAll(/\{([^{}:]*)/g), ([, name = ""]) => name.trim().toLowerCase());
-    if (!wanted.some((name) => parts.has(name))) continue;
+    const wanted = partsIn(pattern);
+    const has = (name: string): boolean => parts.has(name);
+    if (!(isWhole ? wanted.every(has) : wanted.some(has))) continue;
     const text = build(pattern, (name) => parts.get(name));
-    const isPart = wanted.some((name) => parts.get(name) === text);
-    if (text !== "" && !isPart && !found.includes(text)) found.push(text);
+    const isPart = !isPrimary && wanted.some((name) => parts.get(name) === text);
+    if (text !== "" && !isPart && !found.some((f) => f.text === text)) found.push({ pattern, text });
   }
   return found;
+}
+
+/** The texts of these. */
+export function variants(kind: NameKind | undefined, rows: readonly NameEntry[], context: NameContext): string[] {
+  return builtNames(kind, rows, context).map(({ text }) => text);
 }
 
 const kindOf = (kinds: readonly NameKind[], name: string | null): NameKind | undefined =>
@@ -177,15 +207,16 @@ export function settled(before: readonly NameRow[], after: readonly NameRow[], c
     }
     const kind = kindOf(kinds, row.kind);
     const text = row.name ?? file;
-    const was = variants(kind, before, context).indexOf(row.name ?? context.file);
+    const was = builtNames(kind, before, context).find((b) => b.text === (row.name ?? context.file))?.pattern;
     // It was typed, now or before, and stays so.
     const isKept = before.some((b) => b.from === row.from && b.name === row.name && b.kind === row.kind);
-    if (was < 0 || !isKept) {
+    if (was === undefined || !isKept) {
       rows.push(row);
       continue;
     }
-    const all = variants(kind, after, now);
-    const built = all[was] ?? all[0];
+    const all = builtNames(kind, after, now);
+    // A primary name that lacks a part is none any more, and the full name counts again.
+    const built = (all.find((b) => b.pattern === was) ?? (kind?.name === PRIMARY ? undefined : all[0]))?.text;
     if (built === text) rows.push(row);
     else if (row.name !== null) rows.push(...(built === undefined ? [] : [{ ...row, name: built }]));
     // The file keeps its name until the user renames it.
@@ -199,10 +230,11 @@ export function settled(before: readonly NameRow[], after: readonly NameRow[], c
       const full = firstVariant(kindOf(kinds, FULL), rows, now);
       if (full !== null) rows.push({ from: -1, name: full, kind: FULL });
     }
-    // The file has that name already.
-    const same = rows.find((r) => r.name === file && isCurrent(r) && isSame(r.kind, FULL));
-    if (same) {
-      rows = withFileKind(rows.filter((r) => r !== same), FULL);
+    // The file has that name already. The full name goes before the primary one.
+    for (const kind of [PRIMARY, FULL]) {
+      const same = rows.find((r) => r.name === file && isCurrent(r) && isSame(r.kind, kind));
+      if (!same) continue;
+      rows = withFileKind(rows.filter((r) => r !== same), kind);
       rows = rows.map((r) => (r.name === null && isCurrent(r) ? { ...r, underline: same.underline ?? r.underline } : r));
     }
   }
@@ -259,8 +291,8 @@ export function withSwapped(rows: readonly NameRow[], context: NameContext): Nam
   const next = isFile
     ? (a ? [...rows] : withFileKind(rows, FAMILY)).map(other)
     : rows.map((r) => (r === a ? { ...r, name: family } : r === b ? { ...r, name: given } : r));
-  // As one that was typed, the full name does not follow.
-  return settled(rows.filter((r) => !isSame(r.kind, FULL)), next, context);
+  // As if they were typed, the full and the primary name do not follow.
+  return settled(rows.filter((r) => !isSame(r.kind, FULL) && !isSame(r.kind, PRIMARY)), next, context);
 }
 
 const FULL_KIND: NameKind = {
@@ -285,29 +317,74 @@ export function namesForNew(file: string, titleKind: (title: string) => string |
 }
 
 /**
- * What the file of a character is to be called: by the full name, or the given name if there
- * is no other. Null if it is called so already, or nothing says how.
+ * What the file of a character is to be called: by the primary name if it has one, otherwise by
+ * the full name, or the given name if there is no other. Null if it is called so already, or
+ * nothing says how.
  */
 export function fileNameFor(rows: readonly NameEntry[], { file, isCharacter }: NameContext): string | null {
   if (!isCharacter) return null;
   const named = (kind: string): string | null | undefined => rows.find((r) => isCurrent(r) && isSame(r.kind, kind))?.name;
-  const full = named(FULL);
   // Null: it is the name of the file.
-  const wanted = full === undefined ? named(GIVEN) : full;
+  const wanted = [PRIMARY, FULL, GIVEN].map(named).find((name) => name !== undefined);
   return wanted === undefined || wanted === null || wanted === file ? null : wanted;
 }
 
-/** The names once the file is no longer called `old`, but by the full or given name. */
+/** With the name that the file was called by in its own row, if that was a name of some kind. */
+const withOldName = (rows: readonly NameRow[], old: string): NameRow[] =>
+  rows.flatMap((row) => {
+    if (row.name !== null) return [row];
+    const isNone = isCurrent(row) && (row.kind === null || isSame(row.kind, PRIMARY));
+    return isNone ? [] : [{ ...row, name: old }];
+  });
+
+/** What a character can be called by: what its primary name is chosen from. */
+export function primaryChoices(rows: readonly NameEntry[], context: NameContext): string[] {
+  const { file, kinds } = context;
+  const [full, family] = [nameOf(rows, FULL, context), nameOf(rows, FAMILY, context)];
+  const familyFirst = full === "" ? context.familyFirst : family !== "" && full.startsWith(`${family} `);
+  const isInOrder = ({ pattern }: Built): boolean => {
+    const at = partsIn(pattern).indexOf(FAMILY);
+    return at < 0 || partsIn(pattern).length === 1 || (at === 0) === familyFirst;
+  };
+  const built = builtNames(kindOf(kinds, PRIMARY), rows, context).filter(isInOrder);
+  const others = rows.filter((r) => {
+    const kind = kindOf(kinds, r.kind);
+    return isCurrent(r) && !isSame(r.kind, PRIMARY) && (!kind || (kind.found && (kind.usage === "alone" || kind.usage === "built")));
+  });
+  const all = [full, ...built.map((b) => b.text), ...others.map((r) => r.name ?? file), file];
+  return Array.from(new Set(all)).filter((name) => name !== "");
+}
+
+/** The names once the file is called `name` because the user has chosen that as the primary one. */
+export function withPrimary(rows: readonly NameRow[], name: string, context: NameContext): NameRow[] {
+  const { file } = context;
+  const others = rows.filter((r) => !(r.name !== null && isCurrent(r) && isSame(r.kind, PRIMARY)));
+  // It is the full name unless something else is said.
+  if (nameOf(rows, FULL, context) === name) return name === file ? withFileKind(others, FULL) : afterRename(others, file, name);
+  const underline = rows.find((r) => isCurrent(r) && (r.name ?? file) === name)?.underline;
+  return [{ from: -1, name: null, kind: PRIMARY, underline }, ...withOldName(others, file)];
+}
+
+/**
+ * The names once a file with a primary name is called `now` in the Explorer: that stays the
+ * primary one, and the part of it that is another one now is corrected.
+ */
+export function withPrimaryCorrected(rows: readonly NameRow[], context: NameContext, now: string): NameRow[] {
+  const then = { ...context, file: now };
+  const pattern = builtNames(kindOf(context.kinds, PRIMARY), rows, context).find((b) => b.text === context.file)?.pattern ?? "";
+  const [first, last] = partsIn(pattern);
+  if (first === undefined) return [...rows];
+  if (last === undefined) return withName(rows, first, now, then);
+  const [a, b] = [`${nameOf(rows, first, context)} `, ` ${nameOf(rows, last, context)}`];
+  if (now.endsWith(b)) return withName(rows, first, now.slice(0, -b.length), then);
+  return now.startsWith(a) ? withName(rows, last, now.slice(a.length), then) : [...rows];
+}
+
+/** The names once the file is no longer called `old`, but by the primary, full or given name. */
 export function afterRename(rows: readonly NameRow[], old: string, now: string): NameRow[] {
-  const at = rows.findIndex((r) => r.name === now && isCurrent(r) && (isSame(r.kind, FULL) || isSame(r.kind, GIVEN)));
-  const next: NameRow[] = [];
-  for (const [i, row] of rows.entries()) {
-    if (i === at) next.unshift({ ...row, name: null });
-    // What it was called stays only if that was a name of some kind.
-    else if (row.name !== null) next.push(row);
-    else if (row.kind !== null || !isCurrent(row)) next.push({ ...row, name: old });
-  }
-  return next;
+  const own = rows.find((r) => r.name === now && isCurrent(r) && [PRIMARY, FULL, GIVEN].some((k) => isSame(r.kind, k)));
+  const others = withOldName(rows.filter((r) => r !== own), old);
+  return own ? [{ ...own, name: null }, ...others] : others;
 }
 
 /** What a change has done to names of the same kinds: those that are gone, and what came for them. */

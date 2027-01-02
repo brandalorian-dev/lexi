@@ -548,6 +548,22 @@ describe("links in the text", () => {
     words.free();
   });
 
+  it("goes through the places that name an entry, and begins again", () => {
+    const words = new Keywords(["Mara", "Tom", "Red"], Uint32Array.of(0, 1, 0), Uint8Array.of(2, 2, 2));
+    view.load("Mara and Tom\n\nTom, [[Mara]], Red\n\nMara\n");
+    press("Home", { ctrlKey: true });
+    const look = { words, own: undefined };
+    const go = () => {
+      const place = view.showMention(look, 0);
+      return [place?.at, place?.of, view.selectedName];
+    };
+    expect([go(), go(), go(), go()]).toEqual([[1, 3, "Mara"], [2, 3, "Red"], [3, 3, "Mara"], [1, 3, "Mara"]]);
+    expect(view.showMention(look, 5)).toBeNull();
+    // Nothing has changed.
+    expect(view.markdown()).toBe("Mara and Tom\n\nTom, [[Mara]], Red\n\nMara\n");
+    words.free();
+  });
+
   it("show in the page which lead nowhere, also when it is drawn again", () => {
     view.load("[[Ada]] [[Tom|**t**o]] [[Mara]] [w](https://a.example)\n");
     const marked = (name: string): string[] => Array.from(host.querySelectorAll(`.${name}`), (el) => el.textContent ?? "");

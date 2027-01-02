@@ -41,10 +41,10 @@
   import { lineOf, type CardData } from "./card";
   import { unlinked, type MentionLook } from "./keywords";
   import type { DetailedDocument } from "./editor/document";
+  import type { PlaceOf } from "./editor/mentions";
   import type { HeaderLink, MetadataData } from "./engine";
   import "./details.css";
   import EntryField from "./EntryField.svelte";
-  import type { FormKey } from "./forms";
   import FormPart from "./FormPart.svelte";
   import GrowingField from "./GrowingField.svelte";
   import HistoryPart from "./HistoryPart.svelte";
@@ -53,6 +53,7 @@
   import { setPanelIds } from "./panelIds";
   import type { NameOutcome } from "./projects";
   import type { RankChange } from "./renaming";
+  import { settings } from "./settingsState.svelte";
   import WordsField from "./WordsField.svelte";
   import RelationsPart from "./RelationsPart.svelte";
 
@@ -75,6 +76,8 @@
     /** When a scene with these tags takes place, or null for now. */
     momentOf: (path: string, tags: readonly string[]) => string | null;
     onopen: (path: string, across: boolean) => void;
+    /** Goes to the next place in the text that names the entry at `path`. Returns which one it is, if there is any. */
+    onmention: (path: string) => Promise<PlaceOf | null>;
     /**
      * Changes the links of one kind and time to the file at `to`, in the header of the file at
      * `from`.
@@ -96,7 +99,7 @@
     onmoment: (name: string) => Promise<string | false | null>;
   }
 
-  let { document: shown, ids = "details", path, called, indexed, lookUp, findEntries, readCards, lookAtMentions, momentOf, onopen, onlinks, onkind, onnamekind, onnamechange, onrankchange, onrename, moments, onmoment }: Props = $props();
+  let { document: shown, ids = "details", path, called, indexed, lookUp, findEntries, readCards, lookAtMentions, momentOf, onopen, onmention, onlinks, onkind, onnamekind, onnamechange, onrankchange, onrename, moments, onmoment }: Props = $props();
 
   // svelte-ignore state_referenced_locally
   const id = setPanelIds(ids);
@@ -118,10 +121,10 @@
   /** When a scene takes place, or null for now. */
   const moment = $derived(path === null ? null : momentOf(path, metadata?.tags ?? []));
 
-  /** What the abstract of an entry is for: the card over its name shows it (owner's example). */
-  const abstractHint = (key: FormKey): string =>
-    key === "major" || key === "minor"
-      ? "Shows over the name in a text, such as: Protagonist. Lighthouse keeper who wants to keep it lit against the wishes of her brother. Stubborn, direct, loyal to a fault."
+  /** An example for an abstract, which the card over a name shows (the one for characters is the owner's). */
+  const abstractHint = (entry: EntryType): string =>
+    entry === "character"
+      ? "Protagonist. Private consulting detective. Solves crimes using keen observational skills and brilliant deductions. Direct, methodical, and logical but also passionate. Tall, thin, hook-nosed with discerning eyes."
       : "Shows over the name in a text: the most important in a few sentences.";
 
   type WordEntry = "tags" | "keywords";
@@ -341,7 +344,20 @@
     };
   });
 
+  /** The place in the text that was shown last, and for which entry. */
+  let shownPlace: (PlaceOf & { readonly path: string }) | null = $state.raw(null);
+
+  /** The right button was pressed last. WebKitGTK can let go of it as if it were the left one. */
+  let isRight = false;
+
+  async function goToMention(path: string): Promise<void> {
+    const place = await onmention(path);
+    shownPlace = place && { ...place, path };
+  }
+
   function open(e: MouseEvent, file: ProjectFile): void {
+    // With a key it has no count of clicks.
+    if (isRight && e.detail > 0) return;
     onopen(file.path, e.ctrlKey || e.metaKey);
   }
 
@@ -418,13 +434,15 @@
   }
 </script>
 
-{#snippet name(file: ProjectFile)}
+{#snippet name(file: ProjectFile, isMentioned = false)}
   {#if isShowable(file)}
     <button
       type="button"
       class="name"
-      title={`Open ${file.path}. With Ctrl, in the other half of the window`}
-      onclick={(e) => open(e, file)}>{file.name}</button
+      title={`Open ${file.path}. With Ctrl, in the other half of the window${isMentioned ? ". Right click: go to the next place in the text" : ""}`}
+      onpointerdown={(e) => (isRight = e.button === 2)}
+      onclick={(e) => open(e, file)}
+      oncontextmenu={isMentioned ? () => void goToMention(file.path) : undefined}>{file.name}</button
     >
   {:else}
     <span class="name" title={file.path}>{file.name}</span>
@@ -503,6 +521,12 @@
         <option value="">Now</option>
         {#each [EARLIER, ...moments] as moment (moment)}<option value={moment}>{moment}</option>{/each}
       </select>
+      <button
+        type="button"
+        class="more"
+        title="The gray examples in empty fields"
+        onclick={() => settings.togglePrompts()}>{settings.prompts ? "Hide prompts" : "Show prompts"}</button
+      >
     </div>
   {/if}
   {#if form && at !== null}
@@ -538,6 +562,7 @@
     <FormPart
       {form}
       {fields}
+      prompts={settings.prompts}
       disabled={!isUsable(at === null ? "fields" : "history")}
       {at}
       {moments}
@@ -601,7 +626,7 @@
       id={id("abstract")}
       rows={3}
       text={metadata?.summary ?? ""}
-      hint={form ? abstractHint(form.key) : ""}
+      hint={form && settings.prompts ? abstractHint(form.entry) : ""}
       disabled={!isUsable("abstract")}
       ontake={(text) => change(() => shown.changeMetadata((ed, now) => ed.setSummary(text, now)))}
     />
@@ -672,7 +697,8 @@
         <ul class="links" aria-label="Mentioned in the text">
           {#each whole.has("mentions") ? mentioned.entries : mentioned.entries.slice(0, SHOWN) as entry (entry.file.path)}
             <li>
-              {@render name(entry.file)}
+              {@render name(entry.file, true)}
+              {#if shownPlace?.path === entry.file.path}<span class="note" role="status">{shownPlace.at} of {shownPlace.of}</span>{/if}
               <button
                 type="button"
                 class="more"
@@ -712,7 +738,7 @@
     will-change: transform;
   }
 
-  .as-of label {
+  .as-of :is(label, button) {
     margin: 0;
     flex: none;
   }

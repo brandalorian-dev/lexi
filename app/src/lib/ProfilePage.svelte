@@ -9,7 +9,7 @@
   import type { BlockData, HeaderLink, MetadataData } from "./engine";
   import { placeIn } from "./links";
   import { historyOf, timesText } from "./moments";
-  import { isCurrent } from "./names";
+  import { isCurrent, PRIMARY } from "./names";
   import { hasNotes, profileOf, type ProfileField } from "./profile";
 
   interface Props {
@@ -75,8 +75,8 @@
   const links = $derived.by((): FileLinks | null => (known ? linksOf(path, known.links, known.texts, known.lookup) : null));
   const relations = $derived(links?.relations ?? []);
   const names = $derived(metadata?.names ?? []);
-  /** Those that hold now. The name of the file, if it is of no kind, only says again what stands above. */
-  const current = $derived(names.filter((n) => isCurrent(n) && (n.kind !== null || n.name !== null)));
+  /** Those that hold now. The name of the file, if it is of no kind or the primary one, only says again what stands above. */
+  const current = $derived(names.filter((n) => isCurrent(n) && (n.name !== null || (n.kind !== null && n.kind.toLowerCase() !== PRIMARY))));
   const showsNames = $derived(current.some((n) => (n.name ?? name) !== name));
   const parts = $derived(form === null ? [] : profileOf(form, metadata?.fields ?? []));
   const past = $derived(

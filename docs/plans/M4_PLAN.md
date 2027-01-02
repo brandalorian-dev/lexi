@@ -312,7 +312,7 @@ The rest is Claude's proposal:
 
 **As built in step 7** (choices are Claude's unless the plan above or the profiles say otherwise):
 
-- **A title** such as "Captain" is found only in front of a name, a suffix only behind one, and they are one mention with it: "Captain Mara Voss, PhD". A middle name, a second family name and a middle initial are found only next to another name. Names that no longer hold are found too, because earlier books have them.
+- **A title** such as "Captain" is found only in front of a name, a suffix only behind one, and they are one mention with it: "Captain Mara Voss, PhD". A middle name, its first letter and a second family name are found only next to another name. Names that no longer hold are found too, because earlier books have them.
 - **The switch** is a small U next to each name in the form. Off, a name is still found within a longer one: with "Red" switched off, "Red Voss" is still underlined, but "Red" is not. A title that is switched off is left out. The switch is for the text of the name: if several names in the form are the same, or one is that of the file, it goes for all of them. A name that is replaced keeps it. The header says `underline` only where that differs from the kind of name.
 - **At the start of a sentence** the first letter can be a capital: "The Queen" for the keyword "the Queen". Lexi does not check that it is the start of one.
 - **Of mentions that overlap** the first one counts, and of those that begin together the longest. A link takes no part in this: in "Mara [[Voss]]" the word "Mara" is still found.
@@ -423,6 +423,20 @@ The owner fills the Compendium of a real project from step 5 on, and links and r
 | Other examples in the empty fields; a list for Gender; a line for each habit, goal, conflict and secret | As the owner listed them, for major and minor characters |
 | Relationships should begin with "+ Relationship" | The fields for a new one show after a click on it |
 | The card of a name should have the abstract and no fields | Name, type and the whole abstract, or "No abstract yet." |
+
+**Row A1, the second round** (owner, 2027-01-01): fourteen points, all changed in step 12. [character.md](../profiles/character.md) sections 2 and 3 have the details, with what is Claude's in them.
+
+| Point | Now |
+|---|---|
+| Other examples for habits, abstract, Race, Personality and Cognition | As the owner wrote them |
+| Ethnicity, Nationality, Morality, Desires and Fears; Knowledge, Skills and Abilities apart; a line for each trait | New fields |
+| The examples can be hidden | "Hide prompts" beside "As of", for all entries |
+| "Use “Voss Mara”" says the same as the swap | Gone. "Swap given and family name" stays |
+| A primary name, which the file has | A list at the top of the names: the full name at first, or a nickname and others. Choosing one renames the file |
+| Prefixes and suffixes | A section and a menu each |
+| No names to fill in that only join others | Legal name, formal name, full nickname and middle initial are gone, and are found in texts without being filled in |
+| A folder for those who are only referenced | `Characters/Referenced`, with the form of a minor character. In projects that exist already it shows too, and is made on disk with the first file in it. A name that it shares with an entry of the story is that entry's |
+| A right click on a name under "Mentioned in the text" goes through the places | Each click selects the next place, and after the last one the first again. "2 of 5" shows beside the name. It works for every entry there, not only for characters (Claude) |
 
 **How the profile is built** (Claude): the tab of an entry has its text as before, and `Tabs` shows a view in place of it (`"profile"`) until the user goes to the notes, which holds while the tab is open. An undo that changes the text shows the notes. When a file moves into the Compendium or out of it, its tab follows. `profile.ts` lays the page out from the same lists as the form, and `ProfilePage.svelte` shows it.
 

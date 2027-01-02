@@ -59,6 +59,23 @@ const CHARACTERS: &[Section] = &[
     (
         "Main",
         &[
+            // What the file is called, if that is not the full name.
+            (
+                "primary name",
+                Usage::Built,
+                &[
+                    "{given name} {family name}",
+                    "{family name} {given name}",
+                    "{nickname} {family name}",
+                    "{family name} {nickname}",
+                    "{nickname}",
+                    "{given name}",
+                    "{family name}",
+                    "{alias}",
+                    "{callsign or codename}",
+                    "{birth name}",
+                ],
+            ),
             ("given name", Usage::Alone, &[]),
             ("family name", Usage::Alone, &[]),
             (
@@ -73,34 +90,10 @@ const CHARACTERS: &[Section] = &[
         &[
             ("second family name", Usage::Within, &[]),
             ("middle name", Usage::Within, &[]),
-            ("middle initial", Usage::Built, &["{middle name:initial}."]),
             ("generational suffix", Usage::Behind, &[]),
             ("honorific prefix", Usage::InFront, &[]),
             ("honorific suffix", Usage::Behind, &[]),
             ("nickname", Usage::Alone, &[]),
-            (
-                "full nickname",
-                Usage::Built,
-                &[
-                    "{nickname} {family name}",
-                    "{given name} \u{201c}{nickname}\u{201d} {family name}",
-                ],
-            ),
-            (
-                "legal name",
-                Usage::Built,
-                &[
-                    "{given name} {middle name} {family name}",
-                    "{given name} {middle name} {family name} {second family name}",
-                ],
-            ),
-            (
-                "formal name",
-                Usage::Built,
-                &[
-                    "{honorific prefix} {given name} {middle name} {family name} {generational suffix}",
-                ],
-            ),
             ("birth name", Usage::Alone, &[]),
             ("alias", Usage::Alone, &[]),
         ],
@@ -169,7 +162,6 @@ const THEMES: &[Section] = &[("Names", &[("alias", Usage::Alone, &[])])];
 /// Those that are not found in texts until they are switched on for a name.
 const NOT_FOUND: &[&str] = &[
     "form of address",
-    "middle initial",
     "name of the people",
     "name of the members",
 ];

@@ -16,6 +16,7 @@
   import { timesText, type Times } from "./moments";
   import WhenPart from "./WhenPart.svelte";
   import { panelIds } from "./panelIds";
+  import { settings } from "./settingsState.svelte";
 
   const id = panelIds();
 
@@ -208,7 +209,7 @@
             type="text"
             class="about"
             aria-label={`Note about ${row.file.name}`}
-            placeholder="Such as: met at the harbor"
+            placeholder={settings.prompts ? "Such as: met at the harbor" : undefined}
             autocomplete="off"
             disabled={isLocked}
             value={row.note}

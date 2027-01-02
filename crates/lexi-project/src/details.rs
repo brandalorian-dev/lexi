@@ -100,17 +100,19 @@ impl EntryType {
     }
 }
 
-/// The form that an entry has (`docs/profiles`): one for each type, and two for characters.
+/// The form that an entry has (`docs/profiles`): one for each type, and three for characters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Form {
     Major,
     Minor,
+    /// Someone who is only spoken of and has no part in the story.
+    Referenced,
     Other(EntryType),
 }
 
 impl Form {
     /// The form of the file at a place in the project, whose Compendium has this name; `None`
-    /// for a file that is no entry. A character next to the two folders is a major one, and
+    /// for a file that is no entry. A character next to the three folders is a major one, and
     /// what is directly in Settings is a place.
     #[must_use]
     pub fn of(path: &str, compendium: &str) -> Option<Self> {
@@ -122,6 +124,7 @@ impl Form {
         let is_in = |name| folder.is_some_and(|f| same_name(f, name));
         Some(match Group::of(path, compendium) {
             Group::Characters if is_in("Minor") => Self::Minor,
+            Group::Characters if is_in("Referenced") => Self::Referenced,
             Group::Characters => Self::Major,
             Group::Settings if is_in("Periods") => Self::Other(EntryType::Period),
             Group::Settings => Self::Other(EntryType::Place),
@@ -135,7 +138,7 @@ impl Form {
     #[must_use]
     pub fn entry_type(self) -> EntryType {
         match self {
-            Self::Major | Self::Minor => EntryType::Character,
+            Self::Major | Self::Minor | Self::Referenced => EntryType::Character,
             Self::Other(entry_type) => entry_type,
         }
     }
@@ -145,6 +148,7 @@ impl Form {
         match self {
             Self::Major => "major",
             Self::Minor => "minor",
+            Self::Referenced => "referenced",
             Self::Other(entry_type) => entry_type.key(),
         }
     }
@@ -685,6 +689,7 @@ mod tests {
         assert_eq!(form("Research/a.md"), None);
         assert_eq!(form("lore/characters/minor/Old/a.md"), Some("minor"));
         assert_eq!(form("Lore/Characters/Minor.md"), Some("major"));
+        assert_eq!(form("Lore/Characters/Referenced/a.md"), Some("referenced"));
         assert_eq!(form("Lore/Settings/Periods/a.md"), Some("period"));
         assert_eq!(form("Lore/Settings/Places/a.md"), Some("place"));
         assert_eq!(form("Lore/Settings/a.md"), Some("place"));

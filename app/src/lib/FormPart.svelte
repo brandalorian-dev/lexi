@@ -5,7 +5,7 @@
   import { isInputMethodKey, type EntryForm } from "./details";
   import type { FieldData, PastData } from "./engine";
   import ChoiceField from "./ChoiceField.svelte";
-  import { groupPlaces, groupsCalled, moreFields, names, otherField, sectionsOf, type FormField, type FormGroups, type FormSection } from "./forms";
+  import { groupPlaces, groupsCalled, isShort, moreFields, names, otherField, sectionsOf, type FormField, type FormGroups, type FormSection } from "./forms";
   import GrowingField from "./GrowingField.svelte";
   import KeepOffer from "./KeepOffer.svelte";
   import LinesField from "./LinesField.svelte";
@@ -19,6 +19,8 @@
   interface Props {
     form: EntryForm;
     fields: readonly FieldData[];
+    /** Whether empty fields show an example. */
+    prompts: boolean;
     disabled: boolean;
     /** Each returns whether it was possible. */
     onset: (name: string, text: string) => Promise<boolean>;
@@ -39,7 +41,7 @@
     onmoment: (name: string) => Promise<boolean>;
   }
 
-  let { form, fields, disabled, onset, onrename, ongroup, onrank, ondropgroup, onmessage, at: asOf, moments, history, onkeep, onmoment }: Props = $props();
+  let { form, fields, prompts, disabled, onset, onrename, ongroup, onrank, ondropgroup, onmessage, at: asOf, moments, history, onkeep, onmoment }: Props = $props();
 
   const values = $derived(new Map(fields.map((f) => [f.name, f])));
   const sections = $derived(sectionsOf(form.key));
@@ -288,9 +290,9 @@
   {:else if choices}
     <ChoiceField {id} {name} text={value} {choices} {values} disabled={locked} ontake={(text) => take(text, value)} />
   {:else if one !== undefined}
-    <LinesField {id} text={value} {one} {hint} disabled={locked} ontake={take} />
+    <LinesField {id} text={value} {one} hint={prompts ? hint : ""} disabled={locked} ontake={take} />
   {:else}
-    <GrowingField {id} rows={long ? 3 : 1} text={value} {hint} {values} disabled={locked} {waits} ontake={take} />
+    <GrowingField {id} rows={long ? 3 : 1} text={value} hint={prompts ? hint : ""} {values} disabled={locked} {waits} ontake={take} />
   {/if}
 {/snippet}
 
@@ -432,7 +434,7 @@
     id={id("new-field")}
     type="text"
     aria-label="Add a field"
-    placeholder={form.key === "minor" ? "Add a field, such as Age" : "Add a field of your own"}
+    placeholder={isShort(form.key) ? "Add a field, such as Age" : "Add a field of your own"}
     list={id("field-names")}
     autocomplete="off"
     {disabled}

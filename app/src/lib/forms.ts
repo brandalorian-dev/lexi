@@ -3,7 +3,7 @@
 // made from them (profile.ts).
 
 /** The forms, as `Form::key` in lexi-project names them. */
-export type FormKey = "major" | "minor" | "place" | "period" | "organization" | "system" | "theme";
+export type FormKey = "major" | "minor" | "referenced" | "place" | "period" | "organization" | "system" | "theme";
 
 export interface FormField {
   readonly name: string;
@@ -49,7 +49,7 @@ function section(name: string, all: Fields, open = true): FormSection {
   return { name, fields: fields(all), open };
 }
 
-const inner = (name: string, all: Fields): FormSection => ({ ...section(name, all, false), inner: true });
+const inner = (name: string, all: Fields, open = false): FormSection => ({ ...section(name, all, open), inner: true });
 
 function groups(name: string, one: string, all: Readonly<Record<string, string>>, open = false): FormSection {
   return { name, fields: [], open, inner: true, groups: { field: name, one, fields: fields(all) } };
@@ -57,10 +57,10 @@ function groups(name: string, one: string, all: Readonly<Record<string, string>>
 
 const role = (what: string): FormSection => section("Role", { Role: what });
 
-// The examples are the owner's (2026-12-31).
+// The examples are the owner's (2026-12-31 and 2027-01-01).
 const CHARACTER = {
   Role: "Protagonist, antagonist, deuteragonist, love interest, mentor, comic relief, ally, enemy, etc.",
-  Personality: "Stubborn, dry, loyal to a fault",
+  Personality: "Summarize personality",
   Appearance: "Tall and weathered, casually dressed",
 } as const;
 
@@ -69,21 +69,33 @@ const MAJOR: readonly FormSection[] = [
   section("Basic information", {
     Gender: { hint: "Gender", choices: ["Female", "Male", "Non-binary", "Transgender", "Agender"] },
     Age: "24, about forty, early 50s",
-    Race: "Human, African-American / Black",
+    Race: "Human",
+    Ethnicity: "Hispanic",
+    Nationality: "Colombian",
     Pronouns: "she/her, he/him, they/them, xe/xem, etc.",
     "Date of birth": "15 March",
     Occupation: "Farmer",
   }),
   section("Personality", {
     Personality: CHARACTER.Personality,
-    Traits: long("Openness, conscientiousness, extraversion, agreeableness, neuroticism"),
-    Cognition: long("How the character perceives reality: raison d'être, morality, desires, fears"),
+    Traits: lines("Trait", "Openness, conscientiousness, extraversion, agreeableness, neuroticism"),
   }),
+  inner(
+    "Cognition",
+    {
+      Cognition: long("Summarize how the character perceives reality"),
+      // These three examples are Claude's.
+      Morality: long("Never lies, but leaves things out"),
+      Desires: lines("Desire", "To be forgiven by her brother"),
+      Fears: lines("Fear", "To end up alone, as her mother did"),
+    },
+    true,
+  ),
   section(
     "Voice",
     {
       "Way of speaking": "Short sentences, never swears",
-      "Habits and gestures": lines("Habit or gesture", "Turns the brass key when she lies"),
+      "Habits and gestures": lines("Habit or gesture", "Bites her lower lip when she's nervous"),
     },
     false,
   ),
@@ -121,8 +133,11 @@ const MAJOR: readonly FormSection[] = [
     "Worn when": "Inspections",
   }),
   section("Background", { Background: long("What happened before the story") }),
+  // The examples are Claude's.
   section("Knowledge, skills, and abilities", {
-    "Knowledge, skills, and abilities": long("What the character knows and can do"),
+    Knowledge: lines("Knowledge", "Knows every current between the islands"),
+    Skills: lines("Skill", "Picks locks"),
+    Abilities: lines("Ability", "Remembers every face she has seen"),
   }),
   section(
     "Story",
@@ -137,13 +152,19 @@ const MAJOR: readonly FormSection[] = [
 
 const MAJOR_FIELDS = new Map(MAJOR.flatMap((s) => s.fields).map((field) => [field.name, field] as const));
 
+const MINOR: readonly FormSection[] = [
+  role(CHARACTER.Role),
+  section("Personality", { Personality: CHARACTER.Personality }),
+  section("Appearance", { Appearance: CHARACTER.Appearance }),
+];
+
+/** Whether it is the short form of a character, which can take any field of the long one. */
+export const isShort = (form: FormKey): boolean => form === "minor" || form === "referenced";
+
 const FORMS: Readonly<Record<FormKey, readonly FormSection[]>> = {
   major: MAJOR,
-  minor: [
-    role(CHARACTER.Role),
-    section("Personality", { Personality: CHARACTER.Personality }),
-    section("Appearance", { Appearance: CHARACTER.Appearance }),
-  ],
+  minor: MINOR,
+  referenced: MINOR,
   place: [
     role("Where the story begins and ends"),
     section("Basic information", {
@@ -396,12 +417,12 @@ export function groupsCalled(field: string): FormGroups | null {
 
 /** A field that the form does not have: a minor character can have those of a major one. */
 export function otherField(form: FormKey, name: string): FormField {
-  return (form === "minor" ? MAJOR_FIELDS.get(name) : undefined) ?? { name, hint: "" };
+  return (isShort(form) ? MAJOR_FIELDS.get(name) : undefined) ?? { name, hint: "" };
 }
 
 /** The sections by which the page of an entry is laid out. */
 export function profileSections(form: FormKey): readonly FormSection[] {
-  return form === "minor" ? MAJOR : FORMS[form];
+  return isShort(form) ? MAJOR : FORMS[form];
 }
 
 /** The lines of a field that has one or more, without empty ones. */
@@ -411,8 +432,8 @@ export function linesOf(text: string): string[] {
 
 /** The fields that "Add a field" offers besides those of other entries. */
 export function moreFields(form: FormKey): string[] {
-  if (form !== "minor") return [];
-  const own = new Set(names(FORMS.minor));
+  if (!isShort(form)) return [];
+  const own = new Set(names(MINOR));
   return names(MAJOR).filter((name) => !own.has(name));
 }
 

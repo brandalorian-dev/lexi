@@ -794,6 +794,10 @@
       findEntries={async (query, types) => (await projects?.findEntries(query, types)) ?? []}
       lookAtMentions={async (path) => (await projects?.lookAtMentions(path)) ?? null}
       readCards={async (paths) => (await projects?.readCards(paths)) ?? []}
+      onmention={async (entry) => {
+        const place = projectPlace(tab.file);
+        return place === null ? null : textLinks.showMention(tab.id, place, entry);
+      }}
       momentOf={(path, tags) => momentOf(path, tags, projectsState.project?.items ?? [], projectsState.project?.moments ?? [])}
       onopen={(path, across) => void projects?.openAt(path, across)}
       onlinks={(from, to, bond, change) => void projects?.changeLinks(from, to, bond, change)}
@@ -1230,6 +1234,7 @@
   askFolder={(asked) => moveDialog.open(asked)}
   onfollow={() => setFocusMode(false)}
   onnotes={async (id) => tabs?.showProfile(id, true)}
+  ontext={async (id) => tabs?.showTextOf(id)}
 />
 <ContextMenu bind:this={contextMenu} context={commandContext} />
 {#if tabsState.picking || projectsState.picking}

@@ -10,15 +10,17 @@ it("lays out what is filled in by the sections of the form", () => {
     field("Eye color", "Blue"),
     field("Personality", "Dry"),
     field("Traits", "Open"),
+    field("Fears", "Storms"),
     field("Goals", "To stay\n\nTo win"),
     field("Age", " "),
     field("Pets", null),
     field("Outfits", null, [[field("Head", "Cap"), field("Name", "Uniform")], [field("Feet", "Boots")]]),
   ]);
   const shown = parts.map((p) => `${p.inner ? "- " : ""}${p.name}: ${[...p.fields, ...p.groups.map((g) => ({ name: g.title }))].map((f) => f.name).join(", ")}`);
-  expect(shown).toEqual(["Personality: Personality, Traits", "Appearance: ", "- Face: Eye color", "- Outfits: Uniform, Outfit 2", "Story: Goals", "Other: Fear, Pets"]);
-  const [personality, , , outfits, story] = parts;
-  expect(personality?.fields.map((f) => [f.isPlain, f.long])).toEqual([[true, false], [false, true]]);
+  expect(shown).toEqual(["Personality: Personality, Traits", "- Cognition: Fears", "Appearance: ", "- Face: Eye color", "- Outfits: Uniform, Outfit 2", "Story: Goals", "Other: Fear, Pets"]);
+  const [personality, , , , outfits, story] = parts;
+  expect(personality?.fields.map((f) => [f.isPlain, f.long])).toEqual([[true, false], [false, false]]);
+  expect(personality?.fields[1]?.lines).toEqual(["Open"]);
   expect(outfits?.groups[0]?.fields.map((f) => `${f.name}: ${f.text}`)).toEqual(["Head: Cap"]);
   expect(story?.fields[0]?.lines).toEqual(["To stay", "To win"]);
 });
